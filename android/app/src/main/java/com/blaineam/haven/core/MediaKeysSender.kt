@@ -143,6 +143,7 @@ class MediaKeysSender(
             }
         }
         var did = false
+        val open = ArrayList<Pair<String, Long>>()
         for (key in host.laneList(HW.keysRequestPrefix(acct))) {
             if (now() >= deadline) break
             val device = key.substringAfterLast('/').lowercase()
@@ -168,8 +169,14 @@ class MediaKeysSender(
                 Log.i(TAG, "media keys: ${device.take(8)} asked — ${items.size} blobs")
             }
             synchronized(lock) { job.touched = now(); save() }
-            if (job.complete) continue
-            if (run(job, acct, me, deadline)) did = true
+            if (!job.complete) open.add(device to job.requestAt)
+        }
+        val stalled = HashSet<String>()
+        for (device in HW.keyTurns(open, BATCHES_PER_PASS)) {
+            if (now() >= deadline) break
+            if (device in stalled) continue
+            val job = synchronized(lock) { jobs[device] }?.takeIf { !it.complete } ?: continue
+            if (runBatch(job, acct, me)) did = true else stalled.add(device)
         }
         dropAbandoned()
         return did
@@ -193,11 +200,10 @@ class MediaKeysSender(
     /** Still this job: not cancelled or reset while a lookup was waiting on the network. */
     private fun isCurrent(job: Job) = synchronized(lock) { jobs[job.device] === job }
 
-    private suspend fun run(job: Job, acct: String, me: String, deadline: Long): Boolean {
+    /** One batch of one job. True if it moved. */
+    private suspend fun runBatch(job: Job, acct: String, me: String): Boolean {
         var did = false
-        var batchesThisPass = 0
-        while (batchesThisPass < BATCHES_PER_PASS && job.waiting > 0 && now() < deadline) {
-            batchesThisPass++
+        if (job.waiting > 0) {
             // New blobs first; the ones set aside once every other has had its turn.
             val retrying = job.left.isEmpty()
             val batch = if (retrying) {
@@ -247,9 +253,10 @@ class MediaKeysSender(
             putManifest(job, acct, me)
             // Only a blob settled for good is progress. Asking again about the ones set aside is
             // not: counted as such, it would hold the screen for as long as a relay stayed away.
-            if (setAside.size >= looked) break
-            did = true
-            onProgress()
+            if (setAside.size < looked) {
+                did = true
+                onProgress()
+            }
         }
         if (job.waiting == 0 && !job.complete && isCurrent(job)) {
             synchronized(lock) { job.complete = true; save() }

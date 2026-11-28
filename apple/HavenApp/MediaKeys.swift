@@ -108,6 +108,7 @@ final class MediaKeysSender {
         defer { serving = false }
         let me = DeviceKeyStore.deviceNodeHex().lowercased()
         var did = false
+        var open: [(device: String, requestAt: UInt64)] = []
         for key in await SelfSyncCoordinator.shared.accountLaneList(HistoryHandoffWire.keysRequestPrefix(acct)) {
             guard Date() < deadline else { break }
             let device = String(key.split(separator: "/").last ?? "").lowercased()
@@ -139,8 +140,13 @@ final class MediaKeysSender {
             current.touched = HistoryHandoffWire.nowMs()
             jobs[device] = current
             save()
-            if current.complete { continue }
-            if await run(current, account: acct, source: me, until: deadline) { did = true }
+            if !current.complete { open.append((device: device, requestAt: current.requestAt)) }
+        }
+        var stalled: Set<String> = []
+        for device in HistoryHandoffWire.keyTurns(open, rounds: Self.batchesPerPass) {
+            guard Date() < deadline else { break }
+            guard !stalled.contains(device), let job = jobs[device], !job.complete else { continue }
+            if await runBatch(job, account: acct, source: me) { did = true } else { stalled.insert(device) }
         }
         dropAbandoned()
         return did
@@ -173,10 +179,11 @@ final class MediaKeysSender {
         jobs[job.device]?.run == job.run
     }
 
-    private func run(_ start: Job, account: String, source: String, until deadline: Date) async -> Bool {
+    /// One batch of one job. True if it moved.
+    private func runBatch(_ start: Job, account: String, source: String) async -> Bool {
         var job = start
         var did = false
-        for _ in 0..<Self.batchesPerPass where job.waiting > 0 && Date() < deadline {
+        if job.waiting > 0 {
             // New blobs first; the ones set aside once every other has had its turn.
             let retrying = job.left.isEmpty
             let batch = retrying
@@ -236,9 +243,10 @@ final class MediaKeysSender {
             await putManifest(job, account: account, source: source)
             // Only a blob settled for good is progress. Asking again about the ones set aside is
             // not: counted as such, it would hold the screen for as long as a relay stayed away.
-            guard setAside.count < looked else { break }
-            did = true
-            HistoryHandoff.shared.noteSendingKeys()
+            if setAside.count < looked {
+                did = true
+                HistoryHandoff.shared.noteSendingKeys()
+            }
         }
         if job.waiting == 0, !job.complete, isCurrent(job) {
             job.complete = true

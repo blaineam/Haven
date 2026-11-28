@@ -169,6 +169,15 @@ object HistoryHandoffWire {
             .put("complete", complete).bytes()
     }
 
+    /** The order one pass answers its open key requests (device to request time) in, a batch per
+     *  turn: the latest request first, then each of the others, and round again. Apple
+     *  `HistoryHandoffWire.keyTurns`. */
+    fun keyTurns(open: List<Pair<String, Long>>, rounds: Int): List<String> {
+        val order = open.sortedWith(compareByDescending<Pair<String, Long>> { it.second }.thenBy { it.first })
+            .map { it.first }
+        return List(rounds.coerceAtLeast(0)) { order }.flatten()
+    }
+
     /** The content refs behind a page's signed media lists: every variant marker expands to the
      *  blobs it pairs, plain entries pass through. Deduped, in order. Synthetic entries (a location
      *  pin) name no blob. */

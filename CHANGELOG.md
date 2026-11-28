@@ -28,6 +28,10 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   started a loop that does nothing unless something is already being sent, and skipped the step
   that sends. The transfer then sat unfinished with Haven open (seen at 70 of 4,558 keys), and the
   browser's older photos and videos never loaded. Android, Windows and Linux were not affected.
+- **A browser you have just linked no longer waits behind your older ones for its keys.** iPhone,
+  iPad, Mac and Android answered one browser at a time, in the order of their IDs, and the first
+  could take every turn. The one that asked most recently now goes first, and they take turns, a
+  batch each.
 - Windows and Linux: a linked browser or device is now sent the keys to your saved stories. Only
   media that posts and comments still name was listed, so an expired story you had kept never
   opened there. iPhone, Mac and Android already included them.

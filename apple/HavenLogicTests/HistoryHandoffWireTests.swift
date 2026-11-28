@@ -11,6 +11,15 @@ final class HistoryHandoffWireTests: XCTestCase {
         XCTAssertEqual(HistoryHandoffWire.pollStep(isMoving: true, sinceCheckMs: 0), .drive)
     }
 
+    /// Seen on a phone: two older browsers' requests, earlier in ID order, took every pass, and
+    /// the browser in use had waited on thousands of their keys.
+    func testKeyRequestsTakeTurnsLatestFirst() {
+        let open: [(device: String, requestAt: UInt64)] = [("aa", 10), ("bb", 30), ("cc", 20)]
+        XCTAssertEqual(HistoryHandoffWire.keyTurns(open, rounds: 2), ["bb", "cc", "aa", "bb", "cc", "aa"])
+        XCTAssertEqual(HistoryHandoffWire.keyTurns([("b", 5), ("a", 5)], rounds: 1), ["a", "b"])
+        XCTAssertEqual(HistoryHandoffWire.keyTurns([], rounds: 5), [])
+    }
+
     func testV2PageCarriesItsMediaIndex() {
         let media = [HistoryHandoffWire.MediaItem(ref: "i:aaa", size: 123_456),
                      HistoryHandoffWire.MediaItem(ref: "v:bbb", size: 700_000_000)]

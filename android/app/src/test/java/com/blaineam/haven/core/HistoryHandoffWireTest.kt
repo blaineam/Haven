@@ -12,6 +12,14 @@ import com.blaineam.haven.core.HistoryHandoffWire as HW
 /** The bytes Android shares with Apple `HistoryHandoffWire.swift` and core `historyhandoff.rs` /
  *  `mediakeys.rs`. */
 class HistoryHandoffWireTest {
+    @Test
+    fun keyRequestsTakeTurnsLatestFirst() {
+        val open = listOf("aa" to 10L, "bb" to 30L, "cc" to 20L)
+        assertEquals(listOf("bb", "cc", "aa", "bb", "cc", "aa"), HW.keyTurns(open, 2))
+        assertEquals(listOf("a", "b"), HW.keyTurns(listOf("b" to 5L, "a" to 5L), 1))
+        assertEquals(emptyList<String>(), HW.keyTurns(emptyList(), 5))
+    }
+
     private val acct = "AB".repeat(32)
 
     @Test fun every_key_sits_on_the_own_account_lane_in_lower_case() {

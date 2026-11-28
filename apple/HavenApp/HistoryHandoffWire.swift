@@ -144,6 +144,14 @@ enum HistoryHandoffWire {
         return sinceCheckMs > idleCheckMs ? .check : .wait
     }
 
+    /// The order one pass answers its open key requests in, a batch per turn: the latest request
+    /// first (the device somebody is most likely looking at), then each of the others, and round
+    /// again. Answered one device at a time, a pass's whole budget went to whichever came first.
+    static func keyTurns(_ open: [(device: String, requestAt: UInt64)], rounds: Int) -> [String] {
+        let order = open.sorted { ($0.requestAt, $1.device) > ($1.requestAt, $0.device) }.map(\.device)
+        return (0..<max(rounds, 0)).flatMap { _ in order }
+    }
+
     /// Tag byte of a sealed event envelope (core `TAG_EPOCH_EVENT`) — what progress counts.
     static let eventTag: UInt8 = 0x02
     static func eventCount(_ envelopes: [Data]) -> Int { envelopes.reduce(0) { $0 + ($1.first == eventTag ? 1 : 0) } }

@@ -11059,6 +11059,13 @@ fn blob_refs_of(entry: &str) -> Vec<&str> {
     if entry.is_empty() { Vec::new() } else { vec![entry] }
 }
 
+/// [`blob_refs_of`] over a whole list, each blob once, in order. For the desktop engine's own
+/// lists (kept stories); not part of the app bindings.
+pub fn blob_refs(entries: &[String]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    entries.iter().flat_map(|e| blob_refs_of(e)).filter(|r| seen.insert(*r)).map(str::to_string).collect()
+}
+
 /// The most per-item keys a device keeps (64 bytes each): far above a large library, and a bound.
 const MAX_ITEM_KEYS: usize = 200_000;
 

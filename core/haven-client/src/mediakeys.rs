@@ -323,6 +323,16 @@ impl Engine {
                         .into_iter()
                         .map(|r| (r.circle_id, r.reference))
                         .collect();
+                    // A story I kept outlives its post, so the history no longer names its media.
+                    let kept: Vec<String> =
+                        self.prefs.lock().kept_stories.iter().flat_map(|k| k.media.iter().cloned()).collect();
+                    let named: std::collections::HashSet<String> = left.iter().map(|(_, r)| r.clone()).collect();
+                    left.extend(
+                        haven_ffi::blob_refs(&kept)
+                            .into_iter()
+                            .filter(|r| !named.contains(r))
+                            .map(|r| (crate::engine::DEFAULT_CIRCLE.to_string(), r)),
+                    );
                     left.reverse();
                     log::info!("media keys: one of my devices asked, {} blobs", left.len());
                     KeyJob {

@@ -23,6 +23,9 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - Friends' pictures (or their chosen emoji) show in a browser and on desktop: on posts, comments,
   story rings, conversations and the new-message list. Only your own picture was ever drawn, and
   the first feed was drawn before contacts had loaded.
+- Windows and Linux: a linked browser or device is now sent the keys to your saved stories. Only
+  media that posts and comments still name was listed, so an expired story you had kept never
+  opened there. iPhone, Mac and Android already included them.
 - Haven in a browser no longer downloads a whole mailbox, one entry at a time, when it reaches a
   relay more than ten minutes after linking, or after "Load from relays instead". It reads the
   newest stretch of each mailbox, and older entries when you scroll to the end.

@@ -1391,6 +1391,44 @@ async fn a_new_browser_gets_the_keys_to_old_photos_and_loads_them_from_the_relay
     assert!(!web.media_keys_serve().await);
 }
 
+/// A kept story is in no circle's history once it has expired, so its media has to be named from
+/// the kept list or a linked browser never gets a key for it.
+#[tokio::test]
+async fn a_new_browser_gets_the_keys_to_kept_stories() {
+    let stub = Stub::start().await;
+    let (p, _) = new_engine(179);
+    wire_to(&p, &stub).await;
+    let r = p.add_local_media(DEFAULT_CIRCLE, b"\xFF\xD8\xFF a story saved long ago", false);
+    assert!(p.upload_media(DEFAULT_CIRCLE, &r).await);
+    p.keep_story(crate::store::KeptStory {
+        id: "kept".into(),
+        body: String::new(),
+        media: vec![r.clone()],
+        created_at: 1,
+        kept_at: None,
+        music_catalog_id: None,
+        music_title: None,
+        music_artist: None,
+        music_artwork_url: None,
+        music_duration_ms: None,
+    });
+    for n in 0..6u64 {
+        p.social.rotate_circle(DEFAULT_CIRCLE.into());
+        p.social.post(DEFAULT_CIRCLE.into(), format!("later {n}"), vec![], None, None, false, false, now_ms() - 1_000 + n).unwrap();
+    }
+
+    let web = linked_seedless_named(&p, &haven_p2p::webpolicy::mark_web_device_name("Chrome")).await;
+    wire_to(&web, &stub).await;
+    crate::engine::cov_engine_tests::deliver(&p, &web, DEFAULT_CIRCLE);
+    let sealed = p.http_get(&stub.base, TOKEN, &Engine::media_key(&r)).await.unwrap().expect("on the relay");
+    assert!(web.social.open_circle_media(DEFAULT_CIRCLE.into(), sealed.clone()).is_none());
+
+    assert!(!web.media_keys_pull().await, "nothing to read yet");
+    assert!(p.media_keys_serve().await);
+    assert!(web.media_keys_pull().await, "the kept story's key arrived");
+    assert!(web.social.open_circle_media(DEFAULT_CIRCLE.into(), sealed).is_some());
+}
+
 /// A two-chunk blob whose last chunk is tiny, on a relay that serves ranges: the entries run back
 /// into the first chunk, and the sender still downloads only the two ends, not 8 MB.
 #[tokio::test]

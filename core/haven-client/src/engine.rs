@@ -82,6 +82,8 @@ pub struct PendingRequest {
 
 #[derive(Default)]
 struct DynState {
+    /// What the page asked for and has not been fetched yet ([`Engine::media_want`]).
+    web_queue: crate::wantqueue::WantQueue,
     /// Which circles had no relay list of their own and what they could use, as last looked at — see
     /// [`crate::relayscope::KeylessScopeWatch`] and [`Engine::rescope_keyless_circles`].
     keyless_watch: crate::relayscope::KeylessScopeWatch,
@@ -252,11 +254,9 @@ struct DynState {
     /// Large media the person ASKED for in a browser (`media_download`): the one-time pass that lets
     /// [`Engine::web_defers_large`] fetch it. Cleared when the blob is released again.
     web_large_asked: std::collections::HashSet<String>,
-    /// Media a browser's page has put on screen ([`Engine::media_want`]). In a browser the
-    /// background sweep fetches these and nothing else.
+    /// Media a browser's page has put on screen ([`Engine::media_want`]): in a browser, the only
+    /// media that is ever fetched without being asked for by name.
     web_media_wanted: std::collections::HashSet<String>,
-    /// Browser only: per wanted ref, how many times the sweep has asked and when it may next.
-    web_media_retry: HashMap<String, (u32, u64)>,
     /// Browser only: per ref, how many downloads the page's own asking has started and when the
     /// next may.
     web_media_asked: HashMap<String, (u32, u64)>,
@@ -1025,7 +1025,6 @@ impl Engine {
                 .map(|t| t.lines().filter_map(|l| l.split_once('\t').and_then(|(k, at)| Some((k.to_string(), at.parse().ok()?)))).collect())
                 .unwrap_or_default(),
             media_unopenable: HashSet::new(),
-            web_media_retry: HashMap::new(),
             media_upload_progress: crate::fs::read_to_string(paths.root.join("media-upload-progress.txt"))
                 .map(|t| {
                     t.lines()
@@ -1162,7 +1161,6 @@ impl Engine {
                 .map(|t| t.lines().filter_map(|l| l.split_once('\t').and_then(|(k, at)| Some((k.to_string(), at.parse().ok()?)))).collect())
                 .unwrap_or_default(),
             media_unopenable: HashSet::new(),
-            web_media_retry: HashMap::new(),
             media_upload_progress: crate::fs::read_to_string(paths.root.join("media-upload-progress.txt"))
                 .map(|t| {
                     t.lines()
@@ -4335,36 +4333,56 @@ impl Engine {
     /// Bounded: a wanted set that grows past a few thousand entries is started over.
     pub fn media_want(self: &Arc<Self>, circle_id: &str, references: Vec<String>) {
         let now = now_ms();
-        let mut fetch = Vec::new();
+        let named: Vec<String> =
+            references.into_iter().filter(|r| !r.is_empty() && !LocalMedia::is_synthetic(r)).collect();
+        // Deliberately removed: only an explicit Download brings it back.
+        let evicted: HashSet<String> = named.iter().filter(|r| self.evicted_contains(r)).cloned().collect();
         {
             let mut st = self.dyn_state.lock();
             if st.web_media_wanted.len() > 4000 {
                 st.web_media_wanted.clear();
                 st.web_media_asked.clear();
             }
-            for r in references {
-                if r.is_empty() || LocalMedia::is_synthetic(&r) {
-                    continue;
-                }
+            let mut fetch = Vec::new();
+            for r in named {
                 st.web_media_wanted.insert(r.clone());
-                // Asked again while still on screen: try again. The sweep only knows what the
-                // feed names, so a kept story whose post is gone had one attempt, ever.
-                let (tries, due) = st.web_media_asked.get(&r).copied().unwrap_or((0, 0));
-                if now >= due && !self.media.has(&r) && !self.media.fetch_in_flight(&r) && !st.media_unopenable.contains(&r) {
-                    st.web_media_asked.insert(r.clone(), (tries.saturating_add(1), now + Self::web_reask_delay_ms(tries)));
+                // Asked again while still on screen: try again, once the wait after the last try
+                // is over.
+                let due = st.web_media_asked.get(&r).map_or(0, |&(_, due)| due);
+                if now >= due && !self.media.has(&r) && !evicted.contains(&r) && !st.media_unopenable.contains(&r) {
                     fetch.push(r);
                 }
             }
+            st.web_queue.ask(circle_id, &fetch, now);
         }
-        for r in fetch {
-            if self.evicted_contains(&r) {
-                continue; // deliberately removed: only an explicit Download brings it back
-            }
-            let (me, cid) = (self.clone(), circle_id.to_string());
+        self.start_wanted_downloads();
+    }
+
+    /// Start as many of the page's waiting downloads as there are free slots
+    /// ([`crate::wantqueue`]). Each one that ends starts the next.
+    fn start_wanted_downloads(self: &Arc<Self>) {
+        loop {
+            let now = now_ms();
+            let want = {
+                let mut st = self.dyn_state.lock();
+                let Some(want) = st.web_queue.take(now) else { return };
+                if self.media.has(&want.reference) || self.media.fetch_in_flight(&want.reference) {
+                    st.web_queue.done(&want.reference);
+                    continue;
+                }
+                let tries = st.web_media_asked.get(&want.reference).map_or(0, |&(tries, _)| tries);
+                st.web_media_asked
+                    .insert(want.reference.clone(), (tries.saturating_add(1), now + Self::web_reask_delay_ms(tries)));
+                want
+            };
+            let me = self.clone();
             crate::rt::spawn(async move {
-                if me.fetch_media_healing(&cid, &r).await {
+                let got = me.fetch_media_healing(&want.circle, &want.reference).await;
+                me.dyn_state.lock().web_queue.done(&want.reference);
+                if got {
                     me.emit_changed();
                 }
+                me.start_wanted_downloads();
             });
         }
     }
@@ -10625,25 +10643,33 @@ impl Engine {
         }
     }
 
-    /// How long a browser waits before asking again for media that did not arrive: 20 s,
-    /// doubling to half an hour.
-    pub(crate) fn web_media_retry_delay_ms(tries: u32) -> u64 {
-        (20_000u64 << tries.min(7)).min(30 * 60 * 1000)
-    }
-
-    /// Keys arrived: media that would not open, or was backing off, is worth asking for now.
+    /// Keys arrived: media that would not open, or was backing off, is worth asking for now. In a
+    /// browser the latest requests line up again behind whatever is already waiting.
     pub(crate) fn retry_media_after_new_keys(self: &Arc<Self>) {
+        let web = self.is_web_device();
         {
             let mut st = self.dyn_state.lock();
             st.web_media_asked.clear();
             st.media_unopenable.clear();
-            st.web_media_retry.clear();
+            if web {
+                st.web_queue.ask_again(now_ms(), |r| self.media.has(r));
+            }
         }
-        self.request_missing_media();
+        if web {
+            self.start_wanted_downloads();
+        } else {
+            self.request_missing_media();
+        }
     }
 
     pub fn request_missing_media(self: &Arc<Self>) {
         self.clone().verify_held_media(6);   // held != readable; see verify_held_media
+        // In a browser nothing is swept: what the page shows is downloaded through its queue
+        // ([`Self::media_want`]), which the page repeats while an item stays on screen. Sweeping
+        // everything ever shown started it all at once, ahead of what was being looked at.
+        if self.is_web_device() {
+            return;
+        }
         let my_hex = self.node_id_hex();
         // Refs whose relay copy was found and could not be opened (see `accept_fetched_blob`). Fetching
         // them again this session just re-downloads the same unopenable bytes; only the author's
@@ -10660,7 +10686,6 @@ impl Engine {
         const BACKFILL_LAZY_MS: u64 = 7 * 24 * 60 * 60 * 1000;
         let mut missing: Vec<(String, String, bool)> = vec![]; // (ref, circleId, fresh)
         let mut thumbs: Vec<(String, String)> = vec![]; // declared `thumb:` companions, missing
-        let web = self.is_web_device();
         for c in self.social.circles() {
             let feed = self.social.feed(c.id.clone(), now_ms(), None);
             for item in feed {
@@ -10685,11 +10710,7 @@ impl Engine {
                         thumbs.push((t, c.id.clone()));
                     }
                 }
-                // A browser's list is cut to what its page put on screen (below), so an old post
-                // belongs in it too. Leaving backfill out gave every photo more than a week old
-                // exactly ONE attempt, when its tile first appeared: if the relay's address or a
-                // key had not arrived yet, it never loaded.
-                if !backfill || web {
+                if !backfill {
                     for r in item.media {
                         if !LocalMedia::is_synthetic(&r) && !self.media.has(&r) && !self.evicted_contains(&r) && !missing.iter().any(|(rr, _, _)| rr == &r) {
                             missing.push((r, c.id.clone(), fresh));
@@ -10705,35 +10726,6 @@ impl Engine {
                         }
                     }
                 }
-            }
-        }
-        // IN A BROWSER, ONLY WHAT THE PAGE PUT ON SCREEN (`media_want`). Everything above describes
-        // an app with a disk; a browser that prefetched it downloaded an account's recent history
-        // the moment it was linked.
-        if web {
-            let (missing_all, thumbs_all) = (missing.len(), thumbs.len());
-            let mut st = self.dyn_state.lock();
-            missing.retain(|(r, _, _)| st.web_media_wanted.contains(r));
-            thumbs.retain(|(t, _)| st.web_media_wanted.contains(t));
-            // A ref that keeps missing is asked for less and less often.
-            missing.retain(|(r, _, fresh)| {
-                if *fresh {
-                    return true;
-                }
-                let (n, due) = st.web_media_retry.get(r).copied().unwrap_or((0, 0));
-                if now < due {
-                    return false;
-                }
-                st.web_media_retry.insert(r.clone(), (n + 1, now + Self::web_media_retry_delay_ms(n)));
-                true
-            });
-            drop(st);
-            if missing_all + thumbs_all > 0 {
-                log::debug!(
-                    "media sweep (browser): {} of {missing_all} media and {} of {thumbs_all} thumbs are on screen",
-                    missing.len(),
-                    thumbs.len()
-                );
             }
         }
         // THROTTLE the direct (peer) fallback. A missing ref used to be re-requested from EVERY contact

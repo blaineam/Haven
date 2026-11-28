@@ -28,6 +28,8 @@ const BATCHES_PER_PASS: u32 = 5;
 /// The closing bytes asked for first: the signature and the recipient entries of about fifty
 /// accounts and devices.
 pub const TAIL_BYTES: usize = 64 * 1024;
+/// The most of one blob read into memory to find its key, when its closing bytes did not give it.
+const WHOLE_MAX_BYTES: usize = 128 * 1024 * 1024;
 const RENUDGE_MS: u64 = 10 * 60 * 1000;
 const SLOW_RENUDGE_MS: u64 = 6 * 3_600_000;
 const SLOW_AFTER_MS: u64 = 3_600_000;
@@ -628,14 +630,19 @@ impl Engine {
         if !partial {
             return Ok(None);
         }
-        // More recipients than the tail holds, or an old JSON envelope: read it whole.
+        // More recipients than the tail holds, or an old JSON envelope: read it whole, if it is of a
+        // size to hold in memory.
         let whole = match chunks {
+            Some(count) if count > WHOLE_MAX_BYTES / (8 * 1024 * 1024) + 1 => return Ok(None),
             Some(count) => {
-                let mut all = Vec::new();
+                let mut all: Vec<u8> = Vec::new();
                 for i in 0..count {
                     let Some(c) = self.http_get(base, token, &Self::media_chunk_key(reference, i)).await? else {
                         return Ok(None);
                     };
+                    if all.len() + c.len() > WHOLE_MAX_BYTES as usize {
+                        return Ok(None);
+                    }
                     all.extend_from_slice(&c);
                 }
                 all

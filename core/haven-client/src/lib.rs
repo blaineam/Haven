@@ -29,6 +29,7 @@ pub mod fs;
 pub mod host;
 pub mod localmedia;
 pub mod mediaholding;
+mod wantqueue;
 pub mod mediaresume;
 pub mod net;
 pub mod netgate;

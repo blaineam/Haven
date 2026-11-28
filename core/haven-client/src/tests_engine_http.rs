@@ -1248,7 +1248,11 @@ async fn a_browser_asks_again_for_an_old_photo_that_missed_the_first_time() {
 
     assert!(p.upload_media(DEFAULT_CIRCLE, &r).await);
     web.request_missing_media();
-    bounded("the sweep fetches it", async {
+    crate::rt::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!web.media_present(&r), "a browser sweeps nothing: only what its page asks for is fetched");
+    web.forget_web_asks(); // ten seconds later, still on screen
+    web.media_want(DEFAULT_CIRCLE, vec![r.clone()]);
+    bounded("asking again fetches it", async {
         while !web.media_present(&r) {
             crate::rt::sleep(std::time::Duration::from_millis(20)).await;
         }
@@ -1521,11 +1525,4 @@ async fn a_relay_that_never_answers_sets_its_blobs_aside_and_the_rest_go() {
         web.media_keys_pull().await;
         assert!(web.prefs.lock().media_key_want.as_ref().is_some_and(|w| w.complete), "{dead_url}");
     }
-}
-
-#[test]
-fn a_browsers_media_retries_back_off() {
-    let d = Engine::web_media_retry_delay_ms;
-    assert_eq!((d(0), d(1), d(3)), (20_000, 40_000, 160_000));
-    assert_eq!((d(7), d(500)), (1_800_000, 1_800_000));
 }

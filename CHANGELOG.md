@@ -32,6 +32,11 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   iPad, Mac and Android answered one browser at a time, in the order of their IDs, and the first
   could take every turn. The one that asked most recently now goes first, and they take turns, a
   batch each.
+- **Haven in a browser loads what you are looking at first.** Every item the page mentioned began
+  downloading at once, and a background pass started everything you had ever scrolled past again,
+  each time new keys arrived, so what was on screen waited behind all of it. Now six download at a
+  time, the latest asked for first, one you have scrolled away from is dropped, and there is no
+  background pass in a browser.
 - Windows and Linux: a linked browser or device is now sent the keys to your saved stories. Only
   media that posts and comments still name was listed, so an expired story you had kept never
   opened there. iPhone, Mac and Android already included them.

@@ -1389,7 +1389,11 @@ async function renderFeed() {
   // pages at a time. Where that stands decides whether the "waiting for your phone" note shows.
   const hist = HOST_WEB ? await invoke("history_status").catch(() => null) : null;
   const histWaiting = !!hist && hist.state === "waiting";
+  // Friends' pictures are drawn from their contact cards: read them before drawing (the first
+  // feed is drawn before boot has), and repaint when one changes.
+  state.contacts = await invoke("contacts").catch(() => state.contacts || []);
   const sig = JSON.stringify({
+    faces: state.contacts.map((c) => [c.id_hex, c.name, (c.avatar || "").length, (c.avatar || "").slice(-24), c.emoji]),
     hist: histWaiting,
     c: state.activeCircle, name: state.activeCircleName,
     hidden: Hidden.showHidden, snd: state.videoSoundOn, status: connectionText(state.status),
@@ -1643,8 +1647,7 @@ function followUpgradeCard(circleId, o) {
  *  their name beneath. Each ring is an IDENTITY chip → it shows the sharer's PROFILE PICTURE, not the
  *  story's content (the content is what you see when you open it). Matches ContentView.swift /
  *  FeedView.swift, where feed rings carry the peer avatar while the "Your stories" GALLERY carries per
- *  story content thumbnails. Desktop peers broadcast no avatar, so a friend's identity chip is their
- *  initials disc — exactly what postCard shows for the same author. */
+ *  story content thumbnails. A friend's chip is what postCard shows for the same author. */
 async function storiesTray(prefetched) {
   const tray = el("div", { class: "story-tray" });
   tray.append(el("button", { class: "story-ring add", title: t("add_to_your_story"), onclick: addStoryDialog },
@@ -1667,7 +1670,7 @@ async function storiesTray(prefetched) {
     const disc = el("div", {});
     if (it.is_me && me && me.avatar) disc.append(el("img", { src: avatarSrc(me.avatar) }));
     else if (it.is_me && me && me.emoji) disc.textContent = me.emoji;
-    else disc.textContent = initials(name);   // identity chip — matches the author's postCard avatar
+    else disc.append(avatarContent(false, name));   // identity chip — matches the author's postCard avatar
     tray.append(el("button", { class: "story-ring cover", onclick: () => viewStories(flat, starts.get(name) || 0) },
       el("div", { class: "ring" }, disc),
       el("div", { class: "nm" }, it.is_me ? t("you") : name.split(" ")[0])));
@@ -5207,6 +5210,7 @@ async function renderMessages() {
   };
 
   const unreadPill = (n) => el("span", { class: "unread-pill" }, n > 99 ? "99+" : String(n));
+  const threadDisc = (th) => contactDisc(dmPeer(th.circle_id, contacts), th.name);
 
   // Pinned grid (large avatars) above the list. iMessage-style: the unread count rides the
   // pinned avatar's shoulder.
@@ -5215,7 +5219,7 @@ async function renderMessages() {
     const unread = t.unread || 0;
     grid.append(el("div", { class: "pin-tile", onclick: () => openDm(t) },
       el("div", { class: "avatar-wrap" },
-        el("div", { class: "avatar big" }, initials(t.name)),
+        el("div", { class: "avatar big" }, threadDisc(t)),
         unread > 0 ? unreadPill(unread) : null),
       el("div", { class: "pin-name" + (unread > 0 ? " unread" : "") }, t.name)));
   }
@@ -5239,7 +5243,7 @@ async function renderMessages() {
       ], { align: "right" });
     });
     return el("div", { class: "thread-item", onclick: () => openDm(th) },
-      el("div", { class: "avatar" }, initials(th.name)),
+      el("div", { class: "avatar" }, threadDisc(th)),
       el("div", { style: "flex:1;min-width:0" },
         el("div", { class: "name" + (unread > 0 ? " unread" : "") }, th.name),
         el("div", { class: "preview" + (unread > 0 ? " unread" : ""), style: "white-space:nowrap;overflow:hidden;text-overflow:ellipsis" }, preview)),
@@ -5289,7 +5293,7 @@ async function newMessageSheet() {
   for (const c of contacts) {
     const check = el("span", { class: "pick-check" }, icon("checkmark"));
     const row = el("div", { class: "list-item", style: "cursor:pointer" },
-      el("div", { class: "avatar" }, initials(c.name)),
+      el("div", { class: "avatar" }, contactDisc(c, c.name)),
       el("div", { style: "flex:1" }, c.name),
       check);
     row.addEventListener("click", () => {
@@ -8265,17 +8269,35 @@ function displayNameFor(hex) {
  *  Every avatar in the feed was `initials(name)` unconditionally, so the emoji or photo you chose
  *  showed on the profile header and nowhere else — your own posts wore a letter.
  *
- *  Only MY OWN identity can be resolved here: ContactDto carries id/name/verify and no appearance
- *  at all, so a peer's chosen emoji is not something this client currently holds. Their posts keep
- *  initials until the roster carries it.
+ *  A peer's picture comes from their contact card (see [`peerByName`]).
  */
 function avatarContent(isMe, name) {
-  if (isMe) {
-    const p = state.profile || {};
-    if (p.avatar) return el("img", { src: avatarSrc(p.avatar), alt: "" });
-    if (p.emoji) return p.emoji;
-  }
+  const p = isMe ? state.profile || {} : peerByName(name) || {};
+  if (p.avatar) return el("img", { src: avatarSrc(p.avatar), alt: "" });
+  if (p.emoji) return p.emoji;
   return initials(name);
+}
+
+/** A contact's picture, else their emoji, else the initials of `name`. */
+function contactDisc(contact, name) {
+  if (contact && contact.avatar) return el("img", { src: avatarSrc(contact.avatar), alt: "" });
+  return (contact && contact.emoji) || initials(name);
+}
+
+/** The friend in a one-to-one conversation, whose id is `dm:<account>-<account>`. A group has no
+ *  single face. */
+function dmPeer(circleId, contacts) {
+  const ids = String(circleId || "").replace(/^dm:/, "").split("-");
+  if (ids.length !== 2) return undefined;
+  return (contacts || []).find((c) => ids.includes(c.id_hex));
+}
+
+/** The one contact called `name`. Two contacts sharing a name give none: initials are better than
+ *  somebody else's face. */
+function peerByName(name) {
+  if (!name) return undefined;
+  const same = (state.contacts || []).filter((c) => c.name === name);
+  return same.length === 1 ? same[0] : undefined;
 }
 
 function authorContact(authorShort) {

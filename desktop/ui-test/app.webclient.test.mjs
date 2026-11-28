@@ -172,3 +172,23 @@ test('both places the web policy is written allow blob: and Apple preview audio,
   assert.equal(media(read('web-client/build.sh')), relay, 'a relay and a web site serve the same policy');
   assert.deepEqual(relay.split(' '), ["'self'", 'blob:', 'https://*.itunes.apple.com', 'https://*.mzstatic.com']);
 });
+
+/** A friend with a photo, as the roster carries one. */
+const PAL = { id_hex: 'a'.repeat(64), name: 'Pal', avatar: 'data:image/jpeg;base64,AA', emoji: '', bio: '', link: '', verify_hex: '' };
+
+test('web: a friend\'s photo shows on their post, their story ring and their conversation', async () => {
+  const them = { is_me: false, author_name: 'Pal', author_short: PAL.id_hex.slice(0, 8) };
+  const dm = { circle_id: `dm:${PAL.id_hex}-${'b'.repeat(64)}`, name: 'Pal P.', last_body: 'hi', last_at: NOW, unread: 0 };
+  const { app } = await boot({
+    host: WEB,
+    state: { feeds: { default: [post({ id: 'p1', ...them }), story('s1', them)] } },
+    be: { contacts: () => [PAL], dm_threads: () => [dm] },
+  });
+  await tab(app, 'circle');
+  await app.settle();
+  assert.ok(app.q('#view-circle .post .avatar img'), 'their post');
+  assert.ok(app.q('#view-circle .story-ring.cover img'), 'their story ring');
+  await tab(app, 'messages');
+  await app.settle();
+  assert.ok(app.q('#view-messages .thread-item .avatar img'), 'their conversation, by who is in it');
+});

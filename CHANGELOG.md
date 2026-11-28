@@ -20,6 +20,9 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   items every couple of minutes and each about weekly. A partial copy is sent again whole. An item
   gone altogether is left alone, so a relay owner's storage limits still hold. The device that
   posted it must still have it.
+- Friends' pictures (or their chosen emoji) show in a browser and on desktop: on posts, comments,
+  story rings, conversations and the new-message list. Only your own picture was ever drawn, and
+  the first feed was drawn before contacts had loaded.
 - Haven in a browser no longer downloads a whole mailbox, one entry at a time, when it reaches a
   relay more than ten minutes after linking, or after "Load from relays instead". It reads the
   newest stretch of each mailbox, and older entries when you scroll to the end.

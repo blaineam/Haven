@@ -93,4 +93,22 @@ final class ViewsReoptimizeTests: XCTestCase {
         XCTAssertFalse(reopt.candidates.contains { $0.ref == prepared.videoRef }, "a post that has its still is not offered again")
         await ViewBench.renderDrawn(ReoptimizeMediaRow().padding(8), height: 300)
     }
+
+    func testASavedStoryIsListedAndItsSnapshotIsWhatChanges() async throws {
+        let store = await Harness.feed()
+        let id = "kept-\(UUID().uuidString)"
+        let kept = KeptStoriesStore.shared
+        kept.keep(id: id, body: "saved", media: ["img_big"], createdAt: 1, music: nil)
+        defer { kept.unkeep(id) }
+        let before = try XCTUnwrap(kept.kept.first { $0.id == id })
+
+        let found = await store.reoptimizeTargets().first { $0.eventId == id }
+        let target = try XCTUnwrap(found, "a saved story whose event is gone is offered")
+        XCTAssertTrue(target.keptStory)
+        let applied = await store.applyReoptimized(target, media: ["img_small"])
+        XCTAssertTrue(applied)
+        let after = try XCTUnwrap(kept.kept.first { $0.id == id })
+        XCTAssertEqual(after.media, ["img_small"])
+        XCTAssertGreaterThan(try XCTUnwrap(after.keptAt), try XCTUnwrap(before.keptAt), "so another device takes it")
+    }
 }

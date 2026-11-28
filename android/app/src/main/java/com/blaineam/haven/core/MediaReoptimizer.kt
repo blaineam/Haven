@@ -101,6 +101,8 @@ object MediaReoptimizer {
         val music: uniffi.haven_ffi.TrackRefFfi?,
         val muteVideo: Boolean,
         val createdAtMs: Long,
+        /** A story saved to my profile whose live event is gone: [eventId] names the snapshot. */
+        val keptStory: Boolean = false,
     )
 
     /** Shrink the blob, or only publish a missing video poster (no re-transcode). */

@@ -326,13 +326,12 @@ impl Engine {
                         .map(|r| (r.circle_id, r.reference))
                         .collect();
                     // A story I kept outlives its post, so the history no longer names its media.
-                    let kept: Vec<String> =
-                        self.prefs.lock().kept_stories.iter().flat_map(|k| k.media.iter().cloned()).collect();
                     let named: std::collections::HashSet<String> = left.iter().map(|(_, r)| r.clone()).collect();
                     left.extend(
-                        haven_ffi::blob_refs(&kept)
-                            .into_iter()
-                            .filter(|r| !named.contains(r))
+                        self.kept_story_refs()
+                            .iter()
+                            .filter(|r| !named.contains(*r))
+                            .cloned()
                             .map(|r| (crate::engine::DEFAULT_CIRCLE.to_string(), r)),
                     );
                     left.reverse();
@@ -347,6 +346,7 @@ impl Engine {
                 }
             };
             job.touched = now_ms();
+            kept_next(&mut job.left, &self.kept_story_refs());
             if !job.complete {
                 did |= self.run_key_job(&mut job, &acct, &device, &me).await;
             }
@@ -356,6 +356,13 @@ impl Engine {
         }
         self.drop_abandoned_key_jobs();
         did
+    }
+
+    /// Every blob my kept stories name.
+    fn kept_story_refs(&self) -> Vec<String> {
+        let media: Vec<String> =
+            self.prefs.lock().kept_stories.iter().flat_map(|k| k.media.iter().cloned()).collect();
+        haven_ffi::blob_refs(&media)
     }
 
     /// Jobs whose request no pass has seen for days: the asking device is gone. A job still being
@@ -656,6 +663,15 @@ impl Engine {
     }
 }
 
+/// Move the keys of kept stories to the end of `left`, which is where the next batch is taken
+/// from. They are few, a profile is full of them, and at the back of a library's worth of keys
+/// they arrived hours after everything else. Applied on every pass, so a job already under way
+/// takes them next.
+fn kept_next(left: &mut [(String, String)], kept: &[String]) {
+    let kept: std::collections::HashSet<&str> = kept.iter().map(String::as_str).collect();
+    left.sort_by_key(|(_, r)| kept.contains(r.as_str()));
+}
+
 /// The end of a chunked blob: the end of the chunk before the last, then the last.
 fn join_tail(before: Option<Vec<u8>>, last: Vec<u8>) -> Vec<u8> {
     match before {
@@ -680,6 +696,18 @@ impl Drop for Busy<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kept_stories_keys_are_taken_next_and_the_rest_keep_their_order() {
+        let mut left: Vec<(String, String)> =
+            ["old", "story-a", "mid", "story-b", "new"].iter().map(|r| ("c".to_string(), r.to_string())).collect();
+        let kept = vec!["story-b".to_string(), "story-a".to_string()];
+        kept_next(&mut left, &kept);
+        let order: Vec<&str> = left.iter().map(|(_, r)| r.as_str()).collect();
+        assert_eq!(order, ["old", "mid", "new", "story-a", "story-b"]);
+        kept_next(&mut left, &kept);
+        assert_eq!(left.len(), 5);
+    }
 
     #[test]
     fn the_tail_of_a_chunked_blob_spans_a_short_last_chunk() {

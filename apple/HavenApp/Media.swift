@@ -2333,6 +2333,23 @@ final class KeptStoriesStore: ObservableObject {
         save()
     }
 
+    /// Point a saved story at newly-encoded media. `keptAt` moves forward so my other devices take
+    /// this snapshot over their copy.
+    @discardableResult
+    func replaceMedia(id: String, media: [String]) -> Bool {
+        guard let i = kept.firstIndex(where: { $0.id == id }) else { return false }
+        let old = kept[i]
+        kept[i] = Kept(id: id, body: old.body, media: media, createdAt: old.createdAt,
+                       keptAt: max(nowMs(), (old.keptAt ?? 0) + 1),
+                       musicCatalogId: old.musicCatalogId, musicTitle: old.musicTitle,
+                       musicArtist: old.musicArtist, musicArtworkUrl: old.musicArtworkUrl,
+                       musicDurationMs: old.musicDurationMs)
+        PinnedMediaStore.shared.pin(media)
+        unpinIfUnused(old.media)
+        save()
+        return true
+    }
+
     /// Release pins for blobs no OTHER kept story still needs (a story shared twice can share refs).
     private func unpinIfUnused(_ media: [String]) {
         let stillNeeded = Set(kept.flatMap(\.media))

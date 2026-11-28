@@ -42,8 +42,8 @@ class MediaKeysSenderTest {
         assertEquals(1, m.missing)
         assertEquals(3, m.batches)
         assertEquals(listOf(40, 39, 11), host.sealedBatches.map { it.second.size })
-        assertEquals("img_000", host.sealedBatches[0].second.first())
-        assertEquals("img_kept", host.sealedBatches[2].second.last())
+        // Kept stories' blobs go first, in the order they had; then the rest, newest first.
+        assertEquals(listOf("img_000", "img_kept", "img_001"), host.sealedBatches[0].second.take(3))
         assertTrue(batch(m.run, 0)!!.startsWith("grant:img_000,"))
         assertTrue(host.sealedBatches.all { it.first == host.browser })
         assertFalse(s.hasJobs())

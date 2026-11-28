@@ -1691,6 +1691,18 @@ pub fn media_want(engine: Eng, circle_id: String, references: Vec<String>) {
     engine.media_want(&cid, references);
 }
 
+/// What is happening to media the page is waiting for. See
+/// [`Engine::media_state`](crate::engine::Engine::media_state).
+pub fn media_state(engine: Eng, reference: String) -> String {
+    engine.media_state(&reference).to_string()
+}
+
+/// The person tapped the failure mark on a picture: try it again now.
+pub fn media_retry(engine: Eng, circle_id: String, reference: String) {
+    let cid = if circle_id.is_empty() { DEFAULT_CIRCLE.to_string() } else { circle_id };
+    engine.media_retry(&cid, reference);
+}
+
 /// User tapped "Ask for it back": ask the post's AUTHOR to re-upload media a relay has swept.
 /// A relay's retention swept it, but the author almost always still has the original — this is the
 /// difference between "gone" and "gone from the relay".

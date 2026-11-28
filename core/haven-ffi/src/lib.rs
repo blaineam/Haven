@@ -9829,7 +9829,15 @@ impl HavenSocial {
             // hold their rosters), keep signing as the ACCOUNT — a fully-capable circle has no such peer. The S5
             // retirement gate above is a further, separately-flipped step on top of this. Seedless devices (no
             // account seed) can only reach this once their circle is capable, which is exactly the S4 precondition.
-            let author_under_device = st.device.is_some()
+            // A bundle carrying OTHERS' events (history for my own devices) is signed as the ACCOUNT
+            // wherever I hold its key. A device's signature binds every event inside to its own
+            // account, so the receiver dropped everything a friend wrote: a linked browser showed
+            // conversations with one side. Only my account's own signature may carry another
+            // author, and only a device holding the account key can make it: a linked browser
+            // must stay unable to put words in a friend's mouth on my other devices.
+            let forwards_others = !mine_only && st.me_secret.is_some();
+            let author_under_device = !forwards_others
+                && st.device.is_some()
                 && circle_fully_seed_drop_capable(&accounts, &st.device_lists, &st.seed_drop_capable);
             // Share my OWN device roster so peers seal their content to all my devices (and never a revoked
             // one). Idempotent: a same-version roster is ignored on the receiver, so this can't rotation-storm.

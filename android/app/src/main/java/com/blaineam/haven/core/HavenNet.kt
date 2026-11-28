@@ -4489,10 +4489,12 @@ object HavenNet : InboundListener {
         if (!ready) return emptyList()
         val out = ArrayList<MediaReoptimizer.Target>()
         val now = nowMs()
+        val liveStories = HashSet<String>()
         for (c in runCatching { social.circles() }.getOrDefault(emptyList())) {
             // viewerRetentionSecs null: retention hides old posts from MY feed, but they are still
             // live on everyone else's devices and still costing them the old bytes.
             for (item in runCatching { social.feed(c.id, now, null) }.getOrDefault(emptyList())) {
+                if (item.story) liveStories.add(item.id)
                 if (item.isMe && !item.unsent && !item.story && item.media.isNotEmpty()) {
                     out.add(MediaReoptimizer.Target(c.id, item.id, item.body, item.media,
                         item.music, item.muteVideo, item.createdAt.toLong()))
@@ -4503,6 +4505,13 @@ object HavenNet : InboundListener {
                             null, false, cm.createdAt.toLong()))
                     }
                 }
+            }
+        }
+        // Live stories expire by themselves; a story saved to my profile does not.
+        for (k in KeptStoriesStore.all()) {
+            if (k.id !in liveStories && k.media.isNotEmpty()) {
+                out.add(MediaReoptimizer.Target(DEFAULT_CIRCLE, k.id, k.body, k.media,
+                    null, false, k.createdAt, keptStory = true))
             }
         }
         return out
@@ -4531,6 +4540,12 @@ object HavenNet : InboundListener {
      */
     fun applyReoptimized(target: MediaReoptimizer.Target, media: List<String>): Boolean {
         if (!ready) return false
+        if (target.keptStory) {
+            // No event is left to edit: the saved snapshot is what changes, and self-sync carries it.
+            if (!KeptStoriesStore.replaceMedia(target.eventId, media)) return false
+            media.forEach { enqueueBackup(target.circleId, it, mine = true) }
+            return true
+        }
         val env = runCatching {
             social.edit(target.circleId, target.eventId, target.body, media,
                 target.music, target.muteVideo, nowMs())

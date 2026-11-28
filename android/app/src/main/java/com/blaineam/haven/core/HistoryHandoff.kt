@@ -97,13 +97,14 @@ class HistoryHandoff(
         var complete = false
         var servedEvents = 0L
         var keptSent = false
+        var format = HW.SERVE_FORMAT
 
         fun ledgerRun() = HandoffCancelLedger.Run(device, requestAt, run, pages, totalEvents, servedEvents)
 
         fun toJson(): JSONObject = JSONObject().put("device", device).put("requestAt", requestAt).put("run", run)
             .put("order", JSONArray(order)).put("cursors", JSONObject(cursors.toMap()))
             .put("finished", JSONArray(finished.toList())).put("pages", pages).put("complete", complete)
-            .put("totalEvents", totalEvents).put("servedEvents", servedEvents).put("keptSent", keptSent)
+            .put("totalEvents", totalEvents).put("servedEvents", servedEvents).put("keptSent", keptSent).put("format", format)
 
         companion object {
             fun from(o: JSONObject) = Serve(o.getString("device"), o.getLong("requestAt"), o.getString("run"),
@@ -114,6 +115,7 @@ class HistoryHandoff(
                 s.complete = o.optBoolean("complete")
                 s.servedEvents = o.optLong("servedEvents")
                 s.keptSent = o.optBoolean("keptSent")
+                s.format = o.optInt("format")
             }
         }
     }
@@ -382,9 +384,9 @@ class HistoryHandoff(
         try {
             publishPendingCancels()
             if (host.suspendHeavyIO() || !host.ready() || !host.holdsAccountSeed()) return false
-            val deadline = now() + budgetMs
-            var moved = serve(deadline)
-            if (now() < deadline && keys.serve(deadline)) moved = true
+            // Keys first, and each with the whole budget: history used it up and no key went.
+            var moved = keys.serve(now() + budgetMs)
+            if (serve(now() + budgetMs)) moved = true
             return moved
         } finally {
             passLock.unlock()
@@ -434,7 +436,7 @@ class HistoryHandoff(
                 if (old != null) blankRelayedMedia(listOf(old))
                 continue
             }
-            var run = synchronized(lock) { serves[device] }?.takeIf { it.requestAt == req.at }
+            var run = synchronized(lock) { serves[device] }?.takeIf { it.requestAt == req.at && it.format == HW.SERVE_FORMAT }
             // Learn the new device first, so the key commit on every page is sealed to it. Only a
             // device the account's own signed roster lists is served: a page is sealed to devices
             // the roster names, never to a key that merely asks.

@@ -655,6 +655,9 @@ input:focus, textarea:focus, select:focus {
   font-size: 12px; pointer-events: none;
 }
 .media-viewer .modal-x { z-index: 6; }
+/* Full window means over the title bar too (z 100): under it, the close button could not be
+   reached. Still below a call (z 120). */
+.modal-backdrop:has(> .media-viewer) { z-index: 110; }
 
 /* A story is dragged as one surface: nothing in it may start the browser's own drag, selection
    or scroll, any of which swallows the swipe. */
@@ -1199,6 +1202,21 @@ body.drop-target::after {
   width: 22px; height: 22px; border-radius: 50%;
   border: 2.5px solid var(--line); border-top-color: var(--tint);
   animation: havenSpin 0.8s linear infinite;
+}
+/* Browser: over a small picture, whether the full one is on its way or stuck. */
+.media-mark {
+  position: absolute; right: 8px; bottom: 8px; z-index: 4; width: 28px; height: 28px; padding: 0;
+  display: flex; align-items: center; justify-content: center; border-radius: 50%;
+  border: 0; background: rgba(0, 0, 0, 0.62); color: #fff; font-size: 14px; line-height: 1;
+}
+.media-mark .spinner { width: 16px; height: 16px; border-width: 2px; border-color: rgba(255, 255, 255, 0.35); border-top-color: #fff; }
+button.media-mark { cursor: pointer; }
+/* A 56px story ring is its own status. */
+.story-ring .media-mark { display: none; }
+/* What the page shows while it starts (a browser spends a while here on a large account). */
+#boot-splash {
+  position: fixed; inset: 0; z-index: 90; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 12px; color: var(--muted); pointer-events: none;
 }
 /* Cleanup-row thumbnail: a fixed square that holds either an <img> cover or a kind glyph. */
 .media-row-thumb {

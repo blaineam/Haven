@@ -43,6 +43,9 @@
 
       <!-- Per-tab trailing controls, rendered by app.js (macOS toolbar `.havenTrailing`). -->
       <div class="tb-right" id="tb-right" style="margin-left:0"></div>
+
+      <!-- Browser only, and on every tab: leave a computer in two clicks. -->
+      <button class="pill-btn glass" id="web-signout" hidden data-i18n="web_sign_out">Sign out</button>
     </div>
 
     <main class="content">
@@ -55,6 +58,9 @@
            it. Here it's a sibling pinned to `.content`, and the feed genuinely passes underneath. -->
       <div id="composer-slot"></div>
     </main>
+
+    <!-- In the page itself, so it shows before any script has loaded; app.js removes it. -->
+    <div id="boot-splash" role="status" aria-label="Haven"><div class="spinner"></div><div>Haven</div></div>
 
     <div id="toast" class="toast"></div>
     <div id="modal-root"></div>

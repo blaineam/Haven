@@ -32,11 +32,57 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   iPad, Mac and Android answered one browser at a time, in the order of their IDs, and the first
   could take every turn. The one that asked most recently now goes first, and they take turns, a
   batch each.
+- **iPhone, iPad, Mac and Android: sending history no longer holds back a linked browser's keys.**
+  Keys went only in the time a pass of history left over, and one that ran long left none. On
+  iPhone, iPad and Mac they now run on a loop of their own; Android sends them first.
+- **iPhone, iPad and Mac: sending a linked browser its keys no longer crashes Haven.** Where the end
+  of a file did not give its key, the whole file, however large, was read into memory and copied
+  again on its way to the engine, four at a time, until an allocation failed and the app aborted
+  (from a crash report on 2.2.4). Nothing over 32 MB is read whole now (128 MB on Windows and
+  Linux; Android already had a limit). A larger file whose key is not at its end gets none.
 - **Haven in a browser loads what you are looking at first.** Every item the page mentioned began
   downloading at once, and a background pass started everything you had ever scrolled past again,
   each time new keys arrived, so what was on screen waited behind all of it. Now six download at a
   time, the latest asked for first, one you have scrolled away from is dropped, and there is no
   background pass in a browser.
+- **Conversations in a linked browser show both sides.** History arrives a page per circle in turn,
+  and a conversation is a circle, but a browser stopped after six pages until the feed was scrolled
+  to its end. Circles later in line got nothing, so a conversation showed only what the browser could
+  open by itself: mostly the reader's own messages. The first stretch now reaches every circle.
+- **Saved stories no longer wait for every other key.** Their keys were last in line, behind those
+  of every post and message. They are sent next, on a transfer already under way too.
+- **A linked browser or device receives your friends' side of the history.** History sent to your
+  own devices was signed with the sending device's key. A device's signature only vouches for its
+  own account's words, so every message a friend wrote was dropped on arrival. It is now signed with
+  the account key, which only a device holding it has; what each device accepts is unchanged.
+- **Haven in a browser no longer leaves media behind a Download button or a stuck small picture.**
+  When a tab's cache filled, whatever it dropped came back only if you pressed Download; it now loads
+  again when you look at it. A tile still waiting after 45 seconds stopped checking for good, so
+  media that arrived later never appeared. Only video too large to play in a browser (over 64 MB)
+  still waits to be saved. Tiles far from the window are no longer checked every second.
+- **Re-optimize covers your saved stories** (iPhone, iPad, Mac, Android; photos only on Windows
+  and Linux). Every story was skipped because stories expire, but a saved one does not, so it stayed
+  at whatever size it was first stored at for every device that plays it. Once its 24 hours are up,
+  your saved copy is updated and your other devices take it. Video posters are added too.
+- Haven in a browser shows a spinner while it starts, instead of an empty window.
+- **The Circle feed no longer jumps.** Each change rebuilt every post and put you back where you
+  had been when the rebuild began, so anything you scrolled meanwhile was undone, and pictures
+  loading back in moved the page again. Unchanged posts now keep their cards, and the post you are
+  looking at stays where it is (browser and desktop). A photo or video that finishes loading also
+  keeps its height while it appears, where the post collapsed for a moment and sprang back.
+  The page also puts you back at once now: the feed scrolls smoothly, so its own correction after a
+  redraw played as a long scroll from higher up, longest when you were deep in old posts.
+- **A mark on a small picture says whether the full one is coming.** In a browser a spinner in its
+  corner means it is loading; a warning means it did not load, and a key means it is waiting for
+  its key from another device. Tap either to try again.
+- A saved story that is only a video shows a frame of it on your profile, not a blank icon (browser
+  and desktop).
+- A linked browser that had paused at the end of its history now notices when a device sends the
+  history again, and reads it.
+- Haven in a browser: the full-window viewer's close button is no longer hidden under the top bar,
+  a **Sign out** button is in the top bar on every tab, and swiping a carousel stops the video on
+  the slide you left (autoplay always took a post's first video, so two could be heard at once;
+  desktop too).
 - Windows and Linux: a linked browser or device is now sent the keys to your saved stories. Only
   media that posts and comments still name was listed, so an expired story you had kept never
   opened there. iPhone, Mac and Android already included them.

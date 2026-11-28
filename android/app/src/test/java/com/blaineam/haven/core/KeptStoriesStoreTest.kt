@@ -62,6 +62,20 @@ class KeptStoriesStoreTest {
         KeptStoriesStore.unkeep("never-kept")   // no-op, no crash
     }
 
+    /** Re-optimize changes the snapshot itself; the newer keptAt is what makes another device take it. */
+    @Test fun replacing_a_saved_storys_media_moves_its_pins_and_its_clock() {
+        keep("a", media = listOf("img_big"))
+        val before = KeptStoriesStore.get("a")!!.keptAt!!
+        assertTrue(KeptStoriesStore.replaceMedia("a", listOf("img_small")))
+        val after = KeptStoriesStore.get("a")!!
+        assertEquals(listOf("img_small"), after.media)
+        assertEquals("body a", after.body)
+        assertTrue(after.keptAt!! > before)
+        assertTrue(PinnedMediaStore.isPinned("img_small"))
+        assertFalse(PinnedMediaStore.isPinned("img_big"))
+        assertFalse(KeptStoriesStore.replaceMedia("never-kept", listOf("img_x")))
+    }
+
     @Test fun toggle_flips_between_kept_and_not() {
         KeptStoriesStore.toggle("t", "b", listOf("img_t"), 1, null)
         assertTrue(KeptStoriesStore.isKept("t"))

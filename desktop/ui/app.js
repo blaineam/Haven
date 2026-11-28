@@ -328,7 +328,9 @@ async function loadMedia(node, circleId, ref) {
     const card = node.closest?.("[data-post]");
     const post = card ? { circleId, postId: card.dataset.post, authorShort: card.dataset.author, isMe: !!card.dataset.mine } : null;
     const bytes = await invoke("media_evicted_size", { reference: ref }).catch(() => null);
-    if (bytes != null) node.replaceWith(evictedPlaceholder(circleId, ref, bytes, isVideo, post));
+    // A browser's cache drops media by itself, so what it dropped loads again like anything else.
+    // Only what is too large to play here waits for the reader.
+    if (bytes != null && !(HOST_WEB && bytes <= WEB_SAVE_ONLY_BYTES)) node.replaceWith(evictedPlaceholder(circleId, ref, bytes, isVideo, post));
     else {
       const box = syncingPlaceholder(circleId, ref, isVideo, node);
       node.replaceWith(box);
@@ -392,6 +394,14 @@ const wantAfterDwell = (() => {
   };
 })();
 
+/** Is this element hidden, or well away from the window? Nothing needs checking for it yet. */
+function farOffScreen(el, margin = 600) {
+  const r = el.getBoundingClientRect?.();
+  if (!r) return false;
+  if (!r.width && !r.height) return el.checkVisibility?.() === false;
+  return r.bottom < -margin || r.right < -margin || r.top > window.innerHeight + margin || r.left > window.innerWidth + margin;
+}
+
 /** Is any of this element inside the window right now? */
 function onScreen(el) {
   const r = el.getBoundingClientRect?.();
@@ -424,6 +434,20 @@ const wantWhenVisible = (() => {
     observer.observe(el);
   };
 })();
+
+/** An element about to take a placeholder's place is empty until its bytes decode: for that moment
+ *  the post lost its height, and everything below jumped up and back down. It keeps the height it
+ *  replaces until it has its own. */
+function holdHeight(node, height) {
+  if (!(height > 0)) return;
+  const was = node.style.minHeight || "";
+  node.style.minHeight = height + "px";
+  const release = () => {
+    node.style.minHeight = was;
+    for (const ev of ["load", "loadedmetadata", "error"]) node.removeEventListener(ev, release);
+  };
+  for (const ev of ["load", "loadedmetadata", "error"]) node.addEventListener(ev, release);
+}
 
 // Honest still-syncing placeholder (iOS MissingMediaPlaceholder parity): the post's blurred
 // `thumb:` companion behind the spinner when one is held (real shape and color instead of a grey
@@ -470,6 +494,7 @@ function syncingPlaceholder(circleId, ref, isVideo, original) {
   // without the listeners that give its page the right shape.
   const arrived = () => {
     const n = original || mediaNode(ref);
+    holdHeight(n, box.offsetHeight);
     box.replaceWith(n);
     loadMedia(n, circleId, ref);
   };
@@ -485,6 +510,32 @@ function syncingPlaceholder(circleId, ref, isVideo, original) {
   // layer the thumb hid: the difference between "on its way" (say nothing) and "you need to do
   // something" is the only thing chrome should be marking here.
   const showFront = () => { front.style.display = ""; };
+  // Browser only: a corner mark over the small picture says whether the full one is on its way or
+  // stuck, so nobody waits on a picture that is not going to sharpen. Tapping a stuck one retries.
+  let mark = null;
+  let marked = "";
+  const showMark = (state) => {
+    if (state === marked) return;
+    marked = state;
+    mark?.remove();
+    mark = null;
+    if (state === "loading") {
+      mark = el("div", { class: "media-mark", role: "status", title: t("media_loading_full"), "aria-label": t("media_loading_full") },
+        el("div", { class: "spinner" }));
+      if (!thumbShown) waiting(false);
+    } else if (state === "failed" || state === "no_key") {
+      const why = t(state === "no_key" ? "media_waiting_key" : "media_load_failed");
+      mark = el("button", { class: "media-mark stuck " + state, title: why, "aria-label": why, onclick: (e) => {
+        e.stopPropagation();
+        toast(why);
+        invoke("media_retry", { circleId, reference: ref }).catch(() => {});
+        showMark("loading");
+      } }, state === "no_key" ? "🔑" : "⚠️");
+      mark.addEventListener("dblclick", (e) => e.stopPropagation());
+      if (!thumbShown) front.replaceChildren(el("div", { class: "muted small" }, why));
+    }
+    if (mark) box.append(mark);
+  };
   const gone = () => (showFront(), front.replaceChildren(
     el("div", { class: "muted small" }, t("not_available_yet")),
     el("button", { class: "btn small", onclick: () => {
@@ -500,6 +551,8 @@ function syncingPlaceholder(circleId, ref, isVideo, original) {
     clearTimeout(timer);
     const tick = async () => {
       if (!box.isConnected) return;   // card re-rendered underneath us — stop polling
+      // A long feed in a browser is hundreds of these: only those near the window are checked.
+      if (HOST_WEB && farOffScreen(box)) { timer = setTimeout(tick, 1500); return; }
       const url = await invoke("media_data_url", { circleId, reference: ref }).catch(() => null);
       if (url) { arrived(); return; }
       showThumb();                    // the small picture usually lands long before the rest
@@ -514,6 +567,17 @@ function syncingPlaceholder(circleId, ref, isVideo, original) {
       const nowFinding = await invoke("media_finding_relay", { circleId }).catch(() => false);
       if (nowFinding !== finding) { finding = nowFinding; waiting(finding); }
       waited += 2000;
+      // A browser's downloads wait their turn and its keys arrive in batches, so it never stops
+      // looking (stopping left the small picture up for good): the corner mark says how it stands.
+      if (HOST_WEB) {
+        const state = await invoke("media_state", { reference: ref }).catch(() => null);
+        if (!box.isConnected) return;
+        if (state === "loading" || state === "queued") showMark("loading");
+        else if (state === "failed" || state === "no_key") showMark(state);
+        else if (!finding) showMark(waited >= 45000 ? "failed" : "loading");
+        timer = setTimeout(tick, waited >= 45000 ? 5000 : 2000);
+        return;
+      }
       // Never give up ("Not available yet") while there is no relay to ask: that is not the sender's
       // fault and a relay announce may land at any moment.
       if (waited >= 45000 && !finding) { gone(); return; }
@@ -654,6 +718,24 @@ async function render() {
     case "messages": return renderMessages();
     case "you": return renderYou();
   }
+}
+
+/** Sign out of this browser: forget everything it holds of Haven. One confirmation, because what
+ *  it held (and the keys it was sent) has to be sent again after linking again. */
+function confirmWebSignOut() {
+  modal(el("div", {},
+    el("h2", {}, t("web_sign_out_q")),
+    el("p", {}, t("web_sign_out_confirm")),
+    el("div", { class: "row", style: "justify-content:flex-end" },
+      el("button", { class: "btn ghost", onclick: () => closeModal() }, t("cancel")),
+      el("button", { class: "btn danger", onclick: async () => { await invoke("reset"); location.reload(); } }, t("web_sign_out")))));
+}
+
+function showWebSignOut() {
+  const b = $("#web-signout");
+  if (!HOST_WEB || !b) return;
+  b.hidden = false;
+  b.onclick = () => confirmWebSignOut();
 }
 
 /** The toolbar's trailing slot is PER-TAB, exactly like macOS: the Circle tab carries the circle
@@ -1322,11 +1404,33 @@ function sweepDuplicateImportsOnce() {
     .catch(() => {});
 }
 
+/** Move a view with no animation. `.view` scrolls smoothly, which applies to the page's own moves
+ *  too: putting a reader back after a rebuild played as a long scroll from higher up (the further
+ *  down they were, the further it ran), and a position read straight after was still the old one. */
+function snapScroll(root, move) {
+  const was = root.style.scrollBehavior || "";
+  root.style.scrollBehavior = "auto";
+  move();
+  root.style.scrollBehavior = was;
+}
+
+/** The post cards a feed built (each remembers what it was built from, in `data-sig`). */
+const feedCards = (root) => $$(".feed-list .card[data-post]", root).filter((c) => c.dataset.sig);
+
+/** Where the reader is in a feed: the offset, and which post is at the top of the window. */
+function feedPlace(root) {
+  const scroll = root.scrollTop;
+  if (!(scroll > 0)) return { scroll: 0 };
+  const top = root.getBoundingClientRect().top;
+  for (const card of feedCards(root)) {
+    const r = card.getBoundingClientRect();
+    if (r.bottom > top) return { scroll, id: card.dataset.post, offset: r.top - top };
+  }
+  return { scroll };
+}
+
 async function renderFeed() {
   const root = $("#view-circle");
-  // Read BEFORE any await: this function rebuilds the scroller's contents wholesale, and the
-  // position has to be captured while the old content is still there.
-  const keepScroll = root.scrollTop;
   const circles = await invoke("circles");
   const active = circles.find((c) => c.id === state.activeCircle);
   if (!active) state.activeCircle = "default";
@@ -1459,6 +1563,24 @@ async function renderFeed() {
   // The sentinel appends the next page as it comes into view, so scrolling stays continuous and no
   // "show more" button is needed. rootMargin starts the work a screen early, so the next page is
   // usually already there by the time it would be reached.
+  // Read the reader's place HERE, after every wait above (they scroll on while a slow rebuild
+  // gathers what it needs) and before any card leaves the page. Nothing below waits until the new
+  // list is in.
+  const place = feedPlace(root);
+  // A post that has not changed keeps its card: its pictures stay loaded and its height stays put.
+  // A rebuilt one starts empty and grows as media returns, which moved everything under the reader.
+  const keptCards = new Map(feedCards(root).map((c) => [c.dataset.post, c]));
+  const around = JSON.stringify([state.activeCircle, state.videoSoundOn, Hidden.showHidden, [...state.sensitive].sort(),
+    state.contacts.map((c) => [c.id_hex, c.name, (c.avatar || "").length, (c.avatar || "").slice(-24), c.emoji])]);
+  const cardFor = (it, reports) => {
+    const key = around + JSON.stringify([it, reports, relTime(it.created_at)]);
+    const old = keptCards.get(it.id);
+    keptCards.delete(it.id);
+    if (old && old.dataset.sig === key) return old;
+    const card = postCard(it, state.activeCircle, reports);
+    card.dataset.sig = key;
+    return card;
+  };
   let rendered = 0;
   const sentinel = el("div", { style: "height:1px" });
   const renderPage = () => {
@@ -1470,7 +1592,7 @@ async function renderFeed() {
     rendered += next.length;
     state.feedRendered = rendered;      // the window the signature above hashes
     for (const it of next) {
-      list.insertBefore(postCard(it, state.activeCircle, reportsByTarget[it.id] || []), sentinel);
+      list.insertBefore(cardFor(it, reportsByTarget[it.id] || []), sentinel);
     }
     sweepDuplicateImportsOnce();              // first page with posts → repair a doubled import
     hydrateMedia(list, state.activeCircle);   // only the cards just added resolve their refs
@@ -1545,13 +1667,22 @@ async function renderFeed() {
   // import a nudge every couple of seconds — throws the reader back to the top. Pages have to be
   // built back up first: only the first 25 cards exist right after the rebuild, so a deep offset
   // would otherwise clamp to the bottom of a short list and read as a jump of its own.
-  if (keepScroll > 0) {
+  if (place.scroll > 0) {
+    const anchor = () => place.id && feedCards(root).find((c) => c.dataset.post === place.id);
+    const anchorListed = !!place.id && items.some((i) => i.id === place.id);
     let guard = 0;
-    while (root.scrollHeight < keepScroll + root.clientHeight && rendered < items.length && guard++ < 60) {
+    while ((root.scrollHeight < place.scroll + root.clientHeight || (anchorListed && !anchor()))
+        && rendered < items.length && guard++ < 60) {
       renderPage();
     }
-    root.scrollTop = keepScroll;
+    snapScroll(root, () => {
+      root.scrollTop = place.scroll;
+      // The same post at the same height in the window, whatever changed above it.
+      const card = anchor();
+      if (card) root.scrollTop += card.getBoundingClientRect().top - root.getBoundingClientRect().top - place.offset;
+    });
   }
+  keptCards.clear();   // later pages are new cards
   if (state.focusPost) focusPostCard(root, state.focusPost);   // arrived here from a post link
   Autoplay.schedule();
 }
@@ -2520,12 +2651,12 @@ function carouselAspect(aspects) {
 // blur this heavy a still and a moving copy are indistinguishable.)
 // Returns null only when there's genuinely nothing to draw yet; images fall back to their own URL so
 // a decorative layer degrades rather than vanishing.
-function stillFrom(node) {
+function stillFrom(node, size = 64) {
   const isVid = node.tagName === "VIDEO";
   const w = isVid ? node.videoWidth : node.naturalWidth;
   const h = isVid ? node.videoHeight : node.naturalHeight;
   if (!w || !h) return isVid ? null : (node.src || null);
-  const scale = Math.min(1, 64 / Math.max(w, h));
+  const scale = Math.min(1, size / Math.max(w, h));
   const c = el("canvas");
   c.width = Math.max(1, Math.round(w * scale));
   c.height = Math.max(1, Math.round(h * scale));
@@ -2536,6 +2667,52 @@ function stillFrom(node) {
     return isVid ? null : (node.src || null);   // no decoded frame yet — retry on a later trigger
   }
 }
+
+/** Put a frame of `ref` into a story ring once the ring is on screen. One clip is decoded at a
+ *  time. In a browser a clip not held yet is asked for, unless it is too large to play here. */
+const ringFromClip = (() => {
+  let turn = Promise.resolve();
+  const frame = (url) => new Promise((done) => {
+    const v = el("video", { playsinline: "", preload: "auto" });
+    v.muted = true;
+    const finish = (still) => { clearTimeout(giveUp); v.removeAttribute("src"); v.load?.(); done(still); };
+    const giveUp = setTimeout(() => finish(null), 8000);
+    v.addEventListener("loadeddata", () => {
+      v.addEventListener("seeked", () => finish(stillFrom(v, 160)), { once: true });
+      v.currentTime = Math.min(0.1, (v.duration || 1) / 4);
+    }, { once: true });
+    v.src = url;
+  });
+  return (ring, inner, circleId, ref) => {
+    let visible = false;
+    let timer = null;
+    let tries = 0;
+    const look = async () => {
+      if (!visible || !ring.isConnected) return;
+      const url = await invoke("media_data_url", { circleId, reference: ref }).catch(() => null);
+      if (url) {
+        turn = turn.then(async () => {
+          const still = ring.isConnected ? await frame(url) : null;
+          if (still) inner.replaceChildren(el("img", { src: still }));
+        }).catch(() => {});
+        return;
+      }
+      if (!HOST_WEB) return;
+      const bytes = await invoke("media_evicted_size", { reference: ref }).catch(() => null);
+      if (bytes != null && bytes > WEB_SAVE_ONLY_BYTES) return;
+      invoke("media_want", { circleId, references: [ref] }).catch(() => {});
+      if (++tries < 10) timer = setTimeout(look, 6000);
+    };
+    if (typeof IntersectionObserver === "undefined") { visible = true; setTimeout(look, 0); return; }
+    new IntersectionObserver((entries) => {
+      for (const e of entries) {
+        visible = e.isIntersecting;
+        clearTimeout(timer);
+        if (visible && !inner.querySelector("img")) timer = setTimeout(look, WEB_DWELL_MS);
+      }
+    }).observe(ring);
+  };
+})();
 
 // Posters, remembered per ref for the session. The feed re-renders WHOLE on every `haven:changed`,
 // and without this each render re-ran the canvas draw for every photo and the whole seek-and-grab
@@ -2732,10 +2909,18 @@ function mediaCarousel(refs, container) {
     back.style.display = i > 0 ? "" : "none";
     next.style.display = i < refs.length - 1 ? "" : "none";
   };
+  let shown = carouselAt.get(key) || 0;
   track.addEventListener("scroll", () => {
     const i = at();
     carouselAt.set(key, i);
     mark(i);
+    if (i === shown) return;
+    shown = i;
+    // The slide left behind stops at once, whether it was autoplaying or the reader started it.
+    [...track.children].forEach((page, j) => {
+      if (j !== i) page.querySelectorAll("video").forEach((v) => { if (!v.paused) v.pause(); });
+    });
+    Autoplay.schedule();
   }, { passive: true });
   const was = carouselAt.get(key) || 0;
   mark(was);
@@ -6116,7 +6301,11 @@ async function renderYou() {
       else if (cover && HOST_WEB) cover = ThumbIndex.thumbFor(cover) || cover;
       if (cover && !isVideoRef(cover)) inner.append(el("img", { "data-ref": cover }));
       else inner.append(icon("photo", "story-ph"));
-      tray.append(el("button", { class: "story-ring cover", "data-media-circle": s._circle, onclick: () => viewStories(gallery, idx) }, el("div", { class: "ring" }, inner)));
+      const ring = el("button", { class: "story-ring cover", "data-media-circle": s._circle, onclick: () => viewStories(gallery, idx) }, el("div", { class: "ring" }, inner));
+      tray.append(ring);
+      // A clip saved without a poster or thumb gets its picture from the clip itself.
+      const clip = !cover && displayMediaRefs(s.media || []).find(isVideoRef);
+      if (clip) ringFromClip(ring, inner, s._circle, clip);
     });
     body.append(el("div", { class: "card" }, el("div", { class: "section-label" }, t("your_stories")), tray));
   }
@@ -6159,7 +6348,7 @@ async function renderYou() {
 
   root.replaceChildren(el("div", { class: "col-wrap" }, body));
   hydrateMedia(root, state.activeCircle);   // each card and tile names its own circle
-  root.scrollTop = keepScroll;
+  snapScroll(root, () => { root.scrollTop = keepScroll; });
 }
 
 /** The emoji palette, in macOS's order — `ProfileStore.avatarChoices` (Profile.swift:120). */
@@ -7667,6 +7856,15 @@ function beginCapture(onDismiss) {
 // intent from our own bookkeeping — ducking unmutes one clip and must not be read as "sound on".
 let adoptingSound = false;
 
+/** The video a card is SHOWING: in a carousel the one on the current slide, which may be none.
+ *  Taking the card's first video kept it playing, and audible, after a swipe to another slide. */
+function shownVideo(card) {
+  const track = card.querySelector(".track");
+  if (!track) return card.querySelector("video[data-video]");
+  const page = track.children[Math.round(track.scrollLeft / Math.max(1, track.clientWidth))];
+  return page ? page.querySelector("video[data-video]") : null;
+}
+
 const Autoplay = {
   current: null,
   suspended() {
@@ -7714,7 +7912,7 @@ const Autoplay = {
       const d = Math.abs((r.top + r.bottom) / 2 - mid);
       if (d < bestDist) { bestDist = d; card = c; }
     }
-    const best = card ? card.querySelector("video[data-video]") : null;
+    const best = card ? shownVideo(card) : null;
     for (const v of vids) {
       if (v === best) continue;
       if (!v.paused) try { v.pause(); } catch (_) {}
@@ -9067,19 +9265,22 @@ function renderSeedlessLinking() {
   listen("haven:enrolled", async () => { try { await invoke("finish_enroll"); } catch (_) { location.reload(); } });
 }
 
+/** The spinner the page opens with, until there is something real to show. */
+function endSplash() { $("#boot-splash")?.remove(); }
+
 async function boot() {
   initTheme();
   initPalette();
   // Fresh install → no identity/engine yet. Show the welcome screen and stop before touching any
   // engine command (which would error). onboard_create/onboard_link relaunch into the real app.
   try {
-    if (await invoke("needs_onboarding")) { renderOnboarding(); return; }
+    if (await invoke("needs_onboarding")) { endSplash(); renderOnboarding(); return; }
   } catch (_) {}
   // Seed-drop S4: a seedless device still LINKING (scanned a ticket, no grant yet) sits on a
   // waiting screen until its primary approves. A fully-linked seedless device falls through as normal.
   try {
     const ss = await invoke("seedless_status");
-    if (ss && ss.linking) { renderSeedlessLinking(); return; }
+    if (ss && ss.linking) { endSplash(); renderSeedlessLinking(); return; }
   } catch (_) {}
   // An identity exists. Two things onboarding couldn't do until now, because both need an engine:
   //
@@ -9092,7 +9293,7 @@ async function boot() {
   }
   // 2. The ground rules, for identities that predate them — upgraders and linked devices never saw
   //    an onboarding flow. Same standalone gate as HavenApp.swift:268: there is no other way in.
-  if (!Terms.accepted()) { renderTermsGate(); return; }
+  if (!Terms.accepted()) { endSplash(); renderTermsGate(); return; }
   // The demo cast starts PAST the relay nudge, exactly like the phones' seeders
   // (DemoSeed.swift ▸ `RelayNudgeStore.shared.dismiss`, DemoSeed.kt ▸ `RelayNudge.dismiss`). It's a
   // problem-state banner — "this circle has no relay yet" — and a seeded circle trips it purely
@@ -9123,6 +9324,8 @@ async function boot() {
   await refreshStatus();
   await refreshBadges();
   await render();
+  endSplash();
+  showWebSignOut();
 
   // First-run nudge to set a name — ONCE. This fired on every launch while the name was empty, so
   // an account that simply has no display name got dropped onto the profile tab every single time

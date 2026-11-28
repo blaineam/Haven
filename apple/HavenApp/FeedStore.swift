@@ -2514,17 +2514,20 @@ final class FeedStore: ObservableObject {
     /// not be able to — that would be rewriting another person's signed content. So this button
     /// improves what I put into my circles, and media others sent me is left exactly as it arrived.
     ///
-    /// Stories are excluded: they expire on their own, so rewriting one spends an encode and a
-    /// re-upload on bytes that are about to be dropped anyway. Unsent (retracted) items too.
+    /// Live stories are excluded: they expire on their own, so rewriting one spends an encode and a
+    /// re-upload on bytes that are about to be dropped anyway. Unsent (retracted) items too. A story
+    /// KEPT to my profile does not expire, so once its live event is gone my snapshot of it is listed.
     func reoptimizeTargets() async -> [ReoptimizeTarget] {
         guard let engine else { return [] }
         let nowMs = now()
-        return await engine.run { s in
+        let (shared, liveStories) = await engine.run { s -> ([ReoptimizeTarget], Set<String>) in
             var out: [ReoptimizeTarget] = []
+            var live = Set<String>()
             for c in s.circles() {
                 // viewerRetentionSecs nil: retention hides old posts from MY feed, but they are still
                 // live on everyone else's devices and still costing them the old bytes.
                 for item in s.feed(circleId: c.id, nowMs: nowMs, viewerRetentionSecs: nil) {
+                    if item.story { live.insert(item.id) }
                     if item.isMe, !item.unsent, !item.story, !item.media.isEmpty {
                         out.append(ReoptimizeTarget(circleId: c.id, eventId: item.id, body: item.body,
                                                     media: item.media, music: item.music,
@@ -2537,8 +2540,13 @@ final class FeedStore: ObservableObject {
                     }
                 }
             }
-            return out
+            return (out, live)
         }
+        let kept = KeptStoriesStore.shared.kept
+            .filter { !liveStories.contains($0.id) && !$0.media.isEmpty }
+            .map { ReoptimizeTarget(circleId: "default", eventId: $0.id, body: $0.body, media: $0.media,
+                                    music: nil, muteVideo: false, createdAtMs: $0.createdAt, keptStory: true) }
+        return shared + kept
     }
 
     /// Re-point one of my posts/comments at the newly-encoded refs and re-share it.
@@ -2551,6 +2559,12 @@ final class FeedStore: ObservableObject {
     @discardableResult
     func applyReoptimized(_ target: ReoptimizeTarget, media: [String]) async -> Bool {
         guard let engine else { return false }
+        if target.keptStory {
+            // No event is left to edit: the saved snapshot is what changes, and self-sync carries it.
+            guard KeptStoriesStore.shared.replaceMedia(id: target.eventId, media: media) else { return false }
+            for ref in media { MediaBackupQueue.shared.enqueue(ref, circleId: target.circleId, engine: engine, mine: true) }
+            return true
+        }
         let ts = now()
         guard let a = await authorEvent(engine, circleId: target.circleId, createdAt: nil, { s in
             try s.edit(circleId: target.circleId, target: target.eventId,

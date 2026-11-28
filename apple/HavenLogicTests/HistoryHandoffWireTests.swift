@@ -20,6 +20,26 @@ final class HistoryHandoffWireTests: XCTestCase {
         XCTAssertEqual(HistoryHandoffWire.keyTurns([], rounds: 5), [])
     }
 
+    /// Crash report from a phone sending a browser its keys: an allocation failed inside the
+    /// engine call after a whole video had been read to find one key.
+    func testABigBlobIsNeverReadWholeForItsKey() {
+        let max = HistoryHandoffWire.keyWholeMaxBytes
+        XCTAssertTrue(HistoryHandoffWire.fitsKeyRead(held: 0, next: max))
+        XCTAssertFalse(HistoryHandoffWire.fitsKeyRead(held: 1, next: max))
+        XCTAssertFalse(HistoryHandoffWire.tooManyChunksToReadWhole(4))
+        XCTAssertTrue(HistoryHandoffWire.tooManyChunksToReadWhole(6))
+        XCTAssertTrue(HistoryHandoffWire.tooManyChunksToReadWhole(200))
+    }
+
+    func testKeptStoryKeysAreTakenNext() {
+        let left = ["old", "story-a", "mid", "story-b", "new"]
+        let isKept = { (s: String) in s.hasPrefix("story") }
+        XCTAssertEqual(HistoryHandoffWire.keptNext(left, takenFromEnd: true, isKept: isKept),
+                       ["old", "mid", "new", "story-a", "story-b"])
+        XCTAssertEqual(HistoryHandoffWire.keptNext(left, takenFromEnd: false, isKept: isKept),
+                       ["story-a", "story-b", "old", "mid", "new"])
+    }
+
     func testV2PageCarriesItsMediaIndex() {
         let media = [HistoryHandoffWire.MediaItem(ref: "i:aaa", size: 123_456),
                      HistoryHandoffWire.MediaItem(ref: "v:bbb", size: 700_000_000)]

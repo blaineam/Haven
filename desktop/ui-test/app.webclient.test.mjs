@@ -74,6 +74,130 @@ test('web: a tile still on screen and still missing is asked for again', async (
   assert.ok(wants(app).filter((r) => r === 'img_full').length > before, 'a kept story gets no other retry');
 });
 
+test('web: what the cache dropped loads again by itself, with no Download button', async () => {
+  const { app, s } = await boot({ host: WEB, state: { feeds: { default: [] } }, be: { media_data_url: null, media_evicted_size: 20 * 1024 * 1024 } });
+  const show = observers(app);
+  s.feeds.default = [post({ media: ['img_dropped'] })];
+  await tab(app, 'you');
+  await app.settle();
+  const box = app.q('#view-you .media-evicted');
+  assert.doesNotMatch(box.textContent, /Download/);
+  show(box);
+  await app.timers.advance(900);
+  assert.ok(wants(app).includes('img_dropped'));
+});
+
+test('web: a tile that is slow to arrive is not given up on', async () => {
+  const { app, s, be } = await boot({ host: WEB, state: { feeds: { default: [] } }, be: { media_data_url: null, media_evicted_size: null } });
+  const show = observers(app);
+  s.feeds.default = [post({ media: ['img_slow'] })];
+  await tab(app, 'you');
+  await app.settle();
+  const box = () => app.q('#view-you .media-evicted');
+  show(box());
+  for (let i = 0; i < 40; i++) await app.timers.advance(2000);
+  assert.ok(box().querySelector('button.media-mark.failed'), 'it says so, in the corner');
+  be.media_data_url = 'data:image/jpeg;base64,AA';
+  await app.timers.advance(11_000);
+  await app.settle();
+  assert.equal(box(), null, 'and the picture still appears when it lands');
+});
+
+test('web: a corner mark tells a picture on its way from one that is stuck, and a tap retries', async () => {
+  let state = 'loading';
+  const { app, s } = await boot({ host: WEB, state: { feeds: { default: [] } }, be: { media_data_url: null, media_evicted_size: null, media_state: () => state } });
+  const show = observers(app);
+  s.feeds.default = [post({ media: ['img_x'] })];
+  await tab(app, 'you');
+  await app.settle();
+  const box = () => app.q('#view-you .media-evicted');
+  assert.equal(box().querySelector('.media-mark'), null, 'nothing before it is asked for');
+  show(box());
+  await app.timers.advance(1200);
+  await app.settle();
+  assert.ok(box().querySelector('div.media-mark .spinner'), 'on its way');
+  state = 'no_key';
+  await app.timers.advance(2100);
+  await app.settle();
+  const stuck = box().querySelector('button.media-mark.no_key');
+  assert.ok(stuck, 'stuck, with a different mark');
+  assert.equal(box().querySelectorAll('.media-mark').length, 1);
+  assert.match(stuck.getAttribute('title'), /key/i);
+  stuck.click();
+  await app.settle();
+  assert.ok(app.calls.some((c) => c.cmd === 'media_retry' && c.args.reference === 'img_x'));
+  assert.equal(app.q('#modal-root .media-viewer'), null, 'the tap is the mark’s, not the picture’s');
+});
+
+test('a feed that changes keeps the cards that did not, and where the reader scrolled to meanwhile', async () => {
+  let scrollDuringRebuild = null;
+  const { app, s } = await boot({
+    state: { feeds: { default: [post({ id: 'same' }), post({ id: 'edited', body: 'before' })] } },
+    be: { reports: () => { scrollDuringRebuild?.(); return []; } },
+  });
+  await app.settle();
+  const card = (id) => app.q(`#view-circle .card[data-post="${id}"]`);
+  const same = card('same');
+  const edited = card('edited');
+  const root = app.q('#view-circle');
+  root.scrollTop = 100;
+  scrollDuringRebuild = () => { root.scrollTop = 640; };
+  s.feeds.default = [post({ id: 'new' }), post({ id: 'same' }), post({ id: 'edited', body: 'after' })];
+  await app.ev('renderFeed()');
+  await app.settle();
+  assert.ok(card('same') === same, 'the unchanged post is the same node');
+  assert.ok(card('edited') !== edited, 'the edited one is rebuilt');
+  assert.match(card('edited').textContent, /after/);
+  assert.ok(card('new'));
+  assert.equal(root.scrollTop, 640, 'not thrown back to where the rebuild began');
+});
+
+test('a picture that arrives keeps its place until it has a height of its own', async () => {
+  const { app, s, be } = await boot({ host: WEB, state: { feeds: { default: [] } }, be: { media_data_url: null, media_evicted_size: null } });
+  const show = observers(app);
+  s.feeds.default = [post({ media: ['img_late'] })];
+  await tab(app, 'you');
+  await app.settle();
+  const box = app.q('#view-you .media-evicted');
+  Object.defineProperty(box, 'offsetHeight', { configurable: true, get: () => 420 });
+  const page = box.parentElement;
+  show(box);
+  be.media_data_url = 'data:image/jpeg;base64,AA';
+  await app.timers.advance(1200);
+  await app.settle();
+  const img = page.querySelector('img:not(.media-backdrop)');
+  assert.ok(img && !page.querySelector('.media-evicted'), 'swapped in');
+  assert.equal(img.style.minHeight, '420px', 'no collapse while it decodes');
+  img.dispatchEvent(new app.ctx.Event('load'));
+  assert.ok(!img.style.minHeight, 'then it takes its own shape');
+});
+
+test('a rebuild puts the reader back at once, never as a smooth scroll', async () => {
+  const { app, s } = await boot({ state: { feeds: { default: [post({ id: 'a' })] } } });
+  await app.settle();
+  for (const view of ['circle', 'you']) {
+    await tab(app, view);
+    await app.settle();
+    const root = app.q(`#view-${view}`);
+    let top = 900;
+    const moves = [];
+    Object.defineProperty(root, 'scrollTop', { configurable: true, get: () => top, set: (v) => { top = v; moves.push(root.style.scrollBehavior); } });
+    s.feeds.default = [post({ id: 'a', body: `changed for ${view}` })];
+    await app.ev(view === 'circle' ? 'renderFeed()' : 'renderYou()');
+    await app.settle();
+    assert.ok(moves.length, `${view}: the reader is put back`);
+    assert.ok(moves.every((b) => b === 'auto'), `${view}: ${J(moves)}`);
+    assert.ok(!root.style.scrollBehavior, `${view}: the reader's own scrolling stays smooth`);
+  }
+});
+
+test('the spinner the page opens with is gone once there is something to show', async () => {
+  const html = readFileSync(new URL('../ui/index.html', import.meta.url), 'utf8');
+  assert.match(html, /<div id="boot-splash"[^>]*><div class="spinner">/, 'in the page itself, before any script');
+  const { app } = await boot({ host: WEB });
+  assert.equal(app.q('#boot-splash'), null);
+});
+
 test("the profile asks each post's and story's own circle for its media", async () => {
   const { app } = await boot({
     state: {
@@ -110,6 +234,27 @@ test('a carousel has previous and next buttons, hidden at its ends', async () =>
   const media = app.q('.card[data-post="p1"] .post-media.carousel');
   assert.equal(media.querySelector('.carousel-arrow.prev').style.display, 'none');
   assert.notEqual(media.querySelector('.carousel-arrow.next').style.display, 'none');
+});
+
+test('swiping a carousel stops the video on the slide left behind', async () => {
+  const { app } = await boot({
+    state: { feeds: { default: [post({ media: ['vid_1', 'vid_2'] })] } },
+    be: { media_data_url: 'data:video/mp4;base64,AA' },
+  });
+  const media = app.q('.card[data-post="p1"] .post-media.carousel');
+  const track = media.querySelector('.track');
+  const videos = [...track.querySelectorAll('video')];
+  assert.equal(videos.length, 2);
+  const stopped = [];
+  videos.forEach((v, i) => {
+    Object.defineProperty(v, 'paused', { configurable: true, get: () => false });
+    v.pause = () => stopped.push(i);
+  });
+  Object.defineProperty(track, 'clientWidth', { configurable: true, get: () => 300 });
+  track.scrollLeft = 300;
+  track.dispatchEvent(new app.ctx.Event('scroll'));
+  assert.deepEqual([...new Set(stopped)], [0], 'the first stops, the one swiped to is left alone');
+  assert.equal(app.ev('shownVideo(document.querySelector(".card[data-post=\\"p1\\"]"))'), videos[1], 'and autoplay now means the second');
 });
 
 async function gridPost() {

@@ -137,6 +137,9 @@ final class MediaKeysSender {
                 HavenLog.sync("media keys: \(device.prefix(8)) asked — \(items.count) blobs")
             }
             guard var current = job else { continue }
+            // Every pass, so a job already under way takes them next.
+            let kept = Set(HistoryHandoffWire.blobRefs(KeptStoriesStore.shared.kept.flatMap(\.media)))
+            current.left = HistoryHandoffWire.keptNext(current.left, takenFromEnd: true) { kept.contains($0.ref) }
             current.touched = HistoryHandoffWire.nowMs()
             jobs[device] = current
             save()

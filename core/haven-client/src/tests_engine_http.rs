@@ -1433,6 +1433,150 @@ async fn a_new_browser_gets_the_keys_to_kept_stories() {
     assert!(web.social.open_circle_media(DEFAULT_CIRCLE.into(), sealed).is_some());
 }
 
+/// Pages go out one per circle in turn, and a conversation is a circle. A browser that stopped
+/// after a fixed few left the circles later in line with nothing from the hand-off: conversations
+/// showed only the reader's own side.
+#[tokio::test]
+async fn a_linked_browser_gets_the_newest_history_of_every_circle() {
+    let stub = Stub::start().await;
+    let (p, _) = new_engine(180);
+    wire_to(&p, &stub).await;
+    let mut circles = vec![DEFAULT_CIRCLE.to_string()];
+    for n in 0..8 {
+        circles.push(p.create_circle(format!("circle {n}")));
+    }
+    let web = linked_seedless_named(&p, &haven_p2p::webpolicy::mark_web_device_name("Chrome")).await;
+    wire_to(&web, &stub).await;
+    for c in &circles {
+        web.social.create_circle(c.clone(), "mirrored".into());
+        crate::engine::cov_engine_tests::deliver(&p, &web, c);
+    }
+    for (n, c) in circles.iter().enumerate() {
+        p.social.post(c.clone(), format!("hello {n}"), vec![], None, None, false, false, now_ms() - 1_000).unwrap();
+    }
+
+    web.history_pull().await; // asks
+    assert!(p.history_serve().await);
+    web.history_pull().await;
+    let missing: Vec<usize> = circles
+        .iter()
+        .enumerate()
+        .filter(|(n, c)| !web.feed(c).iter().any(|i| i.body == format!("hello {n}")))
+        .map(|(n, _)| n)
+        .collect();
+    assert!(missing.is_empty(), "circles with nothing from the hand-off: {missing:?}");
+}
+
+/// Seen on a linked browser: conversations showed only the reader's own side.
+#[tokio::test]
+async fn a_linked_browser_gets_both_sides_of_a_conversation() {
+    use crate::engine::cov_engine_tests::{befriend, deliver};
+    let stub = Stub::start().await;
+    let (p, _) = new_engine(181);
+    let (f, _) = new_engine(182);
+    befriend(&p, &f);
+    let dm = p.start_dm(f.node_id_hex(), "Friend".into());
+    p.send_dm(dm.clone(), "mine".into(), vec![], None, None);
+    deliver(&p, &f, &dm);
+    f.send_dm(dm.clone(), "theirs".into(), vec![], None, None);
+    deliver(&f, &p, &dm);
+    assert_eq!(p.messages(&dm).len(), 2, "the phone has both sides");
+    wire_to(&p, &stub).await;
+
+    let web = linked_seedless_named(&p, &haven_p2p::webpolicy::mark_web_device_name("Chrome")).await;
+    wire_to(&web, &stub).await;
+    web.social.create_circle(dm.clone(), "Friend".into());
+    deliver(&p, &web, &dm); // keys, and what the relay's mailbox would hold of mine
+
+    web.history_pull().await;
+    assert!(p.history_serve().await);
+    web.history_pull().await;
+    let said: Vec<String> = web.messages(&dm).into_iter().map(|m| m.body).collect();
+    assert!(said.contains(&"mine".to_string()) && said.contains(&"theirs".to_string()), "{said:?}");
+}
+
+/// A browser paused at the end of what it had read never looked at the manifest again, so history
+/// sent again (the fix for one-sided conversations) was never shown until the reader scrolled.
+#[tokio::test]
+async fn a_paused_browser_notices_history_sent_again() {
+    let stub = Stub::start().await;
+    let (p, _) = new_engine(183);
+    wire_to(&p, &stub).await;
+    let post = |body: &str| {
+        p.social.post(DEFAULT_CIRCLE.into(), body.into(), vec![], None, None, false, false, now_ms() - 1_000).unwrap();
+    };
+    post("first run");
+    let web = linked_seedless_named(&p, &haven_p2p::webpolicy::mark_web_device_name("Chrome")).await;
+    wire_to(&web, &stub).await;
+    crate::engine::cov_engine_tests::deliver(&p, &web, DEFAULT_CIRCLE);
+    web.history_pull().await; // asks
+    assert!(p.history_serve().await);
+    web.history_pull().await;
+    // Everything allowed has been read, with more still to come: paused. That one short run was
+    // read whole, so take back the "done" it sent: a paused browser has not said that.
+    {
+        use crate::engine::historyhandoff::{request_key, Request};
+        let (acct, at) = {
+            let w = web.prefs.lock().history_want.clone().unwrap();
+            (w.account, w.at)
+        };
+        let device = web.social.my_device_node_hex().to_lowercase();
+        let ask = Request { v: 1, device: device.clone(), at, done: None, roster: None, cancelled: None };
+        assert!(web.lane_put(&request_key(&acct, &device), &serde_json::to_vec(&ask).unwrap()).await);
+    }
+    {
+        let mut prefs = web.prefs.lock();
+        let w = prefs.history_want.as_mut().unwrap();
+        w.complete = false;
+        w.allowed_pages = w.next_page.max(web.social.circles().len() as u32);
+        w.next_page = w.allowed_pages;
+    }
+    // The source begins again, as it does when what its pages are worth changes.
+    post("sent again");
+    for s in p.prefs.lock().history_serves.values_mut() {
+        s.format = 0;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await; // a run is named by its start time
+    assert!(p.history_serve().await);
+    web.history_pull().await;
+    assert!(web.feed(DEFAULT_CIRCLE).iter().any(|i| i.body == "sent again"), "the new run was never read");
+}
+
+/// A browser's cache drops media to stay small. Each item then waited behind a Download button,
+/// so a feed scrolled back through stopped loading by itself.
+#[tokio::test]
+async fn a_browser_fetches_again_what_its_cache_dropped_but_not_what_is_too_large() {
+    let (p, _) = new_engine(184);
+    let web = linked_seedless_named(&p, &haven_p2p::webpolicy::mark_web_device_name("Chrome")).await;
+    let small = format!("img_{}", "cd".repeat(32));
+    let large = format!("vid_{}", "ef".repeat(32));
+    web.prefs.lock().evicted_media.insert(small.clone(), 1024);
+    web.prefs.lock().evicted_media.insert(large.clone(), Engine::WEB_LARGE_MEDIA_BYTES + 1);
+    web.media_want(DEFAULT_CIRCLE, vec![small.clone(), large.clone()]);
+    assert!(!web.evicted_contains(&small), "shown again, so fetched again");
+    assert!(web.evicted_contains(&large), "too large to fetch unasked");
+}
+
+/// The page marks a picture as on its way or as stuck, so nobody waits on one that will not sharpen.
+#[tokio::test]
+async fn the_page_can_tell_loading_from_stuck() {
+    let (p, _) = new_engine(187);
+    let web = linked_seedless_named(&p, &haven_p2p::webpolicy::mark_web_device_name("Chrome")).await;
+    let r = format!("img_{}", "9a".repeat(32));
+    assert_eq!(web.media_state(&r), "idle");
+    web.dyn_state_for_test_unopenable(&r);
+    assert_eq!(web.media_state(&r), "no_key");
+    web.media_retry(DEFAULT_CIRCLE, r.clone());
+    assert_ne!(web.media_state(&r), "no_key", "a retry forgets what held it back");
+    for _ in 0..200 {
+        if web.media_state(&r) == "failed" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(web.media_state(&r), "failed", "with no relay holding it, the try ends in a failure");
+}
+
 /// A two-chunk blob whose last chunk is tiny, on a relay that serves ranges: the entries run back
 /// into the first chunk, and the sender still downloads only the two ends, not 8 MB.
 #[tokio::test]

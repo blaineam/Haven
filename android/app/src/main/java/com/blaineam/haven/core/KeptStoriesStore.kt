@@ -131,6 +131,19 @@ object KeptStoriesStore {
         if (isKept(id)) unkeep(id) else keep(id, body, media, createdAt, music)
     }
 
+    /** Point a saved story at newly-encoded media. `keptAt` moves forward so my other devices take
+     *  this snapshot over their copy. */
+    fun replaceMedia(id: String, media: List<String>): Boolean {
+        val i = kept.indexOfFirst { it.id == id }
+        if (i < 0) return false
+        val old = kept[i]
+        kept[i] = old.copy(media = media, keptAt = maxOf(nowMs(), (old.keptAt ?: 0L) + 1))
+        PinnedMediaStore.pin(media)
+        unpinIfUnused(old.media)
+        save()
+        return true
+    }
+
     /** Release pins for blobs no OTHER kept story still needs (a story shared twice shares refs). */
     private fun unpinIfUnused(media: List<String>) {
         val stillNeeded = kept.flatMap { it.media }.toHashSet()

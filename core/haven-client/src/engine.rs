@@ -505,6 +505,8 @@ pub struct Engine {
     key_handoff_asked: StdMutex<u64>,
     /// One history hand-off pull / serve pass at a time (`historyhandoff`).
     history_pulling: std::sync::atomic::AtomicBool,
+    /// When a paused history target last looked for a new run.
+    history_looked_at: std::sync::atomic::AtomicU64,
     history_serving: std::sync::atomic::AtomicBool,
     media_keys_pulling: std::sync::atomic::AtomicBool,
     media_keys_serving: std::sync::atomic::AtomicBool,
@@ -1048,6 +1050,7 @@ impl Engine {
             mailbox_backlog: std::sync::atomic::AtomicBool::new(false),
             key_handoff_asked: StdMutex::new(0),
             history_pulling: std::sync::atomic::AtomicBool::new(false),
+            history_looked_at: std::sync::atomic::AtomicU64::new(0),
             history_serving: std::sync::atomic::AtomicBool::new(false),
             media_keys_pulling: std::sync::atomic::AtomicBool::new(false),
             media_keys_serving: std::sync::atomic::AtomicBool::new(false),
@@ -1184,6 +1187,7 @@ impl Engine {
             mailbox_backlog: std::sync::atomic::AtomicBool::new(false),
             key_handoff_asked: StdMutex::new(0),
             history_pulling: std::sync::atomic::AtomicBool::new(false),
+            history_looked_at: std::sync::atomic::AtomicU64::new(0),
             history_serving: std::sync::atomic::AtomicBool::new(false),
             media_keys_pulling: std::sync::atomic::AtomicBool::new(false),
             media_keys_serving: std::sync::atomic::AtomicBool::new(false),
@@ -3909,15 +3913,21 @@ impl Engine {
     /// cannot re-point someone else's post at new bytes and must not be able to. Media others sent me
     /// is left exactly as it arrived — the local caps and the cleanup sweep are the answer for that.
     ///
-    /// Stories are excluded (they expire on their own, so a rewrite spends an encode and a re-upload
-    /// on bytes that are about to be dropped anyway), and so are unsent/retracted items. Retention is
+    /// Live stories are excluded (they expire on their own, so a rewrite spends an encode and a
+    /// re-upload on bytes that are about to be dropped anyway), and so are unsent/retracted items. A
+    /// story KEPT to my profile does not expire: once its live event is gone my snapshot of it is a
+    /// target too ([`Self::reoptimize_kept_apply`]). Retention is
     /// passed as `None` deliberately: retention hides old posts from MY feed, but they are still live
     /// on everyone else's devices and still costing them the old bytes.
     pub fn reoptimize_targets(&self) -> Vec<ReoptimizeTarget> {
         let mut out = Vec::new();
+        let mut live_stories = std::collections::HashSet::new();
         let now = now_ms();
         for c in self.social.circles() {
             for item in self.social.feed(c.id.clone(), now, None) {
+                if item.story {
+                    live_stories.insert(item.id.clone());
+                }
                 if item.is_me && !item.unsent && !item.story && !item.media.is_empty() {
                     out.push(ReoptimizeTarget {
                         circle_id: c.id.clone(),
@@ -3945,7 +3955,46 @@ impl Engine {
                 }
             }
         }
+        for k in self.kept_stories() {
+            if !live_stories.contains(&k.id) && !k.media.is_empty() {
+                out.push(ReoptimizeTarget {
+                    circle_id: DEFAULT_CIRCLE.to_string(),
+                    event_id: k.id,
+                    body: k.body,
+                    media: k.media,
+                    music: None,
+                    mute_video: false,
+                    created_at: k.created_at,
+                });
+            }
+        }
         out
+    }
+
+    /// Point a kept story's snapshot at newly-encoded refs. There is no event left to edit: the
+    /// snapshot itself changes, with a new `kept_at` so my other devices take it over their copy.
+    /// `false` when `id` is not a kept story.
+    fn reoptimize_kept_apply(self: &Arc<Self>, id: &str, media: Vec<String>) -> bool {
+        let released = {
+            let mut p = self.prefs.lock();
+            let Some(i) = p.kept_stories.iter().position(|k| k.id == id) else { return false };
+            let before = std::mem::replace(&mut p.kept_stories[i].media, media.clone());
+            let newer = p.kept_stories[i].kept_at.map_or(0, |at| at + 1);
+            p.kept_stories[i].kept_at = Some(now_ms().max(newer));
+            let _ = p.save(&self.paths);
+            let still: std::collections::HashSet<&String> = p.kept_stories.iter().flat_map(|k| k.media.iter()).collect();
+            before.into_iter().filter(|r| !still.contains(r)).collect::<Vec<_>>()
+        };
+        self.pin_media(media.clone());
+        self.unpin_media(released);
+        self.nudge_self_sync();
+        let me = self.clone();
+        crate::rt::spawn(async move {
+            for r in media {
+                me.upload_media(DEFAULT_CIRCLE, &r).await;
+            }
+        });
+        true
     }
 
     /// Find my shared STILLS that are above target, biggest first, plus a count of the video/audio
@@ -4155,6 +4204,9 @@ impl Engine {
                 return false;
             }
         }
+        if self.is_story_kept(&event_id) && !self.social.feed(circle_id.clone(), now_ms(), None).iter().any(|i| i.id == event_id) {
+            return self.reoptimize_kept_apply(&event_id, media);
+        }
         match self.social.edit(
             circle_id.clone(),
             event_id,
@@ -4335,8 +4387,20 @@ impl Engine {
         let now = now_ms();
         let named: Vec<String> =
             references.into_iter().filter(|r| !r.is_empty() && !LocalMedia::is_synthetic(r)).collect();
-        // Deliberately removed: only an explicit Download brings it back.
-        let evicted: HashSet<String> = named.iter().filter(|r| self.evicted_contains(r)).cloned().collect();
+        // Deliberately removed: only an explicit Download brings it back. A browser's cache is the
+        // exception: it drops media by itself to stay small, so showing it again fetches it again.
+        // Only what is too large to hold without being asked stays left alone.
+        let browser = self.is_web_device();
+        let mut evicted: HashSet<String> = HashSet::new();
+        for r in &named {
+            match self.evicted_size(r) {
+                Some(bytes) if browser && bytes <= Self::WEB_LARGE_MEDIA_BYTES => self.clear_evicted(r),
+                Some(_) => {
+                    evicted.insert(r.clone());
+                }
+                None => {}
+            }
+        }
         {
             let mut st = self.dyn_state.lock();
             if st.web_media_wanted.len() > 4000 {
@@ -4356,6 +4420,38 @@ impl Engine {
             st.web_queue.ask(circle_id, &fetch, now);
         }
         self.start_wanted_downloads();
+    }
+
+    /// What is happening to something the page is waiting for: `ready`, `loading`, `queued`,
+    /// `no_key` (downloaded, but nothing here opens it yet), `failed` (the last try got nothing; it
+    /// is tried again later) or `idle` (not asked for).
+    pub fn media_state(&self, reference: &str) -> &'static str {
+        if self.media.has(reference) {
+            return "ready";
+        }
+        let fetching = self.media.fetch_in_flight(reference);
+        let st = self.dyn_state.lock();
+        if fetching || st.web_queue.is_active(reference) {
+            "loading"
+        } else if st.web_queue.is_pending(reference) {
+            "queued"
+        } else if st.media_unopenable.contains(reference) {
+            "no_key"
+        } else if st.web_media_asked.contains_key(reference) {
+            "failed"
+        } else {
+            "idle"
+        }
+    }
+
+    /// The person asked to try again now: forget what held the last try back.
+    pub fn media_retry(self: &Arc<Self>, circle_id: &str, reference: String) {
+        {
+            let mut st = self.dyn_state.lock();
+            st.web_media_asked.remove(&reference);
+            st.media_unopenable.remove(&reference);
+        }
+        self.media_want(circle_id, vec![reference]);
     }
 
     /// Start as many of the page's waiting downloads as there are free slots
@@ -4392,6 +4488,12 @@ impl Engine {
     /// download of something that is not there asks every relay.
     pub(crate) fn web_reask_delay_ms(tries: u32) -> u64 {
         (10_000u64 << tries.min(8)).min(30 * 60 * 1000)
+    }
+
+    /// For a test: as if a download of `reference` could not be opened.
+    #[cfg(test)]
+    pub(crate) fn dyn_state_for_test_unopenable(&self, reference: &str) {
+        self.dyn_state.lock().media_unopenable.insert(reference.to_string());
     }
 
     /// For a test: every stored copy is due to be checked again.

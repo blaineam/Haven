@@ -87,6 +87,20 @@ enum HistoryHandoffWire {
     /// The closing bytes of a blob read first: its signature and about fifty recipient entries.
     static let keyTailBytes = 64 * 1024
 
+    /// The most of one blob that is read into memory to find its key, when its closing bytes did
+    /// not give it. Handing bytes to the engine copies them, and several lookups run at once:
+    /// reading whole videos ran the app out of memory and it aborted.
+    static let keyWholeMaxBytes = 32 * 1024 * 1024
+
+    /// May `next` more bytes be added to the `held` already read of one blob?
+    static func fitsKeyRead(held: Int, next: Int) -> Bool { next <= keyWholeMaxBytes - held }
+
+    /// Is a blob in `chunks` windows of 8 MB certainly too big to read whole? Asked before any of
+    /// it is downloaded.
+    static func tooManyChunksToReadWhole(_ chunks: Int) -> Bool {
+        chunks > keyWholeMaxBytes / (8 * 1024 * 1024) + 1
+    }
+
     struct KeysRequest: Codable {
         var v = 1
         var device: String
@@ -143,6 +157,18 @@ enum HistoryHandoffWire {
         if isMoving { return .drive }
         return sinceCheckMs > idleCheckMs ? .check : .wait
     }
+
+    /// Put the items of kept stories where the next batch is taken from, the rest in the order
+    /// they had. Kept stories are few and a profile is full of them: at the back of a library's
+    /// worth of keys they arrived hours after everything else.
+    static func keptNext<T>(_ left: [T], takenFromEnd: Bool, isKept: (T) -> Bool) -> [T] {
+        let kept = left.filter(isKept), rest = left.filter { !isKept($0) }
+        return takenFromEnd ? rest + kept : kept + rest
+    }
+
+    /// What the pages of a history run are worth. 1: others' events signed as the account. Pages
+    /// before that lost everything a friend wrote, so a run begun then is sent again.
+    static let serveFormat = 1
 
     /// The order one pass answers its open key requests in, a batch per turn: the latest request
     /// first (the device somebody is most likely looking at), then each of the others, and round

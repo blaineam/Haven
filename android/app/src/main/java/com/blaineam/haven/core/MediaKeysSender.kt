@@ -168,7 +168,14 @@ class MediaKeysSender(
                 synchronized(lock) { jobs[device] = job; save() }
                 Log.i(TAG, "media keys: ${device.take(8)} asked — ${items.size} blobs")
             }
-            synchronized(lock) { job.touched = now(); save() }
+            // Kept stories' keys next: few, and a profile is full of them. Every pass, so a job
+            // already under way takes them too. (The next batch is taken from the front.)
+            val kept = HW.blobRefs(host.keptStoryMedia()).toSet()
+            synchronized(lock) {
+                job.left = job.left.sortedByDescending { it.second in kept }
+                job.touched = now()
+                save()
+            }
             if (!job.complete) open.add(device to job.requestAt)
         }
         val stalled = HashSet<String>()

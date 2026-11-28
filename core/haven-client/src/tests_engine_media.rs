@@ -507,6 +507,32 @@ async fn keeping_a_story_pins_its_media_until_the_last_holder_is_released() {
     assert!(!e.prefs.lock().kept_stories_removed.contains_key("s1"), "re-keeping clears the tombstone");
 }
 
+/// Saved stories outlive the 24 hours, and re-optimize skipped every story: they stayed as large as
+/// they were first stored for every device that plays them.
+#[tokio::test]
+async fn a_saved_story_is_a_reoptimize_target_and_its_snapshot_is_what_changes() {
+    let (e, _) = new_engine(185);
+    let mut old = story("expired", &["img_big", "geo:1,2,x"]);
+    old.created_at = 1;
+    e.keep_story(old);
+    let kept_before = e.kept_stories()[0].clone();
+    let target = e.reoptimize_targets().into_iter().find(|t| t.event_id == "expired").expect("listed");
+    assert_eq!(target.circle_id, DEFAULT_CIRCLE);
+
+    assert!(!e.reoptimize_apply(DEFAULT_CIRCLE.into(), "expired".into(), vec!["img_small".into()]), "not the same shape");
+    assert!(e.reoptimize_apply(DEFAULT_CIRCLE.into(), "expired".into(), vec!["img_small".into(), "geo:1,2,x".into()]));
+    let after = e.kept_stories()[0].clone();
+    assert_eq!(after.media, vec!["img_small".to_string(), "geo:1,2,x".to_string()]);
+    assert!(after.kept_at > kept_before.kept_at, "so another device takes it over its own copy");
+    assert!(e.is_pinned("img_small") && !e.is_pinned("img_big"));
+
+    let (other, _) = new_engine(186);
+    other.keep_story(kept_before);
+    other.prefs.lock().kept_stories[0].kept_at = Some(1);
+    assert!(other.prefs.lock().merge_kept_stories(&e.kept_stories_payload().unwrap()));
+    assert_eq!(other.kept_stories()[0].media, after.media);
+}
+
 #[tokio::test]
 async fn evicted_refs_resolve_by_ref_or_storage_name() {
     let (e, _) = new_engine(99);

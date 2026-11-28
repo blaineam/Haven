@@ -43,6 +43,11 @@ pub const RELAY_STRETCH: usize = 150;
 const RENUDGE_MS: u64 = 10 * 60 * 1000;
 /// Pages a source uploads per pass, so one heartbeat never turns into the whole export.
 const SERVE_PAGES_PER_PASS: u32 = 12;
+/// What the pages of a run are worth. 1: others' events signed as the account. Pages before that
+/// lost everything a friend wrote, so a run begun then is sent again.
+const SERVE_FORMAT: u32 = 1;
+/// How often a paused target looks whether the run it follows was replaced by a new one.
+const PAUSED_LOOK_MS: u64 = 5 * 60 * 1000;
 const ABANDONED_RUN_MS: u64 = 3 * 24 * 3_600_000;
 
 pub fn lane(acct: &str) -> String {
@@ -312,6 +317,9 @@ impl Want {
 /// SOURCE: one run of pages for one of my devices. Persisted in the prefs.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Serve {
+    /// [`SERVE_FORMAT`] when the run began; an older one is sent again from the start.
+    #[serde(default)]
+    pub format: u32,
     pub request_at: u64,
     pub run: String,
     pub order: Vec<String>,
@@ -458,9 +466,27 @@ impl Engine {
         if w.complete || w.account != self.node_id_hex().to_lowercase() {
             return false;
         }
-        // Paused at the end of what the reader has looked at: no request at all.
-        if !w.run.is_empty() && w.next_page >= w.allowed_pages {
-            return false;
+        // The first stretch reaches every circle: pages go out one per circle in turn, and a
+        // conversation is a circle. A fixed few left the later ones with nothing.
+        let every_circle = self.social.circles().len() as u32;
+        if w.allowed_pages < every_circle {
+            w.allowed_pages = every_circle;
+            let mut p = self.prefs.lock();
+            if let Some(cur) = p.history_want.as_mut().filter(|c| c.at == w.at) {
+                cur.allowed_pages = cur.allowed_pages.max(every_circle);
+                let _ = p.save(&self.paths);
+            }
+        }
+        // Paused at the end of what the reader has looked at: no page is fetched. A look now and
+        // then still notices a run begun again, which the reader would otherwise never be shown.
+        let paused = !w.run.is_empty() && w.next_page >= w.allowed_pages;
+        if paused {
+            use std::sync::atomic::Ordering::SeqCst;
+            let now = now_ms();
+            if now.saturating_sub(self.history_looked_at.load(SeqCst)) < PAUSED_LOOK_MS {
+                return false;
+            }
+            self.history_looked_at.store(now, SeqCst);
         }
         if self.history_pulling.swap(true, std::sync::atomic::Ordering::SeqCst) {
             return false;
@@ -483,7 +509,11 @@ impl Engine {
             }
         }
         let now = now_ms();
-        let Some(m) = pick_manifest(&manifests, &w.source, &w.run, now) else {
+        let picked = pick_manifest(&manifests, &w.source, &w.run, now);
+        if paused && picked.as_ref().is_none_or(|m| m.run == w.run && m.source == w.source) {
+            return false;
+        }
+        let Some(m) = picked else {
             self.history_announce(w.last_nudge_at == 0).await;
             if !w.fallback && now.saturating_sub(w.at) > GIVE_UP_WAITING_MS {
                 log::info!("history hand-off: no device answered; reading the relay backlog instead");
@@ -713,7 +743,7 @@ impl Engine {
                 }
                 continue;
             }
-            let mut run = self.prefs.lock().history_serves.get(&device).cloned().filter(|s| s.request_at == req.at);
+            let mut run = self.prefs.lock().history_serves.get(&device).cloned().filter(|s| s.request_at == req.at && s.format == SERVE_FORMAT);
             if run.is_none() {
                 if self.another_source_serves(&acct, &device, req.at, &me).await {
                     continue;
@@ -721,7 +751,7 @@ impl Engine {
                 let order: Vec<String> = self.social.circles().into_iter().map(|c| c.id).collect();
                 let total = order.iter().map(|c| self.social.history_event_count(c.clone())).sum();
                 log::info!("history hand-off: serving one of my devices, {} circles", order.len());
-                run = Some(Serve { request_at: req.at, run: now_ms().to_string(), order, total_events: total, ..Default::default() });
+                run = Some(Serve { format: SERVE_FORMAT, request_at: req.at, run: now_ms().to_string(), order, total_events: total, ..Default::default() });
             }
             let Some(mut run) = run else { continue };
             if !run.complete && self.serve_run(&mut run, &acct, &device, &me).await {

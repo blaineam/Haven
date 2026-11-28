@@ -151,20 +151,36 @@ final class HistoryHandoff: ObservableObject {
     /// library looked stuck. This runs back-to-back while there is work, in the foreground, and for
     /// the background grace iOS allows after the app is switched away.
     private var driver: Task<Void, Never>?
+    /// Keys run on a loop of their own: history shares nothing with them but the relay, and a pass
+    /// of it that ran long (or waited on a relay that was away) held every key back with it.
+    private var keyDriver: Task<Void, Never>?
     func startDriver() {
         refreshActive()   // assert the screen hold now, not after the loop's first pass
-        guard driver == nil, isMoving else { return }
-        driver = Task { @MainActor in
-            while !Task.isCancelled, HistoryHandoff.shared.isMoving {
-                #if os(iOS)
-                if UIApplication.shared.applicationState == .background, bgTask == .invalid { break }
-                #endif
-                let moved = await tick(budget: 25)
+        guard isMoving else { return }
+        if driver == nil {
+            driver = Task { @MainActor in
+                await loop { await self.historyStep(until: Date().addingTimeInterval(25)) }
+                driver = nil
                 refreshActive()
-                try? await Task.sleep(nanoseconds: moved ? 1_000_000_000 : 6_000_000_000)
             }
-            driver = nil
+        }
+        if keyDriver == nil, MediaKeysSender.shared.hasJobs {
+            keyDriver = Task { @MainActor in
+                await loop { await self.keyStep(until: Date().addingTimeInterval(25)) }
+                keyDriver = nil
+                refreshActive()
+            }
+        }
+    }
+
+    private func loop(_ step: () async -> Bool) async {
+        while !Task.isCancelled, isMoving {
+            #if os(iOS)
+            if UIApplication.shared.applicationState == .background, bgTask == .invalid { break }
+            #endif
+            let moved = await step()
             refreshActive()
+            try? await Task.sleep(nanoseconds: moved ? 1_000_000_000 : 6_000_000_000)
         }
     }
 
@@ -887,6 +903,8 @@ final class HistoryHandoff: ObservableObject {
         /// The kept-stories media page has been sent. Optional: a record from an earlier build must
         /// still decode (and gets the page appended even though its run already finished).
         var keptSent: Bool?
+        /// `HistoryHandoffWire.serveFormat` when the run began. Optional for older records.
+        var format: Int?
     }
     private static let serveKey = "haven.historyHandoff.serve.v2"
 
@@ -1001,7 +1019,7 @@ final class HistoryHandoff: ObservableObject {
                 break
             }
             var s = serves[device]
-            if s == nil || s!.requestAt != req.at {
+            if s == nil || s!.requestAt != req.at || s!.format != HistoryHandoffWire.serveFormat {
                 // Another of my devices already answering this ask? Let it finish (unless it went quiet).
                 if await anotherSourceIsServing(account: acct, target: device, request: req.at, me: me) { continue }
                 // Learn the new device first, so the key commit on every page is sealed to it. Only a
@@ -1014,6 +1032,7 @@ final class HistoryHandoff: ObservableObject {
                 let order = FeedStore.shared.circles.map(\.id)
                 s = Serve(device: device, requestAt: req.at, run: String(HistoryHandoffWire.nowMs()), order: order,
                           totalEvents: await FeedStore.shared.historyEventCount(circleIds: order))
+                s!.format = HistoryHandoffWire.serveFormat
                 HavenLog.sync("history handoff: serving \(device.prefix(8)) — \(s!.order.count) circles")
             }
             guard var run = s, ledger.acceptsServe(device: device, requestAt: run.requestAt) else { continue }
@@ -1216,18 +1235,28 @@ final class HistoryHandoff: ObservableObject {
     /// True if either role moved data.
     @discardableResult
     func tick(budget: TimeInterval) async -> Bool {
+        let deadline = Date().addingTimeInterval(budget)
+        // Side by side, each with the whole budget: neither waits for the other.
+        async let keys = keyStep(until: deadline)
+        async let history = historyStep(until: deadline)
+        let moved = await (keys, history)
+        return moved.0 || moved.1
+    }
+
+    private func keyStep(until deadline: Date) async -> Bool {
+        guard !ThermalPolicy.suspendHeavyIO else { return false }
+        return await MediaKeysSender.shared.serve(until: deadline)
+    }
+
+    private func historyStep(until deadline: Date) async -> Bool {
         // A stop that couldn't be published when the user cancelled (tiny; not heavy I/O).
         await publishPendingCancels()
         // Both roles are real crypto per envelope; a hot phone waits (the work resumes where it was).
         // A call or Low Power Mode parks it too (`ThermalPolicy.suspendHeavyIO`).
         guard !ThermalPolicy.suspendHeavyIO else { return false }
-        let deadline = Date().addingTimeInterval(budget)
         var moved = false
         if isWaiting { moved = await pull(until: deadline) }
         if Date() < deadline, await serve(until: deadline) { moved = true }
-        if Date() < deadline, await MediaKeysSender.shared.serve(until: deadline) {
-            moved = true
-        }
         return moved
     }
 

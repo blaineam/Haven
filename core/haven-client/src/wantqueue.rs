@@ -67,6 +67,14 @@ impl WantQueue {
         None
     }
 
+    pub fn is_active(&self, reference: &str) -> bool {
+        self.active.contains_key(reference)
+    }
+
+    pub fn is_pending(&self, reference: &str) -> bool {
+        self.pending.iter().any(|w| w.reference == reference)
+    }
+
     pub fn done(&mut self, reference: &str) {
         self.active.remove(reference);
     }

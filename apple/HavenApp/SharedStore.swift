@@ -2302,17 +2302,23 @@ enum SharedStore {
                     tail = HistoryHandoffWire.joinTail(before: before.data, last: tail)
                 }
             }
+            // A relay that ignores `Range` answers with the whole object, so even the "tail" is
+            // measured before the engine is handed it.
+            guard HistoryHandoffWire.fitsKeyRead(held: 0, next: tail.count) else { return .success(nil) }
             if let entry = await unwrap(tail) { return .success(entry) }
             guard partial else { return .success(nil) }
             // More recipients than the tail holds, or an old JSON envelope: read it whole.
             var whole = Data()
             if let count = chunks {
+                if HistoryHandoffWire.tooManyChunksToReadWhole(count) { return .success(nil) }
                 for i in 0..<count {
-                    guard let c = try await httpGet(base, token, chunkKey(ref, i)).get() else { return .success(nil) }
+                    guard let c = try await httpGet(base, token, chunkKey(ref, i)).get(),
+                          HistoryHandoffWire.fitsKeyRead(held: whole.count, next: c.count) else { return .success(nil) }
                     whole.append(c)
                 }
             } else {
-                guard let all = try await httpGet(base, token, key(ref)).get() else { return .success(nil) }
+                guard let all = try await httpGet(base, token, key(ref)).get(),
+                      HistoryHandoffWire.fitsKeyRead(held: 0, next: all.count) else { return .success(nil) }
                 whole = all
             }
             return .success(await unwrap(whole))

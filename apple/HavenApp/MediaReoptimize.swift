@@ -420,6 +420,8 @@ struct ReoptimizeTarget: Sendable {
     let music: TrackRefFfi?
     let muteVideo: Bool
     let createdAtMs: UInt64
+    /// A story saved to my profile whose live event is gone: `eventId` names the saved snapshot.
+    var keptStory = false
 }
 
 // MARK: - The Settings row

@@ -12,6 +12,10 @@ import java.io.ByteArrayOutputStream
  * the JVM unit tests cover it without a device.
  */
 object HistoryHandoffWire {
+    /** What the pages of a history run are worth. 1: others' events signed as the account. Pages
+     *  before that lost everything a friend wrote, so a run begun then is sent again. */
+    const val SERVE_FORMAT = 1
+
     // ---- history keys -------------------------------------------------------------------------
     fun lane(acct: String) = "haven/self/${acct.lowercase()}/"
     fun requestPrefix(acct: String) = lane(acct) + "history-req/"

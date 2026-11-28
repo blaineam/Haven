@@ -108,7 +108,11 @@ impl HavenSocial {
         // hold their rosters), keep signing as the ACCOUNT — a fully-capable circle has no such peer. The S5
         // retirement gate above is a further, separately-flipped step on top of this. Seedless devices (no
         // account seed) can only reach this once their circle is capable, which is exactly the S4 precondition.
-        let author_under_device = st.device.is_some()
+        // One deliberate change since this was captured: others' events are signed as the account
+        // (see the live builder).
+        let forwards_others = !mine_only && st.me_secret.is_some();
+        let author_under_device = !forwards_others
+            && st.device.is_some()
             && circle_fully_seed_drop_capable(&accounts, &st.device_lists, &st.seed_drop_capable);
         let mut out: Vec<Vec<u8>> = Vec::new();
         // Share my OWN device roster so peers seal their content to all my devices (and never a revoked

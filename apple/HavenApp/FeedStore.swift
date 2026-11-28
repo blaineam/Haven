@@ -8705,6 +8705,9 @@ final class FeedStore: ObservableObject {
                 }
             }
             guard let self, self.engine === engine else { return }
+            // What the record says is stored is looked at again, a few items a pass.
+            let ownPosted = refsByCircle.flatMap { c in c.refs.filter { $0.mine }.map { (ref: $0.ref, circleId: c.cid) } }
+            Task { @MainActor in await SharedStore.auditStoredMedia(mine: ownPosted, engine: engine) }
             for (cid, refs) in refsByCircle {
                 var ownEnqueued = 0
                 var mirrorEnqueued = 0

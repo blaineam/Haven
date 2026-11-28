@@ -97,4 +97,37 @@ class MediaHoldingTest {
         assertTrue("my post already on a relay", MediaHolding.isBackgroundMirror(true, heldRemotely = true))
         assertFalse("my only copy", MediaHolding.isBackgroundMirror(true, heldRemotely = false))
     }
+
+    // ---- Gaps anywhere, and the audit ----
+
+    /** The relay in the field: a first or middle window gone, the manifest and the last one there. */
+    @Test fun a_gap_anywhere_is_incomplete() = kotlinx.coroutines.runBlocking {
+        for (gone in 0 until 4) {
+            val held = (listOf("m") + (0 until 4).map { "m.p/$it" }).toMutableSet().apply { remove("m.p/$gone") }
+            val r = MediaHolding.probe(
+                "m", { "m.p/$it" },
+                { k -> if (k in held) MediaHolding.Head.PRESENT else MediaHolding.Head.ABSENT },
+                { MediaHolding.Fetch.Data("4".toByteArray()) },
+                { String(it).toIntOrNull() }, expectChunked = true,
+            )
+            org.junit.Assert.assertEquals("window $gone gone", MediaHolding.Verdict.INCOMPLETE, r.verdict)
+        }
+        // Expected in windows but stored whole by someone else: still whole.
+        val whole = MediaHolding.probe(
+            "m", { "m.p/$it" },
+            { k -> if (k == "m") MediaHolding.Head.PRESENT else MediaHolding.Head.ABSENT },
+            { MediaHolding.Fetch.Data("not a manifest".toByteArray()) },
+            { null }, expectChunked = true,
+        )
+        org.junit.Assert.assertEquals(MediaHolding.Verdict.COMPLETE, whole.verdict)
+    }
+
+    @Test fun the_audit_takes_the_never_checked_first_and_only_what_is_due() {
+        val every = MediaHolding.AUDIT_EVERY_MS
+        val now = 100 * every
+        val all = listOf<Pair<String, Long?>>("fresh" to now - 1000, "old" to now - 2 * every, "never" to null, "due" to now - every)
+        org.junit.Assert.assertEquals(listOf("never", "old", "due"), MediaHolding.pickForAudit(all, now, 10))
+        org.junit.Assert.assertEquals(listOf("never", "old"), MediaHolding.pickForAudit(all, now, 2))
+    }
 }
+

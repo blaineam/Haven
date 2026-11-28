@@ -6318,6 +6318,10 @@ object HavenNet : InboundListener {
         val wanted = relaysFor(circleId)
         val own = ownHostedRelayHex()
         val known = (wanted + mediaRelaysFor(circleId)).distinct()
+        // What the record says is stored is looked at again, a few items a sweep.
+        auditStoredMedia(circleId, feed.flatMap { item ->
+            (if (item.isMe) item.media else emptyList()) + item.comments.filter { it.isMe }.flatMap { it.media }
+        }.distinct())
         var mirrors = 0
         for (item in feed) if (item.isMe) item.media.forEach { ref ->
             if (!LocalMedia.has(ref)) return@forEach
@@ -6326,6 +6330,53 @@ object HavenNet : InboundListener {
             if (!MediaHolding.needsBackfill(wanted, held, remote)) return@forEach
             if (MediaHolding.isBackgroundMirror(true, remote) && mirrors++ >= MediaHolding.MIRROR_PER_SWEEP) return@forEach
             enqueueBackup(circleId, ref, mine = true)
+        }
+    }
+
+    private val auditing = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * My own chunked media that a relay is recorded as holding: is it still whole there? A record of
+     * an upload was never looked at again, so a window lost afterwards stayed lost: every reader got
+     * "not found" for it, and this device believed it was stored. A few per sweep; one found whole is
+     * not looked at again for a week.
+     *
+     * Only a PARTIAL copy is repaired. An item gone altogether is left alone: a relay whose owner
+     * limits its storage removes old media, and sending it back would undo that. [mine] must be
+     * media I posted: mine is the copy that says who may open it.
+     */
+    private suspend fun auditStoredMedia(circleId: String, mine: List<String>) {
+        if (HeavyWorkMonitor.current.suspendHeavyIO || !auditing.compareAndSet(false, true)) return
+        try {
+            val prefs = appContext.getSharedPreferences("haven.mediaaudit", Context.MODE_PRIVATE)
+            val hosted = ownHostedRelayHex()
+            val dests = mediaRelaysFor(circleId).filter { !it.startsWith("s3:") && it != hosted }
+            val candidates = mine.filter { ownCopyIsChunked(it) }.flatMap { ref ->
+                dests.filter { isBackedUp(it, ref) }.map { node ->
+                    (node to ref) to prefs.getLong("$node|$ref", 0L).takeIf { it > 0L }
+                }
+            }
+            val now = nowMs().toLong()
+            for ((node, ref) in MediaHolding.pickForAudit(candidates, now, MediaHolding.AUDIT_PER_PASS)) {
+                val entry = relayEntries[node] ?: continue
+                val base = httpUrlsFor(entry).firstOrNull() ?: continue
+                when (probeHttpHold(ref, base, entry.httpToken)) {
+                    MediaHolding.Verdict.COMPLETE, MediaHolding.Verdict.ABSENT ->
+                        prefs.edit().putLong("$node|$ref", now).apply()
+                    MediaHolding.Verdict.INCOMPLETE -> {
+                        Log.w("MediaSync", "media audit: relay ${node.take(8)} holds only part of ${ref.take(12)} — sending it again")
+                        // With no record of windows already sent, every one goes up again from one
+                        // copy (windows of two seals would join into something nobody can open), the
+                        // manifest last. Not stamped: once re-sent it is checked again.
+                        forgetBackedUpCopy(node, ref)
+                        clearUploaded(node, ref)
+                        enqueueBackup(circleId, ref, mine = true)
+                    }
+                    MediaHolding.Verdict.REFUSED, MediaHolding.Verdict.UNREACHABLE -> {}
+                }
+            }
+        } finally {
+            auditing.set(false)
         }
     }
 
@@ -6891,8 +6942,13 @@ object HavenNet : InboundListener {
     private suspend fun holdsCompleteBlob(ref: String, head: ByteArray?, has: suspend (String) -> Boolean): Boolean {
         if (head == null) return false
         val chunks = parseManifest(head) ?: return true
-        return has(mediaChunkKey(ref, chunks - 1))
+        for (i in 0 until chunks) if (!has(mediaChunkKey(ref, i))) return false
+        return true
     }
+
+    /** Is this device's own copy of [ref] one that is stored in windows? Judged with a margin:
+     *  sealing adds a little, and a "yes" that is wrong costs one small read. */
+    private fun ownCopyIsChunked(ref: String): Boolean = LocalMedia.sizeOf(ref) > mediaChunkBytes - 256 * 1024
 
     /** If [blob] is a chunk manifest, return its chunk count; else null (legacy/small single blob). */
     private fun parseManifest(blob: ByteArray): Int? = HavenKeys.parseManifest(blob)
@@ -8197,6 +8253,7 @@ object HavenNet : InboundListener {
                 }
             },
             chunkCount = { parseManifest(it) },
+            expectChunked = ownCopyIsChunked(ref),
         )
         repeat(p.fullGets) { qaCountHttp(base, "probeGet") }
         return p.verdict
@@ -8613,6 +8670,12 @@ object HavenNet : InboundListener {
      * it stays broken forever while this device keeps reporting the post as safely backed up. The
      * complement of [forgetBackedUp], which drops a whole destination rather than one ref.
      */
+    /** Forget that ONE relay holds [ref] (it was found to hold only part of it). */
+    private fun forgetBackedUpCopy(node: String, ref: String) {
+        ensureLedger()
+        if (backedUp.remove("$node|$ref")) saveBackedUpLedger()
+    }
+
     /** Any relay ever confirmed holding [ref]. */
     private fun everUploaded(ref: String): Boolean { ensureLedger(); return synchronized(backedUp) { backedUp.any { it.endsWith("|$ref") } } }
     private fun forgetBackedUpRef(ref: String) {
@@ -8821,7 +8884,7 @@ object HavenNet : InboundListener {
                     // COMPLETE, not merely present — see holdsCompleteBlob. `has` carries no bytes,
                     // so the manifest is only fetched once chunk 0 proves the blob is chunked (and
                     // the manifest key therefore tiny rather than a whole media file).
-                    val head = if (client.has(mediaChunkKey(ref, 0))) client.get(key) else ByteArray(0)
+                    val head = if (client.has(mediaChunkKey(ref, 0)) || ownCopyIsChunked(ref)) client.get(key) else ByteArray(0)
                     if (holdsCompleteBlob(ref, head) { k -> client.has(k) }) {
                         markBackedUp(nodeHex, ref); landed = true
                     } else {

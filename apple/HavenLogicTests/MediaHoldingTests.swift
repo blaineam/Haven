@@ -158,4 +158,36 @@ final class MediaHoldingTests: XCTestCase {
         XCTAssertEqual(badge(held: [], remote: [], pending: ["x"], progress: 0.5), .uploading(0.5, stuck: false))
         XCTAssertEqual(badge(held: [], remote: [], pending: ["x"], progress: 0.5, stuck: true), .uploading(0.5, stuck: true))
     }
+
+    // MARK: - Gaps anywhere, and the audit
+
+    /// The relay in the field: a first or middle window gone, the manifest and the last one there.
+    func testAGapAnywhereIsIncomplete() async {
+        for gone in 0..<4 {
+            var held = Set(["m"] + (0..<4).map { "m.p/\($0)" })
+            held.remove("m.p/\(gone)")
+            let r = await MediaHolding.probe(
+                manifestKey: "m", chunkKey: { "m.p/\($0)" },
+                head: { held.contains($0) ? .present : .absent },
+                get: { _ in .data(Data("4".utf8)) },
+                chunkCount: { Int(String(decoding: $0, as: UTF8.self)) },
+                expectChunked: true)
+            XCTAssertEqual(r.verdict, .incomplete, "window \(gone) gone")
+        }
+        // Expected in windows but stored whole by someone else: still whole.
+        let whole = await MediaHolding.probe(
+            manifestKey: "m", chunkKey: { "m.p/\($0)" },
+            head: { $0 == "m" ? .present : .absent },
+            get: { _ in .data(Data("not a manifest".utf8)) },
+            chunkCount: { _ in nil }, expectChunked: true)
+        XCTAssertEqual(whole.verdict, .complete)
+    }
+
+    func testTheAuditTakesTheNeverCheckedFirstAndOnlyWhatIsDue() {
+        let every = MediaHolding.auditEveryMs
+        let now = 100 * every
+        let all: [(String, UInt64?)] = [("fresh", now - 1000), ("old", now - 2 * every), ("never", nil), ("due", now - every)]
+        XCTAssertEqual(MediaHolding.pickForAudit(all, now: now, cap: 10), ["never", "old", "due"])
+        XCTAssertEqual(MediaHolding.pickForAudit(all, now: now, cap: 2), ["never", "old"])
+    }
 }

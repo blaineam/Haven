@@ -144,6 +144,8 @@ struct DynState {
     /// media files from disk into RAM (a 600 MB video per pass) and re-uploaded blobs the relays
     /// already held. iOS `MediaBackupLedger` / Android `backedUp` parity.
     media_backed_up: HashSet<String>,
+    /// "dest|ref" → when that copy was last found whole ([`Engine::audit_stored_media`]).
+    media_audited: HashMap<String, u64>,
     media_backed_up_dirty: bool,
     /// Refs whose relay backup a DIRECT peer ask has already prompted us to re-check, and when.
     /// In-session only and throttled to once an hour per ref — see
@@ -1019,6 +1021,9 @@ impl Engine {
             media_backed_up: crate::fs::read_to_string(paths.root.join("media-backed-up.txt"))
                 .map(|t| t.lines().filter(|l| !l.is_empty()).map(str::to_string).collect())
                 .unwrap_or_default(),
+            media_audited: crate::fs::read_to_string(paths.root.join("media-audited.txt"))
+                .map(|t| t.lines().filter_map(|l| l.split_once('\t').and_then(|(k, at)| Some((k.to_string(), at.parse().ok()?)))).collect())
+                .unwrap_or_default(),
             media_unopenable: HashSet::new(),
             web_media_retry: HashMap::new(),
             media_upload_progress: crate::fs::read_to_string(paths.root.join("media-upload-progress.txt"))
@@ -1152,6 +1157,9 @@ impl Engine {
                 .unwrap_or_default(),
             media_backed_up: crate::fs::read_to_string(paths.root.join("media-backed-up.txt"))
                 .map(|t| t.lines().filter(|l| !l.is_empty()).map(str::to_string).collect())
+                .unwrap_or_default(),
+            media_audited: crate::fs::read_to_string(paths.root.join("media-audited.txt"))
+                .map(|t| t.lines().filter_map(|l| l.split_once('\t').and_then(|(k, at)| Some((k.to_string(), at.parse().ok()?)))).collect())
                 .unwrap_or_default(),
             media_unopenable: HashSet::new(),
             web_media_retry: HashMap::new(),
@@ -4366,6 +4374,12 @@ impl Engine {
     /// download of something that is not there asks every relay.
     pub(crate) fn web_reask_delay_ms(tries: u32) -> u64 {
         (10_000u64 << tries.min(8)).min(30 * 60 * 1000)
+    }
+
+    /// For a test: every stored copy is due to be checked again.
+    #[cfg(test)]
+    pub(crate) fn forget_audits(&self) {
+        self.dyn_state.lock().media_audited.clear();
     }
 
     /// For a test: let the next [`Self::media_want`] count as a fresh ask, without waiting.
@@ -9402,6 +9416,7 @@ impl Engine {
         // are re-PUT inside, so the refresh also repairs a relay that lost our entries.
         self.refresh_mailbox(circle_id, &envs).await;
         self.flush_seen_mailbox();
+        self.audit_stored_media(circle_id).await;
         let feed = self.social.feed(circle_id.to_string(), now_ms(), None);
         for item in feed {
             if item.is_me {
@@ -9412,6 +9427,95 @@ impl Engine {
                 }
             }
         }
+    }
+
+    /// My own chunked media that a relay is recorded as holding: is it still whole there? A record
+    /// of an upload was never looked at again, so a window lost afterwards stayed lost: every
+    /// reader got "not found" for it, and this device believed it was stored. A few per pass; one
+    /// found whole is not looked at again for a week.
+    ///
+    /// Only a PARTIAL copy is repaired. An item gone altogether is left alone: a relay whose owner
+    /// limits its storage removes old media, and sending it back would undo that. Only media I
+    /// posted: mine is the copy that says who may open it.
+    pub(crate) async fn audit_stored_media(self: &Arc<Self>, circle_id: &str) {
+        use crate::mediaholding::{pick_for_audit, Verdict, AUDIT_PER_PASS};
+        let mut mine: Vec<String> = Vec::new();
+        for item in self.social.feed(circle_id.to_string(), now_ms(), None) {
+            let own = item.is_me.then_some(item.media).into_iter().flatten();
+            let said = item.comments.into_iter().filter(|c| c.is_me).flat_map(|c| c.media);
+            for r in own.chain(said) {
+                if !mine.contains(&r) && self.own_copy_is_chunked(&r) {
+                    mine.push(r);
+                }
+            }
+        }
+        if mine.is_empty() {
+            return;
+        }
+        let hosted = self.relay_host.lock().as_ref().map(|h| h.node_id_hex());
+        let dests: Vec<String> = self
+            .media_dests(circle_id)
+            .into_iter()
+            .filter(|d| !d.starts_with("s3:") && hosted.as_deref() != Some(d.as_str()))
+            .collect();
+        let candidates: Vec<((String, String), Option<u64>)> = {
+            let st = self.dyn_state.lock();
+            dests
+                .iter()
+                .flat_map(|d| mine.iter().map(move |r| (d.clone(), r.clone())))
+                .filter(|(d, r)| st.media_backed_up.contains(&format!("{d}|{r}")))
+                .map(|(d, r)| {
+                    let last = st.media_audited.get(&format!("{d}|{r}")).copied();
+                    ((d, r), last)
+                })
+                .collect()
+        };
+        let mut checked = false;
+        for (dest, reference) in pick_for_audit(candidates, now_ms(), AUDIT_PER_PASS) {
+            let Some((urls, token)) = self.relay_http_reachable(&dest) else { continue };
+            let Some(base) = urls.iter().find(|u| !self.http_url_bad(u)) else { continue };
+            match self.probe_http_hold(&reference, base, &token).await {
+                Verdict::Complete | Verdict::Absent => {}
+                Verdict::Incomplete => {
+                    log::warn!(
+                        "media audit: relay {} holds only part of {} — sending it again",
+                        &dest[..8.min(dest.len())],
+                        short(&reference)
+                    );
+                    self.forget_media_copy(&dest, &reference);
+                    // No record of windows already sent, so every one goes up again from this copy
+                    // (windows of two different seals would join into something nobody can open),
+                    // and the manifest last.
+                    if !self.upload_media(circle_id, &reference).await || !self.media_backed_up_has(&dest, &reference) {
+                        continue; // not repaired: due again next pass
+                    }
+                }
+                Verdict::Refused | Verdict::Unreachable => continue,
+            }
+            self.dyn_state.lock().media_audited.insert(format!("{dest}|{reference}"), now_ms());
+            checked = true;
+        }
+        if checked {
+            self.flush_media_audited();
+        }
+    }
+
+    /// Forget that `dest` holds `reference`, and anything sent to it so far.
+    fn forget_media_copy(&self, dest: &str, reference: &str) {
+        {
+            let mut st = self.dyn_state.lock();
+            if st.media_backed_up.remove(&format!("{dest}|{reference}")) {
+                st.media_backed_up_dirty = true;
+            }
+        }
+        self.record_media_upload_progress(dest, reference, "", 0);
+        self.flush_media_backed_up();
+    }
+
+    fn flush_media_audited(&self) {
+        let snapshot: Vec<String> =
+            self.dyn_state.lock().media_audited.iter().map(|(k, at)| format!("{k}\t{at}")).collect();
+        let _ = crate::fs::write(self.paths.root.join("media-audited.txt"), snapshot.join("\n"));
     }
 
     /// Refresh the liveness of `envs` (my deterministically re-sealed envelopes) on every iroh
@@ -10957,6 +11061,14 @@ impl Engine {
     /// Does the relay behind `base` hold a COMPLETE copy of `reference`? HEAD-first
     /// (`mediaholding::probe`): the old probe GET the whole blob — every photo, in full — just to
     /// learn "yes"; full GETs now happen only against a relay that won't answer HEAD.
+    /// Is this device's own copy of `reference` one that is stored in windows?
+    fn own_copy_is_chunked(&self, reference: &str) -> bool {
+        self.media
+            .sealed_path(reference)
+            .and_then(|p| crate::fs::metadata(&p).ok())
+            .is_some_and(|m| m.len() > MEDIA_CHUNK_BYTES as u64)
+    }
+
     async fn probe_http_hold(self: &Arc<Self>, reference: &str, base: &str, token: &str) -> crate::mediaholding::Verdict {
         use crate::mediaholding::Fetch;
         let (verdict, full_gets) = crate::mediaholding::probe(
@@ -10972,6 +11084,7 @@ impl Engine {
                 }
             },
             |m| Self::parse_manifest(m),
+            self.own_copy_is_chunked(reference),
         )
         .await;
         if full_gets > 0 {
@@ -11470,15 +11583,18 @@ impl Engine {
                             let chunked = client
                                 .has(Self::media_chunk_key(reference, 0))
                                 .await
-                                .unwrap_or(false);
+                                .unwrap_or(false)
+                                || self.own_copy_is_chunked(reference);
                             let head = if chunked { client.get(key.clone()).await } else { None };
-                            let probe = head
-                                .as_deref()
-                                .and_then(|h| Self::completeness_probe_key(reference, h));
-                            let complete = match probe {
-                                None => true,
-                                Some(k) => client.has(k).await.unwrap_or(false),
-                            };
+                            let mut complete = true;
+                            if let Some(n) = head.as_deref().and_then(Self::parse_manifest) {
+                                for i in 0..n {
+                                    if !client.has(Self::media_chunk_key(reference, i)).await.unwrap_or(false) {
+                                        complete = false;
+                                        break;
+                                    }
+                                }
+                            }
                             if complete {
                                 self.mark_media_backed_up(&node_hex, reference);
                                 landed = true;

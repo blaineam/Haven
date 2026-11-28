@@ -9,6 +9,16 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Fixed
+- **Videos with a piece missing from a relay are sent again.** A relay in the field held 54 of 368
+  large items with a chunk gone, and nothing would ever repair them: a record that an upload had
+  happened was never looked at again, and the completeness check looked only at the first and last
+  chunk, taking a missing first one to mean the item was not chunked. Every chunk is now checked,
+  and each app (iPhone, iPad, Mac, Android, desktop) goes back over the large media it posted, a few
+  items every couple of minutes and each about weekly. A partial copy is sent again whole. An item
+  gone altogether is left alone, so a relay owner's storage limits still hold. The device that
+  posted it must still have it.
+
 ## 2.2.5 (2026-11-27)
 
 ### Fixed (relay and media loading)

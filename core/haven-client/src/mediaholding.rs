@@ -52,9 +52,14 @@ pub enum Verdict {
 }
 
 /// Does a relay hold a COMPLETE copy, as cheaply as possible? HEAD the manifest key (absent →
-/// `Absent`); HEAD chunk 0 (absent → unchunked, presence is completeness); chunked → GET the
-/// ~100-byte manifest for the window count and HEAD the LAST window (the old tail check). A relay
-/// that won't answer HEAD gets exactly the old GET probe. The second value counts GETs of a key that
+/// `Absent`); HEAD chunk 0. Chunked → GET the ~100-byte manifest for the window count and HEAD
+/// EVERY window: a relay in the field held 54 items with a window missing, 25 of them the first
+/// and 18 in the middle, and the check of chunk 0 and the last one called them complete.
+///
+/// `expect_chunked` is what this device knows from its own copy's size. Without it a missing chunk
+/// 0 reads as "not chunked, so being there is being complete"; with it, the key is read and, if it
+/// is a manifest, every window it names is checked. A relay that won't answer HEAD gets exactly the
+/// old GET probe. The second value counts GETs of a key that
 /// may be a whole blob (the QA "probeGet" signal); the tiny manifest GET is not one.
 pub async fn probe<H, HF, G, GF>(
     manifest_key: &str,
@@ -62,6 +67,7 @@ pub async fn probe<H, HF, G, GF>(
     head: H,
     get: G,
     chunk_count: impl Fn(&[u8]) -> Option<usize>,
+    expect_chunked: bool,
 ) -> (Verdict, u32)
 where
     H: Fn(String) -> HF,
@@ -76,8 +82,10 @@ where
         Head::Unsupported => return legacy_probe(manifest_key, &chunk_key, &get, &chunk_count).await,
         Head::Present => {}
     }
-    match head(chunk_key(0)).await {
-        Head::Absent => return (Verdict::Complete, 0), // not chunked → presence is completeness
+    let first = head(chunk_key(0)).await;
+    match first {
+        Head::Absent if !expect_chunked => return (Verdict::Complete, 0), // not chunked → presence is completeness
+        Head::Absent => {}
         Head::Refused => return (Verdict::Refused, 0),
         Head::Unreachable => return (Verdict::Unreachable, 0),
         Head::Unsupported => return legacy_probe(manifest_key, &chunk_key, &get, &chunk_count).await,
@@ -93,12 +101,33 @@ where
         Some(n) if n > 0 => n,
         _ => return (Verdict::Complete, 0),
     };
-    match head(chunk_key(n - 1)).await {
-        Head::Present => (Verdict::Complete, 0),
-        Head::Absent => (Verdict::Incomplete, 0),
-        Head::Refused => (Verdict::Refused, 0),
-        Head::Unreachable | Head::Unsupported => (Verdict::Unreachable, 0),
+    if first == Head::Absent {
+        return (Verdict::Incomplete, 0); // a manifest, and its first window is gone
     }
+    for i in 1..n {
+        match head(chunk_key(i)).await {
+            Head::Present => {}
+            Head::Absent => return (Verdict::Incomplete, 0),
+            Head::Refused => return (Verdict::Refused, 0),
+            Head::Unreachable | Head::Unsupported => return (Verdict::Unreachable, 0),
+        }
+    }
+    (Verdict::Complete, 0)
+}
+
+// ---- audit: what was stored whole may not be whole now ----------------------------------------
+
+/// How long a copy that checked out complete is trusted before it is looked at again.
+pub const AUDIT_EVERY_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+/// Copies checked per pass of the periodic backfill (about one pass every two minutes).
+pub const AUDIT_PER_PASS: usize = 6;
+
+/// Which copies to check now: those never checked first, then the longest unchecked, only ones
+/// that are due, at most `cap`. Each candidate carries when it was last found complete.
+pub fn pick_for_audit<K>(mut candidates: Vec<(K, Option<u64>)>, now: u64, cap: usize) -> Vec<K> {
+    candidates.retain(|(_, last)| last.map_or(true, |at| now.saturating_sub(at) >= AUDIT_EVERY_MS));
+    candidates.sort_by_key(|(_, last)| last.unwrap_or(0));
+    candidates.into_iter().take(cap).map(|(k, _)| k).collect()
 }
 
 async fn legacy_probe<G, GF>(
@@ -177,6 +206,7 @@ mod tests {
                 }
             },
             chunks,
+            false,
         )
         .await
     }
@@ -213,6 +243,54 @@ mod tests {
         assert!(f.lock().unwrap().gets.iter().all(|k| k == "m"), "only the manifest is ever GET");
     }
 
+    async fn run_expecting_chunks(f: Arc<Mutex<Fake>>) -> Verdict {
+        let (fh, fg) = (f.clone(), f.clone());
+        probe(
+            "m",
+            |i| format!("m.p/{i}"),
+            move |k| {
+                let f = fh.clone();
+                async move { if f.lock().unwrap().store.contains_key(&k) { Head::Present } else { Head::Absent } }
+            },
+            move |k| {
+                let f = fg.clone();
+                async move { f.lock().unwrap().store.get(&k).cloned().map(Fetch::Data).unwrap_or(Fetch::Miss) }
+            },
+            chunks,
+            true,
+        )
+        .await
+        .0
+    }
+
+    /// The relay in the field: a first or middle window gone, the manifest and the last one there.
+    #[tokio::test]
+    async fn a_gap_anywhere_is_incomplete() {
+        for gone in 0..4 {
+            let f = Arc::new(Mutex::new(Fake::default()));
+            {
+                let mut g = f.lock().unwrap();
+                g.store.insert("m".into(), manifest(4));
+                for i in (0..4).filter(|i| *i != gone) {
+                    g.store.insert(format!("m.p/{i}"), vec![1]);
+                }
+            }
+            assert_eq!(run_expecting_chunks(f).await, Verdict::Incomplete, "window {gone} gone");
+        }
+        // A copy this device expects chunks of, stored whole by someone else, is still whole.
+        let f = Arc::new(Mutex::new(Fake::default()));
+        f.lock().unwrap().store.insert("m".into(), vec![0; 100]);
+        assert_eq!(run_expecting_chunks(f).await, Verdict::Complete);
+    }
+
+    #[test]
+    fn the_audit_takes_the_never_checked_first_and_only_what_is_due() {
+        let now = 100 * AUDIT_EVERY_MS;
+        let all = vec![("fresh", Some(now - 1000)), ("old", Some(now - 2 * AUDIT_EVERY_MS)), ("never", None), ("due", Some(now - AUDIT_EVERY_MS))];
+        assert_eq!(pick_for_audit(all.clone(), now, 10), ["never", "old", "due"]);
+        assert_eq!(pick_for_audit(all, now, 2), ["never", "old"]);
+    }
+
     #[tokio::test]
     async fn absent_is_one_head_and_old_relays_fall_back_to_get() {
         let f = Arc::new(Mutex::new(Fake::default()));
@@ -225,9 +303,9 @@ mod tests {
 
     #[tokio::test]
     async fn refusal_is_not_absence() {
-        let v = probe("m", |i| i.to_string(), |_| async { Head::Refused }, |_| async { Fetch::Miss }, |_| None).await;
+        let v = probe("m", |i| i.to_string(), |_| async { Head::Refused }, |_| async { Fetch::Miss }, |_| None, false).await;
         assert_eq!(v.0, Verdict::Refused);
-        let v = probe("m", |i| i.to_string(), |_| async { Head::Unsupported }, |_| async { Fetch::Refused }, |_| None).await;
+        let v = probe("m", |i| i.to_string(), |_| async { Head::Unsupported }, |_| async { Fetch::Refused }, |_| None, false).await;
         assert_eq!(v.0, Verdict::Refused);
     }
 }

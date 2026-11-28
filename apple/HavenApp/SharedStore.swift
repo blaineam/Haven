@@ -482,6 +482,14 @@ enum MediaBackupLedger {
         MediaLedgerChanges.shared.note(ref)
     }
 
+    /// Forget that ONE destination holds `ref` (it was found to hold only part of it).
+    static func forget(_ ref: String, on dest: String) {
+        guard set.remove("\(dest)|\(ref)") != nil else { return }
+        byRef[ref]?.remove(dest)
+        UserDefaults.standard.set(Array(set), forKey: defaultsKey)
+        MediaLedgerChanges.shared.note(ref)
+    }
+
     /// Forget a destination's confirmations (e.g. a relay was wiped/forgotten) so we re-mirror to it.
     static func forgetDest(_ dest: String) {
         let before = set.count
@@ -808,7 +816,19 @@ enum SharedStore {
                                           has: (String) async -> Bool) async -> Bool {
         guard let head else { return false }
         guard let chunks = parseManifest(head), chunks > 0 else { return true }
-        return await has(chunkKey(ref, chunks - 1))
+        for i in 0..<chunks {
+            if !(await has(chunkKey(ref, i))) { return false }
+        }
+        return true
+    }
+
+    /// Is this device's own copy of `ref` one that is stored in windows? Judged with a margin:
+    /// sealing adds a little, and a "yes" that is wrong costs one small read.
+    private static func ownCopyIsChunked(_ ref: String) -> Bool {
+        guard let url = MediaStore.shared.storagePath(for: ref),
+              let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int
+        else { return false }
+        return size > mediaChunkBytes - 256 * 1024
     }
 
     // MARK: - Resumable chunked restore (.part bookkeeping)
@@ -1177,7 +1197,7 @@ enum SharedStore {
                 // manifest rather than a whole media file: reading a full blob here is precisely the
                 // trap `localHas` was introduced to avoid.
                 if !force, RelayHost.shared.localHas(key(ref)) {
-                    let head: Data? = RelayHost.shared.localHas(chunkKey(ref, 0))
+                    let head: Data? = RelayHost.shared.localHas(chunkKey(ref, 0)) || ownCopyIsChunked(ref)
                         ? RelayHost.shared.localGet(key(ref))
                         : Data()   // not chunked → presence is completeness
                     if await holdsCompleteBlob(ref, head: head, has: { RelayHost.shared.localHas($0) }) {
@@ -1273,7 +1293,8 @@ enum SharedStore {
                         // Complete, not merely present — see `holdsCompleteBlob`. `has` carries no
                         // bytes, so the manifest is only GET-ed once chunk 0 proves the blob is
                         // chunked (and therefore that the manifest key is tiny).
-                        let head: Data? = try await c.has(key: chunkKey(ref, 0))
+                        let firstThere = try await c.has(key: chunkKey(ref, 0))
+                        let head: Data? = firstThere || ownCopyIsChunked(ref)
                             ? await c.get(key: key(ref))
                             : Data()
                         if await holdsCompleteBlob(ref, head: head, has: { (try? await c.has(key: $0)) ?? false }) {
@@ -2353,9 +2374,62 @@ enum SharedStore {
                 case .failure: return .unreachable
                 }
             },
-            chunkCount: { parseManifest($0) })
+            chunkCount: { parseManifest($0) },
+            expectChunked: ownCopyIsChunked(ref))
         for _ in 0..<r.fullGets { qaCount(base, "probeGet") }
         return r.verdict
+    }
+
+    // MARK: - Audit of stored media
+
+    private static let auditedKey = "haven.media.audited.v1"
+    private static var auditing = false
+
+    /// My own chunked media that a relay is recorded as holding: is it still whole there? A record
+    /// of an upload was never looked at again, so a window lost afterwards stayed lost: every
+    /// reader got "not found" for it, and this device believed it was stored. A few per pass; one
+    /// found whole is not looked at again for a week.
+    ///
+    /// Only a PARTIAL copy is repaired. An item gone altogether is left alone: a relay whose owner
+    /// limits its storage removes old media, and sending it back would undo that. `mine` must be
+    /// media I posted: mine is the copy that says who may open it.
+    static func auditStoredMedia(mine: [(ref: String, circleId: String)], engine: Engine) async {
+        guard !auditing, !ThermalPolicy.suspendHeavyIO else { return }
+        auditing = true
+        defer { auditing = false }
+        var audited = (UserDefaults.standard.dictionary(forKey: auditedKey) as? [String: NSNumber]) ?? [:]
+        let hosted = RelayHost.shared.serving ? RelayHost.shared.nodeId : ""
+        var candidates: [((dest: String, ref: String, circle: String), UInt64?)] = []
+        var seen = Set<String>()
+        for item in mine where ownCopyIsChunked(item.ref) {
+            for node in mediaDests(item.circleId) where node != hosted && MediaBackupLedger.has(node, item.ref) {
+                let k = "\(node)|\(item.ref)"
+                guard seen.insert(k).inserted else { continue }
+                candidates.append(((node, item.ref, item.circleId), audited[k]?.uint64Value))
+            }
+        }
+        let now = UInt64(Date().timeIntervalSince1970 * 1000)
+        var changed = false
+        for c in MediaHolding.pickForAudit(candidates, now: now, cap: MediaHolding.auditPerPass) {
+            guard let http = RelayMailboxStore.shared.httpInterface(c.dest),
+                  let base = http.urls.first(where: { !httpUrlBad($0) }) else { continue }
+            switch await probeHttpHold(c.ref, base: base, token: http.token) {
+            case .complete, .absent:
+                audited["\(c.dest)|\(c.ref)"] = NSNumber(value: now)
+                changed = true
+            case .incomplete:
+                HavenLog.sync("media audit: relay \(c.dest.prefix(8)) holds only part of \(c.ref.prefix(12)) — sending it again")
+                // With no record of windows already sent, every one goes up again from one copy
+                // (windows of two seals would join into something nobody can open), manifest last.
+                // Not stamped: once re-sent it is checked again.
+                MediaBackupLedger.forget(c.ref, on: c.dest)
+                MediaUploadResume.clear(dest: c.dest, ref: c.ref)
+                MediaBackupQueue.shared.enqueue(c.ref, circleId: c.circle, engine: engine, mine: true)
+            case .refused, .unreachable:
+                continue
+            }
+        }
+        if changed { UserDefaults.standard.set(audited, forKey: auditedKey) }
     }
 
     /// PUT one key. `.success` = stored; `.failure(RelayForbidden)` = the relay is up and would take

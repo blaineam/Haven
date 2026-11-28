@@ -44,8 +44,11 @@ object MediaHolding {
 
     /**
      * Does a relay hold a COMPLETE copy, as cheaply as possible? HEAD the manifest key (absent →
-     * ABSENT); HEAD chunk 0 (absent → unchunked, presence is completeness); chunked → GET the ~100-byte
-     * manifest for the window count and HEAD the LAST window (the `holdsCompleteBlob` tail check).
+     * ABSENT); HEAD chunk 0; chunked → GET the ~100-byte manifest for the window count and HEAD
+     * EVERY window: a relay in the field held 54 items with a window missing, 25 of them the first
+     * and 18 in the middle, and checking chunk 0 and the last called them complete. [expectChunked]
+     * is what this device knows from its own copy's size; without it a missing chunk 0 reads as "not
+     * chunked, so being there is being complete".
      * A relay that won't answer HEAD gets exactly the old GET probe. [Probe.fullGets] counts GETs of a
      * key that may be a whole blob (the QA "probeGet" counter); the tiny manifest GET is not one.
      */
@@ -55,35 +58,64 @@ object MediaHolding {
         head: suspend (String) -> Head,
         get: suspend (String) -> Fetch,
         chunkCount: (ByteArray) -> Int?,
+        expectChunked: Boolean = false,
     ): Probe {
         return when (head(manifestKey)) {
             Head.REFUSED -> Probe(Verdict.REFUSED, 0)
             Head.UNREACHABLE -> Probe(Verdict.UNREACHABLE, 0)
             Head.ABSENT -> Probe(Verdict.ABSENT, 0)
             Head.UNSUPPORTED -> legacyProbe(manifestKey, chunkKey, get, chunkCount)
-            Head.PRESENT -> when (head(chunkKey(0))) {
-                Head.ABSENT -> Probe(Verdict.COMPLETE, 0)
-                Head.REFUSED -> Probe(Verdict.REFUSED, 0)
-                Head.UNREACHABLE -> Probe(Verdict.UNREACHABLE, 0)
-                Head.UNSUPPORTED -> legacyProbe(manifestKey, chunkKey, get, chunkCount)
-                Head.PRESENT -> when (val m = get(manifestKey)) {
-                    is Fetch.Refused -> Probe(Verdict.REFUSED, 0)
-                    is Fetch.Unreachable -> Probe(Verdict.UNREACHABLE, 0)
-                    is Fetch.Miss -> Probe(Verdict.ABSENT, 0)
-                    is Fetch.Data -> {
-                        val n = chunkCount(m.bytes)
-                        if (n == null || n <= 0) Probe(Verdict.COMPLETE, 0)
-                        else when (head(chunkKey(n - 1))) {
-                            Head.PRESENT -> Probe(Verdict.COMPLETE, 0)
-                            Head.ABSENT -> Probe(Verdict.INCOMPLETE, 0)
-                            Head.REFUSED -> Probe(Verdict.REFUSED, 0)
-                            Head.UNREACHABLE, Head.UNSUPPORTED -> Probe(Verdict.UNREACHABLE, 0)
+            Head.PRESENT -> {
+                val first = head(chunkKey(0))
+                when {
+                    first == Head.ABSENT && !expectChunked -> Probe(Verdict.COMPLETE, 0)
+                    first == Head.REFUSED -> Probe(Verdict.REFUSED, 0)
+                    first == Head.UNREACHABLE -> Probe(Verdict.UNREACHABLE, 0)
+                    first == Head.UNSUPPORTED -> legacyProbe(manifestKey, chunkKey, get, chunkCount)
+                    else -> when (val m = get(manifestKey)) {
+                        is Fetch.Refused -> Probe(Verdict.REFUSED, 0)
+                        is Fetch.Unreachable -> Probe(Verdict.UNREACHABLE, 0)
+                        is Fetch.Miss -> Probe(Verdict.ABSENT, 0)
+                        is Fetch.Data -> {
+                            val n = chunkCount(m.bytes)
+                            when {
+                                n == null || n <= 0 -> Probe(Verdict.COMPLETE, 0)
+                                first == Head.ABSENT -> Probe(Verdict.INCOMPLETE, 0) // a manifest, its first window gone
+                                else -> everyWindow(n, chunkKey, head)
+                            }
                         }
                     }
                 }
             }
         }
     }
+
+    private suspend fun everyWindow(n: Int, chunkKey: (Int) -> String, head: suspend (String) -> Head): Probe {
+        for (i in 1 until n) {
+            when (head(chunkKey(i))) {
+                Head.PRESENT -> {}
+                Head.ABSENT -> return Probe(Verdict.INCOMPLETE, 0)
+                Head.REFUSED -> return Probe(Verdict.REFUSED, 0)
+                Head.UNREACHABLE, Head.UNSUPPORTED -> return Probe(Verdict.UNREACHABLE, 0)
+            }
+        }
+        return Probe(Verdict.COMPLETE, 0)
+    }
+
+    // ---- Audit: what was stored whole may not be whole now ----
+
+    /** How long a copy found complete is trusted before it is looked at again. */
+    const val AUDIT_EVERY_MS = 7L * 24 * 60 * 60 * 1000
+    /** Copies checked per backfill sweep. */
+    const val AUDIT_PER_PASS = 6
+
+    /** Which copies to check now: those never checked first, then the longest unchecked, only ones
+     *  that are due, at most [cap]. Each candidate carries when it was last found complete. */
+    fun <K> pickForAudit(candidates: List<Pair<K, Long?>>, now: Long, cap: Int): List<K> =
+        candidates.filter { (_, last) -> last == null || now - last >= AUDIT_EVERY_MS }
+            .sortedBy { it.second ?: 0L }
+            .take(cap)
+            .map { it.first }
 
     private suspend fun legacyProbe(
         manifestKey: String, chunkKey: (Int) -> String,

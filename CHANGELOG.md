@@ -9,14 +9,20 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
-### Fixed
-- Haven in a browser no longer downloads a whole mailbox, one entry at a time, when it reaches a
-  relay more than ten minutes after linking, or after "Load from relays instead". It reads the
-  newest stretch of each mailbox, and older entries when you scroll to the end.
-
 ## 2.2.5 (2026-11-27)
 
 ### Fixed (relay and media loading)
+- **Videos with a piece missing from a relay are sent again.** A relay in the field held 54 of 368
+  large items with a chunk gone, and nothing would ever repair them: a record that an upload had
+  happened was never looked at again, and the completeness check looked only at the first and last
+  chunk, taking a missing first one to mean the item was not chunked. Every chunk is now checked,
+  and each app (iPhone, iPad, Mac, Android, desktop) goes back over the large media it posted, a few
+  items every couple of minutes and each about weekly. A partial copy is sent again whole. An item
+  gone altogether is left alone, so a relay owner's storage limits still hold. The device that
+  posted it must still have it.
+- Haven in a browser no longer downloads a whole mailbox, one entry at a time, when it reaches a
+  relay more than ten minutes after linking, or after "Load from relays instead". It reads the
+  newest stretch of each mailbox, and older entries when you scroll to the end.
 - **A relay's storage limits no longer leave half a video.** The age and size limits worked file by
   file, and a video is a manifest plus chunk files, the first chunks the oldest: a limit could delete
   one chunk and keep the rest, leaving a video no one could load that its uploader still counted as

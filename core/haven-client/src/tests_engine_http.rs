@@ -1304,6 +1304,40 @@ fn the_pages_asking_again_backs_off() {
     assert!(tries <= 10, "{tries}");
 }
 
+/// A relay loses a window of a video it was given whole. The record that it holds the video was
+/// never looked at again; now it is, and every window goes up again, first and middle ones too.
+#[tokio::test]
+async fn a_video_with_a_window_missing_from_the_relay_is_sent_again() {
+    let stub = Stub::start().await;
+    let (p, _) = new_engine(179);
+    wire_to(&p, &stub).await;
+    let video: Vec<u8> = (0..17 * 1024 * 1024usize).map(|i| (i % 251) as u8).collect();
+    let r = p.add_local_media(DEFAULT_CIRCLE, &video, true);
+    p.social.post(DEFAULT_CIRCLE.into(), "clip".into(), vec![r.clone()], None, None, false, false, now_ms()).unwrap();
+    assert!(p.upload_media(DEFAULT_CIRCLE, &r).await);
+    let windows = stub.keys_with(&format!("{r}.p/"));
+    assert_eq!(windows.len(), 3, "{windows:?}");
+
+    for gone in 0..windows.len() {
+        let lost = format!("{}{gone}", &windows[0][..windows[0].len() - 1]);
+        stub.store.lock().remove(&lost).expect("it was there");
+        assert!(p.upload_media(DEFAULT_CIRCLE, &r).await, "the record says it is stored");
+        assert!(!stub.store.lock().contains_key(&lost), "so the ordinary upload leaves the gap");
+        p.forget_audits(); // a week later
+        p.audit_stored_media(DEFAULT_CIRCLE).await;
+        assert!(stub.store.lock().contains_key(&lost), "window {gone} is back");
+    }
+    // Found whole, it is left alone until it is due again.
+    let puts = stub.media_puts();
+    p.audit_stored_media(DEFAULT_CIRCLE).await;
+    assert_eq!(stub.media_puts(), puts);
+    // Gone altogether (a relay's storage limit): not sent back.
+    stub.store.lock().retain(|k, _| !k.contains(&r));
+    p.forget_audits();
+    p.audit_stored_media(DEFAULT_CIRCLE).await;
+    assert_eq!(stub.media_puts(), puts, "what an owner's limit removed stays removed");
+}
+
 /// DECISIONS D27, end to end over a relay: a photo sealed before the browser was linked, under a
 /// circle key every device has since deleted, does not open with anything the browser was handed.
 /// It asks; the account's other device reads the end of the blob from the relay and answers; the

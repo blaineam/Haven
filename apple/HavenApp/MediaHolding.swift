@@ -78,7 +78,11 @@ enum MediaHolding {
     ///   * HEAD manifest key — absent → `.absent`.
     ///   * HEAD chunk 0 — absent → the blob is unchunked, and presence IS completeness.
     ///   * Chunked: GET the manifest (~100 bytes, it is a manifest now) for the window count, then
-    ///     HEAD the LAST window — the same tail check `holdsCompleteBlob` has always made.
+    ///     HEAD EVERY window. A relay in the field held 54 items with a window missing, 25 of them
+    ///     the first and 18 in the middle; checking chunk 0 and the last called them complete.
+    ///
+    /// `expectChunked` is what this device knows from its own copy's size. Without it a missing
+    /// chunk 0 reads as "not chunked, so being there is being complete".
     ///
     /// A relay that answers HEAD with `.unsupported` gets exactly the old behaviour (full GET of the
     /// manifest key, then a GET of the last window), so an old relay or an odd proxy never loses
@@ -87,7 +91,8 @@ enum MediaHolding {
     static func probe(manifestKey: String, chunkKey: (Int) -> String,
                       head: (String) async -> Head,
                       get: (String) async -> Fetch,
-                      chunkCount: (Data) -> Int?) async -> (verdict: Verdict, fullGets: Int) {
+                      chunkCount: (Data) -> Int?,
+                      expectChunked: Bool = false) async -> (verdict: Verdict, fullGets: Int) {
         switch await head(manifestKey) {
         case .refused: return (.refused, 0)
         case .unreachable: return (.unreachable, 0)
@@ -95,13 +100,14 @@ enum MediaHolding {
         case .unsupported:
             return await legacyProbe(manifestKey: manifestKey, chunkKey: chunkKey, get: get, chunkCount: chunkCount)
         case .present:
-            switch await head(chunkKey(0)) {
-            case .absent: return (.complete, 0)   // not chunked → presence is completeness
+            let first = await head(chunkKey(0))
+            switch first {
+            case .absent where !expectChunked: return (.complete, 0)   // not chunked → presence is completeness
             case .refused: return (.refused, 0)
             case .unreachable: return (.unreachable, 0)
             case .unsupported:
                 return await legacyProbe(manifestKey: manifestKey, chunkKey: chunkKey, get: get, chunkCount: chunkCount)
-            case .present:
+            case .present, .absent:
                 // Chunked: the manifest key holds a tiny manifest, so this GET is cheap.
                 switch await get(manifestKey) {
                 case .refused: return (.refused, 0)
@@ -109,15 +115,36 @@ enum MediaHolding {
                 case .miss: return (.absent, 0)   // vanished between the two asks
                 case .data(let m):
                     guard let n = chunkCount(m), n > 0 else { return (.complete, 0) }
-                    switch await head(chunkKey(n - 1)) {
-                    case .present: return (.complete, 0)
-                    case .absent: return (.incomplete, 0)
-                    case .refused: return (.refused, 0)
-                    case .unreachable, .unsupported: return (.unreachable, 0)
+                    if first == .absent { return (.incomplete, 0) }   // a manifest, its first window gone
+                    for i in stride(from: 1, to: n, by: 1) {
+                        switch await head(chunkKey(i)) {
+                        case .present: continue
+                        case .absent: return (.incomplete, 0)
+                        case .refused: return (.refused, 0)
+                        case .unreachable, .unsupported: return (.unreachable, 0)
+                        }
                     }
+                    return (.complete, 0)
                 }
             }
         }
+    }
+
+    // MARK: - Audit: what was stored whole may not be whole now
+
+    /// How long a copy found complete is trusted before it is looked at again.
+    static let auditEveryMs: UInt64 = 7 * 24 * 60 * 60 * 1000
+    /// Copies checked per pass of the periodic backfill (about one pass every two minutes).
+    static let auditPerPass = 6
+
+    /// Which copies to check now: those never checked first, then the longest unchecked, only ones
+    /// that are due, at most `cap`. Each candidate carries when it was last found complete.
+    static func pickForAudit<K>(_ candidates: [(K, UInt64?)], now: UInt64, cap: Int) -> [K] {
+        candidates.filter { c in c.1.map { now >= $0 && now - $0 >= auditEveryMs } ?? true }
+            .enumerated()
+            .sorted { a, b in (a.element.1 ?? 0, a.offset) < (b.element.1 ?? 0, b.offset) }
+            .prefix(cap)
+            .map(\.element.0)
     }
 
     /// The pre-HEAD probe, kept verbatim as the fallback.

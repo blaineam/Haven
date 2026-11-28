@@ -243,7 +243,11 @@ impl Want {
     /// listed them). `newest_first` says that order is by arrival, newest first.
     pub fn plan_backlog(&mut self, pair: &str, backlog: &[String], newest_first: bool, now: u64) -> BacklogPlan {
         let mut plan = BacklogPlan::default();
-        if self.skips_backlog_of(pair, now) {
+        // Newest first, the first listing is bounded whenever it happens: a relay reached late
+        // (its address had moved) or read after "load from relays" must not be drained whole.
+        // In hash order the window decides, since skipping there leaves nothing recent.
+        let first_ordered = newest_first && !self.baselined.iter().any(|p| p == pair);
+        if first_ordered || self.skips_backlog_of(pair, now) {
             self.baselined.push(pair.to_string());
             // In hash order nothing can be said about which entries are recent: leave them all.
             let keep = if newest_first { RELAY_STRETCH.min(backlog.len()) } else { 0 };
@@ -259,7 +263,7 @@ impl Want {
         }
         // Skipped whole while its relay could not order a listing, and the relay now can (it was
         // upgraded): the newest stretch is read after all, once.
-        if newest_first && !self.fallback && !self.ordered.iter().any(|p| p == pair) {
+        if newest_first && !self.ordered.iter().any(|p| p == pair) {
             self.ordered.push(pair.to_string());
             let keep = RELAY_STRETCH.min(backlog.len());
             plan.reopen = backlog[..keep].to_vec();
@@ -586,7 +590,7 @@ impl Engine {
             // The next stretch of every mailbox that still has one, on relays that list newest
             // first. One request per stretch: asked again only once this one has been taken.
             let relays: Vec<String> =
-                if w.fallback || !w.more_pairs.is_empty() { Vec::new() } else { w.floors.keys().cloned().collect() };
+                if !w.more_pairs.is_empty() { Vec::new() } else { w.floors.keys().cloned().collect() };
             w.more_pairs.extend(relays.iter().cloned());
             // The next pages from my other devices, only once the pages already allowed have
             // been read: a burst of scroll events must not turn into the whole history.
@@ -625,8 +629,10 @@ impl Engine {
             }
             w.fallback = true;
             w.baselined.clear();
+            w.ordered.clear();
             w.floors.clear();
             w.more_pairs.clear();
+            w.skipped = 0;
             let _ = p.save(&self.paths);
         }
         {
@@ -947,6 +953,29 @@ mod tests {
         w.more_pairs.push("r|d".into());
         assert_eq!(w.plan_backlog("r|d", &few, true, 3_000), BacklogPlan::default());
         assert!(w.floors.is_empty() && w.more_pairs.is_empty());
+    }
+
+    /// A relay that could not be reached at linking (a free tunnel that had moved) is listed
+    /// long after the ask, and "Load from relays instead" ends the wait. Neither may turn into a
+    /// download of the whole mailbox: a browser read tens of thousands of envelopes that way.
+    #[test]
+    fn a_newest_first_mailbox_is_never_drained_however_late_or_after_the_fallback() {
+        let all = keys(RELAY_STRETCH * 3);
+        for (late, fallback) in [(true, false), (false, true), (true, true)] {
+            let mut w = Want { account: "a".into(), at: 1_000, fallback, ..Default::default() };
+            let now = if late { 1_000 + BASELINE_WINDOW_MS * 6 } else { 2_000 };
+            let plan = w.plan_backlog("r|c", &all, true, now);
+            assert!(plan.reopen.is_empty(), "late={late} fallback={fallback}");
+            assert_eq!(plan.skip, all[RELAY_STRETCH..].to_vec(), "late={late} fallback={fallback}");
+            assert_eq!(w.floors.get("r|c"), Some(&all[RELAY_STRETCH - 1]));
+            // Older entries are still there to be asked for, a stretch at a time.
+            w.more_pairs.push("r|c".into());
+            let plan = w.plan_backlog("r|c", &all, true, now + 1);
+            assert_eq!(plan.reopen, all[RELAY_STRETCH..RELAY_STRETCH * 2].to_vec());
+        }
+        // A relay that cannot order its listing still gives everything once it is the source.
+        let mut w = Want { account: "a".into(), at: 1_000, fallback: true, ..Default::default() };
+        assert_eq!(w.plan_backlog("old|c", &all, false, 2_000), BacklogPlan::default());
     }
 
     #[test]

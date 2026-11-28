@@ -9,6 +9,11 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Fixed
+- Haven in a browser no longer downloads a whole mailbox, one entry at a time, when it reaches a
+  relay more than ten minutes after linking, or after "Load from relays instead". It reads the
+  newest stretch of each mailbox, and older entries when you scroll to the end.
+
 ## 2.2.5 (2026-11-27)
 
 ### Fixed (relay and media loading)

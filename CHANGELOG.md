@@ -23,6 +23,11 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - Friends' pictures (or their chosen emoji) show in a browser and on desktop: on posts, comments,
   story rings, conversations and the new-message list. Only your own picture was ever drawn, and
   the first feed was drawn before contacts had loaded.
+- **iPhone, iPad and Mac: sending a linked browser its access no longer stalls for good.** Once a
+  history or key transfer paused for two minutes, or Haven was restarted, the regular check only
+  started a loop that does nothing unless something is already being sent, and skipped the step
+  that sends. The transfer then sat unfinished with Haven open (seen at 70 of 4,558 keys), and the
+  browser's older photos and videos never loaded. Android, Windows and Linux were not affected.
 - Windows and Linux: a linked browser or device is now sent the keys to your saved stories. Only
   media that posts and comments still name was listed, so an expired story you had kept never
   opened there. iPhone, Mac and Android already included them.

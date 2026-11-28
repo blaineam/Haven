@@ -941,7 +941,7 @@ final class HistoryHandoff: ObservableObject {
     }
 
     /// History is on its way, in either direction: worth holding the screen and running the loop.
-    private var isMoving: Bool { isWaiting || isStillSending }
+    var isMoving: Bool { isWaiting || isStillSending }
 
     private var isStillSending: Bool {
         HistoryHandoffWire.stillSending(hasUnfinishedRun: serves.values.contains { !$0.complete },

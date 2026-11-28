@@ -6702,16 +6702,21 @@ final class FeedStore: ObservableObject {
     func pollMailboxNow() {
         guard engine != nil else { return }
         guard !HavenNet.httpOffline else { return }   // HAVEN_NO_NET — see `armMailboxTimer`
-        // History handoff: a bounded step each poll while either role has work; otherwise a cheap
-        // LIST of a tiny account-lane prefix once a minute, so an open device answers a new one fast.
+        // History handoff: the loop while a transfer is moving; otherwise a bounded step once a
+        // minute (a LIST of a tiny account-lane prefix when there is nothing to do), which is what
+        // picks up a new request and restarts a transfer that went quiet.
         let tickNow = now()
-        if HistoryHandoff.shared.hasOutstandingWork {
+        switch HistoryHandoffWire.pollStep(isMoving: HistoryHandoff.shared.isMoving,
+                                           sinceCheckMs: tickNow >= lastHandoffCheckMs ? tickNow - lastHandoffCheckMs : 0) {
+        case .drive:
             HistoryHandoff.shared.startDriver()   // no-op while its loop is already running
-        } else if tickNow - lastHandoffCheckMs > 60_000 {
+        case .check:
             lastHandoffCheckMs = tickNow
             Task { @MainActor in
                 if await HistoryHandoff.shared.tick(budget: 20) { HistoryHandoff.shared.startDriver() }
             }
+        case .wait:
+            break
         }
         // Offline friend invites ride the same cadence: cheap no-op when nothing is pending.
         Task { await FriendInviteStore.shared.tick() }

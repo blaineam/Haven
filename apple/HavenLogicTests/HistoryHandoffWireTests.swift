@@ -1,6 +1,16 @@
 import XCTest
 
 final class HistoryHandoffWireTests: XCTestCase {
+    /// Seen on a phone: a key transfer stopped at 70 of 4,558 and stayed there with the app open,
+    /// because unfinished work sent the poll to a loop that only runs while something is moving.
+    func testAQuietTransferStillGetsAPassFromThePoll() {
+        let quiet = HistoryHandoffWire.stillSending(hasUnfinishedRun: false, mediaAsked: false,
+                                                    lastSentAt: 0, now: 10_000_000)
+        XCTAssertEqual(HistoryHandoffWire.pollStep(isMoving: quiet, sinceCheckMs: 10_000_000), .check)
+        XCTAssertEqual(HistoryHandoffWire.pollStep(isMoving: false, sinceCheckMs: HistoryHandoffWire.idleCheckMs), .wait)
+        XCTAssertEqual(HistoryHandoffWire.pollStep(isMoving: true, sinceCheckMs: 0), .drive)
+    }
+
     func testV2PageCarriesItsMediaIndex() {
         let media = [HistoryHandoffWire.MediaItem(ref: "i:aaa", size: 123_456),
                      HistoryHandoffWire.MediaItem(ref: "v:bbb", size: 700_000_000)]

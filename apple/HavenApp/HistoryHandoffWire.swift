@@ -130,6 +130,20 @@ enum HistoryHandoffWire {
         hasUnfinishedRun || mediaAsked || (lastSentAt > 0 && now >= lastSentAt && now - lastSentAt < sendingLingerMs)
     }
 
+    /// What the mailbox poll does for the hand-off.
+    enum PollStep: Equatable { case drive, check, wait }
+
+    /// How often a poll runs a pass of its own while nothing is moving.
+    static let idleCheckMs: UInt64 = 60 * 1000
+
+    /// The back-to-back loop is only for a transfer that is moving: it ends at once otherwise. So
+    /// when nothing is, the poll runs a pass itself, WHATEVER is still unfinished. Unfinished work
+    /// that has gone quiet (a relaunch, a pause over two minutes) is moved again only by a pass.
+    static func pollStep(isMoving: Bool, sinceCheckMs: UInt64) -> PollStep {
+        if isMoving { return .drive }
+        return sinceCheckMs > idleCheckMs ? .check : .wait
+    }
+
     /// Tag byte of a sealed event envelope (core `TAG_EPOCH_EVENT`) — what progress counts.
     static let eventTag: UInt8 = 0x02
     static func eventCount(_ envelopes: [Data]) -> Int { envelopes.reduce(0) { $0 + ($1.first == eventTag ? 1 : 0) } }

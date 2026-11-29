@@ -205,7 +205,15 @@ final class FakeWireTests: XCTestCase {
         let siblingKey = "haven/" + selfSyncSlotKey(accountNodeHex: acct, deviceNodeHex: sibling.map { String(format: "%02x", $0) }.joined())
         wire.putRelay(siblingKey, sealed)
 
-        let changed = await SelfSyncCoordinator.shared.sync(engine: engine, force: true)
+        // A media retry left running by an earlier test can mark the relay's URL bad again after
+        // setUp cleared it, and this pass would then never reach the relay: clear it at each try.
+        var changed = false
+        for _ in 0..<20 where !changed {
+            SharedStore.clearAllHttpUrlBad()
+            RelayHealth.shared.resetBackoffs()
+            changed = await SelfSyncCoordinator.shared.sync(engine: engine, force: true)
+            if !changed { try await Task.sleep(nanoseconds: 100_000_000) }
+        }
         XCTAssertTrue(changed, "the sibling's newer profile is merged")
         XCTAssertEqual(ProfileStore.shared.displayName, "Sibling Sam")
         let ownKey = "haven/" + selfSyncSlotKey(accountNodeHex: acct, deviceNodeHex: SelfSyncDevice.hex)

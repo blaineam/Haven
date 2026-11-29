@@ -159,6 +159,9 @@ final class MediaStoreTests: XCTestCase {
         XCTAssertEqual(item?.kind, .image)
         XCTAssertNotNil(item?.image)
         XCTAssertNotNil(store.thumbnail(ref, maxDimension: 48))
+        // The cache is the system's to empty at any time, and sooner when earlier tests have filled
+        // it: start from empty so the entry made next is still there to be looked at.
+        store.clearMemoryCache()
         let thumb = await store.thumbnailAsync(ref, maxDimension: 32)
         XCTAssertNotNil(thumb)
         XCTAssertNotNil(store.cachedThumbnail(ref, maxDimension: 32))

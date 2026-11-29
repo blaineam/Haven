@@ -1,3 +1,5 @@
-2.2.5 — Vos contacts se synchronisent sur tous vos appareils, et les relais gardent les vidéos entières.
-• Vos contacts se synchronisent désormais de façon fiable entre tous vos appareils : vos amis gardent leur nom et leur photo.
-• Les limites de stockage d’un relais ne suppriment plus une partie seulement d’une vidéo, et ouvrir une photo ou une vidéo l’empêche d’expirer. Mettez à jour l’appareil qui héberge votre relais. Les parties déjà supprimées ne sont pas restaurées.
+2.2.5 — Les navigateurs associés fonctionnent bien mieux, et les relais gardent les vidéos entières.
+• Navigateurs et appareils associés reçoivent les conversations complètes et vos stories enregistrées.
+• La réoptimisation inclut les stories enregistrées ; un toucher suffit.
+• Les contacts se synchronisent bien.
+• Les limites du relais ne coupent plus les vidéos. Mettez-le à jour.

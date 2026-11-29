@@ -1,3 +1,5 @@
-2.2.5 — Kontakte werden auf all deinen Geräten synchronisiert, und Relays behalten Videos vollständig.
-• Deine Kontakte werden jetzt zuverlässig zwischen allen eigenen Geräten synchronisiert, sodass Freunde Namen und Bild behalten.
-• Speicherlimits eines Relays löschen nicht mehr nur einen Teil eines Videos, und wer ein Foto oder Video öffnet, verhindert, dass es abläuft. Aktualisiere das Gerät, auf dem dein Relay läuft. Bereits gelöschte Teile werden nicht wiederhergestellt.
+2.2.5 — Verknüpfte Browser funktionieren viel besser, und Relays behalten Videos vollständig.
+• Verknüpfte Browser und Geräte erhalten beide Seiten deiner Chats und deine gespeicherten Stories.
+• Die erneute Optimierung erfasst auch gespeicherte Stories; ein Tippen genügt.
+• Kontakte werden zuverlässig synchronisiert.
+• Relay-Limits löschen keine Videoteile mehr. Relay aktualisieren.

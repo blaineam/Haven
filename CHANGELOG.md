@@ -9,7 +9,7 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
-## 2.2.5 (2026-11-27)
+## 2.2.5 (2026-11-28)
 
 ### Fixed (relay and media loading)
 - **Videos with a piece missing from a relay are sent again.** A relay in the field held 54 of 368

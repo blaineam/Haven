@@ -1,3 +1,5 @@
-2.2.5 — Contacts sync across your devices, and relays keep videos whole.
-• Your contacts now sync reliably between all your own devices, so friends keep their names and pictures.
-• A relay’s storage limits no longer delete part of a video, and opening a photo or video keeps it from expiring. Update the device that hosts your relay. Parts already deleted are not restored.
+2.2.5 — Linked browsers work much better, and relays keep videos whole.
+• Linked browsers and devices get both sides of your conversations and your saved stories.
+• Re-optimize includes saved stories; one tap does it all.
+• Contacts sync reliably across your devices.
+• Relay limits no longer delete part of a video. Update your relay.

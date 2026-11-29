@@ -35,31 +35,34 @@ privé,chiffré,famille,amis,cercle,sécurisé,messagerie,hors ligne,stories,app
 Nouveau en 2.0 : votre relay prend en charge photos et vidéos pour que votre téléphone reste frais, et vous voyez toujours qui atteint chaque publication. Gratuit.
 
 ## whats_new
-2.2.5 — Vos contacts se synchronisent sur tous vos appareils, et les relais gardent les vidéos entières.
+2.2.5 — Les navigateurs associés fonctionnent bien mieux, et les relais gardent les vidéos entières.
+• Corrigé : Haven pouvait planter, ou rester bloqué pour de bon, en envoyant son accès à un navigateur associé.
+• Un navigateur ou un appareil associé reçoit désormais aussi les messages de vos amis dans vos conversations, et vos stories enregistrées s’y ouvrent.
+• Haven dans le navigateur est désormais à l’adresse wemiller.com/apps/haven/app (associez de nouveau votre navigateur). Il charge d’abord ce que vous regardez, garde votre place dans le fil, indique si un média charge encore ou a échoué, et lit les vidéos, les messages vocaux et les chansons.
+• La réoptimisation inclut désormais vos stories enregistrées, et un seul toucher traite tout.
 • Vos contacts se synchronisent désormais de façon fiable entre tous vos appareils : vos amis gardent leur nom et leur photo.
-• Les limites de stockage d’un relais ne suppriment plus une partie seulement d’une vidéo, et ouvrir une photo ou une vidéo l’empêche d’expirer. Mettez à jour l’appareil qui héberge votre relais. Les parties déjà supprimées ne sont pas restaurées.
-• Haven dans le navigateur est maintenant sur wemiller.com/apps/haven/app (reliez à nouveau votre navigateur). Les vidéos, notes vocales et chansons s’y lisent, et les médias manquants sont demandés moins souvent.
-• Un relais qui ne répond pas ne bloque plus le reste. Haven continue de l’interroger sur ce qu’il peut contenir, pendant trois jours au plus, et envoie tout le reste.
-• Corrigé : un relais hors ligne pouvait amener Haven à abandonner définitivement certaines anciennes photos et vidéos.
-• Corrigé : l’écran de l’iPhone restait allumé pendant que Haven attendait un relais absent.
+• Les limites de stockage d’un relais ne suppriment plus une partie d’une vidéo, et ouvrir une photo ou une vidéo l’empêche d’expirer. Mettez à jour l’appareil qui héberge votre relais. Les parties déjà supprimées ne sont pas restaurées.
+• Corrigé : un relais hors ligne pouvait pousser Haven à abandonner définitivement certaines photos et vidéos anciennes, ou laisser l’écran de l’iPhone allumé pendant l’attente.
 
 ## whats_new_macos
-2.2.5 — Vos contacts se synchronisent sur tous vos appareils, et les relais gardent les vidéos entières.
+2.2.5 — Les navigateurs associés fonctionnent bien mieux, et les relais gardent les vidéos entières.
+• Corrigé : Haven pouvait planter, ou rester bloqué pour de bon, en envoyant son accès à un navigateur associé.
+• Un navigateur ou un appareil associé reçoit désormais aussi les messages de vos amis dans vos conversations, et vos stories enregistrées s’y ouvrent.
+• Haven dans le navigateur est désormais à l’adresse wemiller.com/apps/haven/app (associez de nouveau votre navigateur). Il charge d’abord ce que vous regardez, garde votre place dans le fil, indique si un média charge encore ou a échoué, et lit les vidéos, les messages vocaux et les chansons.
+• La réoptimisation inclut désormais vos stories enregistrées, et un seul toucher traite tout.
 • Vos contacts se synchronisent désormais de façon fiable entre tous vos appareils : vos amis gardent leur nom et leur photo.
-• Les limites de stockage d’un relais ne suppriment plus une partie seulement d’une vidéo, et ouvrir une photo ou une vidéo l’empêche d’expirer. Mettez à jour l’appareil qui héberge votre relais. Les parties déjà supprimées ne sont pas restaurées.
-• Haven dans le navigateur est maintenant sur wemiller.com/apps/haven/app (reliez à nouveau votre navigateur). Les vidéos, notes vocales et chansons s’y lisent, et les médias manquants sont demandés moins souvent.
-• Un relais qui ne répond pas ne bloque plus le reste. Haven continue de l’interroger sur ce qu’il peut contenir, pendant trois jours au plus, et envoie tout le reste.
-• Corrigé : un relais hors ligne pouvait amener Haven à abandonner définitivement certaines anciennes photos et vidéos.
-• Un navigateur associé sur wemiller.com/apps/haven/app peut maintenant ouvrir les anciennes photos et vidéos. Après la mise à jour, ouvrez Haven une fois sur votre iPhone ou votre Mac et laissez-le ouvert pendant qu’il envoie l’accès au navigateur (un navigateur déjà associé le demande de lui-même). Le navigateur les charge ensuite depuis votre relais au fil du défilement.
-• Les photos et vidéos récentes de vos amis s’ouvrent désormais sur un navigateur ou un appareil nouvellement associé.
-• Une photo qui n’a pas pu se charger dans le navigateur est réessayée.
-• Corrigé : le message d’envoi de l’historique vers votre nouvel appareil restait affiché une fois l’envoi terminé.
+• Les limites de stockage d’un relais ne suppriment plus une partie d’une vidéo, et ouvrir une photo ou une vidéo l’empêche d’expirer. Mettez à jour l’appareil qui héberge votre relais. Les parties déjà supprimées ne sont pas restaurées.
+• Corrigé : un relais hors ligne pouvait pousser Haven à abandonner définitivement certaines photos et vidéos anciennes, ou laisser l’écran de l’iPhone allumé pendant l’attente.
+• Après la mise à jour, ouvrez Haven sur votre iPhone ou Mac et laissez-le ouvert pendant qu’il envoie à un navigateur associé l’accès à vos anciennes photos et vidéos.
 
 ## whats_new_windows
-2.2.5 — Vos contacts se synchronisent sur tous vos appareils, et les relais gardent les vidéos entières.
+2.2.5 — Les navigateurs associés fonctionnent bien mieux, et les relais gardent les vidéos entières.
+• Un navigateur ou un appareil associé reçoit désormais aussi les messages de vos amis dans vos conversations, et vos stories enregistrées s’y ouvrent.
+• Haven dans le navigateur est désormais à l’adresse wemiller.com/apps/haven/app (associez de nouveau votre navigateur). Il charge d’abord ce que vous regardez, garde votre place dans le fil, indique si un média charge encore ou a échoué, et lit les vidéos, les messages vocaux et les chansons.
+• La réoptimisation inclut désormais les photos de vos stories enregistrées, et un seul clic traite tout.
 • Vos contacts se synchronisent désormais de façon fiable entre tous vos appareils : vos amis gardent leur nom et leur photo.
-• Les limites de stockage d’un relais ne suppriment plus une partie seulement d’une vidéo, et ouvrir une photo ou une vidéo l’empêche d’expirer. Mettez à jour l’appareil qui héberge votre relais. Les parties déjà supprimées ne sont pas restaurées.
-• Cliquez sur une photo pour l’afficher en grand, utilisez les flèches dans les séries de photos et balayez les stories.
+• Les limites de stockage d’un relais ne suppriment plus une partie d’une vidéo, et ouvrir une photo ou une vidéo l’empêche d’expirer. Mettez à jour l’appareil qui héberge votre relais. Les parties déjà supprimées ne sont pas restaurées.
+• Cliquez sur une photo pour l’agrandir, utilisez les flèches des séries de photos et balayez les stories.
 
 ## marketing_url
 https://wemiller.com/apps/haven/

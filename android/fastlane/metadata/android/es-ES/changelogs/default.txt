@@ -1,3 +1,5 @@
-2.2.5 — Tus contactos se sincronizan en todos tus dispositivos y los relés conservan los vídeos completos.
-• Tus contactos ahora se sincronizan de forma fiable entre todos tus dispositivos, así que tus amigos conservan su nombre y su foto.
-• Los límites de almacenamiento de un relé ya no borran solo parte de un vídeo, y abrir una foto o un vídeo evita que caduque. Actualiza el dispositivo que aloja tu relé. Las partes ya borradas no se recuperan.
+2.2.5 — Los navegadores vinculados funcionan mucho mejor y los relés conservan los vídeos enteros.
+• Navegadores y dispositivos vinculados reciben las conversaciones completas y tus historias guardadas.
+• La reoptimización incluye las historias guardadas; un toque basta.
+• Los contactos se sincronizan bien.
+• Los límites del relé ya no borran partes de vídeos. Actualízalo.

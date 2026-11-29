@@ -1,3 +1,5 @@
-2.2.5 — I contatti si sincronizzano su tutti i tuoi dispositivi e i relay conservano i video interi.
-• Ora i contatti si sincronizzano in modo affidabile tra tutti i tuoi dispositivi: gli amici mantengono nome e foto.
-• I limiti di spazio di un relay non cancellano più solo una parte di un video, e aprire una foto o un video ne impedisce la scadenza. Aggiorna il dispositivo che ospita il tuo relay. Le parti già cancellate non vengono ripristinate.
+2.2.5 — I browser collegati funzionano molto meglio e i relay conservano i video interi.
+• Browser e dispositivi collegati ricevono le conversazioni complete e le storie salvate.
+• La riottimizzazione include le storie salvate; basta un tocco.
+• I contatti si sincronizzano bene.
+• I limiti del relay non tagliano più i video. Aggiornalo.

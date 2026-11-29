@@ -1,3 +1,5 @@
-2.2.5 — Os contatos sincronizam em todos os seus aparelhos, e os relays mantêm os vídeos inteiros.
-• Agora seus contatos sincronizam de forma confiável entre todos os seus aparelhos, e seus amigos mantêm nome e foto.
-• Os limites de armazenamento de um relay não apagam mais só parte de um vídeo, e abrir uma foto ou um vídeo impede que expire. Atualize o aparelho que hospeda seu relay. As partes já apagadas não são recuperadas.
+2.2.5 — Navegadores vinculados funcionam muito melhor, e os relays mantêm os vídeos inteiros.
+• Navegadores e aparelhos vinculados recebem as conversas completas e seus stories salvos.
+• A reotimização inclui stories salvos; um toque resolve.
+• Os contatos sincronizam direito.
+• Limites do relay não cortam mais vídeos. Atualize o relay.

@@ -35,31 +35,34 @@ privado,criptografado,família,amigos,mensagens,seguro,offline,chamadas,sem anú
 Novo no 2.0: seu relay faz o trabalho pesado com fotos e vídeos para o celular não esquentar, e você sempre vê quem uma publicação alcança. Continua grátis.
 
 ## whats_new
-2.2.5 — Os contatos sincronizam em todos os seus aparelhos, e os relays mantêm os vídeos inteiros.
-• Agora seus contatos sincronizam de forma confiável entre todos os seus aparelhos, e seus amigos mantêm nome e foto.
-• Os limites de armazenamento de um relay não apagam mais só parte de um vídeo, e abrir uma foto ou um vídeo impede que expire. Atualize o aparelho que hospeda seu relay. As partes já apagadas não são recuperadas.
-• O Haven no navegador agora fica em wemiller.com/apps/haven/app (vincule o navegador de novo). Vídeos, áudios e músicas tocam lá, e mídias ausentes são pedidas com menos frequência.
-• Um relay que não responde não segura mais o restante. O Haven continua perguntando pelo que ele possa guardar, por até três dias, e envia todo o resto.
-• Corrigido: um relay offline podia fazer o Haven desistir de vez de algumas fotos e vídeos antigos.
-• Corrigido: a tela do iPhone ficava ligada enquanto o Haven esperava um relay ausente.
+2.2.5 — Navegadores vinculados funcionam muito melhor, e os relays mantêm os vídeos inteiros.
+• Corrigido: o Haven podia fechar, ou travar de vez, ao enviar o acesso a um navegador vinculado.
+• Um navegador ou aparelho vinculado agora recebe também as mensagens dos seus amigos nas conversas, e seus stories salvos abrem nele.
+• O Haven no navegador agora fica em wemiller.com/apps/haven/app (vincule o navegador de novo). Ele carrega primeiro o que você está vendo, mantém sua posição no feed, mostra se uma mídia ainda está carregando ou falhou, e toca vídeos, mensagens de voz e músicas.
+• A reotimização agora inclui seus stories salvos, e um toque processa tudo.
+• Seus contatos agora sincronizam de forma confiável entre todos os seus aparelhos, e seus amigos mantêm nome e foto.
+• Os limites de armazenamento de um relay não apagam mais parte de um vídeo, e abrir uma foto ou um vídeo impede que expire. Atualize o aparelho que hospeda seu relay. Partes já apagadas não são recuperadas.
+• Corrigido: um relay fora do ar podia fazer o Haven desistir de vez de algumas fotos e vídeos antigos, ou manter a tela do iPhone ligada enquanto esperava.
 
 ## whats_new_macos
-2.2.5 — Os contatos sincronizam em todos os seus aparelhos, e os relays mantêm os vídeos inteiros.
-• Agora seus contatos sincronizam de forma confiável entre todos os seus aparelhos, e seus amigos mantêm nome e foto.
-• Os limites de armazenamento de um relay não apagam mais só parte de um vídeo, e abrir uma foto ou um vídeo impede que expire. Atualize o aparelho que hospeda seu relay. As partes já apagadas não são recuperadas.
-• O Haven no navegador agora fica em wemiller.com/apps/haven/app (vincule o navegador de novo). Vídeos, áudios e músicas tocam lá, e mídias ausentes são pedidas com menos frequência.
-• Um relay que não responde não segura mais o restante. O Haven continua perguntando pelo que ele possa guardar, por até três dias, e envia todo o resto.
-• Corrigido: um relay offline podia fazer o Haven desistir de vez de algumas fotos e vídeos antigos.
-• Um navegador vinculado em wemiller.com/apps/haven/app agora abre fotos e vídeos antigos. Depois de atualizar, abra o Haven uma vez no iPhone ou no Mac e mantenha-o aberto enquanto ele envia o acesso ao navegador (um navegador vinculado antes pede sozinho). Depois, o navegador os carrega do seu relay conforme você rola.
-• Fotos e vídeos recentes de amigos agora abrem em um navegador ou aparelho recém-vinculado.
-• Uma foto que não carregou no navegador é tentada de novo.
-• Corrigido: o aviso de envio do histórico para o novo aparelho continuava na tela depois do envio.
+2.2.5 — Navegadores vinculados funcionam muito melhor, e os relays mantêm os vídeos inteiros.
+• Corrigido: o Haven podia fechar, ou travar de vez, ao enviar o acesso a um navegador vinculado.
+• Um navegador ou aparelho vinculado agora recebe também as mensagens dos seus amigos nas conversas, e seus stories salvos abrem nele.
+• O Haven no navegador agora fica em wemiller.com/apps/haven/app (vincule o navegador de novo). Ele carrega primeiro o que você está vendo, mantém sua posição no feed, mostra se uma mídia ainda está carregando ou falhou, e toca vídeos, mensagens de voz e músicas.
+• A reotimização agora inclui seus stories salvos, e um toque processa tudo.
+• Seus contatos agora sincronizam de forma confiável entre todos os seus aparelhos, e seus amigos mantêm nome e foto.
+• Os limites de armazenamento de um relay não apagam mais parte de um vídeo, e abrir uma foto ou um vídeo impede que expire. Atualize o aparelho que hospeda seu relay. Partes já apagadas não são recuperadas.
+• Corrigido: um relay fora do ar podia fazer o Haven desistir de vez de algumas fotos e vídeos antigos, ou manter a tela do iPhone ligada enquanto esperava.
+• Depois de atualizar, abra o Haven no iPhone ou Mac e deixe-o aberto enquanto ele envia a um navegador vinculado o acesso às suas fotos e vídeos antigos.
 
 ## whats_new_windows
-2.2.5 — Os contatos sincronizam em todos os seus aparelhos, e os relays mantêm os vídeos inteiros.
-• Agora seus contatos sincronizam de forma confiável entre todos os seus aparelhos, e seus amigos mantêm nome e foto.
-• Os limites de armazenamento de um relay não apagam mais só parte de um vídeo, e abrir uma foto ou um vídeo impede que expire. Atualize o aparelho que hospeda seu relay. As partes já apagadas não são recuperadas.
-• Clique em uma foto para abri-la grande, use as setas em conjuntos de fotos e deslize pelos stories.
+2.2.5 — Navegadores vinculados funcionam muito melhor, e os relays mantêm os vídeos inteiros.
+• Um navegador ou aparelho vinculado agora recebe também as mensagens dos seus amigos nas conversas, e seus stories salvos abrem nele.
+• O Haven no navegador agora fica em wemiller.com/apps/haven/app (vincule o navegador de novo). Ele carrega primeiro o que você está vendo, mantém sua posição no feed, mostra se uma mídia ainda está carregando ou falhou, e toca vídeos, mensagens de voz e músicas.
+• A reotimização agora inclui as fotos dos seus stories salvos, e um clique processa tudo.
+• Seus contatos agora sincronizam de forma confiável entre todos os seus aparelhos, e seus amigos mantêm nome e foto.
+• Os limites de armazenamento de um relay não apagam mais parte de um vídeo, e abrir uma foto ou um vídeo impede que expire. Atualize o aparelho que hospeda seu relay. Partes já apagadas não são recuperadas.
+• Clique numa foto para abri-la grande, use as setas nos conjuntos de fotos e deslize pelos stories.
 
 ## marketing_url
 https://wemiller.com/apps/haven/

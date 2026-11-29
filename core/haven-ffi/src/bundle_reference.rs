@@ -179,6 +179,7 @@ impl HavenSocial {
             .events
             .iter()
             .filter(|e| !mine_only || e.author == me_hex)
+            .filter(|e| !st.held_events.contains(&e.id))
             // The paging cursor. Strictly older, so a receiver can pass the created_at of the
             // oldest post it holds and never be handed that same post back forever.
             .filter(|e| before_ms == 0 || e.created_at < before_ms)

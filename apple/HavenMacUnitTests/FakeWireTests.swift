@@ -186,6 +186,38 @@ final class FakeWireTests: XCTestCase {
         XCTAssertEqual(MediaStore.shared.rawBytes(ref), data, "…bit for bit")
     }
 
+    // MARK: A video friends cannot play yet
+
+    /// Friends were notified as soon as Share was tapped, long before the video had arrived anywhere
+    /// they could play it from.
+    func testAVideoPostWaitsUntilARelayHasItThenIsAnnounced() async throws {
+        let store = await Harness.feed()
+        store.setActiveCircle("default")
+        let held = HeldPostStore.shared
+        held.wipe()
+        wire.dropMedia = true
+        wire.unreachable = true
+        let video = Data("\u{0}\u{0}\u{0}\u{18}ftypmp42 held \(UUID().uuidString)".utf8)
+        let ref = MediaStore.contentRef(.video, video)
+        XCTAssertTrue(MediaStore.shared.store(ref, video))
+        let posted = await store.postNow("a clip still uploading", media: [ref])
+        let id = try XCTUnwrap(posted)
+        XCTAssertTrue(held.isHeld(id), "no relay has the video: friends are not told")
+        XCTAssertNotNil(MediaStore.shared.storagePath(for: ref))
+
+        wire.dropMedia = false
+        wire.unreachable = false
+        await until("the upload lands and the post is released") {
+            SharedStore.clearAllHttpUrlBad()
+            RelayHealth.shared.resetBackoffs()
+            store.heavyWorkLifted()   // drains the upload queue now, not on its next timer
+            store.announceWatchablePosts()
+            return !held.isHeld(id)
+        }
+        XCTAssertNotNil(wire.relayData("haven/media/\(ref)"), "released only once the relay has it")
+    }
+
+    // MARK: Self-sync over the relay
     // MARK: Self-sync over the relay
 
     func testSelfSyncPublishesMySlotAndMergesASiblingsWithNewerState() async throws {

@@ -54,6 +54,10 @@ enum HeavyWorkPolicy {
         /// the same bar as friend serving: nothing suspended AND fully cool.
         var backgroundMirrorAllowed: Bool { !suspendHeavyIO && heat < .fair }
 
+        /// Sending to a friend who is right here. Only a real suspension stops it: refusing a warm
+        /// phone (one that just compressed the video) left the person next to it waiting on an upload.
+        var nearbyServingAllowed: Bool { !suspendHeavyIO }
+
         /// .critical: everything waits, including the upload of media you just authored.
         var pauseEverything: Bool { heat >= .critical }
 
@@ -85,6 +89,9 @@ enum HeavyWorkPolicy {
         /// Relay hints (frame 32) already sent to this requester for this ref, recently. A requester
         /// that keeps asking after being pointed at the relay provably cannot read that copy.
         var hintsAlreadySent: Int
+        /// A friend on the nearby link (Bluetooth / peer-to-peer Wi-Fi): the fastest copy there is,
+        /// and the only one with no internet. Never sent off to wait for a relay.
+        var requesterNearby = false
     }
 
     enum ServeDecision: Equatable {
@@ -106,6 +113,7 @@ enum HeavyWorkPolicy {
     static func decideServe(_ r: ServeRequest, _ c: Conditions) -> ServeDecision {
         if c.pauseEverything { return .decline("critical-thermal") }
         if c.suspendHeavyIO { return .decline("suspended(\(c.reason))") }
+        if r.requesterNearby, !r.isOwnDevice { return .stream }
         if r.isOwnDevice {
             // Own devices ride the cheap symmetric-key lane (nearby Multipeer, iroh) — no per-chunk
             // KEM seal — so they are served whenever heavy I/O is allowed. The one exception: our own
@@ -134,6 +142,23 @@ enum HeavyWorkPolicy {
         return "other"
     }
 
+    // MARK: - Announcing a video
+
+    /// May friends who are not nearby be told about a post now? Only once every video in it is
+    /// somewhere they can fetch it. A circle with no relay has nothing to wait for.
+    static func watchable(videos: [String], circleHasRelay: Bool, onReadableRelay: (String) -> Bool) -> Bool {
+        !circleHasRelay || videos.allSatisfy(onReadableRelay)
+    }
+
+    // MARK: - Who is nearby
+
+    /// Is a nearby peer one of `account`'s devices? A nearby name is the first 28 characters of the
+    /// account id, a dash, then of the device id. It only chooses a faster route: what is sent is
+    /// sealed to the account that asked.
+    static func nearbyPeer(_ name: String, isAccount account: String) -> Bool {
+        account.count >= 28 && name.hasPrefix(String(account.prefix(28)) + "-")
+    }
+
     // MARK: - Requester side
 
     /// How long a FRESH ref waits on the relay before anyone is asked directly. The author's upload
@@ -146,10 +171,12 @@ enum HeavyWorkPolicy {
     /// - `small`: thumbs/posters/previews (≤32 KB by contract) — cheap for everyone, always allowed.
     /// - `ageMs`: how old the post/comment referencing the ref is (nil = unknown → treated as old).
     static func mayDirectAskAfterRelayMiss(small: Bool, circleHasRelay: Bool, ageMs: UInt64?,
-                                           userInitiated: Bool, _ c: Conditions) -> Bool {
+                                           userInitiated: Bool, holderNearby: Bool = false,
+                                           _ c: Conditions) -> Bool {
         if small { return true }
         if c.suspendHeavyIO { return false }
-        if userInitiated { return true }
+        // No patience for the relay when the person who has it is right here.
+        if userInitiated || holderNearby { return true }
         if circleHasRelay, let ageMs, ageMs < freshRelayPatienceMs { return false }
         return true
     }

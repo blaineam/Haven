@@ -1473,10 +1473,25 @@ final class MediaStore: ObservableObject {
             comp.renderSize = CGSize(width: renderW, height: renderH)
             export.videoComposition = comp
         }
+        let watch = reportProgress(of: export)
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             export.exportAsynchronously { cont.resume() }
         }
+        watch.cancel()
+        await MainActor.run { MediaProcessing.shared.report(nil) }
         return export.status == .completed
+    }
+
+    /// The export's own progress, shown on the "Preparing your video" card while it runs.
+    private static func reportProgress(of export: AVAssetExportSession) -> Task<Void, Never> {
+        nonisolated(unsafe) let session = export   // `progress` is documented as safe to read while exporting
+        return Task.detached {
+            while !Task.isCancelled {
+                let done = Double(session.progress)
+                await MainActor.run { MediaProcessing.shared.report(done) }
+                try? await Task.sleep(nanoseconds: 300_000_000)
+            }
+        }
     }
 
     /// Audio reuses `videoURL` as the file URL.

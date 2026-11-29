@@ -1,6 +1,58 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Uploading. Friends see this once they can play it. Friends nearby get it directly." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wird hochgeladen. Freunde sehen das, sobald sie es abspielen können. Freunde in der Nähe bekommen es direkt."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Subiendo. Tus amigos lo verán cuando puedan reproducirlo. Los que están cerca lo reciben directamente."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envoi en cours. Vos amis le verront quand ils pourront le lire. Ceux à proximité le reçoivent directement."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Caricamento in corso. Gli amici lo vedranno quando potranno riprodurlo. Quelli vicini lo ricevono direttamente."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アップロード中です。友だちには再生できるようになってから表示されます。近くの友だちには直接届きます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "업로드 중입니다. 친구에게는 재생할 수 있게 되면 표시됩니다. 근처의 친구는 직접 받습니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enviando. Seus amigos veem quando puderem reproduzir. Os que estão por perto recebem direto."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在上传。朋友可以播放时才会看到。附近的朋友会直接收到。"
+          }
+        }
+      }
+    },
     "Audio isn't available — trying again" : {
       "localizations" : {
         "de" : {

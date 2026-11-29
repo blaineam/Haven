@@ -34,7 +34,8 @@ enum VideoEncoder {
             let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
             return seconds > 0 ? Int(Double(bytes) * 8 / seconds) : 0
         }
-        guard await encodeOnce(src, to: dst, maxDimension: maxDimension, bitrate: videoBitrate) else { return false }
+        defer { Task { @MainActor in MediaProcessing.shared.report(nil) } }
+        guard await encodeOnce(src, to: dst, maxDimension: maxDimension, bitrate: videoBitrate, seconds: seconds, pass: 1) else { return false }
         var aim = videoBitrate
         var dimension = maxDimension
         for attempt in 1...3 {
@@ -47,7 +48,8 @@ enum VideoEncoder {
             let retry = dst.deletingLastPathComponent().appendingPathComponent("retry-\(UUID().uuidString).mp4")
             defer { try? FileManager.default.removeItem(at: retry) }
             let poster = lastPoster
-            guard await encodeOnce(src, to: retry, maxDimension: dimension, bitrate: aim), overall(retry) < got else {
+            guard await encodeOnce(src, to: retry, maxDimension: dimension, bitrate: aim, seconds: seconds, pass: attempt + 1),
+                  overall(retry) < got else {
                 lastPoster = poster
                 break
             }
@@ -57,7 +59,8 @@ enum VideoEncoder {
         return true
     }
 
-    private static func encodeOnce(_ src: URL, to dst: URL, maxDimension: CGFloat, bitrate: Int) async -> Bool {
+    private static func encodeOnce(_ src: URL, to dst: URL, maxDimension: CGFloat, bitrate: Int,
+                                   seconds: Double, pass: Int) async -> Bool {
         try? FileManager.default.removeItem(at: dst)
         let asset = AVURLAsset(url: src)
         guard let vTrack = try? await asset.loadTracks(withMediaType: .video).first,
@@ -170,8 +173,10 @@ enum VideoEncoder {
         // that is provably readable, playable and intact, in every generator configuration. A frame
         // we already have in hand costs nothing and cannot be refused.
         let posterSink = FirstFrame()
+        let clock = ProgressClock(seconds: seconds, pass: pass)
         async let video: Void = pump(vIn, vOut, reader: reader, label: "video") { buf in
             posterSink.offer(buf)
+            clock.saw(CMSampleBufferGetPresentationTimeStamp(buf).seconds)
         }
         if let aIn, let aOut {
             async let audio: Void = pump(aIn, aOut, reader: reader, label: "audio")
@@ -189,6 +194,28 @@ enum VideoEncoder {
     /// The still captured from the most recent [encode] — read it immediately after, before another
     /// encode starts. Nil when the source had no decodable video frame at all.
     nonisolated(unsafe) private(set) static var lastPoster: PlatformImage?
+
+    /// Turns each frame's own time into "how far through", told to the screen once per whole percent.
+    private final class ProgressClock: @unchecked Sendable {
+        private let lock = NSLock()
+        private var shown = -1
+        private let seconds: Double
+        private let pass: Int
+        init(seconds: Double, pass: Int) { self.seconds = seconds; self.pass = pass }
+
+        func saw(_ time: Double) {
+            guard seconds > 0, time.isFinite else { return }
+            let done = min(1, max(0, time / seconds))
+            lock.lock()
+            let percent = Int(done * 100)
+            let news = percent > shown
+            if news { shown = percent }
+            lock.unlock()
+            guard news else { return }
+            let pass = pass
+            Task { @MainActor in MediaProcessing.shared.report(done, pass: pass) }
+        }
+    }
 
     /// Keeps the first frame that comes past, converted once. The pump calls this for every sample;
     /// all but the first are a single atomic check.

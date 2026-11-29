@@ -2352,6 +2352,10 @@ struct NetState {
     /// out for others (my personal archive). Read by `feed`; set via `set_keep_own_posts`. Not
     /// persisted here — the app owns the toggle and re-applies it on launch.
     keep_own_posts: bool,
+    /// Posts of mine that friends must not be sent yet (`set_held_events`): the app is still
+    /// getting their video somewhere those friends can play it. Not persisted: the app owns the
+    /// list and re-applies it on launch.
+    held_events: std::collections::HashSet<String>,
     /// Seed-drop RETIREMENT master switch (D16 Phase 2 / S5). When true, a circle whose every member is
     /// affirmatively seed-drop-capable (`circle_fully_seed_drop_capable`) stops sealing to the bare
     /// per-member ACCOUNT key and seals ONLY to authorized device bundles — so a revoked device is cut off
@@ -7131,6 +7135,7 @@ impl HavenSocial {
                     s
                 },
                 keep_own_posts: false,
+                held_events: Default::default(),
                 retire_account_key: false,
                 shadow_trees: std::collections::HashMap::new(),
                 v2_trees: std::collections::HashMap::new(),
@@ -7198,6 +7203,7 @@ impl HavenSocial {
                     s
                 },
                 keep_own_posts: false,
+                held_events: Default::default(),
                 retire_account_key: false,
                 shadow_trees: std::collections::HashMap::new(),
                 v2_trees: std::collections::HashMap::new(),
@@ -8730,6 +8736,13 @@ impl HavenSocial {
 
     /// Re-seal everything **I** authored to a circle — to sync a peer that just
     /// connected. Only my own events (relaying others' would forge authorship).
+    /// Hold these events of mine back from every bundle that can reach a friend (a sync, a page,
+    /// a catch-up, a relay backfill) until they are taken off the list. The history handed to my
+    /// own devices (`export_history_page`) still carries them. Replaces the previous list.
+    pub fn set_held_events(&self, ids: Vec<String>) {
+        self.state.lock().unwrap().held_events = ids.into_iter().collect();
+    }
+
     pub fn sync_envelopes(&self, circle_id: String) -> Vec<Vec<u8>> {
         self.epoch_sync_bundle(&circle_id)
     }
@@ -8765,7 +8778,7 @@ impl HavenSocial {
     /// Own devices only. Friends get `sync_envelopes_page`, which never forwards others' events.
     pub fn export_history_page(&self, circle_id: String, before_ms: u64, limit: u32) -> HistoryPageFfi {
         let (envelopes, oldest_ms, events, media_refs) =
-            self.epoch_sync_bundle_paged(&circle_id, false, limit.max(1), false, before_ms);
+            self.epoch_sync_bundle_for(&circle_id, false, limit.max(1), false, before_ms, true);
         HistoryPageFfi { envelopes, oldest_ms, events, media_refs }
     }
 
@@ -9713,6 +9726,13 @@ impl HavenSocial {
     pub(crate) fn epoch_sync_bundle_paged(
         &self, circle_id: &str, mine_only: bool, limit: u32, head_only: bool, before_ms: u64,
     ) -> (Vec<Vec<u8>>, u64, u32, Vec<String>) {
+        self.epoch_sync_bundle_for(circle_id, mine_only, limit, head_only, before_ms, false)
+    }
+
+    /// `include_held`: the bundle is for my own devices only (see `set_held_events`).
+    fn epoch_sync_bundle_for(
+        &self, circle_id: &str, mine_only: bool, limit: u32, head_only: bool, before_ms: u64, include_held: bool,
+    ) -> (Vec<Vec<u8>>, u64, u32, Vec<String>) {
         // TWO PHASES. Everything that reads or mutates engine state (the sender-retention purge,
         // keying/rotation, the tree bookkeeping, the cached key commit, the page pick) runs under
         // the lock; every SIGNATURE — the per-event seals (a deterministic AEAD + a hybrid Ed25519 +
@@ -9890,6 +9910,7 @@ impl HavenSocial {
                     .events
                     .iter()
                     .filter(|e| !mine_only || e.author == me_hex)
+                    .filter(|e| include_held || !st.held_events.contains(&e.id))
                     // The paging cursor. Strictly older, so a receiver can pass the created_at of the
                     // oldest post it holds and never be handed that same post back forever.
                     .filter(|e| before_ms == 0 || e.created_at < before_ms)
@@ -13202,6 +13223,40 @@ mod net_tests {
     /// Sealed EVENTS in a bundle (excludes the roster + key-commit envelopes that ride along).
     fn epoch_event_count(envs: &[Vec<u8>]) -> usize {
         envs.iter().filter(|e| e.first() == Some(&TAG_EPOCH_EVENT)).count()
+    }
+
+    /// A video post waiting to be playable was handed to friends anyway by the next sync, and
+    /// notified them of something they could not watch.
+    #[test]
+    fn a_held_post_stays_out_of_everything_a_friend_is_sent() {
+        with_clock_advanced(0, || {
+        let alice = HavenSocial::new([72u8; 32].to_vec()).unwrap();
+        let bob = HavenSocial::new([73u8; 32].to_vec()).unwrap();
+        let cid = DEFAULT_CIRCLE.to_string();
+        alice.add_contact_bundle(cid.clone(), bob.my_bundle()).unwrap();
+        bob.add_contact_bundle(cid.clone(), alice.my_bundle()).unwrap();
+        let now = wall_ms();
+        alice.post(cid.clone(), "ready".into(), vec![], None, None, false, false, now).unwrap();
+        alice.post(cid.clone(), "still uploading".into(), vec![], None, None, false, false, now + 1).unwrap();
+        let held = alice.feed(cid.clone(), now + 10, None).iter().find(|m| m.body == "still uploading").unwrap().id.clone();
+        alice.set_held_events(vec![held]);
+
+        for bundle in [
+            alice.sync_envelopes(cid.clone()),
+            alice.sync_envelopes_page(cid.clone(), 0, 50),
+            alice.export_recent_envelopes(cid.clone(), 40),
+        ] {
+            assert_eq!(epoch_event_count(&bundle), 1, "only the finished post travels");
+            for env in bundle { let _ = bob.receive(cid.clone(), env); }
+        }
+        let said: Vec<String> = bob.feed(cid.clone(), now + 10, None).into_iter().map(|m| m.body).collect();
+        assert_eq!(said, vec!["ready".to_string()]);
+        assert_eq!(alice.export_history_page(cid.clone(), 0, 50).events, 2, "my own devices have it");
+
+        alice.set_held_events(vec![]);
+        for env in alice.sync_envelopes(cid.clone()) { let _ = bob.receive(cid.clone(), env); }
+        assert_eq!(bob.feed(cid.clone(), now + 10, None).len(), 2, "released, it arrives like any other");
+        });
     }
 
     #[test]

@@ -2289,6 +2289,7 @@ struct PostCard: View {
                             .onTapGesture(count: 1) { togglePostMute() } // tap to mute/unmute
                     }
                 }
+                if item.isMe { HeldPostNotice(eventId: item.id) }
                 if let track = item.music { NowPlayingPill(track: track, animating: true) }
                 reactionsRow
                 if !item.comments.isEmpty {

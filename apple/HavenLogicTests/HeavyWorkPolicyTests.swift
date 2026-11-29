@@ -88,6 +88,53 @@ final class HeavyWorkPolicyTests: XCTestCase {
         if case .decline = HeavyWorkPolicy.decideServe(own(), C(heat: .critical)) {} else { XCTFail() }
     }
 
+    // MARK: a friend who is right here
+
+    /// Seen with two phones side by side: the video was only queued for the relay (no upload speed),
+    /// so the friend was told to wait for it, and a phone warm from compressing refused outright.
+    func testAFriendNearbyIsSentTheMediaAtOnce() {
+        for var r in [friend(pending: true), friend(onRelay: true), friend(), friend(relay: false)] {
+            r.requesterNearby = true
+            XCTAssertEqual(HeavyWorkPolicy.decideServe(r, C()), .stream)
+            XCTAssertEqual(HeavyWorkPolicy.decideServe(r, C(heat: .fair)), .stream, "warm from compressing it")
+            for c in [C(havenCall: true), C(systemCall: true), C(lowPower: true), C(heat: .serious), C(heat: .critical)] {
+                XCTAssertNotEqual(HeavyWorkPolicy.decideServe(r, c), .stream, "calls, heat and Low Power Mode still win")
+            }
+        }
+        XCTAssertTrue(C(heat: .fair).nearbyServingAllowed)
+        XCTAssertFalse(C(lowPower: true).nearbyServingAllowed)
+    }
+
+    func testNobodyWaitsForTheRelayWhenTheHolderIsNearby() {
+        func ask(_ nearby: Bool, _ c: C = C()) -> Bool {
+            HeavyWorkPolicy.mayDirectAskAfterRelayMiss(small: false, circleHasRelay: true, ageMs: 5_000,
+                                                       userInitiated: false, holderNearby: nearby, c)
+        }
+        XCTAssertFalse(ask(false))
+        XCTAssertTrue(ask(true))
+        XCTAssertFalse(ask(true, C(lowPower: true)))
+    }
+
+    func testANearbyNameIsMatchedToItsAccount() {
+        let account = String(repeating: "ab", count: 32), device = String(repeating: "cd", count: 32)
+        let name = String(account.prefix(28)) + "-" + String(device.prefix(28))
+        XCTAssertTrue(HeavyWorkPolicy.nearbyPeer(name, isAccount: account))
+        XCTAssertFalse(HeavyWorkPolicy.nearbyPeer(name, isAccount: device))
+        XCTAssertFalse(HeavyWorkPolicy.nearbyPeer(name, isAccount: String(account.prefix(8))), "a short id matches nobody")
+    }
+
+    // MARK: telling friends only when they can watch
+
+    func testAVideoIsAnnouncedOnlyOnceFriendsCanFetchIt() {
+        let videos = ["vid_a", "vid_b"]
+        XCTAssertFalse(HeavyWorkPolicy.watchable(videos: videos, circleHasRelay: true, onReadableRelay: { _ in false }))
+        XCTAssertFalse(HeavyWorkPolicy.watchable(videos: videos, circleHasRelay: true, onReadableRelay: { $0 == "vid_a" }))
+        XCTAssertTrue(HeavyWorkPolicy.watchable(videos: videos, circleHasRelay: true, onReadableRelay: { _ in true }))
+        XCTAssertTrue(HeavyWorkPolicy.watchable(videos: videos, circleHasRelay: false, onReadableRelay: { _ in false }),
+                      "with no relay there is nothing to wait for")
+        XCTAssertTrue(HeavyWorkPolicy.watchable(videos: [], circleHasRelay: true, onReadableRelay: { _ in false }))
+    }
+
     // MARK: requester patience
 
     func testFreshRefWaitsForTheRelay() {

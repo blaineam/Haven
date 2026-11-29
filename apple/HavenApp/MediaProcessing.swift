@@ -22,6 +22,16 @@ final class MediaProcessing: ObservableObject {
 
     var isBusy: Bool { inFlight > 0 }
 
+    /// How far the export under way has come (0…1), nil when there is nothing to measure.
+    @Published private(set) var progress: Double?
+    /// Which encode this is: a result still too large is encoded again, from the start.
+    @Published private(set) var pass = 1
+
+    func report(_ value: Double?, pass: Int = 1) {
+        progress = value.map { min(1, max(0, $0)) }
+        self.pass = pass
+    }
+
     func begin(_ what: String = "video") {
         label = what
         inFlight += 1
@@ -29,6 +39,7 @@ final class MediaProcessing: ObservableObject {
 
     func end() {
         inFlight = max(0, inFlight - 1)
+        if inFlight == 0 { progress = nil }
     }
 
     /// Run `body` with the indicator up, balanced however it exits.
@@ -56,6 +67,16 @@ struct MediaProcessingCard: View {
                     Text("Compressing so it sends quickly")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
+                    // How far along: a long video is minutes, and a bare spinner says nothing.
+                    if let done = processing.progress {
+                        HStack(spacing: 8) {
+                            ProgressView(value: done).progressViewStyle(.linear)
+                            Text(verbatim: done.formatted(.percent.precision(.fractionLength(0)))
+                                    + (processing.pass > 1 ? " · \(processing.pass)×" : ""))
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 }
                 Spacer()
             }

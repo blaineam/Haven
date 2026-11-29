@@ -69,6 +69,18 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   done. On iPhone and Android the screen stays on and it waits while the phone is hot. On iPhone, an
   export interrupted by leaving the app is tried again, not set aside for good. On Android,
   leaving Settings no longer ends the run.
+- **iPhone, iPad and Mac: friends see a video post once they can play it.** Sharing told everyone at
+  once, long before the video had arrived anywhere they could play it from. A video post now waits
+  until a relay they can read has the video, and no sync or backfill hands it over early. You see
+  it at once, with how far the upload has come.
+- **iPhone, iPad and Mac: a friend nearby gets a video straight from your phone, while it uploads.**
+  Seen with two iPhones side by side and no upload speed. The nearby search stopped after about 12
+  seconds, a friend was told to wait for the relay, a phone warm from compressing refused, the
+  transfer ran at 256 KB/s, and each piece also waited on an internet send. Your phone now looks
+  for friends while something is waiting, sends the video first and then the post, at the faster
+  pace. Calls, heat and Low Power Mode still pause it. It needs Haven open on both phones.
+- iPhone, iPad and Mac: compressing a video shows how far along it is, and says when a result still
+  too large is being compressed again.
 - Haven in a browser shows a spinner while it starts, instead of an empty window.
 - **The Circle feed no longer jumps.** Each change rebuilt every post and put you back where you
   had been when the rebuild began, so anything you scrolled meanwhile was undone, and pictures

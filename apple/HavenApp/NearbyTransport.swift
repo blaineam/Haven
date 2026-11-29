@@ -61,7 +61,16 @@ final class NearbyTransport: NSObject {
     nonisolated(unsafe) static var handoffBoost = false
     /// The boost only applies while heavy I/O is allowed — never during a call, in Low Power Mode,
     /// or hot (`HeavyWorkMonitor`); a handoff in progress drops back to the normal pace then.
-    private static var boosted: Bool { handoffBoost && !HeavyWorkMonitor.current.suspendHeavyIO }
+    private static var boosted: Bool { (handoffBoost || friendStreams > 0) && !HeavyWorkMonitor.current.suspendHeavyIO }
+
+    /// Media being sent to a friend who is right here. They are waiting for it, so it goes at the
+    /// faster pace too: at the everyday 256 KB/s a five-minute video took about ten minutes.
+    nonisolated(unsafe) private static var friendStreams = 0
+    private static let friendStreamsLock = NSLock()
+    static func friendStream(_ started: Bool) {
+        friendStreamsLock.lock(); defer { friendStreamsLock.unlock() }
+        friendStreams = max(0, friendStreams + (started ? 1 : -1))
+    }
     private static var rateBytes: Double { boosted ? 3 * 1024 * 1024 : bytesPerSecond }
     private static var rateBurstBytes: Double { boosted ? 6 * 1024 * 1024 : burstBytes }
     private static var rateFrames: Double { boosted ? 120 : maxFramesPerSecond }
@@ -147,6 +156,15 @@ final class NearbyTransport: NSObject {
 
     var hasConnectedPeers: Bool { !cachedPeers.isEmpty }
 
+    /// Is one of this account's devices on the nearby link right now?
+    func isConnected(account: String) -> Bool {
+        cachedPeers.contains { HeavyWorkPolicy.nearbyPeer($0.displayName, isAccount: account) }
+    }
+
+    /// While something is waiting to cross to a friend, search even though a link is already up:
+    /// one of my own devices being connected must not stop a friend's phone being found.
+    private var searchWhileConnected = false
+
     /// Start discovery (advertise + browse). Parks after `parkAfter` if still alone.
     func start(parkAfter: TimeInterval = 60) {
         // Multipeer advertiser/browser expect main-thread lifecycle; hop if called off-main.
@@ -158,11 +176,15 @@ final class NearbyTransport: NSObject {
     }
 
     /// Re-open discovery briefly (force-sync, Storage, multi-device UI).
-    func nudgeDiscovery(parkAfter: TimeInterval = 45) {
+    func nudgeDiscovery(parkAfter: TimeInterval = 45, evenIfConnected: Bool = false) {
         if Thread.isMainThread {
+            if evenIfConnected { searchWhileConnected = true }
             startDiscovery(parkAfter: parkAfter)
         } else {
-            DispatchQueue.main.async { [weak self] in self?.startDiscovery(parkAfter: parkAfter) }
+            DispatchQueue.main.async { [weak self] in
+                if evenIfConnected { self?.searchWhileConnected = true }
+                self?.startDiscovery(parkAfter: parkAfter)
+            }
         }
     }
 
@@ -179,7 +201,7 @@ final class NearbyTransport: NSObject {
         restartWorkItem = nil
 
         // Already have a live peer — discovery not needed; park without thrashing stop/start.
-        if !cachedPeers.isEmpty {
+        if !cachedPeers.isEmpty, !searchWhileConnected {
             stopDiscoveryIfNeeded()
             isDiscovering = false
             return
@@ -210,7 +232,7 @@ final class NearbyTransport: NSObject {
 
     private func beginDiscoveryNow(parkAfter: TimeInterval) {
         dispatchPrecondition(condition: .onQueue(.main))
-        guard cachedPeers.isEmpty else {
+        guard cachedPeers.isEmpty || searchWhileConnected else {
             stopDiscoveryIfNeeded()
             isDiscovering = false
             return
@@ -242,7 +264,8 @@ final class NearbyTransport: NSObject {
         parkWorkItem?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            if self.cachedPeers.isEmpty {
+            if self.cachedPeers.isEmpty || self.searchWhileConnected {
+                self.searchWhileConnected = false
                 self.parkDiscovery()
             }
         }
@@ -261,6 +284,7 @@ final class NearbyTransport: NSObject {
 
     private func parkDiscoveryOnMain() {
         dispatchPrecondition(condition: .onQueue(.main))
+        searchWhileConnected = false
         parkWorkItem?.cancel()
         parkWorkItem = nil
         restartWorkItem?.cancel()
@@ -366,8 +390,10 @@ final class NearbyTransport: NSObject {
     }
 
     /// Send a frame to every connected nearby peer. Returns false if dropped by rate limit / backlog.
+    /// `account` sends to that account's devices alone, and reports false when none is connected.
     @discardableResult
-    func broadcast(_ frame: Data, class sendClass: SendClass = .bulk) -> Bool {
+    func broadcast(_ frame: Data, class sendClass: SendClass = .bulk, toAccount account: String? = nil) -> Bool {
+        if let account, !isConnected(account: account) { return false }
         backlogLock.lock(); let backlog = backlogBytes; backlogLock.unlock()
         if frame.count > 8192 && backlog > Self.sendBacklogCap { return false }
 
@@ -385,7 +411,7 @@ final class NearbyTransport: NSObject {
             }
             rateLock.unlock()
             if sendClass == .control {
-                enqueuePaced(frame, waitMs: 40)
+                enqueuePaced(frame, waitMs: 40, toAccount: account)
                 return true
             }
             return false
@@ -394,17 +420,19 @@ final class NearbyTransport: NSObject {
         byteTokens -= needBytes
         rateLock.unlock()
 
-        enqueuePaced(frame, waitMs: sendClass == .bulk && frame.count > 4096 && !Self.boosted ? 12 : 0)
+        enqueuePaced(frame, waitMs: sendClass == .bulk && frame.count > 4096 && !Self.boosted ? 12 : 0, toAccount: account)
         return true
     }
 
     /// Send bulk/media frames **waiting** for rate tokens instead of aborting the stream.
     @discardableResult
-    func broadcastWaiting(_ frame: Data, class sendClass: SendClass = .bulk, maxWaitMs: Int = 8_000) -> Bool {
+    func broadcastWaiting(_ frame: Data, class sendClass: SendClass = .bulk, maxWaitMs: Int = 8_000,
+                          toAccount account: String? = nil) -> Bool {
         let deadline = Date().addingTimeInterval(Double(maxWaitMs) / 1_000.0)
         var attempt = 0
         while Date() < deadline {
-            if broadcast(frame, class: sendClass) { return true }
+            if broadcast(frame, class: sendClass, toAccount: account) { return true }
+            if let account, !isConnected(account: account) { return false }   // they left
             attempt += 1
             let need = max(Double(frame.count), 1024)
             let sec = min(0.35, max(0.01, need / Self.rateBytes))
@@ -429,7 +457,7 @@ final class NearbyTransport: NSObject {
         }
     }
 
-    private func enqueuePaced(_ frame: Data, waitMs: Int) {
+    private func enqueuePaced(_ frame: Data, waitMs: Int, toAccount account: String? = nil) {
         backlogLock.lock(); backlogBytes += frame.count; backlogLock.unlock()
         sendQueue.async { [weak self] in
             guard let self else { return }
@@ -441,7 +469,9 @@ final class NearbyTransport: NSObject {
             if waitMs > 0 {
                 Thread.sleep(forTimeInterval: Double(waitMs) / 1000.0)
             }
-            let peers = self.cachedPeers
+            let peers = self.cachedPeers.filter { peer in
+                account.map { HeavyWorkPolicy.nearbyPeer(peer.displayName, isAccount: $0) } ?? true
+            }
             guard !peers.isEmpty else { return }
             try? self.session.send(frame, toPeers: peers, with: .reliable)
         }
@@ -461,7 +491,8 @@ extension NearbyTransport: MCSessionDelegate {
             onPeerConnected()
             // Discovery not needed while connected — session carries traffic.
             DispatchQueue.main.async { [weak self] in
-                self?.parkDiscoveryOnMain()
+                guard let self, !self.searchWhileConnected else { return }   // still looking for a friend
+                self.parkDiscoveryOnMain()
             }
         } else if peers.isEmpty {
             // Peer left / Multipeer flap: debounced rediscovery (settle delay inside startDiscovery).

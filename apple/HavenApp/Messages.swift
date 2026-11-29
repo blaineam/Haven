@@ -885,6 +885,7 @@ struct DMThreadView: View {
                         }
                     }
                 }
+                if m.isMe && !m.unsent { HeldPostNotice(eventId: m.id) }
                 HStack(spacing: 3) {
                     Text(relativeTimeShort(m.createdAt)).font(.caption2).foregroundStyle(.tertiary)
                     if m.edited && !m.unsent { Text("edited").font(.caption2).foregroundStyle(.tertiary) }

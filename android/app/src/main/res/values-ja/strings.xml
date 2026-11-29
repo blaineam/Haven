@@ -411,7 +411,6 @@
     <string name="settings_media_poster_missing_one">フィード用のポスター画像がない動画 %1$d 本</string>
     <string name="settings_media_poster_missing_other">フィード用のポスター画像がない動画 %1$d 本</string>
     <string name="settings_media_legacy_suffix">Haven が圧縮に対応する前に共有された %1$d 件</string>
-    <string name="settings_media_batch_suffix">。今回は %1$d 件を処理します。残りはもう一度タップしてください。</string>
     <string name="settings_media_all_optimized">共有したものはすべて最適化済みです。動画のポスター画像も含めて。</string>
     <string name="settings_sync_devices_header">端末間で同期</string>
     <string name="settings_sync_configured_desc">自分の S3 バケットを使用中 — スマホもタブレットもパソコンも、relay なしで同期されます。</string>

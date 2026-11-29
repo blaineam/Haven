@@ -681,6 +681,12 @@ private fun ReoptimizeMediaRow() {
     val running = MediaReoptimizer.running.value
     val candidates = MediaReoptimizer.candidates.value
     val busy = scanning || running
+    // A long run must not end because the screen locked.
+    val view = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.DisposableEffect(running) {
+        if (running) view.keepScreenOn = true
+        onDispose { view.keepScreenOn = false }
+    }
 
     val title = when {
         scanning -> stringResource(R.string.settings_checking_shared_media)
@@ -691,7 +697,7 @@ private fun ReoptimizeMediaRow() {
         )
         candidates.isEmpty() -> stringResource(R.string.settings_reoptimize_already_shared)
         else -> {
-            val n = minOf(candidates.size, MediaReoptimizer.BATCH_LIMIT)
+            val n = candidates.size
             val posters = candidates.count { it.work == MediaReoptimizer.Work.POSTER_ONLY }
             val shrinks = candidates.size - posters
             when {
@@ -713,10 +719,8 @@ private fun ReoptimizeMediaRow() {
     Row(Modifier.fillMaxWidth()
         .clip(RoundedCornerShape(10.dp))
         .clickable(enabled = !busy) {
-            scope.launch {
-                if (MediaReoptimizer.candidates.value.isEmpty()) MediaReoptimizer.scan()
-                else MediaReoptimizer.run()
-            }
+            if (MediaReoptimizer.candidates.value.isEmpty()) scope.launch { MediaReoptimizer.scan() }
+            else MediaReoptimizer.start()
         }
         .padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, color = if (busy) HavenTheme.textSecondary else HavenTheme.pink,
@@ -741,7 +745,6 @@ private fun ReoptimizeMediaRow() {
     }
     if (candidates.isNotEmpty() && !running) {
         val total = candidates.size
-        val batch = minOf(total, MediaReoptimizer.BATCH_LIMIT)
         val legacy = candidates.count { it.legacyByAge }
         val posters = MediaReoptimizer.posterOnlyCount
         val shrinks = total - posters
@@ -757,7 +760,6 @@ private fun ReoptimizeMediaRow() {
             s = if (s.isEmpty()) p else "$s · $p"
         }
         if (legacy > 0) s += " · " + stringResource(R.string.settings_media_legacy_suffix, legacy)
-        if (batch < total) s += stringResource(R.string.settings_media_batch_suffix, batch)
         Spacer(Modifier.height(4.dp))
         Text(s, color = HavenTheme.textSecondary, fontSize = 11.sp)
     } else if (MediaReoptimizer.hasScanned.value && !busy && summary == null) {

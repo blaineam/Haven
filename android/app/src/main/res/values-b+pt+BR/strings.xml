@@ -446,7 +446,6 @@ O que já tentei:
     <string name="settings_media_poster_missing_one">%1$d vídeo sem capa no feed</string>
     <string name="settings_media_poster_missing_other">%1$d vídeos sem capa no feed</string>
     <string name="settings_media_legacy_suffix">%1$d compartilhados antes de o Haven aprender a comprimir</string>
-    <string name="settings_media_batch_suffix">. Desta vez são %1$d; toque de novo para o resto.</string>
     <string name="settings_media_all_optimized">Tudo o que você compartilhou já está otimizado — incluindo as capas dos vídeos.</string>
     <string name="settings_sync_devices_header">Sincronizar entre seus dispositivos</string>
     <string name="settings_sync_configured_desc">Usando seu próprio bucket S3 — seus celulares, tablets e computadores ficam em sincronia sem precisar de Relay.</string>

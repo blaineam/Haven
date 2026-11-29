@@ -412,7 +412,6 @@ Tout ce que vous publiez est chiffré de bout en bout pour votre cercle.</string
     <string name="settings_media_poster_missing_one">%1$d vidéo sans miniature dans le fil</string>
     <string name="settings_media_poster_missing_other">%1$d vidéos sans miniature dans le fil</string>
     <string name="settings_media_legacy_suffix">%1$d partagés avant que Haven sache compresser</string>
-    <string name="settings_media_batch_suffix">. Cette passe en traite %1$d ; appuyez à nouveau pour le reste.</string>
     <string name="settings_media_all_optimized">Tout ce que vous avez partagé est déjà optimisé — y compris les miniatures des vidéos.</string>
     <string name="settings_sync_devices_header">Synchroniser vos appareils</string>
     <string name="settings_sync_configured_desc">Avec votre propre bucket S3 — vos téléphones, tablettes et ordinateurs restent synchronisés, sans Relay.</string>

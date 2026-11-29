@@ -59,15 +59,15 @@ import AppKit
 ///
 /// BOUNDING. This encodes video, which means it is the exact shape of task that has cost this
 /// codebase a machine before. So: it never starts on its own (no timer, no launch hook, no
-/// background scheduling — the only caller is a button), it runs at most `batchLimit` items per tap
-/// and then STOPS and asks again, it is cancellable between items, it refuses to start without disk
-/// headroom, and it holds one encode in flight at a time.
+/// background scheduling — the only caller is a button), it re-shares after every `batchLimit` items
+/// so stopping keeps what is done, it is cancellable between items, it waits while the device is hot,
+/// it stops without disk headroom, and it holds one encode in flight at a time.
 @MainActor
 final class MediaReoptimizer: ObservableObject {
     static let shared = MediaReoptimizer()
 
-    /// One tap = at most this many items, then it stops and reports. A 300 MB clip takes ~35s, so a
-    /// full batch is minutes, not hours, and the user is never more than one batch from an idle app.
+    /// How many items are encoded before their posts are re-shared. One tap works through them all;
+    /// this is only how much unfinished work a stop or a quit can lose.
     static let batchLimit = 25
 
     /// What this candidate needs. Re-encode shrinks bytes; poster-only publishes a still for a
@@ -233,7 +233,27 @@ final class MediaReoptimizer: ObservableObject {
 
     func cancel() { cancelRequested = true }
 
-    /// Re-encode / poster-fill up to `batchLimit` candidates and re-share every post that named them.
+    /// A long run must not end because the screen locked. Returns what the setting was.
+    private static func keepScreenAwake(_ on: Bool) -> Bool {
+        #if os(iOS)
+        let was = UIApplication.shared.isIdleTimerDisabled
+        UIApplication.shared.isIdleTimerDisabled = on
+        return was
+        #else
+        return false
+        #endif
+    }
+
+    /// Hundreds of encodes back to back heat a phone: wait between items while it is hot.
+    private func waitWhileHot() async {
+        while !cancelRequested, !Task.isCancelled,
+              ProcessInfo.processInfo.thermalState == .serious || ProcessInfo.processInfo.thermalState == .critical {
+            currentLabel = "cooling down"
+            try? await Task.sleep(nanoseconds: 10_000_000_000)
+        }
+    }
+
+    /// Re-encode / poster-fill every candidate and re-share what named them.
     func run() async {
         guard !running, !candidates.isEmpty else { return }
         running = true
@@ -242,17 +262,29 @@ final class MediaReoptimizer: ObservableObject {
         doneCount = 0
         defer { running = false; currentLabel = "" }
 
-        let batch = Array(candidates.prefix(Self.batchLimit))
-        batchCount = batch.count
+        // One tap works through everything, `batchLimit` at a time. Each batch is re-shared before the
+        // next begins, so stopping (or the app going away) keeps what is already done.
+        batchCount = candidates.count
         var before: Int64 = 0, after: Int64 = 0
+        var shrunk = 0, postersAdded = 0, reshared = 0
+        var attempted = Set<String>()
+        var outOfSpace = false
+        let awake = Self.keepScreenAwake(true)
+        defer { _ = Self.keepScreenAwake(awake) }
+        let away = BackgroundCounter()
+
+        while !outOfSpace, !cancelRequested, !Task.isCancelled {
+        let batch = Array(candidates.filter { !attempted.contains($0.id) }.prefix(Self.batchLimit))
+        if batch.isEmpty { break }
         // old ref -> new ref (re-encoded stills/videos).
         var swap: [String: String] = [:]
         // old video ref -> poster image ref (poster-only OR regenerated with re-encode).
         var posters: [String: String] = [:]
-        var postersAdded = 0
 
-        for candidate in batch {
+        items: for candidate in batch {
+            await waitWhileHot()
             if cancelRequested || Task.isCancelled { break }
+            attempted.insert(candidate.id)
 
             switch candidate.work {
             case .posterOnly:
@@ -260,7 +292,8 @@ final class MediaReoptimizer: ObservableObject {
                 // Poster is a small JPEG — only need modest headroom, not a full video rewrite budget.
                 guard hasDiskHeadroom(for: 8 * 1_048_576) else {
                     lastWarning = "Stopped — not enough free space to re-encode safely."
-                    break
+                    outOfSpace = true
+                    break items
                 }
                 if let pRef = MediaStore.shared.ensurePosterImage(for: candidate.ref), !pRef.isEmpty {
                     posters[candidate.ref] = pRef
@@ -274,15 +307,23 @@ final class MediaReoptimizer: ObservableObject {
             case .reencode:
                 guard hasDiskHeadroom(for: candidate.shape.bytes) else {
                     lastWarning = "Stopped — not enough free space to re-encode safely."
-                    break
+                    outOfSpace = true
+                    break items
                 }
                 currentLabel = candidate.kind == .video ? "video" : (candidate.kind == .audio ? "audio" : "photo")
 
+                let awayBefore = away.count
                 let encoded = await encode(candidate)
                 guard let newRef = encoded.ref, !newRef.isEmpty, newRef != candidate.ref,
                       let newURL = MediaStore.shared.storagePath(for: newRef),
                       let newBytes = (try? newURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
                 else {
+                    // Leaving the app interrupts an export. That says nothing about the file, so it
+                    // is tried again rather than set aside for good.
+                    if away.count != awayBefore {
+                        attempted.remove(candidate.id)
+                        continue
+                    }
                     // Re-encode failed — still try a poster if this video never published one.
                     if candidate.kind == .video,
                        let pRef = MediaStore.shared.ensurePosterImage(for: candidate.ref), !pRef.isEmpty {
@@ -328,7 +369,6 @@ final class MediaReoptimizer: ObservableObject {
         // Apply. Targets are re-read NOW rather than reused from the scan: minutes have passed, and
         // a post edited or retracted in the meantime must be edited against its current state, not a
         // stale copy that would silently revert the user's own change.
-        var reshared = 0
         if !swap.isEmpty || !posters.isEmpty {
             for target in await FeedStore.shared.reoptimizeTargets() {
                 // Poster map is per-post: only videos this post names, and only when the post
@@ -350,7 +390,10 @@ final class MediaReoptimizer: ObservableObject {
             FeedStore.shared.refresh()
         }
 
-        let shrinkN = swap.count
+        shrunk += swap.count
+        }
+
+        let shrinkN = shrunk
         if shrinkN == 0 && postersAdded == 0 {
             lastSummary = "Nothing could be improved"
         } else {
@@ -424,6 +467,22 @@ struct ReoptimizeTarget: Sendable {
     var keptStory = false
 }
 
+/// How many times the app has left the foreground, to tell an interrupted export from a failed one.
+@MainActor
+private final class BackgroundCounter {
+    private(set) var count = 0
+    private var token: NSObjectProtocol?
+    init() {
+        #if os(iOS)
+        token = NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.count += 1 }
+        }
+        #endif
+    }
+    deinit { if let token { NotificationCenter.default.removeObserver(token) } }
+}
+
 // MARK: - The Settings row
 
 /// Settings ▸ Storage's action button. Two taps by design: the first measures and TELLS you what it
@@ -482,7 +541,7 @@ struct ReoptimizeMediaRow: View {
             return "Re-optimizing \(min(reopt.doneCount + 1, reopt.batchCount)) of \(reopt.batchCount)… (\(reopt.currentLabel))"
         }
         if reopt.candidates.isEmpty { return "Re-optimize media I already shared" }
-        let n = min(reopt.candidates.count, MediaReoptimizer.batchLimit)
+        let n = reopt.candidates.count
         let posters = reopt.candidates.filter { $0.work == .posterOnly }.count
         let shrinks = reopt.candidates.count - posters
         if shrinks == 0 {
@@ -499,7 +558,6 @@ struct ReoptimizeMediaRow: View {
     private var foundText: String {
         let total = reopt.candidates.count
         let size = ByteCountFormatter.string(fromByteCount: reopt.pendingBytes, countStyle: .file)
-        let batch = min(total, MediaReoptimizer.batchLimit)
         let legacy = reopt.candidates.filter(\.legacyByAge).count
         let posters = reopt.posterOnlyCount
         let shrinks = total - posters
@@ -512,7 +570,6 @@ struct ReoptimizeMediaRow: View {
             s = s.isEmpty ? p : s + " · " + p
         }
         if legacy > 0 { s += " · \(legacy) shared before Haven learned to compress" }
-        if batch < total { s += ". This run does \(batch); tap again for the rest." }
         return s
     }
 }

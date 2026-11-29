@@ -64,6 +64,11 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   and Linux). Every story was skipped because stories expire, but a saved one does not, so it stayed
   at whatever size it was first stored at for every device that plays it. Once its 24 hours are up,
   your saved copy is updated and your other devices take it. Video posters are added too.
+- **One tap re-optimizes everything.** It stopped after 25 items, so a large library took many
+  runs. It now works through them all, re-sharing after every 25 so that stopping keeps what is
+  done. On iPhone and Android the screen stays on and it waits while the phone is hot. On iPhone, an
+  export interrupted by leaving the app is tried again, not set aside for good. On Android,
+  leaving Settings no longer ends the run.
 - Haven in a browser shows a spinner while it starts, instead of an empty window.
 - **The Circle feed no longer jumps.** Each change rebuilt every post and put you back where you
   had been when the rebuild began, so anything you scrolled meanwhile was undone, and pictures

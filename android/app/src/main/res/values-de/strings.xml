@@ -411,7 +411,6 @@
     <string name="settings_media_poster_missing_one">%1$d Video ohne Vorschaubild im Feed</string>
     <string name="settings_media_poster_missing_other">%1$d Videos ohne Vorschaubild im Feed</string>
     <string name="settings_media_legacy_suffix">%1$d geteilt, bevor Haven komprimieren konnte</string>
-    <string name="settings_media_batch_suffix">. Dieser Durchlauf schafft %1$d; tippe noch mal für den Rest.</string>
     <string name="settings_media_all_optimized">Alles, was du geteilt hast, ist bereits optimiert – auch die Video-Vorschaubilder.</string>
     <string name="settings_sync_devices_header">Zwischen deinen Geräten synchronisieren</string>
     <string name="settings_sync_configured_desc">Du nutzt deinen eigenen S3-Bucket – deine Handys, Tablets und Computer bleiben synchron, ganz ohne Relay.</string>

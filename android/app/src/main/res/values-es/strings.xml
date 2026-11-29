@@ -417,7 +417,6 @@ Se configura para arrancar en cada reinicio y luego muestra un id de nodo. Añá
     <string name="settings_media_poster_missing_one">%1$d vídeo sin miniatura en el feed</string>
     <string name="settings_media_poster_missing_other">%1$d vídeos sin miniatura en el feed</string>
     <string name="settings_media_legacy_suffix">%1$d compartidos antes de que Haven aprendiera a comprimir</string>
-    <string name="settings_media_batch_suffix">. Esta vez se procesan %1$d; toca otra vez para el resto.</string>
     <string name="settings_media_all_optimized">Todo lo que has compartido ya está optimizado — incluidas las miniaturas de los vídeos.</string>
     <string name="settings_sync_devices_header">Sincronización entre tus dispositivos</string>
     <string name="settings_sync_configured_desc">Estás usando tu propio bucket de S3: tus teléfonos, tablets y computadoras se mantienen sincronizados sin necesidad de relay.</string>

@@ -411,7 +411,6 @@
     <string name="settings_media_poster_missing_one">%1$d 个视频缺少动态封面图</string>
     <string name="settings_media_poster_missing_other">%1$d 个视频缺少动态封面图</string>
     <string name="settings_media_legacy_suffix">%1$d 项是在 Haven 支持压缩之前分享的</string>
-    <string name="settings_media_batch_suffix">。本次处理 %1$d 项，再次点按处理其余部分。</string>
     <string name="settings_media_all_optimized">你分享的所有内容都已优化——包括视频封面图。</string>
     <string name="settings_sync_devices_header">在你的设备之间同步</string>
     <string name="settings_sync_configured_desc">使用你自己的 S3 存储桶——你的手机、平板和电脑保持同步，无需经过 Relay。</string>

@@ -2471,6 +2471,25 @@ test('re-optimize: running out of disk stops the batch with a warning; a decline
   assert.match(declines.app.q('#modal-root').textContent, /smaller|nothing/i);
 });
 
+test('re-optimize: one click does everything, re-sharing as it goes', async () => {
+  const refs = CAND(7).map((c) => c.reference);
+  const { app } = await reoptOpen({
+    reoptimize_scan: { candidates: CAND(7), videos_above_target: 0, video_bytes: 0, batch_limit: 3 },
+    reoptimize_headroom: true,
+    reoptimize_accept: ({ reference }) => 'new_' + reference,
+    reoptimize_targets: refs.map((r) => ({ circle_id: 'default', event_id: `ev_${r}`, media: [r] })),
+    reoptimize_apply: true,
+  });
+  await click(app, modalBtn(app, /Re-?optimi/i));
+  assert.match(modalBtn(app, /Shrink/i).textContent, /7 photos/, 'the button names all of them');
+  app.calls.length = 0;
+  await click(app, modalBtn(app, /Shrink/i));
+  await app.settle();
+  const order = app.calls.filter((c) => c.cmd === 'reoptimize_accept' || c.cmd === 'reoptimize_apply').map((c) => (c.cmd === 'reoptimize_accept' ? 'e' : 'a'));
+  assert.equal(order.join(''), 'eeeaaaeeeaaaea', 'three at a time, each lot saved before the next');
+  assert.match(app.q('#modal-root').textContent, /✓.*7 (photos|items)/s);
+});
+
 test('re-optimize: a failed scan is reported instead of throwing', async () => {
   const { app } = await reoptOpen({ reoptimize_scan: () => { throw new Error('disk busy'); } });
   await click(app, modalBtn(app, /Re-?optimi/i));

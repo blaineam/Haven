@@ -449,7 +449,6 @@
     <string name="settings_media_poster_missing_one">%1$d video missing a feed poster</string>
     <string name="settings_media_poster_missing_other">%1$d videos missing a feed poster</string>
     <string name="settings_media_legacy_suffix">%1$d shared before Haven learned to compress</string>
-    <string name="settings_media_batch_suffix">. This run does %1$d; tap again for the rest.</string>
     <string name="settings_media_all_optimized">Everything you\'ve shared is already optimized — including video posters.</string>
     <string name="settings_sync_devices_header">Sync across your devices</string>
     <string name="settings_sync_configured_desc">Using your own S3 bucket — your phones, tablets and computers stay in sync with no relay needed.</string>

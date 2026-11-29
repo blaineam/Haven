@@ -3716,26 +3716,29 @@ const Reoptimize = {
 
   cancel() { this.cancelRequested = true; this.draw(); },
 
-  /// Re-encode up to `batchLimit` candidates, then re-share every post that named them.
+  /// Re-encode every candidate, re-sharing after each `batchLimit` of them: one click does them all,
+  /// and stopping or closing keeps what is already done.
   async run() {
     if (this.running || !this.candidates.length) return;
     this.running = true; this.cancelRequested = false;
     this.lastWarning = null; this.lastSummary = null; this.doneCount = 0;
-    const batch = this.candidates.slice(0, this.batchLimit);
-    this.batchCount = batch.length;
-    let before = 0, after = 0;
-    // old ref -> new ref, built across the WHOLE batch and applied in one pass afterwards, so a post
-    // with three rewritten photos gets a single edit rather than three.
-    const swap = {};
+    const all = this.candidates.slice();
+    this.batchCount = all.length;
+    let before = 0, after = 0, swapped = 0, reshared = 0, outOfSpace = false;
     this.draw();
 
-    for (const c of batch) {
+    for (let from = 0; from < all.length && !outOfSpace && !this.cancelRequested; from += this.batchLimit) {
+    // old ref -> new ref, built across a WHOLE batch and applied in one pass afterwards, so a post
+    // with three rewritten photos gets a single edit rather than three.
+    const swap = {};
+
+    for (const c of all.slice(from, from + this.batchLimit)) {
       if (this.cancelRequested) break;
       // Refuse to start an encode without room for the source and its output plus a margin. Filling
       // the disk in a loop is the other way a job like this ruins someone's day.
       let room = true;
       try { room = await invoke("reoptimize_headroom", { bytes: c.bytes }); } catch (_) {}
-      if (!room) { this.lastWarning = t("stopped_no_space"); break; }
+      if (!room) { this.lastWarning = t("stopped_no_space"); outOfSpace = true; break; }
 
       let newRef = null, newBytes = 0;
       try {
@@ -3767,9 +3770,9 @@ const Reoptimize = {
     // copy that would silently revert the user's own change. (The backend re-reads them a second
     // time inside reoptimize_apply, which is the authoritative check — this pass only decides which
     // events to touch.)
-    let reshared = 0;
-    const swapped = Object.keys(swap).length;
-    if (swapped) {
+    const done = Object.keys(swap).length;
+    swapped += done;
+    if (done) {
       try {
         for (const t of await invoke("reoptimize_targets")) {
           if (!t.media.some((r) => swap[r])) continue;
@@ -3781,6 +3784,7 @@ const Reoptimize = {
       } catch (e) {
         this.lastWarning = t("couldnt_reshare", e);
       }
+    }
     }
 
     const pct = before > 0 ? Math.max(0, 100 - Math.round((after * 100) / before)) : 0;
@@ -3813,17 +3817,15 @@ const Reoptimize = {
     if (this.scanning) return t("checking_shared_media");
     if (this.running) return t("reoptimizing_of", Math.min(this.doneCount + 1, this.batchCount), this.batchCount);
     if (!this.candidates.length) return t("reoptimize_title");
-    const n = Math.min(this.candidates.length, this.batchLimit);
+    const n = this.candidates.length;
     return t("shrink_reshare", n === 1 ? t("photo_one") : t("photos_many", n));
   },
 
   foundText() {
     const total = this.candidates.length;
-    const batch = Math.min(total, this.batchLimit);
     const legacy = this.candidates.filter((c) => c.legacy_by_age).length;
     let s = t("found_text", total === 1 ? t("photo_one") : t("photos_many", total), fmtBytes(this.pendingBytes));
     if (legacy > 0) s += t("legacy_suffix", legacy);
-    if (batch < total) s += t("batch_suffix", batch);
     return s;
   },
 

@@ -411,7 +411,6 @@
     <string name="settings_media_poster_missing_one">피드 포스터가 없는 동영상 %1$d개</string>
     <string name="settings_media_poster_missing_other">피드 포스터가 없는 동영상 %1$d개</string>
     <string name="settings_media_legacy_suffix">Haven이 압축을 배우기 전에 공유된 %1$d개</string>
-    <string name="settings_media_batch_suffix">. 이번에는 %1$d개를 처리해요. 나머지는 다시 탭하세요.</string>
     <string name="settings_media_all_optimized">공유한 항목은 모두 이미 최적화되어 있어요 — 동영상 포스터까지요.</string>
     <string name="settings_sync_devices_header">내 기기 간 동기화</string>
     <string name="settings_sync_configured_desc">내 S3 버킷을 쓰고 있어요. relay 없이도 휴대폰, 태블릿, 컴퓨터가 서로 동기화돼요.</string>

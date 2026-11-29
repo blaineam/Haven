@@ -411,7 +411,6 @@
     <string name="settings_media_poster_missing_one">%1$d video senza anteprima nel feed</string>
     <string name="settings_media_poster_missing_other">%1$d video senza anteprima nel feed</string>
     <string name="settings_media_legacy_suffix">%1$d condivisi prima che Haven imparasse a comprimere</string>
-    <string name="settings_media_batch_suffix">. Questa volta ne elabora %1$d; tocca di nuovo per i restanti.</string>
     <string name="settings_media_all_optimized">Tutto quello che hai condiviso è già ottimizzato — comprese le anteprime dei video.</string>
     <string name="settings_sync_devices_header">Sincronizza i tuoi dispositivi</string>
     <string name="settings_sync_configured_desc">Stai usando il tuo bucket S3: telefoni, tablet e computer restano sincronizzati senza bisogno di alcun relay.</string>

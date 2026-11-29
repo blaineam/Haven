@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 
@@ -45,9 +46,9 @@ import kotlinx.coroutines.yield
  *
  * BOUNDING. This encodes video, which means it is the exact shape of task that has cost this
  * codebase a machine before. So: it never starts on its own (no timer, no launch hook, no
- * `WorkManager` job — the only caller is a button in Settings ▸ Storage), it runs at most
- * [BATCH_LIMIT] items per tap and then STOPS and asks again, it is cancellable between items, it
- * refuses to start an item without disk headroom, and [running] admits exactly one encode at a time.
+ * `WorkManager` job — the only caller is a button in Settings ▸ Storage), it re-shares after every
+ * [BATCH_LIMIT] items so stopping keeps what is done, it is cancellable between items, it waits
+ * while the device is hot, it stops without disk headroom, and [running] admits one encode at a time.
  *
  *
  * ANDROID-ONLY: PROBING COSTS A DECRYPT.
@@ -68,9 +69,8 @@ import kotlinx.coroutines.yield
 object MediaReoptimizer {
 
     /**
-     * One tap = at most this many items, then it stops and reports. Identical to iOS. A large clip
-     * takes tens of seconds, so a full batch is minutes, not hours, and the user is never more than
-     * one batch away from an idle app.
+     * How many items are encoded before their posts are re-shared. Identical to iOS. One tap works
+     * through them all; this is only how much unfinished work a stop or a quit can lose.
      */
     const val BATCH_LIMIT = 25
 
@@ -162,6 +162,20 @@ object MediaReoptimizer {
         get() = candidates.value.count { it.work == Work.POSTER_ONLY }
 
     fun cancel() { cancelRequested = true }
+
+    /** A run of hundreds outlasts the Settings screen, so it is not tied to that screen's scope. */
+    private val runScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Main)
+    fun start() { runScope.launch { run() } }
+
+    /** Hundreds of encodes back to back heat a phone: wait between items while it is hot. */
+    private suspend fun waitWhileHot() {
+        if (android.os.Build.VERSION.SDK_INT < 29 || !::appContext.isInitialized) return
+        val power = appContext.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager ?: return
+        while (!cancelRequested && power.currentThermalStatus >= android.os.PowerManager.THERMAL_STATUS_SEVERE) {
+            currentLabel.value = "cooling down"
+            kotlinx.coroutines.delay(10_000)
+        }
+    }
 
     // ---- Don't-retry set ------------------------------------------------------------------------
     //
@@ -305,7 +319,7 @@ object MediaReoptimizer {
 
     // ---- Run ------------------------------------------------------------------------------------
 
-    /** Re-encode / poster-fill up to [BATCH_LIMIT] candidates and re-share every post that named them. */
+    /** Re-encode / poster-fill every candidate and re-share what named them. */
     suspend fun run() = withContext(Dispatchers.IO) {
         if (candidates.value.isEmpty()) return@withContext
         if (!inFlight.compareAndSet(false, true)) return@withContext
@@ -315,17 +329,26 @@ object MediaReoptimizer {
         doneCount.intValue = 0
         var stopped: String? = null
         try {
-            val batch = candidates.value.take(BATCH_LIMIT)
-            batchCount.intValue = batch.size
+            // One tap works through everything, BATCH_LIMIT at a time. Each batch is re-shared before
+            // the next begins, so stopping (or the process dying) keeps what is already done.
+            val all = candidates.value
+            batchCount.intValue = all.size
             var before = 0L
             var after = 0L
+            var shrunk = 0
+            var postersAdded = 0
+            var reshared = 0
+            var outOfSpace = false
+
+            for (batch in all.chunked(BATCH_LIMIT)) {
+            if (outOfSpace || cancelRequested) { if (cancelRequested) stopped = "Stopped."; break }
             val swap = LinkedHashMap<String, String>()
             val sealedTo = HashMap<String, String>()
             // old video ref -> poster image ref
             val posters = LinkedHashMap<String, String>()
-            var postersAdded = 0
 
-            for (c in batch) {
+            items@ for (c in batch) {
+                waitWhileHot()
                 if (cancelRequested) { stopped = "Stopped."; break }
 
                 when (c.work) {
@@ -333,7 +356,8 @@ object MediaReoptimizer {
                         currentLabel.value = "poster"
                         if (!hasDiskHeadroom(LocalMedia.usableSpaceBytes(), 8L * 1024 * 1024)) {
                             stopped = "Stopped — not enough free space to re-encode safely."
-                            break
+                            outOfSpace = true
+                            break@items
                         }
                         val pRef = LocalMedia.ensurePosterImage(c.circleId, c.ref)
                         if (!pRef.isNullOrEmpty()) {
@@ -349,7 +373,8 @@ object MediaReoptimizer {
                     Work.REENCODE -> {
                         if (!hasDiskHeadroom(LocalMedia.usableSpaceBytes(), c.shape.bytes)) {
                             stopped = "Stopped — not enough free space to re-encode safely."
-                            break
+                            outOfSpace = true
+                            break@items
                         }
                         currentLabel.value = if (LocalMedia.isVideo(c.ref)) "video" else "photo"
                         val encoded = encode(c)
@@ -408,7 +433,6 @@ object MediaReoptimizer {
             }
 
             // SCOPED TO THE CIRCLE THE NEW BLOB WAS SEALED TO (Android sealed-at-rest).
-            var reshared = 0
             if (swap.isNotEmpty() || posters.isNotEmpty()) {
                 for (t in HavenNet.reoptimizeTargets()) {
                     val applicableSwap = swap.filterKeys { sealedTo[it] == t.circleId }
@@ -426,13 +450,16 @@ object MediaReoptimizer {
                 }
             }
 
+            shrunk += swap.size
+            }
+
             lastSummary.value = when {
-                swap.isEmpty() && postersAdded == 0 -> "Nothing could be improved"
+                shrunk == 0 && postersAdded == 0 -> "Nothing could be improved"
                 else -> {
                     val parts = ArrayList<String>()
-                    if (swap.isNotEmpty()) {
+                    if (shrunk > 0) {
                         parts.add(
-                            "${swap.size} item${plural(swap.size)} smaller " +
+                            "$shrunk item${plural(shrunk)} smaller " +
                                 "(${fmt(before)} → ${fmt(after)}, ${pct(before, after)}%)",
                         )
                     }

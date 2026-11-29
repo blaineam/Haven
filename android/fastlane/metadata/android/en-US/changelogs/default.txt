@@ -1,4 +1,5 @@
 2.2.5 — Linked browsers work much better, and relays keep videos whole.
+• Videos reach friends once they can play them, with progress for you. Nearby friends can get them directly.
 • Linked browsers and devices get both sides of your conversations and your saved stories.
 • Re-optimize includes saved stories; one tap does it all.
 • Contacts sync reliably across your devices.

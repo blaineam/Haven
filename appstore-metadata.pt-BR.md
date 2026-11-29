@@ -36,6 +36,8 @@ Novo no 2.0: seu relay faz o trabalho pesado com fotos e vídeos para o celular 
 
 ## whats_new
 2.2.5 — Navegadores vinculados funcionam muito melhor, e os relays mantêm os vídeos inteiros.
+• Seus amigos veem uma publicação com vídeo quando já podem reproduzi-la, e você acompanha a preparação e o envio.
+• Um amigo por perto com o Haven aberto pode receber o vídeo direto do seu aparelho enquanto ele é enviado.
 • Corrigido: o Haven podia fechar, ou travar de vez, ao enviar o acesso a um navegador vinculado.
 • Um navegador ou aparelho vinculado agora recebe também as mensagens dos seus amigos nas conversas, e seus stories salvos abrem nele.
 • O Haven no navegador agora fica em wemiller.com/apps/haven/app (vincule o navegador de novo). Ele carrega primeiro o que você está vendo, mantém sua posição no feed, mostra se uma mídia ainda está carregando ou falhou, e toca vídeos, mensagens de voz e músicas.
@@ -46,6 +48,8 @@ Novo no 2.0: seu relay faz o trabalho pesado com fotos e vídeos para o celular 
 
 ## whats_new_macos
 2.2.5 — Navegadores vinculados funcionam muito melhor, e os relays mantêm os vídeos inteiros.
+• Seus amigos veem uma publicação com vídeo quando já podem reproduzi-la, e você acompanha a preparação e o envio.
+• Um amigo por perto com o Haven aberto pode receber o vídeo direto do seu aparelho enquanto ele é enviado.
 • Corrigido: o Haven podia fechar, ou travar de vez, ao enviar o acesso a um navegador vinculado.
 • Um navegador ou aparelho vinculado agora recebe também as mensagens dos seus amigos nas conversas, e seus stories salvos abrem nele.
 • O Haven no navegador agora fica em wemiller.com/apps/haven/app (vincule o navegador de novo). Ele carrega primeiro o que você está vendo, mantém sua posição no feed, mostra se uma mídia ainda está carregando ou falhou, e toca vídeos, mensagens de voz e músicas.
@@ -57,6 +61,7 @@ Novo no 2.0: seu relay faz o trabalho pesado com fotos e vídeos para o celular 
 
 ## whats_new_windows
 2.2.5 — Navegadores vinculados funcionam muito melhor, e os relays mantêm os vídeos inteiros.
+• Seus amigos veem uma publicação com vídeo quando já podem reproduzi-la, e você acompanha a preparação e o envio.
 • Um navegador ou aparelho vinculado agora recebe também as mensagens dos seus amigos nas conversas, e seus stories salvos abrem nele.
 • O Haven no navegador agora fica em wemiller.com/apps/haven/app (vincule o navegador de novo). Ele carrega primeiro o que você está vendo, mantém sua posição no feed, mostra se uma mídia ainda está carregando ou falhou, e toca vídeos, mensagens de voz e músicas.
 • A reotimização agora inclui as fotos dos seus stories salvos, e um clique processa tudo.

@@ -1,4 +1,5 @@
 2.2.5 — I browser collegati funzionano molto meglio e i relay conservano i video interi.
+• I video arrivano quando si possono guardare e vedi i progressi. Gli amici vicini possono riceverli direttamente.
 • Browser e dispositivi collegati ricevono le conversazioni complete e le storie salvate.
 • La riottimizzazione include le storie salvate; basta un tocco.
 • I contatti si sincronizzano bene.

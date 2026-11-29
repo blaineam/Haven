@@ -36,6 +36,8 @@ Novedad en 2.0: tu relay hace el trabajo pesado con fotos y vídeos para que tu 
 
 ## whats_new
 2.2.5 — Los navegadores vinculados funcionan mucho mejor y los relés conservan los vídeos enteros.
+• Tus amigos ven una publicación con vídeo cuando ya pueden reproducirlo, y tú ves cuánto llevan la preparación y la subida.
+• Un amigo cercano con Haven abierto puede recibir el vídeo directamente desde tu dispositivo mientras se sube.
 • Corregido: Haven podía cerrarse, o atascarse para siempre, al enviar el acceso a un navegador vinculado.
 • Un navegador o dispositivo vinculado recibe ahora también los mensajes de tus amigos en vuestras conversaciones, y allí se abren tus historias guardadas.
 • Haven en el navegador está ahora en wemiller.com/apps/haven/app (vuelve a vincular el navegador). Carga primero lo que estás viendo, mantiene tu posición en el feed, indica si un archivo sigue cargando o ha fallado, y reproduce vídeos, notas de voz y canciones.
@@ -46,6 +48,8 @@ Novedad en 2.0: tu relay hace el trabajo pesado con fotos y vídeos para que tu 
 
 ## whats_new_macos
 2.2.5 — Los navegadores vinculados funcionan mucho mejor y los relés conservan los vídeos enteros.
+• Tus amigos ven una publicación con vídeo cuando ya pueden reproducirlo, y tú ves cuánto llevan la preparación y la subida.
+• Un amigo cercano con Haven abierto puede recibir el vídeo directamente desde tu dispositivo mientras se sube.
 • Corregido: Haven podía cerrarse, o atascarse para siempre, al enviar el acceso a un navegador vinculado.
 • Un navegador o dispositivo vinculado recibe ahora también los mensajes de tus amigos en vuestras conversaciones, y allí se abren tus historias guardadas.
 • Haven en el navegador está ahora en wemiller.com/apps/haven/app (vuelve a vincular el navegador). Carga primero lo que estás viendo, mantiene tu posición en el feed, indica si un archivo sigue cargando o ha fallado, y reproduce vídeos, notas de voz y canciones.
@@ -57,6 +61,7 @@ Novedad en 2.0: tu relay hace el trabajo pesado con fotos y vídeos para que tu 
 
 ## whats_new_windows
 2.2.5 — Los navegadores vinculados funcionan mucho mejor y los relés conservan los vídeos enteros.
+• Tus amigos ven una publicación con vídeo cuando ya pueden reproducirlo, y tú ves cuánto llevan la preparación y la subida.
 • Un navegador o dispositivo vinculado recibe ahora también los mensajes de tus amigos en vuestras conversaciones, y allí se abren tus historias guardadas.
 • Haven en el navegador está ahora en wemiller.com/apps/haven/app (vuelve a vincular el navegador). Carga primero lo que estás viendo, mantiene tu posición en el feed, indica si un archivo sigue cargando o ha fallado, y reproduce vídeos, notas de voz y canciones.
 • La reoptimización incluye ahora las fotos de tus historias guardadas, y con un clic se procesa todo.

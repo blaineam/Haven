@@ -1,5 +1,5 @@
 2.2.5 — Verknüpfte Browser funktionieren viel besser, und Relays behalten Videos vollständig.
+• Videos erscheinen bei Freunden erst, wenn sie abspielbar sind; du siehst den Fortschritt. In der Nähe auch direkt.
 • Verknüpfte Browser und Geräte erhalten beide Seiten deiner Chats und deine gespeicherten Stories.
 • Die erneute Optimierung erfasst auch gespeicherte Stories; ein Tippen genügt.
 • Kontakte werden zuverlässig synchronisiert.
-• Relay-Limits löschen keine Videoteile mehr. Relay aktualisieren.

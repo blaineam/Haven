@@ -69,18 +69,22 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   done. On iPhone and Android the screen stays on and it waits while the phone is hot. On iPhone, an
   export interrupted by leaving the app is tried again, not set aside for good. On Android,
   leaving Settings no longer ends the run.
-- **iPhone, iPad and Mac: friends see a video post once they can play it.** Sharing told everyone at
-  once, long before the video had arrived anywhere they could play it from. A video post now waits
-  until a relay they can read has the video, and no sync or backfill hands it over early. You see
-  it at once, with how far the upload has come.
-- **iPhone, iPad and Mac: a friend nearby gets a video straight from your phone, while it uploads.**
+- **Friends see a video post once they can play it.** Sharing told everyone at once, long before the
+  video had arrived anywhere they could play it from. A video post now waits until a relay they can
+  read has the video, and no sync or backfill from that device hands it over early. You see it at
+  once, with how far the upload has come, on every app. Known gaps: another device of yours that
+  received the post can still pass it on early when it syncs, and an edit, comment or reaction of
+  yours on a waiting post goes out at once.
+- **A friend nearby can get a video straight from your phone while it uploads** (iPhone and iPad and
+  Mac between themselves; Android between Android phones, which until now carried no media nearby).
   Seen with two iPhones side by side and no upload speed. The nearby search stopped after about 12
   seconds, a friend was told to wait for the relay, a phone warm from compressing refused, the
-  transfer ran at 256 KB/s, and each piece also waited on an internet send. Your phone now looks
-  for friends while something is waiting, sends the video first and then the post, at the faster
-  pace. Calls, heat and Low Power Mode still pause it. It needs Haven open on both phones.
-- iPhone, iPad and Mac: compressing a video shows how far along it is, and says when a result still
-  too large is being compressed again.
+  transfer ran at 256 KB/s, and each piece also waited on an internet send. The video is sent first
+  and then the post. Calls, heat and Low Power Mode still pause it, and Haven must be open on both.
+  No new permission. Not yet confirmed between two physical phones. The two kinds of phone cannot
+  reach each other this way.
+- Preparing a video shows how far along it is on every app, and says when a result still too large
+  is being compressed again.
 - Haven in a browser shows a spinner while it starts, instead of an empty window.
 - **The Circle feed no longer jumps.** Each change rebuilt every post and put you back where you
   had been when the rebuild began, so anything you scrolled meanwhile was undone, and pictures

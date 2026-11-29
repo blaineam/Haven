@@ -1,4 +1,5 @@
 2.2.5 — Los navegadores vinculados funcionan mucho mejor y los relés conservan los vídeos enteros.
+• Los vídeos llegan cuando se pueden reproducir y ves el progreso. Los amigos cercanos pueden recibirlos directo.
 • Navegadores y dispositivos vinculados reciben las conversaciones completas y tus historias guardadas.
 • La reoptimización incluye las historias guardadas; un toque basta.
 • Los contactos se sincronizan bien.

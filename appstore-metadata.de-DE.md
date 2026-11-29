@@ -36,6 +36,8 @@ Neu in 2.0: Dein Relay übernimmt die schwere Arbeit bei Fotos und Videos, damit
 
 ## whats_new
 2.2.5 — Verknüpfte Browser funktionieren viel besser, und Relays behalten Videos vollständig.
+• Freunde sehen einen Videobeitrag, sobald sie ihn abspielen können, und du siehst, wie weit Vorbereitung und Upload sind.
+• Ein Freund in der Nähe, der Haven geöffnet hat, kann das Video während des Uploads direkt von deinem Gerät erhalten.
 • Behoben: Haven konnte abstürzen oder dauerhaft hängen bleiben, während es einem verknüpften Browser Zugriff sendete.
 • Ein verknüpfter Browser oder ein verknüpftes Gerät erhält jetzt auch die Nachrichten deiner Freunde aus euren Unterhaltungen, und deine gespeicherten Stories lassen sich dort öffnen.
 • Haven im Browser ist jetzt unter wemiller.com/apps/haven/app erreichbar (Browser neu verknüpfen). Es lädt zuerst, was du gerade ansiehst, behält deine Position im Feed, zeigt, ob Medien noch laden oder fehlgeschlagen sind, und spielt Videos, Sprachnachrichten und Songs ab.
@@ -46,6 +48,8 @@ Neu in 2.0: Dein Relay übernimmt die schwere Arbeit bei Fotos und Videos, damit
 
 ## whats_new_macos
 2.2.5 — Verknüpfte Browser funktionieren viel besser, und Relays behalten Videos vollständig.
+• Freunde sehen einen Videobeitrag, sobald sie ihn abspielen können, und du siehst, wie weit Vorbereitung und Upload sind.
+• Ein Freund in der Nähe, der Haven geöffnet hat, kann das Video während des Uploads direkt von deinem Gerät erhalten.
 • Behoben: Haven konnte abstürzen oder dauerhaft hängen bleiben, während es einem verknüpften Browser Zugriff sendete.
 • Ein verknüpfter Browser oder ein verknüpftes Gerät erhält jetzt auch die Nachrichten deiner Freunde aus euren Unterhaltungen, und deine gespeicherten Stories lassen sich dort öffnen.
 • Haven im Browser ist jetzt unter wemiller.com/apps/haven/app erreichbar (Browser neu verknüpfen). Es lädt zuerst, was du gerade ansiehst, behält deine Position im Feed, zeigt, ob Medien noch laden oder fehlgeschlagen sind, und spielt Videos, Sprachnachrichten und Songs ab.
@@ -57,6 +61,7 @@ Neu in 2.0: Dein Relay übernimmt die schwere Arbeit bei Fotos und Videos, damit
 
 ## whats_new_windows
 2.2.5 — Verknüpfte Browser funktionieren viel besser, und Relays behalten Videos vollständig.
+• Freunde sehen einen Videobeitrag, sobald sie ihn abspielen können, und du siehst, wie weit Vorbereitung und Upload sind.
 • Ein verknüpfter Browser oder ein verknüpftes Gerät erhält jetzt auch die Nachrichten deiner Freunde aus euren Unterhaltungen, und deine gespeicherten Stories lassen sich dort öffnen.
 • Haven im Browser ist jetzt unter wemiller.com/apps/haven/app erreichbar (Browser neu verknüpfen). Es lädt zuerst, was du gerade ansiehst, behält deine Position im Feed, zeigt, ob Medien noch laden oder fehlgeschlagen sind, und spielt Videos, Sprachnachrichten und Songs ab.
 • Die erneute Optimierung umfasst jetzt auch die Fotos deiner gespeicherten Stories, und ein Klick erledigt alles.

@@ -1,5 +1,5 @@
 2.2.5 — Les navigateurs associés fonctionnent bien mieux, et les relais gardent les vidéos entières.
+• Les vidéos arrivent quand elles sont lisibles, avec la progression. Les amis proches peuvent les recevoir en direct.
 • Navigateurs et appareils associés reçoivent les conversations complètes et vos stories enregistrées.
 • La réoptimisation inclut les stories enregistrées ; un toucher suffit.
 • Les contacts se synchronisent bien.
-• Les limites du relais ne coupent plus les vidéos. Mettez-le à jour.

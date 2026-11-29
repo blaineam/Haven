@@ -1,4 +1,5 @@
 2.2.5 — Navegadores vinculados funcionam muito melhor, e os relays mantêm os vídeos inteiros.
+• Vídeos chegam quando dá para assistir, com progresso para você. Amigos por perto podem receber direto.
 • Navegadores e aparelhos vinculados recebem as conversas completas e seus stories salvos.
 • A reotimização inclui stories salvos; um toque resolve.
 • Os contatos sincronizam direito.

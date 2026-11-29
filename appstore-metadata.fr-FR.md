@@ -36,6 +36,8 @@ Nouveau en 2.0 : votre relay prend en charge photos et vidéos pour que votre t�
 
 ## whats_new
 2.2.5 — Les navigateurs associés fonctionnent bien mieux, et les relais gardent les vidéos entières.
+• Vos amis voient une publication vidéo quand ils peuvent la lire, et vous suivez la préparation puis l’envoi.
+• Un ami à proximité qui a Haven ouvert peut recevoir la vidéo directement depuis votre appareil pendant l’envoi.
 • Corrigé : Haven pouvait planter, ou rester bloqué pour de bon, en envoyant son accès à un navigateur associé.
 • Un navigateur ou un appareil associé reçoit désormais aussi les messages de vos amis dans vos conversations, et vos stories enregistrées s’y ouvrent.
 • Haven dans le navigateur est désormais à l’adresse wemiller.com/apps/haven/app (associez de nouveau votre navigateur). Il charge d’abord ce que vous regardez, garde votre place dans le fil, indique si un média charge encore ou a échoué, et lit les vidéos, les messages vocaux et les chansons.
@@ -46,6 +48,8 @@ Nouveau en 2.0 : votre relay prend en charge photos et vidéos pour que votre t�
 
 ## whats_new_macos
 2.2.5 — Les navigateurs associés fonctionnent bien mieux, et les relais gardent les vidéos entières.
+• Vos amis voient une publication vidéo quand ils peuvent la lire, et vous suivez la préparation puis l’envoi.
+• Un ami à proximité qui a Haven ouvert peut recevoir la vidéo directement depuis votre appareil pendant l’envoi.
 • Corrigé : Haven pouvait planter, ou rester bloqué pour de bon, en envoyant son accès à un navigateur associé.
 • Un navigateur ou un appareil associé reçoit désormais aussi les messages de vos amis dans vos conversations, et vos stories enregistrées s’y ouvrent.
 • Haven dans le navigateur est désormais à l’adresse wemiller.com/apps/haven/app (associez de nouveau votre navigateur). Il charge d’abord ce que vous regardez, garde votre place dans le fil, indique si un média charge encore ou a échoué, et lit les vidéos, les messages vocaux et les chansons.
@@ -57,6 +61,7 @@ Nouveau en 2.0 : votre relay prend en charge photos et vidéos pour que votre t�
 
 ## whats_new_windows
 2.2.5 — Les navigateurs associés fonctionnent bien mieux, et les relais gardent les vidéos entières.
+• Vos amis voient une publication vidéo quand ils peuvent la lire, et vous suivez la préparation puis l’envoi.
 • Un navigateur ou un appareil associé reçoit désormais aussi les messages de vos amis dans vos conversations, et vos stories enregistrées s’y ouvrent.
 • Haven dans le navigateur est désormais à l’adresse wemiller.com/apps/haven/app (associez de nouveau votre navigateur). Il charge d’abord ce que vous regardez, garde votre place dans le fil, indique si un média charge encore ou a échoué, et lit les vidéos, les messages vocaux et les chansons.
 • La réoptimisation inclut désormais les photos de vos stories enregistrées, et un seul clic traite tout.

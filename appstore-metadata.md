@@ -34,6 +34,8 @@ New in 2.0: your relay does the heavy lifting for photos and videos, so your pho
 
 ## whats_new
 2.2.5 — Linked browsers work much better, and relays keep videos whole.
+• Friends see a video post once they can play it, and you see how far preparing and uploading it have come.
+• A friend nearby with Haven open can get the video straight from your device while it uploads.
 • Fixed: Haven could crash, or stall for good, while sending a linked browser its access.
 • A linked browser or device now receives your friends’ side of your conversations, and your saved stories open there.
 • Haven in a browser is now at wemiller.com/apps/haven/app (link your browser again). It loads what you are looking at first, keeps your place in the feed, shows whether media is still loading or failed, and plays videos, voice notes and songs.
@@ -44,6 +46,8 @@ New in 2.0: your relay does the heavy lifting for photos and videos, so your pho
 
 ## whats_new_macos
 2.2.5 — Linked browsers work much better, and relays keep videos whole.
+• Friends see a video post once they can play it, and you see how far preparing and uploading it have come.
+• A friend nearby with Haven open can get the video straight from your device while it uploads.
 • Fixed: Haven could crash, or stall for good, while sending a linked browser its access.
 • A linked browser or device now receives your friends’ side of your conversations, and your saved stories open there.
 • Haven in a browser is now at wemiller.com/apps/haven/app (link your browser again). It loads what you are looking at first, keeps your place in the feed, shows whether media is still loading or failed, and plays videos, voice notes and songs.
@@ -55,6 +59,7 @@ New in 2.0: your relay does the heavy lifting for photos and videos, so your pho
 
 ## whats_new_windows
 2.2.5 — Linked browsers work much better, and relays keep videos whole.
+• Friends see a video post once they can play it, and you see how far preparing and uploading it have come.
 • A linked browser or device now receives your friends’ side of your conversations, and your saved stories open there.
 • Haven in a browser is now at wemiller.com/apps/haven/app (link your browser again). It loads what you are looking at first, keeps your place in the feed, shows whether media is still loading or failed, and plays videos, voice notes and songs.
 • Re-optimize now includes your saved story photos, and one click works through everything.
@@ -81,14 +86,14 @@ https://wemiller.com/privacy/
 ## review_notes
 WHAT IS NEW IN 2.2.5
 iPhone has 2.2.4. This also replaces our 2.2.4 Mac submission still in review (Mac has 2.2.2). Reliability fixes, including an out-of-memory crash while sending the user's own linked browser its access. No new permissions, entitlements or data collection, and no change to who can read anything.
-- History sent to the same user's other devices is now signed with the account key (held only by devices that already have it). What a receiving device accepts is unchanged.
-- Settings > Storage re-optimize now includes saved stories and finishes in one cancellable tap.
-- A user's own contacts sync consistently between their devices.
-- The optional relay now expires a video whole.
-- The optional browser client (not part of this binary's interface) moved to wemiller.com/apps/haven/app.
+- History sent to the same user's other devices is signed with the account key they already share. What a receiver accepts is unchanged.
+- Re-optimize (Settings > Storage) includes saved stories and finishes in one cancellable tap.
+- A video post is announced only once recipients can play it; a nearby circle member gets it directly over the existing nearby link, sealed to them. No new permission.
+- Contacts sync consistently between a user's devices; the optional relay now expires a video whole.
+- The optional web client moved to wemiller.com/apps/haven/app.
 
 STILL NEW SINCE THE LAST APPROVED MAC VERSION (security-relevant, introduced in 2.2.3)
-A member's own linked browser, approved by name, never holds the account key. A device that does sends it each older item's own content key once, signed by the account and encrypted to that browser only (relays cannot read it). Each key opens one item; removing the browser stops all new access.
+A member's own linked browser, approved by name, never holds the account key. A device that does sends it each older item's own key once, signed and encrypted to that browser only. Removing the browser stops new access.
 
 Haven is a serverless, peer-to-peer, end-to-end encrypted social app for small private circles. There is no central server and no login.
 
@@ -108,7 +113,7 @@ NETWORK SERVER ENTITLEMENT (macOS — com.apple.security.network.server)
 Haven is peer-to-peer, so the app must ACCEPT incoming connections:
 1. Inbound P2P: a QUIC (UDP) endpoint listens for the user's own devices and invited circle members (posts, messages, call signaling).
 2. The built-in circle relay (Settings → Storage → "Host a relay"): the user's Mac can act as their circle's always-on encrypted mailbox, accepting connections from circle members to store and forward end-to-end-encrypted envelopes, and serving an authenticated local HTTP interface (port 8674) for large media.
-3. NAT traversal (hole-punching) requires receiving unsolicited inbound UDP packets.
+3. NAT traversal needs unsolicited inbound UDP.
 To observe: enable "Host a relay" on the Mac, then post from a second device.
 
 ## review_first_name

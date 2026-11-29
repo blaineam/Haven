@@ -191,6 +191,27 @@ test('a rebuild puts the reader back at once, never as a smooth scroll', async (
   }
 });
 
+test('my video post says how far its upload is while friends cannot play it, then stops saying so', async () => {
+  let held = [{ id: 'mine', fraction: 0.4 }];
+  const { app } = await boot({
+    state: { feeds: { default: [post({ id: 'mine', is_me: true, media: ['vid_1'] })] } },
+    be: { held_posts: () => held, media_data_url: null, media_evicted_size: null },
+  });
+  await app.timers.advance(100);
+  await app.settle();
+  const notice = () => app.q('#view-circle .card[data-post="mine"] .held-notice');
+  assert.match(notice().textContent, /40%/);
+  assert.match(notice().textContent, /once they can play it/i);
+  held = [{ id: 'mine', fraction: null }];
+  await app.timers.advance(2100);
+  await app.settle();
+  assert.doesNotMatch(notice().textContent, /%/, 'nothing to measure yet is not 0%');
+  held = [];
+  await app.timers.advance(2100);
+  await app.settle();
+  assert.ok(notice().hidden, 'released: the notice goes');
+});
+
 test('the spinner the page opens with is gone once there is something to show', async () => {
   const html = readFileSync(new URL('../ui/index.html', import.meta.url), 'utf8');
   assert.match(html, /<div id="boot-splash"[^>]*><div class="spinner">/, 'in the page itself, before any script');

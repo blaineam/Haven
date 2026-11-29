@@ -1213,6 +1213,15 @@ body.drop-target::after {
 button.media-mark { cursor: pointer; }
 /* A 56px story ring is its own status. */
 .story-ring .media-mark { display: none; }
+/* A video post waiting to be playable, and a video being prepared. */
+.held-notice { display: flex; flex-direction: column; gap: 4px; padding: 6px 2px 0; }
+.held-notice[hidden] { display: none; }
+.held-bar { display: flex; align-items: center; gap: 8px; }
+.held-bar progress { flex: 1; height: 6px; accent-color: var(--tint); }
+.prep-progress {
+  position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); z-index: 120;
+  width: min(320px, 86vw); display: flex; flex-direction: column; gap: 6px; padding: 10px 14px; border-radius: 14px;
+}
 /* What the page shows while it starts (a browser spends a while here on a large account). */
 #boot-splash {
   position: fixed; inset: 0; z-index: 90; display: flex; flex-direction: column;

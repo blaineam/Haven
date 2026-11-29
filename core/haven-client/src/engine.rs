@@ -51,6 +51,8 @@ pub mod historyhandoff;
 /// Per-item media keys between devices of one account (DECISIONS D27).
 #[path = "mediakeys.rs"]
 pub mod mediakeys;
+#[path = "heldposts.rs"]
+pub mod heldposts;
 
 pub const DEFAULT_CIRCLE: &str = "default";
 
@@ -146,6 +148,8 @@ struct DynState {
     /// media files from disk into RAM (a 600 MB video per pass) and re-uploaded blobs the relays
     /// already held. iOS `MediaBackupLedger` / Android `backedUp` parity.
     media_backed_up: HashSet<String>,
+    /// Chunked blobs being uploaded → how many windows each takes, for the progress a waiting post shows.
+    upload_totals: HashMap<String, usize>,
     /// "dest|ref" → when that copy was last found whole ([`Engine::audit_stored_media`]).
     media_audited: HashMap<String, u64>,
     media_backed_up_dirty: bool,
@@ -1020,6 +1024,7 @@ impl Engine {
             notified: crate::fs::read_to_string(paths.root.join("notified.txt"))
                 .map(|t| t.lines().filter(|l| !l.is_empty()).map(str::to_string).collect())
                 .unwrap_or_default(),
+            upload_totals: HashMap::new(),
             media_backed_up: crate::fs::read_to_string(paths.root.join("media-backed-up.txt"))
                 .map(|t| t.lines().filter(|l| !l.is_empty()).map(str::to_string).collect())
                 .unwrap_or_default(),
@@ -1157,6 +1162,7 @@ impl Engine {
             notified: crate::fs::read_to_string(paths.root.join("notified.txt"))
                 .map(|t| t.lines().filter(|l| !l.is_empty()).map(str::to_string).collect())
                 .unwrap_or_default(),
+            upload_totals: HashMap::new(),
             media_backed_up: crate::fs::read_to_string(paths.root.join("media-backed-up.txt"))
                 .map(|t| t.lines().filter(|l| !l.is_empty()).map(str::to_string).collect())
                 .unwrap_or_default(),
@@ -2201,6 +2207,7 @@ impl Engine {
     // source). Any real activity resets it to the tight base cadence (see bump_activity), and pushes
     // still wake the app for immediacy either way. iOS FeedStore parity: sync base 20s, poll base 30s.
     fn start_mailbox_loop(self: &Arc<Self>) {
+        self.sync_held_events(); // before anything can export
         self.start_self_sync_loop();
         let me = self.clone();
         crate::rt::spawn(async move {
@@ -2225,6 +2232,8 @@ impl Engine {
                     me.history_serve().await;
                     me.media_keys_serve().await;
                 }
+                // A video that finished uploading (by the backfill, or before a restart) releases its post.
+                me.release_watchable_posts();
                 // Scheduled posts are time-sensitive — check every heartbeat so they fire punctually
                 // regardless of the adaptive back-off below (cheap: just compares due timestamps).
                 me.fire_due_scheduled();
@@ -4694,16 +4703,12 @@ impl Engine {
         if body.trim().is_empty() && media.is_empty() && music.is_none() {
             return None;
         }
-        let banner = {
-            let refs: Vec<&str> = media.iter().map(|s| s.as_str()).collect();
-            haven_p2p::pushbanner::for_post(&circle_id, &self.circle_name(&circle_id), &body, &refs, false)
-        };
         // The timestamp is hoisted so the engine-derived id of THIS post can be read back (ids are
         // content-addressed at author time) — the sealed banner's `p` tag. Apple FeedView parity.
-        match self.social.post(circle_id.clone(), body, media.clone(), music, retention_secs, false, mute_video, ts) {
+        match self.social.post(circle_id.clone(), body.clone(), media.clone(), music, retention_secs, false, mute_video, ts) {
             Ok(env) => {
                 let post_id = self.social.last_authored_event_id(circle_id.clone(), ts);
-                self.after_author(&circle_id, &env, Some(banner), post_id.clone());
+                self.announce_post(&circle_id, &env, post_id.clone(), &body, &media, false);
                 self.upload_authored_media(circle_id, media);
                 post_id
             }
@@ -4777,15 +4782,11 @@ impl Engine {
             return;
         }
         let media_vec: Vec<String> = media.iter().cloned().collect();
-        let banner = {
-            let refs: Vec<&str> = media_vec.iter().map(|s| s.as_str()).collect();
-            haven_p2p::pushbanner::for_post(&circle_id, &self.circle_name(&circle_id), &body, &refs, true)
-        };
         let ts = now_ms(); // hoisted for the `p` read-back (see `post`)
-        match self.social.post(circle_id.clone(), body, media_vec.clone(), music, Some(86_400), true, false, ts) {
+        match self.social.post(circle_id.clone(), body.clone(), media_vec.clone(), music, Some(86_400), true, false, ts) {
             Ok(env) => {
                 let post_id = self.social.last_authored_event_id(circle_id.clone(), ts);
-                self.after_author(&circle_id, &env, Some(banner), post_id);
+                self.announce_post(&circle_id, &env, post_id, &body, &media_vec, true);
                 if media.is_some() {
                     self.upload_authored_media(circle_id, media_vec);
                 }
@@ -4983,6 +4984,7 @@ impl Engine {
     }
 
     pub fn unsend_post(self: &Arc<Self>, circle_id: String, target: String) {
+        self.drop_held(&target); // never announce what I have taken back
         if let Ok(env) = self.social.unsend(circle_id.clone(), target, now_ms()) {
             self.after_author(&circle_id, &env, None, None);
         }
@@ -5191,6 +5193,26 @@ impl Engine {
         });
     }
 
+    /// The first half of announcing a held post: my own devices get it, friends do not.
+    pub(super) fn send_to_my_own_devices_only(self: &Arc<Self>, circle_id: &str, env: &[u8]) {
+        self.bump_activity();
+        self.persist();
+        self.emit_changed();
+        self.push_wake(&self.node_id_hex(), None, Some(base64::engine::general_purpose::STANDARD.encode(env)), true);
+        self.live_deliver_to_my_devices(wire::EVENT, &wire::event_payload(circle_id, env));
+        let me = self.clone();
+        let cid = circle_id.to_string();
+        crate::rt::spawn(async move {
+            // The keys that will open it can go up now: they say nothing about the post.
+            let heads = me.social.export_epoch_head(cid.clone());
+            me.durable_key_state();
+            for head in heads {
+                me.upload_event(&cid, &head).await;
+            }
+            me.flush_seen_mailbox();
+        });
+    }
+
     // ---- DMs ----------------------------------------------------------------------------
 
     pub fn dm_circle_id(&self, id_hex: &str) -> String {
@@ -5349,14 +5371,10 @@ impl Engine {
         if body.trim().is_empty() && media.is_empty() && music.is_none() {
             return;
         }
-        let banner = {
-            let refs: Vec<&str> = media.iter().map(|s| s.as_str()).collect();
-            haven_p2p::pushbanner::for_post(&circle_id, &self.circle_name(&circle_id), &body, &refs, false)
-        };
         let ts = now_ms(); // hoisted for the `p` read-back (see `post`)
-        if let Ok(env) = self.social.post(circle_id.clone(), body, media.clone(), music, retention_secs, false, false, ts) {
+        if let Ok(env) = self.social.post(circle_id.clone(), body.clone(), media.clone(), music, retention_secs, false, false, ts) {
             let post_id = self.social.last_authored_event_id(circle_id.clone(), ts);
-            self.after_author(&circle_id, &env, Some(banner), post_id);
+            self.announce_post(&circle_id, &env, post_id, &body, &media, false);
             self.upload_authored_media(circle_id, media);
         }
     }
@@ -11483,8 +11501,12 @@ impl Engine {
                 // uploaded sits in the (dest, ref) ledger: scope it into THIS circle too.
                 me.scope_ledgered_media(&circle_id, &r).await;
                 let landed = me.upload_media(&circle_id, &r).await;
+                if landed {
+                    me.release_watchable_posts();
+                }
                 // Only a FRESH post's landing is worth announcing — a slow backlog drain isn't news.
-                if landed && now_ms().saturating_sub(authored_at) < 600_000 {
+                // Nothing about a post friends have not been told of is announced.
+                if landed && !me.is_held_media(&r) && now_ms().saturating_sub(authored_at) < 600_000 {
                     me.announce_media_landed(&circle_id, &r);
                 }
             }
@@ -11745,6 +11767,13 @@ impl Engine {
         // permanently, since the key is content-addressed and write-once. See `mediaresume`.
         let seal_fp = if chunked { crate::mediaresume::seal_fingerprint(&blob) } else { String::new() };
         let window_count = crate::mediaresume::upload_windows(blob.len(), MEDIA_CHUNK_BYTES).len();
+        if window_count > 1 {
+            let mut st = self.dyn_state.lock();
+            if st.upload_totals.len() > 2_000 {
+                st.upload_totals.clear();
+            }
+            st.upload_totals.insert(reference.to_string(), window_count);
+        }
         // S3/HTTP bucket FIRST — the DEFAULT media transport. Plain HTTPS traverses any NAT, whereas
         // the iroh blob ALPN (haven/blob/1) drops its outbound datagrams over a pure-relay cross-NAT
         // path (noq/iroh fork bug): blob transfers that must cross a NAT stall and die even while

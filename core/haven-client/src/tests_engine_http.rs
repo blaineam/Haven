@@ -1577,6 +1577,53 @@ async fn the_page_can_tell_loading_from_stuck() {
     assert_eq!(web.media_state(&r), "failed", "with no relay holding it, the try ends in a failure");
 }
 
+/// Friends were told of a video as soon as it was shared, long before they could play it.
+#[tokio::test]
+async fn a_video_post_waits_until_a_relay_has_the_video() {
+    let stub = Stub::start().await;
+    let (p, _) = new_engine(188);
+    wire_to(&p, &stub).await;
+    stub.fail_when("haven/media", Some(500));
+    let r = p.add_local_media(DEFAULT_CIRCLE, b"\0\0\0\x18ftypmp42 a video still uploading", true);
+    let id = p
+        .post_at(DEFAULT_CIRCLE.into(), "clip".into(), vec![r.clone()], None, false, None, now_ms())
+        .expect("posted");
+    assert!(p.feed(DEFAULT_CIRCLE).iter().any(|i| i.id == id), "the author sees it at once");
+    let waiting = p.held_status();
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].id, id);
+    p.release_watchable_posts();
+    assert_eq!(p.held_status().len(), 1, "nothing to play yet");
+    assert!(p.prefs.lock().held_posts.iter().any(|h| h.event_id == id), "kept across a restart");
+
+    stub.fail_when("haven/media", None);
+    for _ in 0..200 {
+        p.clear_http_url_bad(&stub.base); // the failed tries parked the address
+        p.upload_media(DEFAULT_CIRCLE, &r).await;
+        p.release_watchable_posts();
+        if p.held_status().is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(p.held_status().is_empty(), "released once the relay has it");
+    assert!(!stub.keys_with(&r).is_empty());
+}
+
+/// Taking a post back while it waits must not announce it later.
+#[tokio::test]
+async fn a_post_taken_back_while_waiting_is_never_announced() {
+    let stub = Stub::start().await;
+    let (p, _) = new_engine(189);
+    wire_to(&p, &stub).await;
+    stub.fail_when("haven/media", Some(500));
+    let r = p.add_local_media(DEFAULT_CIRCLE, b"\0\0\0\x18ftypmp42 taken back", true);
+    let id = p.post_at(DEFAULT_CIRCLE.into(), "clip".into(), vec![r], None, false, None, now_ms()).expect("posted");
+    assert_eq!(p.held_status().len(), 1);
+    p.unsend_post(DEFAULT_CIRCLE.into(), id);
+    assert!(p.held_status().is_empty());
+}
+
 /// A two-chunk blob whose last chunk is tiny, on a relay that serves ranges: the entries run back
 /// into the first chunk, and the sender still downloads only the two ends, not 8 MB.
 #[tokio::test]

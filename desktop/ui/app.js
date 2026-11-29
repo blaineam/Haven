@@ -3243,7 +3243,14 @@ async function sanitizeMediaFile(f, isVideo) {
   // optimizeVideoStrippingMetadata, once the decoder reports it.
   if (!mediaSourceAllowed(f.size, isVideo, f.name)) return null;
   try {
-    return isVideo ? await optimizeVideoStrippingMetadata(f) : await imageToJpegBase64(f);
+    if (!isVideo) return await imageToJpegBase64(f);
+    const showProgress = !mediaQuiet;
+    if (showProgress) PrepProgress.show(0);
+    try {
+      return await optimizeVideoStrippingMetadata(f, undefined, showProgress ? (done) => PrepProgress.show(done) : null);
+    } finally {
+      PrepProgress.hide();
+    }
   } catch (e) {
     // optimizeVideoStrippingMetadata already toasted its own reason for refusing/failing.
     if (!isVideo && !mediaQuiet) toast(t("couldnt_attach", e));
@@ -3405,7 +3412,7 @@ function withThumbMarkers(atts) {
 // the raw file is exactly the located original we must never post silently. The webviews desktop ships
 // on (WebView2 on Windows, WebKitGTK on Linux) support MediaRecorder — it's the same API the camera
 // dialog already relies on — but if it's unavailable the user is told, not leaked.
-function optimizeVideoStrippingMetadata(file, maxDim = MEDIA_TARGETS.VIDEO_LONG_EDGE) {
+function optimizeVideoStrippingMetadata(file, maxDim = MEDIA_TARGETS.VIDEO_LONG_EDGE, onProgress = null) {
   return new Promise((res, rej) => {
     if (typeof MediaRecorder === "undefined") {
       toast(t("video_cant_strip"));
@@ -3475,6 +3482,8 @@ function optimizeVideoStrippingMetadata(file, maxDim = MEDIA_TARGETS.VIDEO_LONG_
     };
 
     video.onerror = () => fail(new Error("video decode failed"));
+    // The clip is captured as it plays, so how far it has played is how far this has come.
+    if (onProgress) video.ontimeupdate = () => { if (video.duration > 0) onProgress(video.currentTime / video.duration); };
     video.onloadedmetadata = () => {
       // Length cap, checked the moment the decoder knows the duration — before a single frame is
       // drawn, recorded or sealed.
@@ -4144,8 +4153,66 @@ function postCard(it, circleId, reports = []) {
   return el("div", { class: "card post", "data-post": it.id, "data-author": it.author_short || "", "data-mine": it.is_me ? "1" : "", "data-song": (it.music || it.mute_video) ? "1" : "",
     "data-song-title": it.music ? it.music.title : "", "data-song-artist": it.music ? it.music.artist : "",
     "data-song-catalog": it.music ? (it.music.catalog_id || "") : "",
-    "data-muted-by-author": it.mute_video ? "1" : "" }, head, banner, body, media.children.length ? media : null, geoNode, audio.children.length ? audio : null, song, actions, comments);
+    "data-muted-by-author": it.mute_video ? "1" : "" }, head, banner, body, media.children.length ? media : null, geoNode, audio.children.length ? audio : null,
+    it.is_me && (it.media || []).some(isVideoRef) ? heldNotice(it.id) : null, song, actions, comments);
 }
+
+/** Posts of mine still waiting for their video, asked for at most once every second and a half. */
+const HeldPosts = {
+  answer: null,
+  get() {
+    if (!this.answer) {
+      this.answer = invoke("held_posts").catch(() => []);
+      setTimeout(() => { this.answer = null; }, 1500);
+    }
+    return this.answer;
+  },
+};
+
+/** Under my own video post while friends cannot play it yet: how far the upload has come, and that
+ *  they do not see it until it is ready. Goes away by itself. */
+function heldNotice(postId) {
+  const box = el("div", { class: "held-notice" });
+  box.hidden = true;
+  const tick = async () => {
+    const mine = ((await HeldPosts.get()) || []).find((h) => h.id === postId);
+    if (!mine) { box.hidden = true; box.replaceChildren(); return; }
+    const parts = [];
+    if (mine.fraction != null) {
+      const percent = Math.round(mine.fraction * 100);
+      const bar = el("progress", { max: "100" });
+      bar.value = percent;
+      parts.push(el("div", { class: "held-bar" }, bar, el("span", { class: "muted small" }, percent + "%")));
+    } else {
+      parts.push(el("div", { class: "spinner" }));
+    }
+    parts.push(el("div", { class: "muted small" }, t("held_uploading")));
+    box.replaceChildren(...parts);
+    box.hidden = false;
+    setTimeout(() => { if (box.isConnected) tick(); }, 2000);
+  };
+  setTimeout(tick, 0);   // after the card is on the page
+  return box;
+}
+
+/** While a video is being prepared: how far along it is. It runs at about the clip's own length, and
+ *  the page said nothing at all meanwhile. */
+const PrepProgress = {
+  node: null,
+  show(fraction) {
+    if (!this.node) {
+      this.bar = el("progress", { max: "100" });
+      this.label = el("span", { class: "small" });
+      this.node = el("div", { class: "prep-progress glass", role: "status" },
+        el("div", { class: "small" }, t("preparing_video")), el("div", { class: "held-bar" }, this.bar, this.label));
+      document.body.append(this.node);
+    }
+    const percent = Math.max(0, Math.min(100, Math.round((fraction || 0) * 100)));
+    this.bar.value = percent;
+    this.label.textContent = percent + "%";
+  },
+  hide() { this.node?.remove(); this.node = null; },
+};
 
 // ---- Reports (decentralized moderation) --------------------------------------------------
 // Mirrors apple/HavenApp/ReportUI.swift: circles have no owner, so a report is sealed to the
@@ -5605,6 +5672,7 @@ async function renderThread(root, dm) {
           el("strong", {}, m.music.title), " · ", m.music.artist)));
     }
     if (bubble) col.append(bubble);
+    if (m.is_me && !m.unsent && (m.media || []).some(isVideoRef)) col.append(heldNotice(m.id));
     // Reaction chips ride UNDER the bubble — the count only shows past 1 (macOS `bubble`).
     if ((m.reactions || []).length) {
       const rr = el("div", { class: "bubble-reacts" });

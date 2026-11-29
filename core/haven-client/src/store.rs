@@ -288,6 +288,8 @@ pub struct Prefs {
     /// The history hand-off (`engine::historyhandoff`): what this device asked my other devices
     /// for and how far it has read, and the runs it is serving to them.
     #[serde(default)]
+    pub held_posts: Vec<crate::engine::heldposts::HeldPost>,
+    #[serde(default)]
     pub history_want: Option<crate::engine::historyhandoff::Want>,
     #[serde(default)]
     pub history_serves: std::collections::HashMap<String, crate::engine::historyhandoff::Serve>,

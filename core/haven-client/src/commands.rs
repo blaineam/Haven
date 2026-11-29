@@ -1691,6 +1691,11 @@ pub fn media_want(engine: Eng, circle_id: String, references: Vec<String>) {
     engine.media_want(&cid, references);
 }
 
+/// Posts of mine still waiting for their video before friends are told, with how far each has got.
+pub fn held_posts(engine: Eng) -> Vec<crate::engine::heldposts::HeldStatus> {
+    engine.held_status()
+}
+
 /// What is happening to media the page is waiting for. See
 /// [`Engine::media_state`](crate::engine::Engine::media_state).
 pub fn media_state(engine: Eng, reference: String) -> String {

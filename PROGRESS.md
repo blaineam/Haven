@@ -10,7 +10,11 @@ Updated continuously. (Times in your local day.)
   complete (both sides of a conversation, saved stories), sending them no longer crashes or stalls,
   the browser loads what is on screen first and says when something is stuck, the feed holds its
   place, re-optimize covers saved stories in one tap, contacts sync everywhere, and relays keep
-  videos whole. All 23 release suites green on the tagged code.
+  videos whole. Also: a video post reaches friends once they can play it, with progress; a friend
+  nearby can get it straight from the sender (Android gains nearby media). All 23 release suites
+  green on the tagged code (the end-to-end suite on its fourth full run: two had an unexplained
+  12 s Android launch, one a thin-margin relay counter; the two nearby transfers are not yet
+  confirmed between physical phones).
 - **2.2.2 — a linked browser reads everything; own devices hand over keys (cut 2026-11-21)** — found
   by trying the browser on a real account. Per-circle web consent is withdrawn (D22 withdrawn): a
   linked browser is a device like any other. The devices of one account hand each other the

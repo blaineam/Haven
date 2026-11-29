@@ -9,6 +9,10 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Fixed
+- The release build no longer attaches the Linux bundler's own tools (three `linuxdeploy*.AppImage`
+  files, as v2.2.5 did) to a GitHub Release next to the real installers.
+
 ## 2.2.5 (2026-11-28)
 
 ### Fixed (relay and media loading)

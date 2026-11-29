@@ -364,10 +364,14 @@ jobs:
         shell: bash
         run: |
           mkdir -p out
+          # linuxdeploy*.AppImage is the bundler's own tooling, which lands under bundle/ too. It
+          # is not an installer and must never ride a Release (v2.2.5 shipped three of them).
           find desktop/src-tauri/target/release/bundle -type f \
             \( -name '*.msi' -o -name '*.exe' -o -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) \
+            ! -name 'linuxdeploy*' \
             -exec cp {} out/ \;
           ls -la out
+          if ls out/linuxdeploy* >/dev/null 2>&1; then echo "::error::bundler tooling in out/"; exit 1; fi
 
       # ── Microsoft Store: package an MSIX and submit it (Windows · tags · only when the Store
       #    secrets are set). Inert otherwise, so installer-only releases are untouched. The MSIX is

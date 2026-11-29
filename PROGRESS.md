@@ -6,6 +6,11 @@ Updated continuously. (Times in your local day.)
 ---
 
 ## 🆕 Latest waves (newest first)
+- **2.2.5 — a linked browser that works day to day (2026-11-28)** — history and keys arrive
+  complete (both sides of a conversation, saved stories), sending them no longer crashes or stalls,
+  the browser loads what is on screen first and says when something is stuck, the feed holds its
+  place, re-optimize covers saved stories in one tap, contacts sync everywhere, and relays keep
+  videos whole. All 23 release suites green on the tagged code.
 - **2.2.2 — a linked browser reads everything; own devices hand over keys (cut 2026-11-21)** — found
   by trying the browser on a real account. Per-circle web consent is withdrawn (D22 withdrawn): a
   linked browser is a device like any other. The devices of one account hand each other the

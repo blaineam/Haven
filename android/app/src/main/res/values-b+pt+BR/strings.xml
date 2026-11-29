@@ -168,6 +168,7 @@ O que já tentei:
     <string name="secret_tap_to_view">Toque para ver o segredo</string>
     <string name="mediaproc_one">Preparando sua mídia…</string>
     <string name="mediaproc_many">Preparando %1$d itens…</string>
+    <string name="held_post_uploading">Enviando. Seus amigos verão quando puderem reproduzir. Amigos por perto recebem diretamente.</string>
     <string name="avatar_cd">Avatar</string>
     <string name="circle_add_friend_cd">Adicionar um amigo</string>
     <string name="circle_locked_title">Este círculo está bloqueado</string>

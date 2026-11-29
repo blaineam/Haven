@@ -36,6 +36,10 @@ object HeavyWorkPolicy {
          *  gets the budget, not peer serving. */
         val peerServingAllowedForFriends: Boolean get() = !suspendHeavyIO && heat < Heat.FAIR
 
+        /** Sending to a friend who is right here. Only a real suspension stops it: refusing a warm
+         *  phone (one that just compressed the video) left the person next to it waiting on an upload. */
+        val nearbyServingAllowed: Boolean get() = !suspendHeavyIO
+
         /** Background mirroring (backfill of media this device is not the only safe holder of —
          *  [MediaHolding.isBackgroundMirror]) needs the same as friend serving: nothing suspended
          *  AND fully cool. rc.3 field report: a warm phone kept re-mirroring a recovered history. */
@@ -65,6 +69,9 @@ object HeavyWorkPolicy {
         val circleHasRelay: Boolean,
         /** Relay hints (frame 32) already sent to this requester for this ref, recently. */
         val hintsAlreadySent: Int,
+        /** A friend (a contact in the ref's circle) on the nearby link: the fastest copy there is, and
+         *  the only one with no internet. Never sent off to wait for a relay. */
+        val requesterNearby: Boolean = false,
     )
 
     sealed class ServeDecision {
@@ -81,6 +88,7 @@ object HeavyWorkPolicy {
     fun decideServe(r: ServeRequest, c: Conditions): ServeDecision {
         if (c.pauseEverything) return ServeDecision.Decline("critical-thermal")
         if (c.suspendHeavyIO) return ServeDecision.Decline("suspended(${c.reason})")
+        if (r.requesterNearby && !r.isOwnDevice) return ServeDecision.Stream
         if (r.isOwnDevice) {
             if (r.uploadPending && !r.isHandoffTarget && r.hintsAlreadySent < MAX_RELAY_HINTS) {
                 return ServeDecision.HintWhenUploaded
@@ -110,10 +118,12 @@ object HeavyWorkPolicy {
      *  ≤32 KB) always may; a FRESH ref in a circle with a relay waits [FRESH_RELAY_PATIENCE_MS]. */
     fun mayDirectAskAfterRelayMiss(
         small: Boolean, circleHasRelay: Boolean, ageMs: Long?, userInitiated: Boolean, c: Conditions,
+        holderNearby: Boolean = false,
     ): Boolean {
         if (small) return true
         if (c.suspendHeavyIO) return false
-        if (userInitiated) return true
+        // No patience for the relay when the person who has it is right here.
+        if (userInitiated || holderNearby) return true
         if (circleHasRelay && ageMs != null && ageMs < FRESH_RELAY_PATIENCE_MS) return false
         return true
     }

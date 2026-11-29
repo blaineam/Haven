@@ -36,7 +36,7 @@ class HavenNetMediaServeTest {
     private fun lane() { (CallManager::class.java.getDeclaredField("sendLane").apply { isAccessible = true }.get(CallManager) as ExecutorService).submit {}.get(10, TimeUnit.SECONDS) }
     private fun sealedTypes() = env.social.sealedCalls.map { it.second.toInt() to it.first }
     private fun request(requester: String = peer, r: String = ref) =
-        NetEnv.call("handleMediaRequest", requester.toByteArray() + r.toByteArray())
+        NetEnv.call("handleMediaRequest", requester.toByteArray() + r.toByteArray(), false)
 
     private fun setUp(withRelay: Boolean) {
         env.up(withRelay)
@@ -98,21 +98,21 @@ class HavenNetMediaServeTest {
     @Test fun a_resume_request_streams_only_the_chunks_the_requester_still_lacks() {
         setUp(withRelay = false)
         val body = MediaResume.encode(peer, ref, 3, setOf(0, 2))
-        NetEnv.call("handleMediaResumeRequest", body)
+        NetEnv.call("handleMediaResumeRequest", body, false)
         until { env.social.sealedPeer.isNotEmpty() }
         assertEquals("only the hole at index 1", listOf(32 * 1024), env.social.sealedPeer.map { it.second })
     }
 
     @Test fun a_resume_request_that_has_every_chunk_streams_nothing() {
         setUp(withRelay = false)
-        NetEnv.call("handleMediaResumeRequest", MediaResume.encode(peer, ref, 3, setOf(0, 1, 2)))
+        NetEnv.call("handleMediaResumeRequest", MediaResume.encode(peer, ref, 3, setOf(0, 1, 2)), false)
         lane()
         assertTrue(env.social.sealedPeer.isEmpty())
     }
 
     @Test fun a_resume_for_a_different_total_is_answered_with_everything() {
         setUp(withRelay = false)
-        NetEnv.call("handleMediaResumeRequest", MediaResume.encode(peer, ref, 9, setOf(0)))
+        NetEnv.call("handleMediaResumeRequest", MediaResume.encode(peer, ref, 9, setOf(0)), false)
         until { env.social.sealedPeer.size == 3 }
     }
 
@@ -120,9 +120,9 @@ class HavenNetMediaServeTest {
         setUp(withRelay = false)
         request(r = "img_" + "ee".repeat(32))
         request(requester = "short")
-        NetEnv.call("handleMediaRequest", ByteArray(10))
-        NetEnv.call("handleMediaResumeRequest", ByteArray(5))
-        NetEnv.call("handleMediaResumeRequest", MediaResume.encode(peer, "img_" + "ee".repeat(32), 3, emptySet()))
+        NetEnv.call("handleMediaRequest", ByteArray(10), false)
+        NetEnv.call("handleMediaResumeRequest", ByteArray(5), false)
+        NetEnv.call("handleMediaResumeRequest", MediaResume.encode(peer, "img_" + "ee".repeat(32), 3, emptySet()), false)
         lane()
         assertTrue(env.social.sealedPeer.isEmpty())
         assertTrue(env.social.sealedCalls.isEmpty())
@@ -132,7 +132,7 @@ class HavenNetMediaServeTest {
         setUp(withRelay = false)
         LowDataMonitor.debugForced = LinkConstraint.ULTRA
         request()
-        NetEnv.call("handleMediaResumeRequest", MediaResume.encode(peer, ref, 3, emptySet()))
+        NetEnv.call("handleMediaResumeRequest", MediaResume.encode(peer, ref, 3, emptySet()), false)
         lane()
         assertTrue(env.social.sealedPeer.isEmpty())
         assertFalse(LocalMedia.maySendOnUltraConstrained(ref))

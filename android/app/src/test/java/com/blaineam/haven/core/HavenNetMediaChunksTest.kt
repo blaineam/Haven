@@ -105,7 +105,7 @@ class HavenNetMediaChunksTest {
     // ---- serve --------------------------------------------------------------------------------------
 
     private fun serve(file: File, missing: Set<Int>? = null) =
-        NetEnv.call("sendMediaChunks", ref, file, peer, missing)
+        NetEnv.call("sendMediaChunks", ref, file, peer, missing, false)
 
     @Test fun a_held_blob_is_sealed_to_the_requester_one_chunk_at_a_time() {
         val f = File(env.ctx.filesDir, "plain.bin").apply { writeBytes(plain) }

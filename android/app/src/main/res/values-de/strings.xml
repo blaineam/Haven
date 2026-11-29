@@ -133,6 +133,7 @@
     <string name="secret_tap_to_view">Tippen, um das Geheimnis zu sehen</string>
     <string name="mediaproc_one">Deine Medien werden vorbereitet…</string>
     <string name="mediaproc_many">%1$d Elemente werden vorbereitet…</string>
+    <string name="held_post_uploading">Wird hochgeladen. Freunde sehen das, sobald sie es abspielen können. Freunde in der Nähe bekommen es direkt.</string>
     <string name="avatar_cd">Avatar</string>
     <string name="circle_add_friend_cd">Freund*in hinzufügen</string>
     <string name="circle_locked_title">Dieser Kreis ist gesperrt</string>

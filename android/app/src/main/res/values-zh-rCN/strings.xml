@@ -133,6 +133,7 @@
     <string name="secret_tap_to_view">点按查看私密内容</string>
     <string name="mediaproc_one">正在准备你的媒体…</string>
     <string name="mediaproc_many">正在准备 %1$d 个项目…</string>
+    <string name="held_post_uploading">正在上传。好友能播放后才会看到。附近的好友会直接收到。</string>
     <string name="avatar_cd">头像</string>
     <string name="circle_add_friend_cd">添加好友</string>
     <string name="circle_locked_title">这个圈子已锁定</string>

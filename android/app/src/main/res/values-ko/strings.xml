@@ -133,6 +133,7 @@
     <string name="secret_tap_to_view">탭해서 비밀 메시지 보기</string>
     <string name="mediaproc_one">미디어 준비 중…</string>
     <string name="mediaproc_many">%1$d개 준비 중…</string>
+    <string name="held_post_uploading">업로드 중입니다. 친구에게는 재생할 수 있게 되면 표시됩니다. 근처에 있는 친구는 바로 받습니다.</string>
     <string name="avatar_cd">프로필 사진</string>
     <string name="circle_add_friend_cd">친구 추가</string>
     <string name="circle_locked_title">이 서클은 잠겨 있어요</string>

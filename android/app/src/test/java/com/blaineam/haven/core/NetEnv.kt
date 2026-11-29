@@ -63,6 +63,8 @@ class NetEnv(
         MediaWantedStore.init(ctx)
         EvictedMediaStore.init(ctx)
         ContactRemovals.init(ctx)
+        HeldPostStore.init(ctx)
+        HavenNet.nearbyLink = NearbyTransport
         ctx.filesDir.resolve("media").mkdirs()
         field("ready").setBoolean(HavenNet, true)
         field("keylessRescopeDelayMs").setLong(HavenNet, 3_600_000L)   // re-scope only when a test asks for it
@@ -133,7 +135,7 @@ class NetEnv(
             "mediaQueueKeys", "restoreInFlight", "fastReq", "mediaReqAt", "resealAskedAt", "resealTries", "unopenableMedia",
             "mediaServedAt", "mediaServing", "announcedMediaAt", "countedArrivals", "requestedRefs", "pendingBackups",
             "probedThisSession", "verifiedOpen", "fetchedFrom", "transferWatch", "waitingForSenderMedia", "unavailableMedia",
-            "forgotAtRelays", "clearedRelayForgets", "suppressedRelays", "announcedRelayNodes", "seenRelay", "incomingMedia", "chunkProgressAt", "servedAt", "servingNow", "hintOnUpload", "backupReverifiedAt", "serveCircleCache", "serveRoleCache", "purgedMediaCircles", "derpDeadUntilMs", "initiatedAt", "historyAskedBefore")) {
+            "forgotAtRelays", "clearedRelayForgets", "suppressedRelays", "announcedRelayNodes", "seenRelay", "incomingMedia", "chunkProgressAt", "servedAt", "servingNow", "hintOnUpload", "heldReofferedAt", "backupReverifiedAt", "serveCircleCache", "serveRoleCache", "purgedMediaCircles", "derpDeadUntilMs", "initiatedAt", "historyAskedBefore")) {
             when (val v = field(name).get(HavenNet)) {
                 is MutableMap<*, *> -> v.clear()
                 is MutableCollection<*> -> v.clear()

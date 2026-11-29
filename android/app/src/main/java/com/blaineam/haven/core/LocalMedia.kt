@@ -1150,11 +1150,13 @@ object LocalMedia {
         circleId: String,
         forceOptimize: Boolean = false,
         alsoOriginal: Boolean? = null,
+        onProgress: (VideoProgress?) -> Unit = {},
     ): PreparedVideo {
         val empty = PreparedVideo("", null, null, emptyList())
         val optimize = forceOptimize ||
             runCatching { CircleSettings.optimize(circleId) }.getOrDefault(true)
-        val optimized = readVideoBytes(context, uri, forceOptimize = forceOptimize) ?: return empty
+        val optimized = readVideoBytes(context, uri, forceOptimize = forceOptimize, onProgress = onProgress)
+            ?: return empty
         val videoRef = store(circleId, optimized, isVideo = true)
 
         // Poster still from the optimized bytes so data-saver clients can show a card without the clip.
@@ -1376,6 +1378,8 @@ fun readVideoBytes(
     // through THIS function rather than a parallel encoder precisely so that when the targets change
     // again, old media follows automatically. Apple's `addVideo(forceOptimize:)` is the same lever.
     forceOptimize: Boolean = false,
+    // Encode progress; a final null says this video's encoding is over (or never started).
+    onProgress: (VideoProgress?) -> Unit = {},
 ): ByteArray? {
     // HARD LIMIT first, before any work: no amount of encoding makes a feature film reasonable to
     // hand a circle, and every member pays to store and move whatever this produces.
@@ -1409,7 +1413,12 @@ fun readVideoBytes(
         // Transcode reads the source directly (MediaExtractor), NOT the capped raw read below — so a
         // large 4K original that would blow the cap is shrunk first, then checked against it. On any
         // failure it returns null and we fall through to the always-on metadata strip.
-        transcodeVideoToTarget(context, uri, maxBytes, seconds)?.let { encoded ->
+        val transcoded = try {
+            transcodeVideoToTarget(context, uri, maxBytes, seconds, onProgress)
+        } finally {
+            onProgress(null)
+        }
+        transcoded?.let { encoded ->
             // "Optimize" must never make a file BIGGER. [MediaTargets.VIDEO_BITRATE] is a target,
             // not a ceiling on the source: a clip that was already leaner than 4.5 Mbps — a short
             // screen recording, a 720p clip someone else already compressed, anything re-shared —
@@ -1466,7 +1475,8 @@ fun readVideoBytes(
  *
  * A clip whose length cannot be read is encoded once, as before: there is nothing to measure against.
  */
-private fun transcodeVideoToTarget(context: Context, uri: Uri, maxBytes: Int, seconds: Double?): ByteArray? {
+private fun transcodeVideoToTarget(context: Context, uri: Uri, maxBytes: Int, seconds: Double?,
+                                   onProgress: (VideoProgress) -> Unit = {}): ByteArray? {
     var ask = MediaTargets.VIDEO_BITRATE
     var best: ByteArray? = null
     for (attempt in 1..MediaTargets.VIDEO_ENCODE_ATTEMPTS) {
@@ -1474,7 +1484,8 @@ private fun transcodeVideoToTarget(context: Context, uri: Uri, maxBytes: Int, se
         val last = attempt == MediaTargets.VIDEO_ENCODE_ATTEMPTS
         val encoded = transcodeVideo(context, uri, maxBytes, ask,
             if (last) MediaTargets.VIDEO_LAST_RESORT_LONG_EDGE else MediaTargets.VIDEO_LONG_EDGE,
-            if (last) MediaTargets.VIDEO_LAST_RESORT_SHORT_EDGE else MediaTargets.VIDEO_SHORT_EDGE) ?: break
+            if (last) MediaTargets.VIDEO_LAST_RESORT_SHORT_EDGE else MediaTargets.VIDEO_SHORT_EDGE,
+            seconds, attempt, onProgress) ?: break
         if (best == null || encoded.size < best.size) best = encoded
         if (seconds == null || seconds <= 0.0) break
         val overall = encoded.size * 8.0 / seconds
@@ -1507,6 +1518,9 @@ private fun transcodeVideo(
     videoBitrate: Int = MediaTargets.VIDEO_BITRATE,
     longEdge: Int = MediaTargets.VIDEO_LONG_EDGE,
     shortEdge: Int = MediaTargets.VIDEO_SHORT_EDGE,
+    seconds: Double? = null,
+    pass: Int = 1,
+    onProgress: (VideoProgress) -> Unit = {},
 ): ByteArray? {
     val out = File.createTempFile("xcode", ".mp4", context.cacheDir)
     var extractor: android.media.MediaExtractor? = null
@@ -1603,6 +1617,11 @@ private fun transcodeVideo(
         }.getOrNull() ?: 0
         if (rotation != 0) muxer.setOrientationHint(rotation)
 
+        val durationUs = if (srcFormat.containsKey(MediaFormat.KEY_DURATION)) srcFormat.getLong(MediaFormat.KEY_DURATION)
+            else ((seconds ?: 0.0) * 1_000_000).toLong()
+        val meter = TranscodeProgressMeter(durationUs, pass, onProgress)
+        meter.sample(0)   // a second pass starts again at 0%
+
         val TIMEOUT = 10_000L
         val STALL_MS = 20_000L
         val info = MediaCodec.BufferInfo()
@@ -1662,6 +1681,7 @@ private fun transcodeVideo(
                     encBuf.position(info.offset)
                     encBuf.limit(info.offset + info.size)
                     muxer.writeSampleData(videoOut, encBuf, info)
+                    meter.sample(info.presentationTimeUs)
                     lastProgress = System.currentTimeMillis()
                 }
                 encoder.releaseOutputBuffer(encIdx, false)

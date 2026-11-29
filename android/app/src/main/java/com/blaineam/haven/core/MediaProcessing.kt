@@ -32,6 +32,13 @@ object MediaProcessing {
 
     val isBusy: Boolean get() = inFlight > 0
 
+    /** How far the video being encoded has come; null when nothing measurable is running. */
+    var videoProgress by mutableStateOf<VideoProgress?>(null)
+        private set
+
+    /** The encoder's report (any thread: snapshot state is safe to write). Null = that video is done. */
+    fun report(progress: VideoProgress?) { videoProgress = progress }
+
     /**
      * Run [body] off the main thread with the counter held up for its duration.
      *
@@ -47,8 +54,31 @@ object MediaProcessing {
             kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                     inFlight = (inFlight - 1).coerceAtLeast(0)
+                    if (inFlight == 0) videoProgress = null
                 }
             }
         }
+    }
+}
+
+/** One video encode's progress. [pass] counts from 1: a clip that comes out too big is encoded again. */
+data class VideoProgress(val fraction: Float, val pass: Int) {
+    // The nudge keeps 0.53f (52.99999…) at 53.
+    val percent: Int get() = (fraction * 100 + 0.001f).toInt().coerceIn(0, 100)
+}
+
+/** Turns encoder timestamps into [VideoProgress], reporting only when the whole percent changes. */
+class TranscodeProgressMeter(private val durationUs: Long, private val pass: Int,
+                             private val onProgress: (VideoProgress) -> Unit) {
+    private var firstUs: Long? = null
+    private var lastPercent = -1
+
+    fun sample(presentationTimeUs: Long) {
+        if (durationUs <= 0) return   // unknown length: stays indeterminate
+        val first = firstUs ?: presentationTimeUs.also { firstUs = it }
+        val percent = ((presentationTimeUs - first) * 100 / durationUs).coerceIn(0L, 100L).toInt()
+        if (percent <= lastPercent) return
+        lastPercent = percent
+        onProgress(VideoProgress(percent / 100f, pass))
     }
 }

@@ -248,7 +248,8 @@ fun CircleScreen(onAddFriend: () -> Unit) {
                 val refs = com.blaineam.haven.core.MediaProcessing.processing {
                     if (com.blaineam.haven.core.isVideoUri(context, uri)) {
                         // Full poster + optional original companions (iOS prepareVideo parity).
-                        LocalMedia.prepareVideo(context, uri, cid).mediaRefs
+                        LocalMedia.prepareVideo(context, uri, cid,
+                            onProgress = com.blaineam.haven.core.MediaProcessing::report).mediaRefs
                     } else {
                         loadAndDownscale(context, uri)?.let { listOf(LocalMedia.store(cid, it)) }
                             ?: emptyList()
@@ -2379,7 +2380,8 @@ fun PostCard(
             uris.forEach { uri ->
                 val refs = com.blaineam.haven.core.MediaProcessing.processing {
                     if (com.blaineam.haven.core.isVideoUri(context, uri)) {
-                        LocalMedia.prepareVideo(context, uri, circleId).mediaRefs
+                        LocalMedia.prepareVideo(context, uri, circleId,
+                            onProgress = com.blaineam.haven.core.MediaProcessing::report).mediaRefs
                     } else {
                         loadAndDownscale(context, uri)?.let { listOf(LocalMedia.store(circleId, it)) }
                             ?: emptyList()
@@ -2643,6 +2645,8 @@ fun PostCard(
                 ) { viewerStart = it }
             }
         }
+
+        if (item.isMe) HeldPostNotice(item.id)
 
         // Attached song — artwork + 30s preview playback, resolved via iTunes Search.
         item.music?.let { m ->

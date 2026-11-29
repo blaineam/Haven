@@ -55,6 +55,7 @@ private const val DISCOVERY_RETRY_MS = 600_000L   // 10 min
 /** Events per circle handed to my own other devices by the catch-up sweep. Bounded because the
  *  sweep RE-SEALS every envelope it sends — real CPU per item, not a cheap re-broadcast. */
 private const val OWN_DEVICE_CATCHUP_LIMIT = 50u
+private const val HELD_REOFFER_MS = 120_000L
 const val DEFAULT_CIRCLE = "default"
 
 /** A known contact (their verified identity + display name). */
@@ -505,6 +506,10 @@ object HavenNet : InboundListener {
             }
         }
         LocalMedia.init(appContext)
+        // Posts still waiting for their video: the engine is told BEFORE anything can export, so no
+        // sync or backfill hands one to a friend. The list is not part of the engine's own state.
+        HeldPostStore.init(appContext)
+        syncHeldEvents()
         // Calls (Haven + any other), thermal, Battery Saver → the heavy-media-I/O gate.
         HeavyWorkMonitor.onLifted = { heavyWorkLifted() }
         HeavyWorkMonitor.start(appContext)
@@ -796,6 +801,7 @@ object HavenNet : InboundListener {
                 pollMailbox()
                 requestMissingMedia()   // back-fill media for posts already in the feed
                 drainPersistedBackups() // finish any of MY media uploads killed mid-flight last session
+                releaseWatchablePosts() // a video that finished uploading while Haven was closed
                 runCatching { publishDeviceRoster() } // authorize this device on HTTP mailbox relays
             } catch (e: Throwable) {
                 synchronized(nodeStartLock) { nodeStarting = false }   // a failed start may be retried
@@ -919,6 +925,7 @@ object HavenNet : InboundListener {
             while (true) {
                 delay(10_000)
                 val nowMs = System.currentTimeMillis()
+                runCatching { releaseWatchablePosts() }   // costs nothing while no post is held
                 // Sync bucket (base 20s): greet contacts (Hello keeps connections warm; full history
                 // re-send + own-media relay backfill are throttled internally), re-announce our relay so
                 // peers that weren't connected at relay start still learn it (iOS reannounceOwnRelay
@@ -1560,10 +1567,10 @@ object HavenNet : InboundListener {
                 Wire.RELAY_NODE -> handleRelayNode(body)
                 Wire.RELAY -> handleRelay(body, viaNearby)
                 Wire.PRESIGN -> handlePresignBootstrap(body)
-                Wire.MEDIA_REQ -> handleMediaRequest(body)
+                Wire.MEDIA_REQ -> handleMediaRequest(body, viaNearby)
                 // 33 = the same ask carrying a bitmap of what the requester already holds, so we serve
                 // only the holes. Plaintext with frame 3's blocked-sender check for the reason in Wire.
-                Wire.MEDIA_RESUME_REQ -> handleMediaResumeRequest(body)
+                Wire.MEDIA_RESUME_REQ -> handleMediaResumeRequest(body, viaNearby)
                 Wire.MEDIA_CHUNK -> handleMediaChunk(body)
                 Wire.DEVICE_ROSTER -> handleDeviceRosterAnnounce(body)
                 Wire.KEY_HANDOFF_REQ -> handleKeyHandoffRequest(senderDevice)
@@ -2332,9 +2339,11 @@ object HavenNet : InboundListener {
         // UPLOAD BEFORE BROADCAST (Apple parity): queue the media for the relay BEFORE the event
         // goes out, so receivers' first relay lookup races a running upload rather than one that has
         // not started — and they are not driven to ask this phone for the bytes directly.
+        val held = holdIfUnwatchable(circleId, postId, env, body, withThumbs, story = false)
         enqueueAuthoredMedia(circleId, withThumbs)   // priority lane, thumbs first
         afterAuthor(circleId, env,
-            PushBanner.forPost(circleId, circleName(circleId), body, withThumbs, story = false, postId = postId))
+            PushBanner.forPost(circleId, circleName(circleId), body, withThumbs, story = false, postId = postId),
+            mineOnly = held)
         // Sending into a thread is what makes it "recent" — republish so the Direct Share row is
         // ordered by the conversations the user is actually in.
         runCatching { ShareShortcuts.refresh(appContext) }
@@ -4141,10 +4150,12 @@ object HavenNet : InboundListener {
         // UPLOAD BEFORE BROADCAST (Apple parity): queue the media for the relay BEFORE the event
         // goes out, so receivers' first relay lookup races a running upload rather than one that has
         // not started — and they are not driven to ask this phone for the bytes directly.
+        val held = holdIfUnwatchable(circleId, postId, env, body, withThumbs, story = false)
         enqueueAuthoredMedia(circleId, withThumbs)   // serialized priority lane: thumbs → posters → blobs
         QaStats.broadcast(postId)
         afterAuthor(circleId, env,
-            PushBanner.forPost(circleId, circleName(circleId), body, withThumbs, story = false, postId = postId))
+            PushBanner.forPost(circleId, circleName(circleId), body, withThumbs, story = false, postId = postId),
+            mineOnly = held)
         // A post the engine accepted is Haven's one "significant action" for the rating gates.
         com.blaineam.haven.support.RatingManager.recordSignificantAction(appContext)
         if (onPublished != null) scope.launch(Dispatchers.Main) { onPublished() }
@@ -4367,9 +4378,11 @@ object HavenNet : InboundListener {
             social.post(circleId, body, media, music, 86_400UL, true, false, ts)
         }.getOrNull() ?: return
         val postId = runCatching { social.lastAuthoredEventId(circleId, ts) }.getOrNull()   // best-effort `p` tag (see `post`)
+        val held = holdIfUnwatchable(circleId, postId, env, body, media, story = true)
         enqueueAuthoredMedia(circleId, media)   // priority lane, BEFORE the broadcast: the story's blob beats any backfill
         afterAuthor(circleId, env,
-            PushBanner.forPost(circleId, circleName(circleId), body, media, story = true, postId = postId))
+            PushBanner.forPost(circleId, circleName(circleId), body, media, story = true, postId = postId),
+            mineOnly = held)
     }
 
     /** React / unreact / comment on a post — author + broadcast, same as a post. */
@@ -4652,6 +4665,7 @@ object HavenNet : InboundListener {
     fun unsendPost(circleId: String, postId: String) {
         if (authorOffMain { unsendPost(circleId, postId) }) return
         val env = runCatching { social.unsend(circleId, postId, nowMs()) }.getOrNull() ?: return
+        if (HeldPostStore.take(postId) != null) syncHeldEvents()   // never announce what I took back
         afterAuthor(circleId, env)
     }
 
@@ -4680,6 +4694,206 @@ object HavenNet : InboundListener {
     fun reports(circleId: String): Map<String, List<uniffi.haven_ffi.ReportFfi>> =
         runCatching { social.reports(circleId) }.getOrDefault(emptyList()).groupBy { it.target }
 
+    // ---- Sending friends a video once they can play it (Apple FeedStore "announce" parity) -------
+
+    /** The relays [circleId]'s friends read. Includes one that is refusing us for now ([relaysFor]
+     *  skips it): that is no reason to call the circle relay-less and send a post early. */
+    private fun circleMediaReaders(circleId: String): List<String> {
+        val out = LinkedHashSet((relayNodes[circleId] ?: emptyList()).filter { isRelayActive(it) })
+        if (defaultRelayHex.isNotEmpty() && isRelayActive(defaultRelayHex) &&
+            circleInheritsRelay(circleId, defaultRelayHex)) out.add(defaultRelayHex)
+        if (out.isEmpty() && !relayNodes.containsKey(circleId)) out.addAll(circleFallbackRelays(circleId))
+        return out.toList()
+    }
+
+    /** Every node id my in-process relay goes by. It shares the node's endpoint, so the device id
+     *  names it even before hosting has started in this process. */
+    private fun myRelayIds(): Set<String> = listOfNotNull(
+        ownHostedRelayHex(),
+        runCatching { social.myDeviceNodeHex() }.getOrNull(),
+        runCatching { social.myNodeHex() }.getOrNull(),
+    ).filter { it.isNotEmpty() }.toSet()
+
+    /** Can a friend fetch every video of this post now (or is there no relay to wait for)? */
+    private fun friendsCanWatch(circleId: String, videos: List<String>): Boolean {
+        val relays = circleMediaReaders(circleId)
+        // A bucket-only circle with nowhere to put media has nothing to wait for either.
+        val hasRelay = relays.isNotEmpty() || (Presign.hasBootstrap(circleId) && mediaRelaysFor(circleId).isNotEmpty())
+        val mine = myRelayIds()
+        return HeldPostPolicy.watchable(videos, hasRelay) { ref -> videoReadable(ref, relays, mine) }
+    }
+
+    private fun videoReadable(ref: String, relays: List<String>, mine: Set<String>): Boolean {
+        ensureLedger()
+        val holders = synchronized(backedUp) {
+            backedUp.filter { it.substringAfterLast('|') == ref }.map { it.substringBeforeLast('|') }.toSet()
+        }
+        return HeldPostPolicy.friendReadable(relays, mine, holders)
+    }
+
+    /** Hold a just-authored post whose video friends cannot play yet. True when held: the caller then
+     *  sends it to my own devices only. Call BEFORE queueing its uploads and before persisting. */
+    private fun holdIfUnwatchable(circleId: String, eventId: String?, env: ByteArray, body: String,
+                                  media: List<String>, story: Boolean): Boolean {
+        val videos = HeldPostPolicy.videos(media)
+        if (eventId == null || videos.isEmpty() || friendsCanWatch(circleId, videos)) return false
+        val members = runCatching { social.contactNodeIds(circleId) }.getOrDefault(emptyList())
+        HeldPostStore.add(HeldPost(eventId, circleId, env, members, body, media, story))
+        syncHeldEvents()   // before anything can export it
+        val now = System.currentTimeMillis()
+        for (ref in videos) heldReofferedAt[ref] = now
+        return true
+    }
+
+    private val heldSyncLock = Any()
+
+    /** Tell the engine which posts no sync, catch-up or backfill may hand to a friend yet. The list is
+     *  read inside the lock, so a slower caller can never replace a newer list with an older one. */
+    private fun syncHeldEvents() {
+        synchronized(heldSyncLock) {
+            runCatching { social.setHeldEvents(HeldPostStore.ids()) }
+                .onFailure { Log.e(TAG, "setHeldEvents failed", it) }
+        }
+    }
+
+    private val heldReofferedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** Send friends whatever has become watchable. Run when an upload lands, on the heartbeat, from
+     *  the background worker and at start. */
+    fun releaseWatchablePosts() {
+        if (!ready || HeldPostStore.items.isEmpty()) return
+        val circles = runCatching { social.circles().map { it.id } }.getOrDefault(emptyList())
+        for (post in HeldPostStore.items) {
+            // A circle I left or deleted: there is nobody to tell. (An empty list is an engine that
+            // could not answer, not proof the circle is gone.)
+            if (circles.isNotEmpty() && post.circleId != DEFAULT_CIRCLE && post.circleId !in circles) {
+                if (HeldPostStore.take(post.eventId) != null) syncHeldEvents()
+                continue
+            }
+            val videos = HeldPostPolicy.videos(post.media)
+            if (friendsCanWatch(post.circleId, videos)) announceHeldPost(post.eventId)
+            else reofferHeldVideos(post.circleId, videos)
+        }
+        // Still waiting: someone who walks up can have it directly.
+        if (HeldPostStore.items.isNotEmpty()) {
+            lookForNearby()
+            sendHeldPostsNearby()
+        }
+    }
+
+    // ---- Friends who are right here (Apple FeedStore parity) -------------------------------------
+
+    /** The targeted nearby route. A var so a JVM test can put a fake link in its place. */
+    internal var nearbyLink: NearbyLink = NearbyTransport
+
+    private fun accountHexOrNull(): String? = runCatching { social.myNodeHex() }.getOrNull()
+
+    /** A friend (never me, never blocked) with a device on the nearby link. */
+    private fun isNearbyFriend(hex: String): Boolean =
+        nearbyLink.isConnected(hex) && isContact(hex) && !blocked.contains(hex) &&
+            !hex.equals(accountHexOrNull(), ignoreCase = true)
+
+    /** The nearby friend who wrote the post that carries [ref], if any. */
+    private fun nearbyAuthor(ref: String): String? {
+        val short = synchronized(mediaRefAuthor) { mediaRefAuthor[ref] } ?: return null
+        if (short == SELF_AUTHOR || short.isEmpty()) return null
+        val hex = contacts.toList().firstOrNull { it.idHex.startsWith(short) }?.idHex ?: return null
+        return hex.takeIf { isNearbyFriend(it) }
+    }
+
+    private fun sendNearbyAsync(accountHex: String?, frame: ByteArray) {
+        if (accountHex == null || !nearbyLink.isConnected(accountHex)) return
+        scope.launch { runCatching { nearbyLink.sendTo(accountHex, frame) } }
+    }
+
+    /** Keep nearby search going while something is waiting to cross. Starts it only the way launch
+     *  does (wanted, and permissions already granted), so it never prompts. */
+    private fun lookForNearby() {
+        if (!isForeground || HeavyWorkMonitor.current.suspendHeavyIO) return
+        runCatching {
+            if (NearbyTransport.active) NearbyTransport.ensureSearching() else restoreNearbyIfWanted()
+        }
+    }
+
+    private val heldNearby = HeldNearby.Ledger()
+
+    /** Give friends who are right here what is still waiting for a relay: the media first, then the
+     *  post. Beside the upload, not after it. Once per friend; an interrupted send is retried. */
+    private fun sendHeldPostsNearby() {
+        if (!HeavyWorkMonitor.current.nearbyServingAllowed) return
+        for (post in HeldPostStore.items) {
+            // Only who is a member NOW as well as when I posted.
+            val now = runCatching { social.contactNodeIds(post.circleId) }.getOrDefault(emptyList()).toSet()
+            for (hex in post.members) {
+                if (hex !in now || !isNearbyFriend(hex) || !heldNearby.claim(post.eventId, hex)) continue
+                scope.launch {
+                    val whole = runCatching { sendHeldNearby(post, hex) }.getOrDefault(false)
+                    if (!whole) heldNearby.release(post.eventId, hex)   // try again later
+                }
+            }
+        }
+    }
+
+    private suspend fun sendHeldNearby(post: HeldPost, hex: String): Boolean = HeldNearby.send(
+        media = (MediaVariants.allPreviews(post.media) + MediaVariants.allThumbs(post.media) +
+            MediaVariants.uploadOrder(post.media)).distinct().filterNot { LocalMedia.isSynthetic(it) },
+        videos = HeldPostPolicy.videos(post.media),
+        hasMedia = { LocalMedia.has(it) },
+        sendMedia = { ref ->
+            val file = LocalMedia.openForServing(ref)
+            if (file == null) false
+            else try { sendMediaChunks(ref, file.file, hex, missing = null, toNearby = true) }
+            finally { file.release() }
+        },
+        stillHeld = { HeldPostStore.isHeld(post.eventId) && isNearbyFriend(hex) },
+        // The keys that open it (they may be newer than anything this friend has).
+        heads = {
+            runCatching { social.exportEpochHead(post.circleId) }.getOrDefault(emptyList())
+                .also { durableKeyState() }
+        },
+        post = post.env,
+        sendEnvelope = { env ->
+            nearbyLink.sendTo(hex, Wire.frame(Wire.EVENT, Wire.eventPayload(post.circleId, env)))
+        },
+    )
+
+    /** A held video still not readable gets its upload offered again, at most every two minutes. */
+    private fun reofferHeldVideos(circleId: String, videos: List<String>) {
+        if (HeavyWorkMonitor.current.suspendHeavyIO) return
+        val relays = circleMediaReaders(circleId)
+        val mine = myRelayIds()
+        val now = System.currentTimeMillis()
+        for (ref in videos) {
+            if (videoReadable(ref, relays, mine) || !LocalMedia.has(ref)) continue
+            if (now - (heldReofferedAt[ref] ?: 0L) < HELD_REOFFER_MS) continue
+            heldReofferedAt[ref] = now
+            enqueueBackup(circleId, ref, priority = true)
+        }
+    }
+
+    /** Everyone else gets it now, with the usual banner. [HeldPostStore.take] makes it happen once. */
+    private fun announceHeldPost(eventId: String) {
+        val post = HeldPostStore.take(eventId) ?: return
+        syncHeldEvents()
+        val payload = Wire.eventPayload(post.circleId, post.env)
+        val banner = PushBanner.forPost(post.circleId, circleName(post.circleId), post.body, post.media,
+            story = post.story, postId = post.eventId)
+        bumpActivity()
+        sendToFriendsLive(post.circleId, payload)
+        uploadAuthored(post.circleId, post.env)
+        wakeForAuthored(post.circleId, post.env, banner, syncSelf = false)   // my devices had it at once
+        broadcastAuthoredNearby(post.circleId, payload)
+        scope.launch(Dispatchers.Main) { feedVersion.value++ }
+    }
+
+    /** How far the videos of a held post have uploaded; null when nothing is measurable. Reads only
+     *  the ledger and the window record (no engine call), so a composable may ask. */
+    fun heldUploadFraction(post: HeldPost): Double? {
+        val own = ownHostedRelayHex()
+        return HeldPostPolicy.uploadFraction(HeldPostPolicy.videos(post.media),
+            landed = { isMediaBackedUpRemote(it, own) }, measured = { HeldPostStore.measured(it) })
+    }
+
     /** Persist, bump the feed, and broadcast a freshly-authored sealed envelope to members.
      *  [banner] = the kind-aware push copy for members' lock screens (null → a silent
      *  content-available wake only, e.g. an edit/unsend that carries no news). */
@@ -4697,18 +4911,44 @@ object HavenNet : InboundListener {
      *   competing with the user's own scrolling — which is exactly why Settings would not scroll and
      *   the feed felt stuck. Bulk leaves the bump to the caller, which throttles it.
      */
+    /** [mineOnly] = a held post ([holdIfUnwatchable]): it goes to my own devices alone, and
+     *  [releaseWatchablePosts] sends it to everyone else once they can play it. */
     private fun afterAuthor(circleId: String, env: ByteArray, banner: PushBanner.Copy? = null,
-                            bulk: Boolean = false) {
+                            bulk: Boolean = false, mineOnly: Boolean = false) {
         bumpActivity()   // I just posted/messaged → keep sync tight
         if (bulk) persistCoalesced() else persist()
         if (!bulk) scope.launch(Dispatchers.Main) { feedVersion.value++ }
         val payload = Wire.eventPayload(circleId, env)
-        for (idHex in dialTargets(circleId)) sendFrame(Wire.EVENT, payload, idHex)
+        if (mineOnly) {
+            liveDeliverToMyDevices(Wire.EVENT, payload)
+            sendNearbyAsync(accountHexOrNull(), Wire.frame(Wire.EVENT, payload))   // my own, never a broadcast
+            scope.launch {
+                pushSyncSelf(env)
+                // The keys that open it can go up now: they say nothing about the post.
+                val heads = runCatching { social.exportEpochHead(circleId) }.getOrDefault(emptyList())
+                durableKeyState()
+                for (head in heads) uploadEvent(circleId, head)
+            }
+            lookForNearby()
+            sendHeldPostsNearby()
+            return
+        }
+        sendToFriendsLive(circleId, payload)
         // Live delivery (D16 Phase 4b): dialTargets deliberately excludes us, so my OTHER devices only
         // ever learned about this from the mailbox poll (30s+, stretching to 180s when idle). Hand it to
         // them now while they're online. Strictly an optimisation — the uploadEvent below is
         // unconditional and stays what a sleeping/not-yet-linked device gets. iOS parity.
         liveDeliverToMyDevices(Wire.EVENT, payload)
+        uploadAuthored(circleId, env)
+        wakeForAuthored(circleId, env, banner, syncSelf = true)
+        broadcastAuthoredNearby(circleId, payload)
+    }
+
+    private fun sendToFriendsLive(circleId: String, payload: ByteArray) {
+        for (idHex in dialTargets(circleId)) sendFrame(Wire.EVENT, payload, idHex)
+    }
+
+    private fun uploadAuthored(circleId: String, env: ByteArray) {
         // Store-and-forward via the circle relay so offline members still get it. The epoch HEAD
         // (roster + current key commit) rides along: with the full-history backfill throttled to
         // daily, a relay-only peer could otherwise pull this event long before the commit that opens
@@ -4751,6 +4991,9 @@ object HavenNet : InboundListener {
                 uploadFinished(circleId, landed)
             }
         }
+    }
+
+    private fun wakeForAuthored(circleId: String, env: ByteArray, banner: PushBanner.Copy?, syncSelf: Boolean) {
         // Push leg (Apple PushManager.wake/syncSelf parity): the blind worker forwards a banner
         // SEALED + SIGNED to each recipient (their NSE decrypts and verifies it really came from
         // us) plus the base64 sealed event inline, so an offline iPhone/Mac member gets a real
@@ -4758,7 +5001,7 @@ object HavenNet : InboundListener {
         // pocketed devices catch up immediately. Android recipients keep polling (no FCM by
         // design) — this leg is for the members who DO hold push tokens.
         scope.launch {
-            pushSyncSelf(env)
+            if (syncSelf) pushSyncSelf(env)
             val eventB64 = PushPolicy.inline(env)
             val notifJson = banner?.let { bannerJson(it, circleId) }
             for (member in runCatching { social.contactNodeIds(circleId) }.getOrDefault(emptyList())) {
@@ -4773,6 +5016,9 @@ object HavenNet : InboundListener {
                 )
             }
         }
+    }
+
+    private fun broadcastAuthoredNearby(circleId: String, payload: ByteArray) {
         // Nearby mesh (never DMs — they stay point-to-point, matching iOS).
         if (NearbyTransport.active && !circleId.startsWith("dm:")) {
             NearbyTransport.broadcast(Wire.frame(Wire.EVENT, payload))
@@ -4935,6 +5181,24 @@ object HavenNet : InboundListener {
         // engine (hello, the circle's envelopes, relay announces, the media push) and waits on the
         // engine lock behind any background ingest — the e2e launch sampled main parked here.
         scope.launch { greetNearbyPeer() }
+        scope.launch {
+            sendHeldPostsNearby()   // whatever is waiting on a relay can go to whoever just arrived
+            // Whatever was waiting on a relay may be on that phone: ask again once its posts have
+            // arrived. A flapping link re-arms at most every 45s.
+            val now = System.currentTimeMillis()
+            if (now - lastNearbyRearmMs < 45_000) return@launch
+            lastNearbyRearmMs = now
+            delay(3_000)
+            rearmMissingMedia()
+        }
+    }
+
+    @Volatile private var lastNearbyRearmMs = 0L
+
+    private fun rearmMissingMedia() {
+        synchronized(fastReq) { fastReq.clear() }
+        mediaReqAt.clear()
+        requestMissingMedia()
     }
 
     private fun greetNearbyPeer() {
@@ -5004,7 +5268,7 @@ object HavenNet : InboundListener {
             // that hasn't finished by the next pass gets a second copy of itself started on top.
             serveOnce(ref, me) {
                 val sf = LocalMedia.openForServing(ref) ?: return@serveOnce
-                try { sendMediaChunks(ref, sf.file, me) } finally { sf.release() }
+                try { sendMediaChunks(ref, sf.file, me, missing = null, toNearby = false) } finally { sf.release() }
             }
         }
         if (pushedNearby.size > 5000) pushedNearby.clear()
@@ -7041,12 +7305,19 @@ object HavenNet : InboundListener {
                             val landed = uploadMedia(job.circleId, job.ref, job.force,
                                 deferMirrorWhenWarm = !job.priority)
                             if (landed) mediaBackupLanded(job.ref, job.circleId)   // peers told to wait for it
-                            if (landed && !job.force) {
+                            // Any landing may be what a held post waits for: a backfill, restart or
+                            // promoted job as much as a fresh one, however long it took.
+                            if (landed) runCatching { releaseWatchablePosts() }
+                            // A held post's upload that landed only on my own relay is not done:
+                            // keep it persisted so a restart offers it again.
+                            if (landed && !job.force && !(HeldPostStore.holdsRef(job.ref) &&
+                                    LocalMedia.isVideo(job.ref) && !isBackedUpRemote(job.ref))) {
                                 clearPendingBackup(job.ref, job.circleId)
                                 // A FRESH post's blob just landed on a relay — tell the circle so their
                                 // devices prefetch NOW instead of on their next missing-media sweep
                                 // (frame 32; Apple MediaBackupQueue drain parity).
-                                if (job.priority && job.atMs > 0 &&
+                                // Never for a post friends have not been sent.
+                                if (job.priority && job.atMs > 0 && !HeldPostStore.holdsRef(job.ref) &&
                                     System.currentTimeMillis() - job.atMs < 600_000) {
                                     announceMediaLanded(job.ref, job.circleId)
                                 }
@@ -7655,6 +7926,7 @@ object HavenNet : InboundListener {
         val last = viewRequestedAt[ref]
         if (last != null && now - last < 60_000) return
         viewRequestedAt[ref] = now
+        scope.launch { askNearbyAuthor(ref) }   // off main: the ask makes engine calls
         // RELAY FIRST; the direct ask only if the relay misses (it used to go out alongside the
         // restore, so every holder streamed bytes the relay was about to deliver).
         enqueueRestore(circleId, ref) {
@@ -7729,6 +8001,14 @@ object HavenNet : InboundListener {
         }
     }
 
+    /** The author is right here: ask them now, BESIDE the relay. The relay restore runs in the serial
+     *  media lane, where a stalled upload (or no internet) keeps its miss from ever arriving. */
+    private fun askNearbyAuthor(ref: String) {
+        if (LocalMedia.has(ref) || HeavyWorkMonitor.current.suspendHeavyIO) return
+        val author = nearbyAuthor(ref) ?: return
+        askForMedia(ref, nodeIdHex.toByteArray(Charsets.UTF_8) + ref.toByteArray(Charsets.UTF_8), listOf(author))
+    }
+
     /** May a relay miss for [ref] fall through to asking peers directly right now? */
     private fun mayDirectAsk(ref: String, circleHasRelay: Boolean): Boolean {
         val now = System.currentTimeMillis()
@@ -7737,7 +8017,10 @@ object HavenNet : InboundListener {
         val cond = HeavyWorkMonitor.current
         val ok = HeavyWorkPolicy.mayDirectAskAfterRelayMiss(
             small = small, circleHasRelay = circleHasRelay,
-            ageMs = born?.let { if (now >= it) now - it else 0L }, userInitiated = false, c = cond)
+            ageMs = born?.let { if (now >= it) now - it else 0L }, userInitiated = false, c = cond,
+            holderNearby = nearbyAuthor(ref) != null)
+        // A fresh item the relay does not have yet may be on a phone in this room: look for it.
+        if (!ok) lookForNearby()
         if (!ok) Log.i("MediaSync", "fetch ${ref.take(10)}: relay miss — waiting for the relay, not asking peers (${if (cond.suspendHeavyIO) cond.reason else "fresh"})")
         return ok
     }
@@ -7988,6 +8271,7 @@ object HavenNet : InboundListener {
                 // its relay patience runs out (the author's upload is most likely still running).
                 requestedRefs.add(ref)
                 val payload = myHex.toByteArray(Charsets.UTF_8) + ref.toByteArray(Charsets.UTF_8)
+                askNearbyAuthor(ref)
                 if (unopenableMedia.contains(ref)) {
                     if (mayDirectAsk(ref, circleHasRelay = false)) askForMedia(ref, payload, mediaAskTargets(ref))
                 } else {
@@ -8027,6 +8311,7 @@ object HavenNet : InboundListener {
             requestedRefs.add(ref)
             val payload = myHex.toByteArray(Charsets.UTF_8) + ref.toByteArray(Charsets.UTF_8)
             val ask = { if (mayDirectAsk(ref, circleHasRelay = relayTried)) askForMedia(ref, payload, mediaAskTargets(ref)) }
+            askNearbyAuthor(ref)
             if (relayTried && !inFlight) enqueueRestore(circleId, ref) { ask() } else {
                 if (relayTried) enqueueRestore(circleId, ref)
                 ask()
@@ -8628,7 +8913,7 @@ object HavenNet : InboundListener {
                         if (acc.isFailure) break
                     }
                     sizes.add(to - from)
-                    recordUploaded(nodeHex, ref, sealFp, i + 1)
+                    recordUploaded(nodeHex, ref, sealFp, i + 1, ranges.size)
                 }
                 if (acc.isFailure) acc
                 else relayHttpPut(base, e.httpToken, key, makeManifest(sizes)).onSuccess { clearUploaded(nodeHex, ref) }
@@ -8942,7 +9227,7 @@ object HavenNet : InboundListener {
                     }
                     for ((i, r) in ranges.withIndex()) {
                         if (i >= skip) uniffi.haven_ffi.s3Put(cfg, mediaChunkKey(ref, i), blob.copyOfRange(r.first, r.second))
-                        recordUploaded(nodeHex, ref, fp, i + 1)
+                        recordUploaded(nodeHex, ref, fp, i + 1, ranges.size)
                     }
                     uniffi.haven_ffi.s3Put(cfg, key, makeManifest(sizes))
                     clearUploaded(nodeHex, ref)
@@ -8961,7 +9246,7 @@ object HavenNet : InboundListener {
                     }
                     for ((i, r) in ranges.withIndex()) {
                         if (i >= skip) relayHost?.localPut(mediaChunkKey(ref, i), blob.copyOfRange(r.first, r.second))
-                        recordUploaded(nodeHex, ref, fp, i + 1)
+                        recordUploaded(nodeHex, ref, fp, i + 1, ranges.size)
                     }
                     relayHost?.localPut(key, makeManifest(sizes))
                     clearUploaded(nodeHex, ref)
@@ -8996,7 +9281,7 @@ object HavenNet : InboundListener {
                     val skip = resumeSkip(nodeHex, ref, fp, ranges.size, force) { i -> runCatching { client.has(mediaChunkKey(ref, i)) }.getOrDefault(false) }
                     for ((i, r) in ranges.withIndex()) {
                         if (i >= skip) client.put(mediaChunkKey(ref, i), blob.copyOfRange(r.first, r.second))
-                        recordUploaded(nodeHex, ref, fp, i + 1)
+                        recordUploaded(nodeHex, ref, fp, i + 1, ranges.size)
                     }
                     client.put(key, makeManifest(sizes))
                     clearUploaded(nodeHex, ref)
@@ -9092,7 +9377,10 @@ object HavenNet : InboundListener {
         if (i <= 0) return null
         return v.substring(0, i) to (v.substring(i + 1).toIntOrNull() ?: return null)
     }
-    private fun recordUploaded(node: String, ref: String, fp: String, windows: Int) {
+    private fun recordUploaded(node: String, ref: String, fp: String, windows: Int, total: Int) {
+        // The notice under a held post. My own relay is a local copy: its progress says nothing
+        // about when friends can play the video.
+        if (node != ownHostedRelayHex()) HeldPostStore.noteWindows(node, ref, windows, total)
         ensureUploadProgress()
         if (uploadProgress.put("$node|$ref", "$fp:$windows") == "$fp:$windows") return
         // Bounded like every other durable record here. Eviction only costs a full re-upload of a
@@ -9747,27 +10035,13 @@ object HavenNet : InboundListener {
     }
 
     /** Frame 3: [hex64 requester][ref]. If we hold the bytes, stream them back as sealed chunks. */
-    private fun handleMediaRequest(body: ByteArray) {
+    private fun handleMediaRequest(body: ByteArray, viaNearby: Boolean) {
         if (body.size <= 64) return
         val requester = String(body.copyOfRange(0, 64), Charsets.UTF_8)
         if (requester.length != 64) return
         val ref = String(body.copyOfRange(64, body.size), Charsets.UTF_8)
         if (ref.isEmpty() || !LocalMedia.has(ref)) return
-        // ULTRA-CONSTRAINED LINK: serve only what may cross it.
-        //
-        // The upload gate covers the backup queue — pushing blobs to relays — and nothing else. A
-        // peer that simply ASKS goes through here, which served whatever was on disk regardless of
-        // the link. The fleet caught exactly that: with Android forced to ultra, the far side ended
-        // up with the 500 KB original instead of the 8 KB preview. Refusing is safe — the requester
-        // re-asks, and the full copy goes normally once the constraint clears. iOS
-        // handleMediaRequest parity.
-        if (LowDataMonitor.effective.value == uniffi.haven_ffi.LinkConstraint.ULTRA &&
-            !LocalMedia.maySendOnUltraConstrained(ref)
-        ) {
-            Log.i(TAG, "media REQ ${ref.take(12)} — refused, link is ultra-constrained")
-            return
-        }
-        relayFirstServe(ref, requester, resume = null)
+        relayFirstServe(ref, requester, resume = null, viaNearby = viaNearby)
     }
 
     // ---- Relay-first serving (Apple FeedStore.relayFirstServe parity) ---------------------------
@@ -9830,12 +10104,26 @@ object HavenNet : InboundListener {
      * Friends are streamed only when the circle has NO relay (or after [HeavyWorkPolicy.MAX_RELAY_HINTS]
      * hints), and never during a call, in Battery Saver, or warm. [resume] = a frame-33 bitmap ask.
      */
-    private fun relayFirstServe(ref: String, requester: String, resume: MediaResume.Request?) {
+    private fun relayFirstServe(ref: String, requester: String, resume: MediaResume.Request?, viaNearby: Boolean) {
         scope.launch(Dispatchers.IO) {
             val cond = HeavyWorkMonitor.refresh()
             val own = runCatching { social.myNodeHex() }.getOrNull() == requester
             if (!own) QaStats.bump("media_requests_from_friends")
             val cid = if (own) null else circleOfRef(ref)
+            // A friend here must be a contact AND a member of the ref's circle. My own device is
+            // answered over the local link when that is how it asked.
+            val nearbyFriend = cid != null && isNearbyFriend(requester) &&
+                runCatching { social.contactNodeIds(cid) }.getOrDefault(emptyList())
+                    .any { it.equals(requester, ignoreCase = true) }
+            val toNearby = nearbyFriend || (own && viaNearby && nearbyLink.isConnected(requester))
+            // The upload gate covers the backup queue and nothing else: a peer that simply asks came
+            // through here and got whatever was on disk (the fleet saw a 500 KB original cross a
+            // satellite link). The requester re-asks once the constraint clears. A resume is gated
+            // too: it is a serve, and its relay-first branch can promote the full upload.
+            if (!toNearby && !linkMayMove(ref)) {
+                Log.i(TAG, "media REQ ${ref.take(12)} — refused, link is ultra-constrained")
+                return@launch
+            }
             val req = HeavyWorkPolicy.ServeRequest(
                 isOwnDevice = own,
                 isHandoffTarget = own && !HistoryHandoff.shared?.handoffTargets.isNullOrEmpty(),
@@ -9843,6 +10131,7 @@ object HavenNet : InboundListener {
                 uploadPending = hasPendingBackup(ref),
                 circleHasRelay = cid?.let { relaysFor(it).isNotEmpty() } ?: false,
                 hintsAlreadySent = relayHintCount(ref, requester),
+                requesterNearby = nearbyFriend,
             )
             val verdict = HeavyWorkPolicy.decideServe(req, cond)
             if (verdict is HeavyWorkPolicy.ServeDecision.Stream && !own && BuildConfig.DEBUG) {
@@ -9854,8 +10143,9 @@ object HavenNet : InboundListener {
                 is HeavyWorkPolicy.ServeDecision.Stream -> {
                     // They came to US for bytes we believe are backed up — so no relay served them.
                     // That is a signal about our own backup copy (see reverifyBackupAfterDirectAsk).
-                    if (req.onRelay) reverifyBackupAfterDirectAsk(ref)
-                    streamServe(ref, requester, resume)
+                    // (Someone nearby asks us because we are here: that says nothing about the copy.)
+                    if (req.onRelay && !toNearby) reverifyBackupAfterDirectAsk(ref)
+                    streamServe(ref, requester, resume, toNearby)
                 }
                 is HeavyWorkPolicy.ServeDecision.HintRelay -> {
                     if (cid == null || !noteRelayHint(ref, requester)) return@launch
@@ -9895,7 +10185,7 @@ object HavenNet : InboundListener {
     }
 
     /** Open [ref] as a plaintext file and stream it (all of it, or a resume's missing chunks). */
-    private fun streamServe(ref: String, requester: String, resume: MediaResume.Request?) {
+    private fun streamServe(ref: String, requester: String, resume: MediaResume.Request?, toNearby: Boolean) {
         // Rate-limit: a waiting requester re-asks every cycle, so without this we re-served the same
         // blobs hundreds of times and flooded the send queue so nothing drained. One serve per ref per
         // 25s (a resume skips it — it only asks for holes, and a stamped first serve must not block it).
@@ -9916,7 +10206,7 @@ object HavenNet : InboundListener {
                 } else null
                 if (missing != null && missing.isEmpty()) return@serveOnce   // last chunk in flight
                 if (resume != null) Log.i("MediaSync", "resume ref=${ref.take(12)} from=${requester.take(8)}: ${missing?.size ?: total}/$total chunks still needed")
-                sendMediaChunks(ref, sf.file, requester, missing)
+                sendMediaChunks(ref, sf.file, requester, missing, toNearby)
             } finally {
                 sf.release()
             }
@@ -9968,10 +10258,13 @@ object HavenNet : InboundListener {
      * says it still needs. Skipping costs nothing — no copy, no seal, no send — so a transfer that
      * died on its last chunk costs one chunk to finish rather than the whole file again. Null sends
      * everything, which is what a first request (frame 3) always means.
+     *
+     * [toNearby] sends over the local link ALONE: sending each piece over the internet too, and
+     * waiting for that copy, made the nearby one crawl. True when every wanted chunk went.
      */
     private suspend fun sendMediaChunks(
-        ref: String, file: java.io.File, requesterHex: String, missing: Set<Int>? = null,
-    ) {
+        ref: String, file: java.io.File, requesterHex: String, missing: Set<Int>?, toNearby: Boolean,
+    ): Boolean {
         // Read from the FILE, one chunk at a time (Apple parity): the whole plaintext used to sit on
         // the managed heap for the entire serve, plus a copy per chunk.
         val size = file.length()
@@ -9989,9 +10282,10 @@ object HavenNet : InboundListener {
                 // partial and resumes (frame 33) from this exact chunk once the gate lifts. Friends
                 // stop earlier (the friend-serving line); own devices only on a full suspend.
                 val cond = if (index % 64 == 0) HeavyWorkMonitor.refresh() else HeavyWorkMonitor.current
-                if (if (isOwn) cond.suspendHeavyIO else !cond.peerServingAllowedForFriends) {
+                val allowed = if (isOwn || toNearby) cond.nearbyServingAllowed else cond.peerServingAllowedForFriends
+                if (!allowed) {
                     Log.i("MediaSync", "serve ref=${ref.take(12)} → ${requesterHex.take(8)}: paused at chunk $index/$total — ${cond.reason}")
-                    return
+                    return false
                 }
                 val offset = index.toLong() * mediaChunkSize
                 val len = minOf(mediaChunkSize.toLong(), size - offset).toInt()
@@ -10005,12 +10299,20 @@ object HavenNet : InboundListener {
                     // set it can't complete on its own — say which chunk rather than stopping silently.
                     // (With resume that partial is no longer a dead end: it re-asks for exactly the holes.)
                     Log.w("MediaSync", "serve ref=${ref.take(12)} → ${requesterHex.take(8)}: seal FAILED at chunk $index; transfer abandoned")
-                    return
+                    return false
                 }
-                sendFrameAwait(Wire.MEDIA_CHUNK, chunkFrame(refBytes, index, total, sealed), requesterHex)
+                if (toNearby) {
+                    if (!nearbyLink.sendTo(requesterHex, Wire.frame(Wire.MEDIA_CHUNK, chunkFrame(refBytes, index, total, sealed)))) {
+                        Log.i("MediaSync", "serve ref=${ref.take(12)} → ${requesterHex.take(8)}: nearby link lost at chunk $index/$total")
+                        return false
+                    }
+                } else {
+                    sendFrameAwait(Wire.MEDIA_CHUNK, chunkFrame(refBytes, index, total, sealed), requesterHex)
+                }
                 if (!isOwn) QaStats.bump("served_direct_friend_bytes", len.toLong())
             }
         }
+        return true
     }
 
     private fun chunkFrame(refBytes: ByteArray, index: Int, total: Int, sealed: ByteArray): ByteArray =
@@ -10095,17 +10397,12 @@ object HavenNet : InboundListener {
      * "send everything", which is what a first request always means and what every un-upgraded peer
      * in the field will keep sending.
      */
-    private fun handleMediaResumeRequest(body: ByteArray) {
+    private fun handleMediaResumeRequest(body: ByteArray, viaNearby: Boolean) {
         val req = MediaResume.decode(body) ?: return
         if (!LocalMedia.has(req.ref)) return
-        // Same ultra-constrained gate as a first request (frame 3): a resume is a serve too, and its
-        // relay-first branch can promote the full upload.
-        if (!linkMayMove(req.ref)) {
-            Log.i(TAG, "media RESUME ${req.ref.take(12)} — refused, link is ultra-constrained")
-            return
-        }
-        // Same relay-first / heavy-I/O gate as a first request; the bitmap is honoured in streamServe.
-        relayFirstServe(req.ref, req.requesterHex, resume = req)
+        // Same relay-first / heavy-I/O / link gates as a first request; the bitmap is honoured in
+        // streamServe.
+        relayFirstServe(req.ref, req.requesterHex, resume = req, viaNearby = viaNearby)
     }
 
     /**
@@ -10128,12 +10425,10 @@ object HavenNet : InboundListener {
         // between them: the fetch just kept "asking peers" that could never answer. (Apple parity:
         // `FeedStore.askForMedia`.)
         if (resume == null) {
-            for (idHex in targets) sendFrame(Wire.MEDIA_REQ, plainPayload, idHex)
-            liveDeliverToMyDevices(Wire.MEDIA_REQ, plainPayload)
+            sendMediaAsk(Wire.MEDIA_REQ, plainPayload, targets)
             return
         }
-        for (idHex in targets) sendFrame(Wire.MEDIA_RESUME_REQ, resume, idHex)
-        liveDeliverToMyDevices(Wire.MEDIA_RESUME_REQ, resume)
+        sendMediaAsk(Wire.MEDIA_RESUME_REQ, resume, targets)
         val before = synchronized(incomingLock) {
             if (!resumeFallbackPending.add(ref)) return
             incomingMedia[ref]?.got?.size ?: 0
@@ -10144,9 +10439,21 @@ object HavenNet : InboundListener {
             if (LocalMedia.has(ref)) return@launch
             if (synchronized(incomingLock) { incomingMedia[ref]?.got?.size ?: 0 } != before) return@launch
             Log.i("MediaSync", "resume ref=${ref.take(12)}: no answer to frame 33 — falling back to a full request")
-            for (idHex in targets) sendFrame(Wire.MEDIA_REQ, plainPayload, idHex)
-            liveDeliverToMyDevices(Wire.MEDIA_REQ, plainPayload)
+            sendMediaAsk(Wire.MEDIA_REQ, plainPayload, targets)
         }
+    }
+
+    /** One ask to [targets] and my own devices, over the nearby link first to whoever is on it. The
+     *  internet copy is fire-and-forget (and covers their other devices): nothing waits on it, and a
+     *  holder that is nearby answers over nearby whichever copy reaches it. */
+    private fun sendMediaAsk(type: Int, payload: ByteArray, targets: List<String>) {
+        val frame = Wire.frame(type, payload)
+        sendNearbyAsync(accountHexOrNull(), frame)
+        for (idHex in targets) {
+            if (isNearbyFriend(idHex)) sendNearbyAsync(idHex, frame)
+            sendFrame(type, payload, idHex)
+        }
+        liveDeliverToMyDevices(type, payload)
     }
 
     /** Pick half-finished transfers back up at launch instead of restarting them from chunk 0.
@@ -10668,6 +10975,9 @@ object HavenNet : InboundListener {
         Presign.reset()
         CircleLock.reset()
         MultiPostGroups.clear()   // a new identity must not inherit the old multi-circle post index
+        HeldPostStore.wipe()   // …nor send a post the old one was still holding
+        heldReofferedAt.clear()
+        heldNearby.clear()
         AvatarStore.clear()
         DmRead.wipe()   // a new identity must not inherit read watermarks (or the old seed)
         relayActive.value = false

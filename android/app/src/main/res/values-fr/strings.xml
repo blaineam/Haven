@@ -133,6 +133,7 @@
     <string name="secret_tap_to_view">Appuyez pour voir le secret</string>
     <string name="mediaproc_one">Préparation de vos médias…</string>
     <string name="mediaproc_many">Préparation de %1$d éléments…</string>
+    <string name="held_post_uploading">Envoi en cours. Vos amis le verront dès qu’ils pourront le lire. Les amis à proximité le reçoivent directement.</string>
     <string name="avatar_cd">Avatar</string>
     <string name="circle_add_friend_cd">Ajouter un ami</string>
     <string name="circle_locked_title">Ce cercle est verrouillé</string>

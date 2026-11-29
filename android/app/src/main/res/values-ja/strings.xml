@@ -133,6 +133,7 @@
     <string name="secret_tap_to_view">タップしてシークレットを表示</string>
     <string name="mediaproc_one">メディアを準備中…</string>
     <string name="mediaproc_many">%1$d件を準備中…</string>
+    <string name="held_post_uploading">アップロード中です。友達には再生できるようになってから表示されます。近くにいる友達には直接届きます。</string>
     <string name="avatar_cd">アバター</string>
     <string name="circle_add_friend_cd">友だちを追加</string>
     <string name="circle_locked_title">このサークルはロック中です</string>

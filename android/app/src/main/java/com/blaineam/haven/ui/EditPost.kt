@@ -86,7 +86,8 @@ fun EditPostSheet(item: FeedItemFfi, circleId: String, onDismiss: () -> Unit) {
             uris.forEach { uri ->
                 val refs = com.blaineam.haven.core.MediaProcessing.processing {
                     if (com.blaineam.haven.core.isVideoUri(context, uri)) {
-                        LocalMedia.prepareVideo(context, uri, circleId).mediaRefs
+                        LocalMedia.prepareVideo(context, uri, circleId,
+                            onProgress = com.blaineam.haven.core.MediaProcessing::report).mediaRefs
                     } else {
                         loadAndDownscale(context, uri)?.let { listOf(LocalMedia.store(circleId, it)) }
                             ?: emptyList()

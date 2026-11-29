@@ -40,12 +40,26 @@ fun MediaProcessingCard(modifier: Modifier = Modifier) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            // Determinate once the video encoder has said how far it is.
+            val video = com.blaineam.haven.core.MediaProcessing.videoProgress
+            if (video != null) {
+                CircularProgressIndicator(progress = { video.fraction }, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+            } else {
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            }
             Text(
                 // Plural only when it's actually plural — "Preparing 1 items" reads like a bug.
                 if (n == 1) stringResource(R.string.mediaproc_one) else stringResource(R.string.mediaproc_many, n),
                 style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f, fill = false),
             )
+            if (video != null) {
+                // "45%", and "45% · 2×" while a clip that came out too big is encoded again.
+                Text(
+                    percentText(video.percent / 100.0) + if (video.pass > 1) " · ${video.pass}×" else "",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
         }
     }
 }

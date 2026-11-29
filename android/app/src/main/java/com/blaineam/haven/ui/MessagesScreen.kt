@@ -447,7 +447,8 @@ fun DmThread(circleId: String, partner: Contact, onBack: () -> Unit) {
             mediaScope.launch {
                 val refs = com.blaineam.haven.core.MediaProcessing.processing {
                     if (com.blaineam.haven.core.isVideoUri(context, uri)) {
-                        com.blaineam.haven.core.LocalMedia.prepareVideo(context, uri, circleId).mediaRefs
+                        com.blaineam.haven.core.LocalMedia.prepareVideo(context, uri, circleId,
+                            onProgress = com.blaineam.haven.core.MediaProcessing::report).mediaRefs
                     } else {
                         com.blaineam.haven.core.loadAndDownscale(context, uri)
                             ?.let { listOf(com.blaineam.haven.core.LocalMedia.store(circleId, it)) }
@@ -804,6 +805,7 @@ private fun Bubble(
                 MusicChip(mus)
             }
         }
+        if (mine) HeldPostNotice(m.id, Modifier.widthIn(max = 280.dp))
         // Reactions on this message — tap one to toggle yours (long-press the bubble to add).
         if (m.reactions.isNotEmpty()) {
             Row(Modifier.padding(top = 3.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {

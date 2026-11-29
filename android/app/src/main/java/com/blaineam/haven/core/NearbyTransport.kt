@@ -15,6 +15,8 @@ import com.google.android.gms.nearby.connection.Payload
 import com.google.android.gms.nearby.connection.PayloadCallback
 import com.google.android.gms.nearby.connection.PayloadTransferUpdate
 import com.google.android.gms.nearby.connection.Strategy
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Offline mesh over Nearby Connections (BLE + Wi-Fi) — the Android take on the iOS
@@ -22,14 +24,29 @@ import com.google.android.gms.nearby.connection.Strategy
  * internet still exchanges posts/handshakes. Opt-in (Settings) and fully self-contained so it can
  * never destabilize the online transport. Verified delivery needs two nearby devices.
  */
-object NearbyTransport {
+object NearbyTransport : NearbyLink {
     private const val TAG = "NearbyMesh"
+    private const val SEND_TIMEOUT_MS = 15_000L
+    private const val RETRY_GAP_MS = 60_000L
     private const val SERVICE_ID = "com.blaineam.haven.mesh"
     private val strategy = Strategy.P2P_CLUSTER
 
     private var client: ConnectionsClient? = null
     private var ctx: Context? = null
     private val endpoints = SharedCollections.set()   // Nearby callbacks write, IO sends iterate — see [SharedCollections]
+
+    private val names = NearbyPeerNames()
+    private val reassembler = NearbyReassembler()
+    /** Endpoints whose Play services refused a payload over 32 KB: send them fragments. */
+    private val smallOnly = SharedCollections.set()
+    /** Seen by discovery (still advertising), so a failed connection can be asked for again. */
+    private val discovered = SharedCollections.set()
+    /** payload id → (endpoint, done): a targeted send waiting for its bytes to cross. */
+    private val inFlight = java.util.concurrent.ConcurrentHashMap<Long, Pair<String, CompletableDeferred<Boolean>>>()
+    private val messageIds = java.util.concurrent.atomic.AtomicLong(java.security.SecureRandom().nextLong())
+    @Volatile private var advertiseFailed = false
+    @Volatile private var discoveryFailed = false
+    @Volatile private var lastRetryMs = 0L
 
     /** True if at least one nearby peer is currently connected (a post would reach them immediately). */
     fun hasConnectedPeers(): Boolean = endpoints.isNotEmpty()
@@ -38,8 +55,73 @@ object NearbyTransport {
     /** Outbound bridge: HavenNet calls this to flood a frame to all nearby peers. */
     fun broadcast(frame: ByteArray) {
         val c = client ?: return
-        val payload = Payload.fromBytes(frame)
-        endpoints.toList().forEach { runCatching { c.sendPayload(it, payload) } }
+        val whole = if (frame.size <= ConnectionsClient.MAX_BYTES_DATA_SIZE) Payload.fromBytes(frame) else null
+        for (id in endpoints.toList()) {
+            if (whole == null || (frame.size > NearbyFragments.FRAGMENT_BYTES && id in smallOnly)) {
+                sendFragments(c, id, frame)
+                continue
+            }
+            runCatching {
+                c.sendPayload(id, whole).addOnFailureListener {
+                    if (frame.size > NearbyFragments.FRAGMENT_BYTES && id in endpoints) sendFragments(c, id, frame)
+                }
+            }
+        }
+    }
+
+    private fun sendFragments(c: ConnectionsClient, endpointId: String, frame: ByteArray) {
+        val parts = NearbyFragments.split(frame, messageIds.incrementAndGet()) ?: return
+        for (part in parts) runCatching { c.sendPayload(endpointId, Payload.fromBytes(part)) }
+    }
+
+    override fun isConnected(accountHex: String): Boolean =
+        endpoints.isNotEmpty() && names.endpointsFor(accountHex, endpoints.toList()).isNotEmpty()
+
+    override suspend fun sendTo(accountHex: String, frame: ByteArray): Boolean {
+        var delivered = false
+        for (id in names.endpointsFor(accountHex, endpoints.toList())) {
+            if (sendToEndpoint(id, frame)) delivered = true
+        }
+        return delivered
+    }
+
+    private suspend fun sendToEndpoint(endpointId: String, frame: ByteArray): Boolean {
+        val big = frame.size > NearbyFragments.FRAGMENT_BYTES
+        if (frame.size <= ConnectionsClient.MAX_BYTES_DATA_SIZE && !(big && endpointId in smallOnly)) {
+            if (sendAwait(endpointId, frame)) return true
+            if (!big || endpointId !in endpoints) return false
+        }
+        val parts = NearbyFragments.split(frame, messageIds.incrementAndGet()) ?: return false
+        for (part in parts) if (!sendAwait(endpointId, part)) return false
+        smallOnly.add(endpointId)
+        return true
+    }
+
+    /** One payload, awaited until Nearby says it crossed: the sender cannot outrun the link. */
+    private suspend fun sendAwait(endpointId: String, bytes: ByteArray): Boolean {
+        val c = client ?: return false
+        if (endpointId !in endpoints) return false
+        val payload = Payload.fromBytes(bytes)
+        val done = CompletableDeferred<Boolean>()
+        inFlight[payload.id] = endpointId to done
+        return try {
+            c.sendPayload(endpointId, payload).addOnFailureListener { done.complete(false) }
+            withTimeoutOrNull(SEND_TIMEOUT_MS) { done.await() } == true
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            false
+        } finally {
+            inFlight.remove(payload.id)
+        }
+    }
+
+    private fun forget(endpointId: String) {
+        endpoints.remove(endpointId)
+        names.remove(endpointId)
+        smallOnly.remove(endpointId)
+        reassembler.drop(endpointId)
+        for (waiting in inFlight.values) if (waiting.first == endpointId) waiting.second.complete(false)
     }
 
     /** True if the runtime perms Nearby needs are already granted (so we can auto-start on launch). */
@@ -53,6 +135,7 @@ object NearbyTransport {
         }
     }
 
+    @Synchronized
     fun start(context: Context) {
         // haven_no_net: nearby is the loudest lane in a test lab — it advertises and discovers over
         // Wi-Fi/Bluetooth, and any other Haven install in range can ask to connect.
@@ -63,16 +146,43 @@ object NearbyTransport {
         val c = Nearby.getConnectionsClient(appCtx)
         client = c
         active = true
-        c.startAdvertising(endpointName, SERVICE_ID, lifecycle, AdvertisingOptions.Builder().setStrategy(strategy).build())
-            .addOnFailureListener { Log.w(TAG, "advertise failed: ${it.message}") }
-        c.startDiscovery(SERVICE_ID, discovery, DiscoveryOptions.Builder().setStrategy(strategy).build())
-            .addOnFailureListener { Log.w(TAG, "discovery failed: ${it.message}") }
+        advertise(c)
+        discover(c)
         Log.i(TAG, "nearby mesh started")
+    }
+
+    private fun advertise(c: ConnectionsClient) {
+        advertiseFailed = false
+        c.startAdvertising(endpointName, SERVICE_ID, lifecycle, AdvertisingOptions.Builder().setStrategy(strategy).build())
+            .addOnFailureListener { advertiseFailed = true; Log.w(TAG, "advertise failed: ${it.message}") }
+    }
+
+    private fun discover(c: ConnectionsClient) {
+        discoveryFailed = false
+        c.startDiscovery(SERVICE_ID, discovery, DiscoveryOptions.Builder().setStrategy(strategy).build())
+            .addOnFailureListener { discoveryFailed = true; Log.w(TAG, "discovery failed: ${it.message}") }
+    }
+
+    /** While something is waiting to cross to a friend: restart whichever half failed to start (a
+     *  radio that was off) and ask again for peers seen but not connected. At most once a minute. */
+    fun ensureSearching() {
+        val c = client ?: return
+        val now = System.currentTimeMillis()
+        if (!active || now - lastRetryMs < RETRY_GAP_MS) return
+        lastRetryMs = now
+        if (advertiseFailed) advertise(c)
+        if (discoveryFailed) discover(c)
+        for (id in discovered.toList()) if (id !in endpoints) c.requestConnection(endpointName, id, lifecycle)
     }
 
     fun stop() {
         client?.apply { stopAdvertising(); stopDiscovery(); stopAllEndpoints() }
+        for (id in endpoints.toList()) forget(id)
         endpoints.clear()
+        names.clear()
+        discovered.clear()
+        smallOnly.clear()
+        reassembler.clear()
         SyncMetrics.setNearbyPeers(0)
         active = false
         client = null
@@ -86,14 +196,16 @@ object NearbyTransport {
     private val discovery = object : EndpointDiscoveryCallback() {
         override fun onEndpointFound(endpointId: String, info: DiscoveredEndpointInfo) {
             if (info.serviceId == SERVICE_ID) {
+                discovered.add(endpointId)
                 client?.requestConnection(endpointName, endpointId, lifecycle)
             }
         }
-        override fun onEndpointLost(endpointId: String) { endpoints.remove(endpointId) }
+        override fun onEndpointLost(endpointId: String) { discovered.remove(endpointId); forget(endpointId) }
     }
 
     private val lifecycle = object : ConnectionLifecycleCallback() {
         override fun onConnectionInitiated(endpointId: String, info: ConnectionInfo) {
+            names.put(endpointId, info.endpointName)   // unauthenticated: picks a route, nothing more
             client?.acceptConnection(endpointId, payloads)   // trust handled at the Haven crypto layer
         }
         override fun onConnectionResult(endpointId: String, resolution: ConnectionResolution) {
@@ -104,7 +216,7 @@ object NearbyTransport {
             }
         }
         override fun onDisconnected(endpointId: String) {
-            endpoints.remove(endpointId)
+            forget(endpointId)
             SyncMetrics.setNearbyPeers(endpoints.size)
         }
     }
@@ -112,8 +224,16 @@ object NearbyTransport {
     private val payloads = object : PayloadCallback() {
         override fun onPayloadReceived(endpointId: String, payload: Payload) {
             // viaNearby = true: a Hello from an unknown node over proximity must not spawn a request.
-            payload.asBytes()?.let { HavenNet.onInbound(it, viaNearby = true) }
+            val bytes = payload.asBytes() ?: return
+            reassembler.accept(endpointId, bytes)?.let { HavenNet.onInbound(it, viaNearby = true) }
         }
-        override fun onPayloadTransferUpdate(endpointId: String, update: PayloadTransferUpdate) {}
+        override fun onPayloadTransferUpdate(endpointId: String, update: PayloadTransferUpdate) {
+            val waiting = inFlight[update.payloadId] ?: return
+            if (waiting.first != endpointId) return
+            when (update.status) {
+                PayloadTransferUpdate.Status.SUCCESS -> waiting.second.complete(true)
+                PayloadTransferUpdate.Status.FAILURE, PayloadTransferUpdate.Status.CANCELED -> waiting.second.complete(false)
+            }
+        }
     }
 }

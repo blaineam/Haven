@@ -159,6 +159,7 @@
 
     <string name="mediaproc_one">Preparing your media…</string>
     <string name="mediaproc_many">Preparing %1$d items…</string>
+    <string name="held_post_uploading">Uploading. Friends see this once they can play it. Friends nearby get it directly.</string>
 
     <string name="avatar_cd">Avatar</string>
 

@@ -139,6 +139,7 @@ Se configura para arrancar en cada reinicio y luego muestra un id de nodo. Añá
     <string name="secret_tap_to_view">Toca para ver el secreto</string>
     <string name="mediaproc_one">Preparando tu contenido…</string>
     <string name="mediaproc_many">Preparando %1$d elementos…</string>
+    <string name="held_post_uploading">Subiendo. Tus amigos lo verán cuando puedan reproducirlo. Los amigos cercanos lo reciben directamente.</string>
     <string name="avatar_cd">Avatar</string>
     <string name="circle_add_friend_cd">Añadir un amigo</string>
     <string name="circle_locked_title">Este círculo está bloqueado</string>

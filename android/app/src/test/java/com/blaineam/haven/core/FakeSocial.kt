@@ -43,6 +43,10 @@ class FakeSocial : HavenSocial(NoHandle) {
     /** Every circle-changing call HavenNet made, in order, as "verb arg arg". */
     val calls = java.util.concurrent.CopyOnWriteArrayList<String>()
 
+    /** Every held-post list HavenNet gave the engine, in order. */
+    val heldLists = java.util.concurrent.CopyOnWriteArrayList<List<String>>()
+    override fun `setHeldEvents`(`ids`: List<String>) { heldLists += ids.toList() }
+
     override fun `contactNodeIds`(`circleId`: String): List<String> { check(); return members[circleId] ?: emptyList() }
 
     /** The events "I authored" per circle, as `exportMyEnvelopes` returns them for a backfill. */

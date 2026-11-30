@@ -194,8 +194,8 @@ enum DemoSeedEngine {
                         media: ["img_demo_plant"], at: mins(75))
         let p4 = friendPost(main, valid: valid, by: 2, body: "everyone, meet the newest member of the crew 🐾",
                             media: ["img_demo_pup"], at: mins(30))
-        let p5 = friendPost(main, valid: valid, by: 3, body: "sunday slow brunch — the sourdough finally rose 🍞",
-                            media: ["img_demo_brunch"], at: mins(12))
+        let p5 = friendPost(main, valid: valid, by: 3, body: "glassy water all morning 🛶",
+                            media: ["img_demo_kayak"], at: mins(12))
         // A multi-photo post, so the demo actually exercises the CAROUSEL page shape (its own
         // letterbox backdrop per page) and not just the single-media path — the two lay out through
         // different code, and only the single one was represented here.
@@ -408,7 +408,7 @@ enum DemoArt {
         ("img_demo_plant",   "photo-plant"),
         ("img_demo_pup",     "photo-pup"),
         ("img_demo_coffee",  "photo-coffee"),
-        ("img_demo_brunch",  "photo-brunch"),
+        ("img_demo_kayak",  "photo-kayak"),
     ]
 
     /// Install the demo photos into MediaStore under fixed refs (idempotent).

@@ -166,8 +166,8 @@ object DemoSeeder {
             listOf("img_demo_sunset", "vid_demo_cove"), mins(46))
         val p4 = friendPost(main, valid, 2, "everyone, meet the newest member of the crew 🐾",
             listOf("img_demo_pup"), null, mins(30))
-        val p5 = friendPost(main, valid, 3, "sunday slow brunch — the sourdough finally rose 🍞",
-            listOf("img_demo_brunch"), null, mins(12))
+        val p5 = friendPost(main, valid, 3, "glassy water all morning 🛶",
+            listOf("img_demo_kayak"), null, mins(12))
 
         // Reactions + comments fan in from the circle.
         react(main, valid, p1, "🔥", listOf(1, 2, 3))
@@ -362,7 +362,7 @@ object DemoSeeder {
         "img_demo_plant" to (140f to 95f),    // leafy green
         "img_demo_pup" to (35f to 20f),       // warm tan
         "img_demo_coffee" to (30f to 22f),    // espresso
-        "img_demo_brunch" to (45f to 18f),    // golden crust
+        "img_demo_kayak" to (205f to 140f),  // still water, forest
     )
 
     /**

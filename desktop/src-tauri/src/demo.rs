@@ -121,7 +121,7 @@ pub fn seed(engine: &Arc<Engine>) -> Option<usize> {
     let (sunset, ridge, coffee) = (photo(assets::SUNSET), photo(assets::RIDGE), photo(assets::COFFEE));
     let (pottery, trail, plant, pup) =
         (photo(assets::POTTERY), photo(assets::TRAIL), photo(assets::PLANT), photo(assets::PUP));
-    let brunch = photo(assets::BRUNCH);
+    let kayak = photo(assets::KAYAK);
     let (vid_cove, vid_ridge) = (video(assets::VIDEO_COVE), video(assets::VIDEO_RIDGE));
 
     // Own avatar: local-only on desktop (prefs, never broadcast), but it's what the You tab draws.
@@ -147,8 +147,8 @@ pub fn seed(engine: &Arc<Engine>) -> Option<usize> {
     my_post(&main, "ridge wind — sound off, obviously 🏔️", &[vid_ridge], 52);
     my_post(&main, "a clip and a still from the same afternoon", &[sunset, vid_cove], 46);
     let p4 = friend_post(&main, &people, 2, "everyone, meet the newest member of the crew 🐾", &[pup], None, 30);
-    let p5 = friend_post(&main, &people, 3, "sunday slow brunch — the sourdough finally rose 🍞",
-                         &[brunch], None, 12);
+    let p5 = friend_post(&main, &people, 3, "glassy water all morning 🛶",
+                         &[kayak], None, 12);
 
     react(&main, &people, &p1, "🔥", &[1, 2, 3]);
     react(&main, &people, &p1, "🪴", &[0]);
@@ -377,7 +377,7 @@ fn seed_bytes(b: u8) -> [u8; 32] {
 // The SAME real, royalty-free, people-free photos iOS and Android bundle — not gradients. Desktop
 // generated two-stop gradients here instead, on the theory that it had no asset pipeline; the result
 // was a screenshot set where every "photo" was a flat tan rectangle while the phones showed an actual
-// brunch. `include_bytes!` IS the asset pipeline: this module is `#[cfg(debug_assertions)]`, so not
+// photo. `include_bytes!` IS the asset pipeline: this module is `#[cfg(debug_assertions)]`, so not
 // one of these bytes reaches a release binary.
 //
 // Byte-for-byte copies of `apple/HavenApp/DemoAssets` (+ Android's two demo clips), checked in HERE
@@ -395,7 +395,7 @@ mod assets {
     pub const TRAIL:   &[u8] = include_bytes!("../demo-assets/photo-trail.jpg");
     pub const PLANT:   &[u8] = include_bytes!("../demo-assets/photo-plant.jpg");
     pub const PUP:     &[u8] = include_bytes!("../demo-assets/photo-pup.jpg");
-    pub const BRUNCH:  &[u8] = include_bytes!("../demo-assets/photo-brunch.jpg");
+    pub const KAYAK:  &[u8] = include_bytes!("../demo-assets/photo-kayak.jpg");
     pub const AVATAR_ME: &[u8] = include_bytes!("../demo-assets/avatar-me.jpg");
     pub const VIDEO_COVE:  &[u8] = include_bytes!("../demo-assets/video-cove.mp4");
     pub const VIDEO_RIDGE: &[u8] = include_bytes!("../demo-assets/video-ridge.mp4");
@@ -435,7 +435,7 @@ mod tests {
     const ALL_PHOTOS: [(&str, &[u8]); 8] = [
         ("sunset", assets::SUNSET), ("ridge", assets::RIDGE), ("coffee", assets::COFFEE),
         ("pottery", assets::POTTERY), ("trail", assets::TRAIL), ("plant", assets::PLANT),
-        ("pup", assets::PUP), ("brunch", assets::BRUNCH),
+        ("pup", assets::PUP), ("kayak", assets::KAYAK),
     ];
 
     /// The bundled photos must be REAL photos. `include_bytes!` guarantees the files exist (the build

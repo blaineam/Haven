@@ -281,8 +281,8 @@
     <string name="circle_report_action">Melden</string>
     <string name="circle_message_unsent">Nachricht zurückgezogen</string>
     <string name="circle_any_emoji_placeholder">Beliebiges Emoji…</string>
-    <string name="circle_you_colon">Du: </string>
-    <string name="circle_author_colon_format">%1$s: </string>
+    <string name="circle_you_colon">"Du: "</string>
+    <string name="circle_author_colon_format">"%1$s: "</string>
     <string name="circle_audio_reply_cd">Sprachantwort</string>
     <string name="circle_attach_to_reply_cd">An Antwort anhängen</string>
     <string name="circle_photo_or_video">Foto oder Video</string>

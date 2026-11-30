@@ -310,8 +310,8 @@
     <string name="circle_report_action">Report</string>
     <string name="circle_message_unsent">Message unsent</string>
     <string name="circle_any_emoji_placeholder">Any emoji…</string>
-    <string name="circle_you_colon">You: </string>
-    <string name="circle_author_colon_format">%1$s: </string>
+    <string name="circle_you_colon">"You: "</string>
+    <string name="circle_author_colon_format">"%1$s: "</string>
     <string name="circle_audio_reply_cd">Audio reply</string>
     <string name="circle_attach_to_reply_cd">Attach to reply</string>
     <string name="circle_photo_or_video">Photo or video</string>

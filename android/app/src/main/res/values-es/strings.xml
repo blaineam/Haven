@@ -287,8 +287,8 @@ Se configura para arrancar en cada reinicio y luego muestra un id de nodo. Añá
     <string name="circle_report_action">Denunciar</string>
     <string name="circle_message_unsent">Mensaje eliminado</string>
     <string name="circle_any_emoji_placeholder">Cualquier emoji…</string>
-    <string name="circle_you_colon">Tú: </string>
-    <string name="circle_author_colon_format">%1$s: </string>
+    <string name="circle_you_colon">"Tú: "</string>
+    <string name="circle_author_colon_format">"%1$s: "</string>
     <string name="circle_audio_reply_cd">Respuesta de audio</string>
     <string name="circle_attach_to_reply_cd">Adjuntar a la respuesta</string>
     <string name="circle_photo_or_video">Foto o vídeo</string>

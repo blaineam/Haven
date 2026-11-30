@@ -281,8 +281,8 @@
     <string name="circle_report_action">신고</string>
     <string name="circle_message_unsent">전송 취소된 메시지</string>
     <string name="circle_any_emoji_placeholder">아무 이모지나…</string>
-    <string name="circle_you_colon">나: </string>
-    <string name="circle_author_colon_format">%1$s: </string>
+    <string name="circle_you_colon">"나: "</string>
+    <string name="circle_author_colon_format">"%1$s: "</string>
     <string name="circle_audio_reply_cd">음성 답글</string>
     <string name="circle_attach_to_reply_cd">답글에 첨부</string>
     <string name="circle_photo_or_video">사진 또는 동영상</string>

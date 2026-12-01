@@ -40,7 +40,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
       - name: Setup Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
       # The site lives at wemiller.com/apps/haven/ now: the portfolio's mirror-app-docs
       # workflow rsyncs web/ from this repo (the source, not this deploy), so it always gets
       # the real pages. haven.wemiller.com keeps serving every file, but each mirrored page

@@ -9,8 +9,8 @@
         <aapt:attr xmlns:aapt="http://schemas.android.com/aapt"
             name="android:fillColor">
             <gradient
-                android:startX="0" android:startY="0"
-                android:endX="108" android:endY="108"
+                android:startX="18" android:startY="18"
+                android:endX="90" android:endY="90"
                 android:type="linear">
                 <item android:offset="0.0" android:color="#FF7C3AED" />
                 <item android:offset="0.5" android:color="#FFEC4899" />

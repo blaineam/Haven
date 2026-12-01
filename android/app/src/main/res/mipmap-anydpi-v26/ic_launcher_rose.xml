@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Palette launcher icon "rose": the 432px render of packaging/palette-icons/rose.png (docs/PALETTES.md),
-     full-bleed so the mask crops gradient, not mark. Selected at runtime via the matching
+<!-- Palette launcher icon "rose": a 432px layer from apple/icon/make_android_icons.py (docs/PALETTES.md): the iOS
+     artwork on the visible 72dp, gradient bled to the edges. Selected at runtime via the matching
      <activity-alias> (ui/AppIcon.kt). -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@color/ic_launcher_bg_rose" />
     <foreground android:drawable="@drawable/ic_launcher_rose" />
+    <monochrome android:drawable="@drawable/ic_launcher_monochrome" />
 </adaptive-icon>

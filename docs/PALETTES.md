@@ -32,7 +32,9 @@ warn amber, destructive red, sensitive-content blur) are NOT themed.
 
 ## App icon
 `apple/icon/make_palette_icons.py` renders `packaging/palette-icons/<id>.png` (1024px) from the table
-above — re-run it if a stop changes. Per platform:
+above — re-run it if a stop changes. Then run `apple/icon/make_android_icons.py`, which draws every
+Android icon (palette launcher layers, themed and app-info icons, the notification glyph) from the iOS
+icon's own geometry. Per platform:
 - iOS: alternate app icons (`CFBundleAlternateIcons`, one per non-default palette), applied with
   `UIApplication.setAlternateIconName` (the system shows its own "icon changed" alert; unavoidable).
 - macOS: set `NSApp.applicationIconImage` at runtime and on launch. The 1024 px art is full-bleed, so

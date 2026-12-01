@@ -67,6 +67,16 @@ class NotificationBrandTest {
         assertEquals(R.drawable.ic_stat_haven_call, NotificationBrand.SMALL_ICON_CALL)
     }
 
+    /** The status-bar glyph once dropped the pentagon's outline and read as an X. Every Haven icon
+     *  must carry all nine lines of the iOS mark: five spokes and the four outer sides. */
+    @Test fun everyHavenIconKeepsThePentagonOutline() {
+        for (n in listOf("ic_stat_haven", "ic_launcher_foreground", "ic_launcher_monochrome")) {
+            val x = drawable(n)
+            val lines = Regex("""M[0-9.]+,[0-9.]+ L[0-9.]+,[0-9.]+""").findAll(x).count()
+            assertEquals("$n draws the whole mark", 9, lines)
+        }
+    }
+
     @Test fun betaEntryIconsUseTheBrandGradient() {
         for (n in listOf("ic_car_entry_calls", "ic_car_entry_messages")) {
             val x = drawable(n).uppercase()

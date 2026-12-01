@@ -1,0 +1,35 @@
+# Uploads ONLY the Play listing graphics (feature graphic + screenshots) from
+# android/fastlane/metadata/android. No build, no binary, no release and no listing text, so
+# new store art doesn't have to wait for a tag. Manual only.
+name: Play listing images
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-play-publish
+  cancel-in-progress: false
+
+jobs:
+  images:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Push listing images
+        env:
+          SUPPLY_JSON_KEY_DATA: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          set -euo pipefail
+          command -v fastlane >/dev/null || sudo gem install fastlane --no-document
+          fastlane supply \
+            --json_key_data "$SUPPLY_JSON_KEY_DATA" \
+            --package_name com.blaineam.haven \
+            --metadata_path android/fastlane/metadata/android \
+            --skip_upload_apk true \
+            --skip_upload_aab true \
+            --skip_upload_changelogs true \
+            --skip_upload_metadata true \
+            --changes_not_sent_for_review false

@@ -35,29 +35,10 @@ privado,criptografado,família,amigos,mensagens,seguro,offline,chamadas,sem anú
 Novo no 2.0: seu relay faz o trabalho pesado com fotos e vídeos para o celular não esquentar, e você sempre vê quem uma publicação alcança. Continua grátis.
 
 ## whats_new
-2.2.5 — Navegadores vinculados funcionam muito melhor, e os relays mantêm os vídeos inteiros.
-• Seus amigos veem uma publicação com vídeo quando já podem reproduzi-la, e você acompanha a preparação e o envio.
-• Um amigo por perto com o Haven aberto pode receber o vídeo direto do seu aparelho enquanto ele é enviado.
-• Corrigido: o Haven podia fechar, ou travar de vez, ao enviar o acesso a um navegador vinculado.
-• Um navegador ou aparelho vinculado agora recebe também as mensagens dos seus amigos nas conversas, e seus stories salvos abrem nele.
-• O Haven no navegador agora fica em wemiller.com/apps/haven/app (vincule o navegador de novo). Ele carrega primeiro o que você está vendo, mantém sua posição no feed, mostra se uma mídia ainda está carregando ou falhou, e toca vídeos, mensagens de voz e músicas.
-• A reotimização agora inclui seus stories salvos, e um toque processa tudo.
-• Seus contatos agora sincronizam de forma confiável entre todos os seus aparelhos, e seus amigos mantêm nome e foto.
-• Os limites de armazenamento de um relay não apagam mais parte de um vídeo, e abrir uma foto ou um vídeo impede que expire. Atualize o aparelho que hospeda seu relay. Partes já apagadas não são recuperadas.
-• Corrigido: um relay fora do ar podia fazer o Haven desistir de vez de algumas fotos e vídeos antigos, ou manter a tela do iPhone ligada enquanto esperava.
+2.2.6 — Uma pequena atualização com novas fotos de exemplo e novas capturas de tela na loja. O Haven funciona como antes.
 
 ## whats_new_macos
-2.2.5 — Navegadores vinculados funcionam muito melhor, e os relays mantêm os vídeos inteiros.
-• Seus amigos veem uma publicação com vídeo quando já podem reproduzi-la, e você acompanha a preparação e o envio.
-• Um amigo por perto com o Haven aberto pode receber o vídeo direto do seu aparelho enquanto ele é enviado.
-• Corrigido: o Haven podia fechar, ou travar de vez, ao enviar o acesso a um navegador vinculado.
-• Um navegador ou aparelho vinculado agora recebe também as mensagens dos seus amigos nas conversas, e seus stories salvos abrem nele.
-• O Haven no navegador agora fica em wemiller.com/apps/haven/app (vincule o navegador de novo). Ele carrega primeiro o que você está vendo, mantém sua posição no feed, mostra se uma mídia ainda está carregando ou falhou, e toca vídeos, mensagens de voz e músicas.
-• A reotimização agora inclui seus stories salvos, e um toque processa tudo.
-• Seus contatos agora sincronizam de forma confiável entre todos os seus aparelhos, e seus amigos mantêm nome e foto.
-• Os limites de armazenamento de um relay não apagam mais parte de um vídeo, e abrir uma foto ou um vídeo impede que expire. Atualize o aparelho que hospeda seu relay. Partes já apagadas não são recuperadas.
-• Corrigido: um relay fora do ar podia fazer o Haven desistir de vez de algumas fotos e vídeos antigos, ou manter a tela do iPhone ligada enquanto esperava.
-• Depois de atualizar, abra o Haven no iPhone ou Mac e deixe-o aberto enquanto ele envia a um navegador vinculado o acesso às suas fotos e vídeos antigos.
+2.2.6 — Uma pequena atualização com novas fotos de exemplo e novas capturas de tela na loja. O Haven funciona como antes.
 
 ## whats_new_windows
 2.2.5 — Navegadores vinculados funcionam muito melhor, e os relays mantêm os vídeos inteiros.

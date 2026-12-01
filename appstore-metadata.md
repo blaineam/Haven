@@ -33,29 +33,10 @@ private,encrypted,family,friends,circle,secure,messaging,offline,stories,calls,n
 New in 2.0: your relay does the heavy lifting for photos and videos, so your phone stays cool — and you always see exactly who a post reaches. Still free.
 
 ## whats_new
-2.2.5 — Linked browsers work much better, and relays keep videos whole.
-• Friends see a video post once they can play it, and you see how far preparing and uploading it have come.
-• A friend nearby with Haven open can get the video straight from your device while it uploads.
-• Fixed: Haven could crash, or stall for good, while sending a linked browser its access.
-• A linked browser or device now receives your friends’ side of your conversations, and your saved stories open there.
-• Haven in a browser is now at wemiller.com/apps/haven/app (link your browser again). It loads what you are looking at first, keeps your place in the feed, shows whether media is still loading or failed, and plays videos, voice notes and songs.
-• Re-optimize now includes your saved stories, and one tap works through everything.
-• Your contacts now sync reliably between all your own devices, so friends keep their names and pictures.
-• A relay’s storage limits no longer delete part of a video, and opening a photo or video keeps it from expiring. Update the device that hosts your relay. Parts already deleted are not restored.
-• Fixed: an offline relay could make Haven give up on some older photos and videos for good, or keep the iPhone screen on while it waited.
+2.2.6 — A small update with new sample photos and refreshed store screenshots. Haven works the same as before.
 
 ## whats_new_macos
-2.2.5 — Linked browsers work much better, and relays keep videos whole.
-• Friends see a video post once they can play it, and you see how far preparing and uploading it have come.
-• A friend nearby with Haven open can get the video straight from your device while it uploads.
-• Fixed: Haven could crash, or stall for good, while sending a linked browser its access.
-• A linked browser or device now receives your friends’ side of your conversations, and your saved stories open there.
-• Haven in a browser is now at wemiller.com/apps/haven/app (link your browser again). It loads what you are looking at first, keeps your place in the feed, shows whether media is still loading or failed, and plays videos, voice notes and songs.
-• Re-optimize now includes your saved stories, and one tap works through everything.
-• Your contacts now sync reliably between all your own devices, so friends keep their names and pictures.
-• A relay’s storage limits no longer delete part of a video, and opening a photo or video keeps it from expiring. Update the device that hosts your relay. Parts already deleted are not restored.
-• Fixed: an offline relay could make Haven give up on some older photos and videos for good, or keep the iPhone screen on while it waited.
-• After updating, open Haven on your iPhone or Mac and keep it open while it sends a linked browser access to your older photos and videos.
+2.2.6 — A small update with new sample photos and refreshed store screenshots. Haven works the same as before.
 
 ## whats_new_windows
 2.2.5 — Linked browsers work much better, and relays keep videos whole.
@@ -84,16 +65,8 @@ https://wemiller.com/
 https://wemiller.com/privacy/
 
 ## review_notes
-WHAT IS NEW IN 2.2.5
-iPhone has 2.2.4. This also replaces our 2.2.4 Mac submission still in review (Mac has 2.2.2). Reliability fixes, including an out-of-memory crash while sending the user's own linked browser its access. No new permissions, entitlements or data collection, and no change to who can read anything.
-- History sent to the same user's other devices is signed with the account key they already share. What a receiver accepts is unchanged.
-- Re-optimize (Settings > Storage) includes saved stories and finishes in one cancellable tap.
-- A video post is announced only once recipients can play it; a nearby circle member gets it directly over the existing nearby link, sealed to them. No new permission.
-- Contacts sync consistently between a user's devices; the optional relay now expires a video whole.
-- The optional web client moved to wemiller.com/apps/haven/app.
-
-STILL NEW SINCE THE LAST APPROVED MAC VERSION (security-relevant, introduced in 2.2.3)
-A member's own linked browser, approved by name, never holds the account key. A device that does sends it each older item's own key once, signed and encrypted to that browser only. Removing the browser stops new access.
+WHAT IS NEW IN 2.2.6
+This update exists to refresh the store screenshots. The only app change since 2.2.5 is the sample content of the built-in offline demo used for screenshots (two photos and one caption). No change to features, permissions, entitlements, data collection or encryption.
 
 Haven is a serverless, peer-to-peer, end-to-end encrypted social app for small private circles. There is no central server and no login.
 

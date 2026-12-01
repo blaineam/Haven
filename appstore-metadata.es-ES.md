@@ -35,29 +35,10 @@ privado,cifrado,familia,amigos,mensajería,seguro,sin conexión,llamadas,sin anu
 Novedad en 2.0: tu relay hace el trabajo pesado con fotos y vídeos para que tu móvil no se caliente, y siempre ves a quién llega cada publicación. Sigue siendo gratis.
 
 ## whats_new
-2.2.5 — Los navegadores vinculados funcionan mucho mejor y los relés conservan los vídeos enteros.
-• Tus amigos ven una publicación con vídeo cuando ya pueden reproducirlo, y tú ves cuánto llevan la preparación y la subida.
-• Un amigo cercano con Haven abierto puede recibir el vídeo directamente desde tu dispositivo mientras se sube.
-• Corregido: Haven podía cerrarse, o atascarse para siempre, al enviar el acceso a un navegador vinculado.
-• Un navegador o dispositivo vinculado recibe ahora también los mensajes de tus amigos en vuestras conversaciones, y allí se abren tus historias guardadas.
-• Haven en el navegador está ahora en wemiller.com/apps/haven/app (vuelve a vincular el navegador). Carga primero lo que estás viendo, mantiene tu posición en el feed, indica si un archivo sigue cargando o ha fallado, y reproduce vídeos, notas de voz y canciones.
-• La reoptimización incluye ahora tus historias guardadas, y con un toque se procesa todo.
-• Tus contactos se sincronizan ahora de forma fiable entre todos tus dispositivos, así que tus amigos conservan su nombre y su foto.
-• Los límites de almacenamiento de un relé ya no borran parte de un vídeo, y abrir una foto o un vídeo evita que caduque. Actualiza el dispositivo que aloja tu relé. Las partes ya borradas no se recuperan.
-• Corregido: un relé sin conexión podía hacer que Haven diera por perdidas para siempre algunas fotos y vídeos antiguos, o que la pantalla del iPhone siguiera encendida mientras esperaba.
+2.2.6 — Una pequeña actualización con nuevas fotos de ejemplo y capturas renovadas en la tienda. Haven funciona igual que antes.
 
 ## whats_new_macos
-2.2.5 — Los navegadores vinculados funcionan mucho mejor y los relés conservan los vídeos enteros.
-• Tus amigos ven una publicación con vídeo cuando ya pueden reproducirlo, y tú ves cuánto llevan la preparación y la subida.
-• Un amigo cercano con Haven abierto puede recibir el vídeo directamente desde tu dispositivo mientras se sube.
-• Corregido: Haven podía cerrarse, o atascarse para siempre, al enviar el acceso a un navegador vinculado.
-• Un navegador o dispositivo vinculado recibe ahora también los mensajes de tus amigos en vuestras conversaciones, y allí se abren tus historias guardadas.
-• Haven en el navegador está ahora en wemiller.com/apps/haven/app (vuelve a vincular el navegador). Carga primero lo que estás viendo, mantiene tu posición en el feed, indica si un archivo sigue cargando o ha fallado, y reproduce vídeos, notas de voz y canciones.
-• La reoptimización incluye ahora tus historias guardadas, y con un toque se procesa todo.
-• Tus contactos se sincronizan ahora de forma fiable entre todos tus dispositivos, así que tus amigos conservan su nombre y su foto.
-• Los límites de almacenamiento de un relé ya no borran parte de un vídeo, y abrir una foto o un vídeo evita que caduque. Actualiza el dispositivo que aloja tu relé. Las partes ya borradas no se recuperan.
-• Corregido: un relé sin conexión podía hacer que Haven diera por perdidas para siempre algunas fotos y vídeos antiguos, o que la pantalla del iPhone siguiera encendida mientras esperaba.
-• Después de actualizar, abre Haven en tu iPhone o Mac y mantenlo abierto mientras envía a un navegador vinculado el acceso a tus fotos y vídeos antiguos.
+2.2.6 — Una pequeña actualización con nuevas fotos de ejemplo y capturas renovadas en la tienda. Haven funciona igual que antes.
 
 ## whats_new_windows
 2.2.5 — Los navegadores vinculados funcionan mucho mejor y los relés conservan los vídeos enteros.

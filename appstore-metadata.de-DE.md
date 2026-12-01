@@ -35,29 +35,10 @@ privat,verschlüsselt,Familie,Freunde,sicher,Messenger,offline,Anrufe,ohne Werbu
 Neu in 2.0: Dein Relay übernimmt die schwere Arbeit bei Fotos und Videos, damit dein Handy kühl bleibt – und du siehst immer genau, wen ein Beitrag erreicht. Kostenlos.
 
 ## whats_new
-2.2.5 — Verknüpfte Browser funktionieren viel besser, und Relays behalten Videos vollständig.
-• Freunde sehen einen Videobeitrag, sobald sie ihn abspielen können, und du siehst, wie weit Vorbereitung und Upload sind.
-• Ein Freund in der Nähe, der Haven geöffnet hat, kann das Video während des Uploads direkt von deinem Gerät erhalten.
-• Behoben: Haven konnte abstürzen oder dauerhaft hängen bleiben, während es einem verknüpften Browser Zugriff sendete.
-• Ein verknüpfter Browser oder ein verknüpftes Gerät erhält jetzt auch die Nachrichten deiner Freunde aus euren Unterhaltungen, und deine gespeicherten Stories lassen sich dort öffnen.
-• Haven im Browser ist jetzt unter wemiller.com/apps/haven/app erreichbar (Browser neu verknüpfen). Es lädt zuerst, was du gerade ansiehst, behält deine Position im Feed, zeigt, ob Medien noch laden oder fehlgeschlagen sind, und spielt Videos, Sprachnachrichten und Songs ab.
-• Die erneute Optimierung umfasst jetzt auch deine gespeicherten Stories, und ein Tippen erledigt alles.
-• Deine Kontakte werden jetzt zuverlässig zwischen allen eigenen Geräten synchronisiert, sodass Freunde Namen und Bild behalten.
-• Speicherlimits eines Relays löschen nicht mehr nur einen Teil eines Videos, und wer ein Foto oder Video öffnet, verhindert, dass es abläuft. Aktualisiere das Gerät, auf dem dein Relay läuft. Bereits gelöschte Teile werden nicht wiederhergestellt.
-• Behoben: Durch ein Relay, das offline war, konnte Haven manche älteren Fotos und Videos endgültig aufgeben oder beim Warten den iPhone-Bildschirm eingeschaltet lassen.
+2.2.6 — Ein kleines Update mit neuen Beispielfotos und neuen Store-Screenshots. Haven funktioniert wie bisher.
 
 ## whats_new_macos
-2.2.5 — Verknüpfte Browser funktionieren viel besser, und Relays behalten Videos vollständig.
-• Freunde sehen einen Videobeitrag, sobald sie ihn abspielen können, und du siehst, wie weit Vorbereitung und Upload sind.
-• Ein Freund in der Nähe, der Haven geöffnet hat, kann das Video während des Uploads direkt von deinem Gerät erhalten.
-• Behoben: Haven konnte abstürzen oder dauerhaft hängen bleiben, während es einem verknüpften Browser Zugriff sendete.
-• Ein verknüpfter Browser oder ein verknüpftes Gerät erhält jetzt auch die Nachrichten deiner Freunde aus euren Unterhaltungen, und deine gespeicherten Stories lassen sich dort öffnen.
-• Haven im Browser ist jetzt unter wemiller.com/apps/haven/app erreichbar (Browser neu verknüpfen). Es lädt zuerst, was du gerade ansiehst, behält deine Position im Feed, zeigt, ob Medien noch laden oder fehlgeschlagen sind, und spielt Videos, Sprachnachrichten und Songs ab.
-• Die erneute Optimierung umfasst jetzt auch deine gespeicherten Stories, und ein Tippen erledigt alles.
-• Deine Kontakte werden jetzt zuverlässig zwischen allen eigenen Geräten synchronisiert, sodass Freunde Namen und Bild behalten.
-• Speicherlimits eines Relays löschen nicht mehr nur einen Teil eines Videos, und wer ein Foto oder Video öffnet, verhindert, dass es abläuft. Aktualisiere das Gerät, auf dem dein Relay läuft. Bereits gelöschte Teile werden nicht wiederhergestellt.
-• Behoben: Durch ein Relay, das offline war, konnte Haven manche älteren Fotos und Videos endgültig aufgeben oder beim Warten den iPhone-Bildschirm eingeschaltet lassen.
-• Öffne Haven nach dem Update auf deinem iPhone oder Mac und lass es geöffnet, während es einem verknüpften Browser Zugriff auf deine älteren Fotos und Videos sendet.
+2.2.6 — Ein kleines Update mit neuen Beispielfotos und neuen Store-Screenshots. Haven funktioniert wie bisher.
 
 ## whats_new_windows
 2.2.5 — Verknüpfte Browser funktionieren viel besser, und Relays behalten Videos vollständig.

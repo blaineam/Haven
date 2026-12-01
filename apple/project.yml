@@ -166,6 +166,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.blaineam.kith
         GENERATE_INFOPLIST_FILE: NO
+        # 2.2.6 ships refreshed store screenshots; app code matches 2.2.5 apart from demo content.
         MARKETING_VERSION: "2.2.6"
         CURRENT_PROJECT_VERSION: "641"
         IPHONEOS_DEPLOYMENT_TARGET: "17.0"

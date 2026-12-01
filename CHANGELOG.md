@@ -9,13 +9,16 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
-### Changed
-- 2.2.6 on the App Store carries new screenshots and the new sample photos in the offline demo. The app
-  itself works the same as 2.2.5.
-
 ### Fixed
 - The release build no longer attaches the Linux bundler's own tools (three `linuxdeploy*.AppImage`
   files, as v2.2.5 did) to a GitHub Release next to the real installers.
+
+## 2.2.6 (2026-11-30, App Store only)
+
+### Changed
+- 2.2.6 on the App Store carries new screenshots and the new sample photos in the offline demo. The app
+  itself works the same as 2.2.5. Built on a Mac (build 689): Xcode Cloud canceled the run, and
+  starting one by API answered 500.
 
 ## 2.2.5 (2026-11-28)
 

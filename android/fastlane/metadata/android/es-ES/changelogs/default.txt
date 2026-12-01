@@ -1,6 +1,4 @@
-2.2.5 — Los navegadores vinculados funcionan mucho mejor y los relés conservan los vídeos enteros.
-• Los vídeos llegan cuando se pueden reproducir y ves el progreso. Los amigos cercanos pueden recibirlos directo.
-• Navegadores y dispositivos vinculados reciben las conversaciones completas y tus historias guardadas.
-• La reoptimización incluye las historias guardadas; un toque basta.
-• Los contactos se sincronizan bien.
-• Los límites del relé ya no borran partes de vídeos. Actualízalo.
+2.2.7 — Icono corregido.
+• El icono de notificación de Haven vuelve a mostrar su pentágono en lugar de una X.
+• El icono de la app ahora coincide con el del iPhone, y los iconos temáticos tienen su propio pentágono de Haven.
+• Corregido: faltaba el espacio después del nombre en los comentarios.

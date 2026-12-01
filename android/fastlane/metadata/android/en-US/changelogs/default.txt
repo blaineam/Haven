@@ -1,6 +1,4 @@
-2.2.5 — Linked browsers work much better, and relays keep videos whole.
-• Videos reach friends once they can play them, with progress for you. Nearby friends can get them directly.
-• Linked browsers and devices get both sides of your conversations and your saved stories.
-• Re-optimize includes saved stories; one tap does it all.
-• Contacts sync reliably across your devices.
-• Relay limits no longer delete part of a video. Update your relay.
+2.2.7 — Icon fix.
+• Haven’s notification icon shows its pentagon again instead of an X.
+• The app icon now matches the iPhone one, and themed icons have a Haven pentagon of their own.
+• Fixed: the missing space after a name in comments.

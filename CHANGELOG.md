@@ -10,6 +10,7 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 ## Unreleased
 
 ### Fixed
+- Android: comments keep the space after the author's name ("Maya Quinn: …", not "Maya Quinn:…").
 - **Android: Haven's pentagon no longer turns into an X.** The notification icon had dropped the
   outline. All Android icons are now drawn from the iPhone icon's own geometry: the launcher icons
   match its size and proportions, and themed icons have a Haven pentagon of their own.

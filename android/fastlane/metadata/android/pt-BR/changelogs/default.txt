@@ -1,6 +1,4 @@
-2.2.5 — Navegadores vinculados funcionam muito melhor, e os relays mantêm os vídeos inteiros.
-• Vídeos chegam quando dá para assistir, com progresso para você. Amigos por perto podem receber direto.
-• Navegadores e aparelhos vinculados recebem as conversas completas e seus stories salvos.
-• A reotimização inclui stories salvos; um toque resolve.
-• Os contatos sincronizam direito.
-• Limites do relay não cortam mais vídeos. Atualize o relay.
+2.2.7 — Ícone corrigido.
+• O ícone de notificação do Haven volta a mostrar o pentágono em vez de um X.
+• O ícone do app agora é igual ao do iPhone, e os ícones temáticos ganharam um pentágono próprio do Haven.
+• Corrigido: faltava o espaço depois do nome nos comentários.

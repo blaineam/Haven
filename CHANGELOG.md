@@ -9,9 +9,9 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
-## 2.2.8 (2026-12-02)
+## 2.2.9 (2026-12-02, Android only)
 
-A maintenance release for every platform: the dependency and toolchain majors below, behavior-preserving, with the upstream security fixes they carry. Notes for stores are deliberately plain: nothing for users to redo, no change to who can read anything.
+Android only: the identity store moves to a Keystore-sealed store with a verified in-place migration and a recovery screen (never a silent new identity), calls move to Jetpack core-telecom (emulator-verified only; no real-device or car testing before release), Compose 1.13 and Kotlin 2.4 cleanups, and 82 formerly English-only strings translated into the eight other languages. Rolled out in stages on Google Play.
 
 ### Changed
 - Apple build fix: the iOS and macOS Rust core did not build with the 2.2.8 dependency refresh — `libc` 0.2.191 breaks `nix` 0.26.4 on
@@ -111,6 +111,12 @@ A maintenance release for every platform: the dependency and toolchain majors be
   sheet, the storage secret-key field → `OutlinedSecureTextField` (replaces
   `PasswordVisualTransformation`; copy/cut are now disabled on that field), and
   `rememberTransformableState` → the centroid overload (centroid ignored, same pan/zoom/rotate).
+
+## 2.2.8 (2026-12-02)
+
+A maintenance release for every platform: the dependency and toolchain majors below, behavior-preserving, with the upstream security fixes they carry. Notes for stores are deliberately plain: nothing for users to redo, no change to who can read anything.
+
+### Changed
 - Android: toolchain bumps from Dependabot #53 — AGP 9.5.3, Kotlin 2.4.21 (Compose compiler plugin),
   Gradle 9.9.3 — plus `play-services-nearby` 19.5.1 (needs Kotlin 2.4). Kotlin 2.4 rejects reading a
   composable (`LocalContext.current`) inside `runCatching`, so the two data-saver reads in

@@ -1,3 +1,4 @@
-2.2.8 — Atualizações nos bastidores mantêm o Haven seguro e em dia.
-• Atualizamos os componentes de criptografia, rede e mídia em que o Haven se baseia, com as correções de segurança mais recentes.
-• Sua identidade, suas chaves e seus círculos continuam iguais, e você não precisa refazer nada.
+2.2.9 — Sua identidade no Android agora fica em uma trava mais robusta.
+• As instalações existentes migram sozinhas e mantêm a mesma identidade. Se ela não puder ser aberta, o Haven mostra uma tela de recuperação em vez de criar uma nova.
+• As chamadas agora usam o sistema de chamadas integrado do Android.
+• 82 textos foram traduzidos.

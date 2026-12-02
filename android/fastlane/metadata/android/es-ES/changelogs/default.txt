@@ -1,3 +1,4 @@
-2.2.8 — Actualizaciones internas mantienen Haven seguro y al día.
-• Se actualizaron los componentes de cifrado, red y multimedia en los que se basa Haven, con sus últimas correcciones de seguridad.
-• Tu identidad, tus claves y tus círculos no cambian, y no tienes que rehacer nada.
+2.2.9 — Tu identidad en Android ahora vive bajo una cerradura más sólida.
+• Las instalaciones existentes se pasan solas y conservan la misma identidad. Si alguna vez no se puede abrir, Haven muestra una pantalla de recuperación en lugar de crear una nueva.
+• Las llamadas usan ahora el sistema de llamadas integrado de Android.
+• Se han traducido 82 textos.

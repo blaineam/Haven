@@ -106,8 +106,10 @@ internal object IdentityPrefsMigration {
         aliasExists: (String) -> Boolean,
     ) {
         val stores = names.flatMap { listOf(it, "$it.ks") }
-        stores.forEach { runCatching { deleteStore(it) } }
+        // Keys FIRST: any interruption then leaves "store data without its key" (the launch gate throws and
+        // shows the recovery screen) or nothing at all — never an empty store that opens as valid.
         aliases.forEach { runCatching { deleteAlias(it) } }
+        stores.forEach { runCatching { deleteStore(it) } }
         val left = stores.filter(storeExists) + aliases.filter(aliasExists)
         if (left.isNotEmpty()) throw IllegalStateException("identity erase incomplete (${left.size} item(s) remain)")
     }

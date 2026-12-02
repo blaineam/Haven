@@ -825,7 +825,7 @@
     <string name="identity_recovery_try_again_failed">仍然无法解锁。未做任何更改。</string>
     <string name="identity_recovery_erase">清除此身份并重新开始</string>
     <string name="identity_recovery_erase_title">清除此身份？</string>
-    <string name="identity_recovery_erase_body">此设备上的身份和消息将丢失且无法撤销。只有拥有恢复短语时，才能找回此身份。</string>
+    <string name="identity_recovery_erase_body">此设备上的身份和消息将丢失且无法撤销。只有拥有恢复短语时，才能找回此身份。 尚未重试的话，请先取消并点按“重试”。</string>
     <string name="identity_recovery_erase_confirm">清除并重新开始</string>
     <string name="identity_recovery_erase_failed">无法清除身份，因此没有重新启动。请关闭并重新打开 Haven，然后再试一次。</string>
     <string name="settings_low_data_header">低流量模式</string>
@@ -910,4 +910,5 @@
     <string name="edit_post_change_song">更换</string>
     <string name="edit_post_video_muted">视频已静音</string>
     <string name="edit_post_video_sound">播放视频声音</string>
+    <string name="identity_recovery_erasing">正在清除…</string>
 </resources>

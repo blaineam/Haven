@@ -44,6 +44,8 @@ class IdentityStoreMigrationInstrumentedTest {
         EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
     )
 
+    private fun plain() = ctx.getSharedPreferences("t$id.plain", Context.MODE_PRIVATE)
+
     private fun legacyFile(name: String) = File(ctx.dataDir, "shared_prefs/$name.xml")
     private fun ks() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
@@ -52,6 +54,7 @@ class IdentityStoreMigrationInstrumentedTest {
 
     private fun wipe() {
         for (n in names) { ctx.deleteSharedPreferences(n); ctx.deleteSharedPreferences("$n.ks") }
+        ctx.deleteSharedPreferences("t$id.plain")
         for (a in listOf(master, aes, mac)) runCatching { ks().deleteEntry(a) }
     }
 
@@ -162,7 +165,7 @@ class IdentityStoreMigrationInstrumentedTest {
     @Test fun the_launch_gate_reports_blocked_for_a_lost_key_over_data_and_erase_clears_everything() {
         open(identity).edit().putString("master_seed_b64", seed).commit()
         ks().deleteEntry(mac)
-        assertFalse(IdentityGate.open(ctx) { open(identity).getString("master_seed_b64", null) })
+        assertFalse(IdentityGate.open(ctx, resume = {}) { open(identity).getString("master_seed_b64", null) })
         assertTrue(IdentityGate.blocked)
 
         // The recovery screen's erase path, on real files and a real Keystore (throwaway names/aliases).
@@ -179,7 +182,7 @@ class IdentityStoreMigrationInstrumentedTest {
         assertNull(fresh.getString("master_seed_b64", null))
         fresh.edit().putString("master_seed_b64", "bmV3").commit()
         assertEquals("bmV3", open(identity).getString("master_seed_b64", null))
-        assertTrue(IdentityGate.open(ctx) { })
+        assertTrue(IdentityGate.open(ctx, resume = {}) { })
     }
 
     /**
@@ -189,5 +192,41 @@ class IdentityStoreMigrationInstrumentedTest {
     @Test fun manual_destroy_real_mac_alias_for_the_recovery_screen_check() {
         org.junit.Assume.assumeTrue(androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("destroyRealMacAlias") == "yes")
         ks().deleteEntry(AndroidKeystoreCipher.MAC_ALIAS)
+    }
+
+    @Test fun a_seedless_store_with_a_lost_aes_key_fails_the_probe_even_though_the_mac_key_survives() {
+        val store = open(seedless)
+        store.edit().putString("account_bundle_b64", "YnVuZGxl").putString("account_node_hex", "ab".repeat(32))
+            .putString("account_verify_hex", "cd".repeat(8)).putString("self_sync_key_b64", java.util.Base64.getEncoder().encodeToString(ByteArray(32) { 1 }))
+            .putString("credential_b64", "Y3JlZA==").putString("roster_wire_b64", "cm9zdGVy").commit()
+        IdentityProbe.check(plain(), open(seedless), onboarded = true) { }          // healthy: passes
+        ks().deleteEntry(aes)
+        assertTrue("isSeedless alone only needs the MAC key, so it still answers true", open(seedless).contains("account_bundle_b64"))
+        assertThrows(Exception::class.java) { IdentityProbe.check(plain(), open(seedless), onboarded = true) { } }
+    }
+
+    @Test fun the_probe_on_an_empty_real_store_creates_no_file_and_no_seed() {
+        val identityStore = open(identity); val seedlessStore = open(seedless)
+        IdentityProbe.check(identityStore, seedlessStore, onboarded = false) { }
+        assertFalse(File(ctx.dataDir, "shared_prefs/$identity.ks.xml").exists())
+        assertFalse(File(ctx.dataDir, "shared_prefs/$seedless.ks.xml").exists())
+        assertNull(identityStore.getString("master_seed_b64", null))
+    }
+
+    @Test fun the_real_erase_guard_does_not_erase_a_store_that_opens() {
+        open(identity).edit().putString("master_seed_b64", seed).commit()
+        var erased = false
+        val out = IdentityErase.guarded(probe = { open(identity).getString("master_seed_b64", null)!! }, sleep = {}) { erased = true; true }
+        assertEquals(IdentityErase.Outcome.OPENABLE, out); assertFalse(erased)
+        assertEquals(seed, open(identity).getString("master_seed_b64", null))
+    }
+
+    @Test fun a_real_erase_killed_after_the_keys_are_gone_blocks_instead_of_opening_empty() {
+        open(identity).edit().putString("master_seed_b64", seed).commit()
+        // Phase 1 only (keys first), then the "process dies": files still there.
+        ks().deleteEntry(aes); ks().deleteEntry(mac)
+        assertThrows(Exception::class.java) { open(identity).getString("master_seed_b64", null) }
+        assertThrows(Exception::class.java) { open(seedless).contains("account_bundle_b64").also { open(identity) } ; open(identity).contains("x") }
+        assertNull("no key was minted over the data", runCatching { ks().getKey(mac, null) }.getOrNull())
     }
 }

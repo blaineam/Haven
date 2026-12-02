@@ -826,7 +826,7 @@
     <string name="identity_recovery_try_again_failed">Ancora impossibile sbloccarla. Non è stato modificato nulla.</string>
     <string name="identity_recovery_erase">Cancella questa identità e ricomincia</string>
     <string name="identity_recovery_erase_title">Cancellare questa identità?</string>
-    <string name="identity_recovery_erase_body">L\'identità e i messaggi di questo dispositivo andranno persi e non potranno essere ripristinati. Puoi riavere questa identità solo con la tua frase di recupero, se ne hai una.</string>
+    <string name="identity_recovery_erase_body">L\'identità e i messaggi di questo dispositivo andranno persi e non potranno essere ripristinati. Puoi riavere questa identità solo con la tua frase di recupero, se ne hai una. Se non hai ancora riprovato, annulla e tocca prima Riprova.</string>
     <string name="identity_recovery_erase_confirm">Cancella e ricomincia</string>
     <string name="identity_recovery_erase_failed">Impossibile cancellare l\'identità, quindi non è stato riavviato nulla. Chiudi e riapri Haven, poi riprova.</string>
     <string name="settings_low_data_header">Dati ridotti</string>
@@ -910,4 +910,5 @@
     <string name="edit_post_change_song">Cambia</string>
     <string name="edit_post_video_muted">Video senza audio</string>
     <string name="edit_post_video_sound">Riproduci l\'audio del video</string>
+    <string name="identity_recovery_erasing">Cancellazione…</string>
 </resources>

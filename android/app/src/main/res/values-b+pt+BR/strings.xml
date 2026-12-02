@@ -861,7 +861,7 @@ O que já tentei:
     <string name="identity_recovery_try_again_failed">Ainda não foi possível desbloquear. Nada foi alterado.</string>
     <string name="identity_recovery_erase">Apagar esta identidade e recomeçar</string>
     <string name="identity_recovery_erase_title">Apagar esta identidade?</string>
-    <string name="identity_recovery_erase_body">A identidade e as mensagens deste dispositivo serão perdidas e isso não pode ser desfeito. Só é possível recuperar esta identidade com sua frase de recuperação, se você tiver uma.</string>
+    <string name="identity_recovery_erase_body">A identidade e as mensagens deste dispositivo serão perdidas e isso não pode ser desfeito. Só é possível recuperar esta identidade com sua frase de recuperação, se você tiver uma. Se ainda não tentou de novo, cancele e toque em Tentar de novo primeiro.</string>
     <string name="identity_recovery_erase_confirm">Apagar e recomeçar</string>
     <string name="identity_recovery_erase_failed">Não foi possível apagar a identidade, então nada foi reiniciado. Feche e reabra o Haven e tente de novo.</string>
     <string name="settings_low_data_header">Dados reduzidos</string>
@@ -945,4 +945,5 @@ O que já tentei:
     <string name="edit_post_change_song">Trocar</string>
     <string name="edit_post_video_muted">Vídeo sem som</string>
     <string name="edit_post_video_sound">Tocar o som do vídeo</string>
+    <string name="identity_recovery_erasing">Apagando…</string>
 </resources>

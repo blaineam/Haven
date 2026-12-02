@@ -826,7 +826,7 @@
     <string name="identity_recovery_try_again_failed">まだ解除できません。何も変更されていません。</string>
     <string name="identity_recovery_erase">このIDを消去してやり直す</string>
     <string name="identity_recovery_erase_title">このIDを消去しますか？</string>
-    <string name="identity_recovery_erase_body">この端末のIDとメッセージは失われ、元に戻せません。リカバリーフレーズをお持ちの場合のみ、このIDを復元できます。</string>
+    <string name="identity_recovery_erase_body">この端末のIDとメッセージは失われ、元に戻せません。リカバリーフレーズをお持ちの場合のみ、このIDを復元できます。 まだ試していない場合は、キャンセルして先に「もう一度試す」をタップしてください。</string>
     <string name="identity_recovery_erase_confirm">消去してやり直す</string>
     <string name="identity_recovery_erase_failed">IDを消去できなかったため、再起動していません。Havenを一度閉じて開き直し、もう一度お試しください。</string>
     <string name="settings_low_data_header">低データモード</string>
@@ -910,4 +910,5 @@
     <string name="edit_post_change_song">変更</string>
     <string name="edit_post_video_muted">動画はミュート中</string>
     <string name="edit_post_video_sound">動画の音声を再生</string>
+    <string name="identity_recovery_erasing">消去しています…</string>
 </resources>

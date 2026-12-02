@@ -67,8 +67,10 @@ class HavenCore private constructor(
     /** Wipe the identity and start over (parity with iOS "Start over"). Clears BOTH the seeded master
      *  seed and any seedless grant, so the next launch onboards fresh. */
     fun reset() {
-        prefs.edit().remove(KEY_SEED).commitOrThrow("identity reset")
+        // Seedless grant first: a kill between the two leaves the (still present) seed, never a store with
+        // neither that looks like a fresh install.
         SeedlessStore.clear()
+        prefs.edit().remove(KEY_SEED).commitOrThrow("identity reset")
     }
 
     /** A QR/transfer payload carrying this identity's master seed (to adopt on another device). Only a
@@ -105,7 +107,7 @@ class HavenCore private constructor(
 
     companion object {
         private const val PREFS_NAME = "haven.identity"
-        private const val KEY_SEED = "master_seed_b64"
+        internal const val KEY_SEED = "master_seed_b64"
 
         @Volatile private var instance: HavenCore? = null
 
@@ -171,8 +173,7 @@ class HavenCore private constructor(
         fun probeIdentityStore(context: Context) {
             val appContext = context.applicationContext
             val p = identityPrefs(appContext)
-            SeedlessStore.isSeedless()
-            p.getString(KEY_SEED, null)
+            IdentityProbe.check(p, SeedlessStore.rawPrefs(), ProfileStore.get(appContext).onboarded) { Account.fromSeed(it) }
         }
 
         private fun build(appContext: Context): HavenCore = HavenCore(identityPrefs(appContext))

@@ -832,7 +832,7 @@ Se configura para arrancar en cada reinicio y luego muestra un id de nodo. Añá
     <string name="identity_recovery_try_again_failed">Todavía no se puede desbloquear. No se cambió nada.</string>
     <string name="identity_recovery_erase">Borrar esta identidad y empezar de nuevo</string>
     <string name="identity_recovery_erase_title">¿Borrar esta identidad?</string>
-    <string name="identity_recovery_erase_body">La identidad y los mensajes de este dispositivo se perderán y no se podrán recuperar. Solo puedes recuperar esta identidad con tu frase de recuperación, si tienes una.</string>
+    <string name="identity_recovery_erase_body">La identidad y los mensajes de este dispositivo se perderán y no se podrán recuperar. Solo puedes recuperar esta identidad con tu frase de recuperación, si tienes una. Si aún no lo has intentado de nuevo, cancela y toca primero Intentar de nuevo.</string>
     <string name="identity_recovery_erase_confirm">Borrar y empezar de nuevo</string>
     <string name="identity_recovery_erase_failed">No se pudo borrar la identidad, así que no se reinició nada. Cierra y vuelve a abrir Haven e inténtalo de nuevo.</string>
     <string name="settings_low_data_header">Ahorro de datos</string>
@@ -916,4 +916,5 @@ Se configura para arrancar en cada reinicio y luego muestra un id de nodo. Añá
     <string name="edit_post_change_song">Cambiar</string>
     <string name="edit_post_video_muted">Vídeo silenciado</string>
     <string name="edit_post_video_sound">Reproducir el sonido del vídeo</string>
+    <string name="identity_recovery_erasing">Borrando…</string>
 </resources>

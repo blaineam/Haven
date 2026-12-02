@@ -948,7 +948,8 @@
     <string name="identity_recovery_try_again_failed">Still can\'t unlock it. Nothing was changed.</string>
     <string name="identity_recovery_erase">Erase this identity and start over</string>
     <string name="identity_recovery_erase_title">Erase this identity?</string>
-    <string name="identity_recovery_erase_body">This device\'s identity and messages will be lost and cannot be undone. You can only get this identity back with your recovery phrase, if you have one.</string>
+    <string name="identity_recovery_erase_body">This device\'s identity and messages will be lost and cannot be undone. You can only get this identity back with your recovery phrase, if you have one. If you haven\'t tried again yet, cancel and tap Try again first.</string>
     <string name="identity_recovery_erase_confirm">Erase and start over</string>
     <string name="identity_recovery_erase_failed">Couldn\'t erase the identity, so nothing was restarted. Close and reopen Haven, then try again.</string>
+    <string name="identity_recovery_erasing">Erasing…</string>
 </resources>

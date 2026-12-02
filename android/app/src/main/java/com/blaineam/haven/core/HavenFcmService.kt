@@ -15,6 +15,7 @@ import com.google.firebase.messaging.RemoteMessage
  */
 class HavenFcmService : FirebaseMessagingService() {
     override fun onNewToken(token: String) {
+        if (IdentityGate.blocked) return   // identity locked; the engine is not up
         if (FcmPolicy.shouldRun(FcmPush.isEnabled(this), FcmPush.configured(), true)) HavenNet.registerAndroidPushToken(token)
     }
 

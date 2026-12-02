@@ -79,6 +79,7 @@ class ConnectionService : Service() {
      * async lanes, so it is safe from the boot thread.
      */
     private fun bootEngine() {
+        if (IdentityGate.blocked) return   // the identity is locked: the recovery screen owns the next step
         val app = applicationContext
         EngineBoot.background { HavenNet.init(app); HavenNet.start() }
     }

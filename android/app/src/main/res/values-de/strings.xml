@@ -826,7 +826,7 @@
     <string name="identity_recovery_try_again_failed">Sie lässt sich weiterhin nicht entsperren. Es wurde nichts geändert.</string>
     <string name="identity_recovery_erase">Diese Identität löschen und neu beginnen</string>
     <string name="identity_recovery_erase_title">Diese Identität löschen?</string>
-    <string name="identity_recovery_erase_body">Die Identität und die Nachrichten dieses Geräts gehen verloren und lassen sich nicht wiederherstellen. Du bekommst diese Identität nur mit deiner Wiederherstellungsphrase zurück, falls du eine hast.</string>
+    <string name="identity_recovery_erase_body">Die Identität und die Nachrichten dieses Geräts gehen verloren und lassen sich nicht wiederherstellen. Du bekommst diese Identität nur mit deiner Wiederherstellungsphrase zurück, falls du eine hast. Falls du es noch nicht erneut versucht hast, brich ab und tippe zuerst auf Erneut versuchen.</string>
     <string name="identity_recovery_erase_confirm">Löschen und neu beginnen</string>
     <string name="identity_recovery_erase_failed">Die Identität konnte nicht gelöscht werden, daher wurde nichts neu gestartet. Schließe Haven, öffne es erneut und versuche es noch einmal.</string>
     <string name="settings_low_data_header">Wenig Daten</string>
@@ -910,4 +910,5 @@
     <string name="edit_post_change_song">Ändern</string>
     <string name="edit_post_video_muted">Video stummgeschaltet</string>
     <string name="edit_post_video_sound">Videoton abspielen</string>
+    <string name="identity_recovery_erasing">Wird gelöscht …</string>
 </resources>

@@ -826,7 +826,7 @@ Tout ce que vous publiez est chiffré de bout en bout pour votre cercle.</string
     <string name="identity_recovery_try_again_failed">Impossible de la déverrouiller pour l\'instant. Rien n\'a été modifié.</string>
     <string name="identity_recovery_erase">Effacer cette identité et recommencer</string>
     <string name="identity_recovery_erase_title">Effacer cette identité ?</string>
-    <string name="identity_recovery_erase_body">L\'identité et les messages de cet appareil seront perdus et ne pourront pas être récupérés. Vous ne pouvez retrouver cette identité qu\'avec votre phrase de récupération, si vous en avez une.</string>
+    <string name="identity_recovery_erase_body">L\'identité et les messages de cet appareil seront perdus et ne pourront pas être récupérés. Vous ne pouvez retrouver cette identité qu\'avec votre phrase de récupération, si vous en avez une. Si vous n\'avez pas encore réessayé, annulez et touchez d\'abord Réessayer.</string>
     <string name="identity_recovery_erase_confirm">Effacer et recommencer</string>
     <string name="identity_recovery_erase_failed">L\'identité n\'a pas pu être effacée, rien n\'a donc été redémarré. Fermez puis rouvrez Haven, puis réessayez.</string>
     <string name="settings_low_data_header">Données limitées</string>
@@ -911,4 +911,5 @@ Tout ce que vous publiez est chiffré de bout en bout pour votre cercle.</string
     <string name="edit_post_change_song">Changer</string>
     <string name="edit_post_video_muted">Vidéo en sourdine</string>
     <string name="edit_post_video_sound">Lire le son de la vidéo</string>
+    <string name="identity_recovery_erasing">Effacement…</string>
 </resources>

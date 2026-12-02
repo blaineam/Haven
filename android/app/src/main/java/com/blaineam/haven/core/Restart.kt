@@ -80,7 +80,8 @@ internal fun wipeAllButIdentity(context: Context) {
  */
 internal fun wipeAppStorageWith(listPrefs: () -> List<String>, deletePrefs: (String) -> Unit, dirs: List<java.io.File>) {
     runCatching { listPrefs().forEach { runCatching { deletePrefs(it) } } }
-    dirs.forEach { d -> runCatching { d.listFiles()?.forEach { it.deleteRecursively() } } }
+    // The erase marker lives in one of these dirs and must survive until the very last step.
+    dirs.forEach { d -> runCatching { d.listFiles()?.forEach { if (it.name != IdentityErase.MARKER) it.deleteRecursively() } } }
 }
 
 internal fun wipeAppStorage(context: Context) {
@@ -96,17 +97,25 @@ internal fun wipeAppStorage(context: Context) {
 }
 
 /** @return false when the identity could not be erased (nothing else was touched; the app keeps running). */
-fun startOver(context: Context): Boolean = startOverWith(
-    wipeIdentity = { HavenCore.get(context).reset() },   // clears the seed AND the seedless grant; throws on failure
-    wipeRest = { wipeAllButIdentity(context) },
-    restart = { restartApp(context) },
-)
+fun startOver(context: Context): Boolean {
+    val dir = context.applicationContext.noBackupFilesDir
+    // Same crash-safety as the recovery erase: a kill mid-way is resumed at the next launch (a superset wipe).
+    return startOverWith(
+        wipeIdentity = {
+            IdentityErase.begin(dir)
+            try { HavenCore.get(context).reset() } catch (e: Throwable) { IdentityErase.finish(dir); throw e }   // clears the grant AND the seed; throws on failure
+        },
+        wipeRest = { wipeAllButIdentity(context); IdentityErase.finish(dir) },
+        restart = { restartApp(context) },
+    )
+}
 
 /** Relaunch the app from a clean process (used after adopting a transferred identity). */
-fun restartApp(context: Context) {
+fun restartApp(context: Context, halt: Boolean = false) {
     val ctx = context.applicationContext
     val intent = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
         ?.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK) }
     ctx.startActivity(intent)
-    Runtime.getRuntime().exit(0)
+    // halt skips shutdown hooks, so nothing can rewrite a store file we just deleted on the way out.
+    if (halt) Runtime.getRuntime().halt(0) else Runtime.getRuntime().exit(0)
 }

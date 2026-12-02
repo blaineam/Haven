@@ -17,7 +17,7 @@ class IdentityRecoveryScreenInstrumentedTest {
     private var tries = 0
     private var erases = 0
 
-    private fun show(tryAgain: () -> Boolean = { tries++; false }, erase: () -> Boolean = { erases++; true }) =
+    private fun show(tryAgain: () -> Boolean = { tries++; false }, erase: (done: (Boolean) -> Unit) -> Unit = { done -> erases++; done(true) }) =
         rule.setContent { HavenAppTheme { IdentityRecoveryScreen(onTryAgain = tryAgain, onErase = erase) } }
 
     @Test fun explains_the_problem_and_offers_both_actions_without_touching_anything() {
@@ -64,7 +64,7 @@ class IdentityRecoveryScreenInstrumentedTest {
     }
 
     @Test fun a_failed_wipe_is_shown_and_the_screen_stays() {
-        show(erase = { erases++; false })
+        show(erase = { done -> erases++; done(false) })
         rule.onNodeWithTag("recoveryErase").performClick()
         rule.onNodeWithTag("recoveryEraseConfirm").performClick()
         assertTrue(erases == 1)

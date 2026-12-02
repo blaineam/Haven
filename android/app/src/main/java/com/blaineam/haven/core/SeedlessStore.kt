@@ -46,6 +46,20 @@ object SeedlessStore {
      *  negative would make a seedless-enrolled device mint a seeded throwaway account. */
     fun isSeedless(): Boolean = ::prefs.isInitialized && prefs.contains(KEY_BUNDLE)
 
+    internal fun rawPrefs(): SharedPreferences = prefs
+    internal fun isSeedlessIn(p: SharedPreferences): Boolean = p.contains(KEY_BUNDLE)
+
+    /** Decrypt every field a seedless engine needs; throws on the first one that is missing or unreadable. */
+    internal fun verifyReadable(p: SharedPreferences) {
+        fun need(key: String): String = p.getString(key, null) ?: throw IllegalStateException("seedless grant is missing a field")
+        Base64.decode(need(KEY_BUNDLE), Base64.NO_WRAP)
+        if (need(KEY_NODE_HEX).isEmpty() || need(KEY_VERIFY_HEX).isEmpty()) throw IllegalStateException("seedless grant is missing a field")
+        if (Base64.decode(need(KEY_SELF_SYNC), Base64.NO_WRAP).size != 32) throw IllegalStateException("seedless sync key is damaged")
+        Base64.decode(need(KEY_CREDENTIAL), Base64.NO_WRAP)
+        Base64.decode(need(KEY_ROSTER), Base64.NO_WRAP)
+        p.getString(KEY_RELAYS, null)?.let { JSONArray(it) }
+    }
+
     // Reads distinguish ABSENT (null / "" / empty) from FAILED (throws): a store that can't be opened must
     // never look like "no grant".
     private fun bytes(key: String): ByteArray? =

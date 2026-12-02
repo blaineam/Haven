@@ -14,6 +14,16 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 A maintenance release for every platform: the dependency and toolchain majors below, behavior-preserving, with the upstream security fixes they carry. Notes for stores are deliberately plain: nothing for users to redo, no change to who can read anything.
 
 ### Changed
+- Android identity recovery, review hardening: the confirmed Erase now re-probes the store up to 3x first and does
+  nothing if it opens (it recreates the app instead; the confirm text points to Try again); the erase runs off the
+  main thread with a progress line, deletes the Keystore keys BEFORE the store files, and is crash-safe — an
+  fsynced `erase_pending` marker is written first and any interrupted erase (also Settings "Start over") is
+  resumed at the next launch before anything reads the identity. The launch probe now also refuses an empty
+  identity over an onboarded app, decrypts every field of a seedless grant, and loads the seed to catch a damaged
+  one; `HavenCore.reset()` clears the seedless grant before the seed. While the identity is locked, the engine
+  boot, the stay-connected service and the push-token hook do nothing; the gate catches any Throwable and the
+  failure messages are TalkBack live regions. Verified on the emulator: interrupted-erase resume, and the
+  destroyed-key recovery flow end to end.
 - Android: calls now use Jetpack `core-telecom` (`CallsManager`) instead of the hand-written Telecom
   `ConnectionService`; the deprecated `CAPABILITY_SELF_MANAGED` / `CallAudioState` APIs are gone from Haven's own
   code. The engine hooks, the Session/Placer/RouteArbiter policy and the direct-dial fallback are unchanged. The

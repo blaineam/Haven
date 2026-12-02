@@ -102,7 +102,16 @@ class MainActivity : FragmentActivity() {
                 HavenAppTheme {
                     com.blaineam.haven.ui.IdentityRecoveryScreen(
                         onTryAgain = { com.blaineam.haven.core.IdentityGate.open(this).also { if (it) recreate() } },
-                        onErase = { com.blaineam.haven.core.IdentityGate.eraseAndRestart(this) },
+                        onErase = { done ->
+                            com.blaineam.haven.core.IdentityGate.eraseAndRestart(this) { outcome ->
+                                when (outcome) {
+                                    // It opens after all (a transient Keystore failure): nothing was erased.
+                                    com.blaineam.haven.core.IdentityErase.Outcome.OPENABLE -> { recreate(); done(true) }
+                                    com.blaineam.haven.core.IdentityErase.Outcome.ERASED -> done(true)
+                                    com.blaineam.haven.core.IdentityErase.Outcome.FAILED -> done(false)
+                                }
+                            }
+                        },
                     )
                 }
             }

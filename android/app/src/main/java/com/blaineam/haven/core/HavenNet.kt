@@ -480,6 +480,7 @@ object HavenNet : InboundListener {
      *  monitor behind a boot in flight just to learn it is done (see [EngineBoot]). */
     fun init(context: Context) {
         if (ready) return
+        if (IdentityGate.blocked) return   // identity locked: never boot an engine behind the recovery screen
         initLocked(context)
     }
 

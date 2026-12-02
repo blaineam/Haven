@@ -12,19 +12,19 @@ class IdentityRecoveryLogicTest {
     @Test fun a_failing_open_blocks_and_a_later_working_open_unblocks() {
         var fail = true
         val c = ctx()
-        assertFalse(IdentityGate.open(c) { if (fail) throw IllegalStateException("identity store migration incomplete") })
+        assertFalse(IdentityGate.open(c, resume = {}) { if (fail) throw IllegalStateException("identity store migration incomplete") })
         assertTrue(IdentityGate.blocked)
         fail = false
-        assertTrue(IdentityGate.open(c) { })        // "Try again" re-runs the open
+        assertTrue(IdentityGate.open(c, resume = {}) { })        // "Try again" re-runs the open
         assertFalse(IdentityGate.blocked)
     }
 
     @Test fun every_kind_of_open_failure_is_caught_by_the_gate() {
         val c = ctx()
-        for (e in listOf<Exception>(IllegalStateException("x"), SecurityException("x"), java.security.GeneralSecurityException("x"), RuntimeException("x"))) {
-            assertFalse(IdentityGate.open(c) { throw e }); assertTrue(IdentityGate.blocked)
+        for (e in listOf<Throwable>(IllegalStateException("x"), SecurityException("x"), java.security.GeneralSecurityException("x"), RuntimeException("x"), UnsatisfiedLinkError("x"))) {
+            assertFalse(IdentityGate.open(c, resume = {}) { throw e }); assertTrue(IdentityGate.blocked)
         }
-        IdentityGate.open(c) { }
+        IdentityGate.open(c, resume = {}) { }
     }
 
     @Test fun erase_removes_every_store_and_key_and_reports_nothing_left() {
@@ -56,5 +56,112 @@ class IdentityRecoveryLogicTest {
             listOf(d1, java.io.File("/does/not/exist"), d2))
         assertEquals(listOf("haven.contacts", "haven.dm"), deleted)
         assertTrue(d1.listFiles()!!.isEmpty()); assertTrue(d2.listFiles()!!.isEmpty())
+    }
+
+    // ---- F1: re-probe before destroying -------------------------------------------------------------
+
+    @Test fun a_store_that_opens_on_the_reprobe_is_never_erased() {
+        var probes = 0; var erased = false
+        val out = IdentityErase.guarded(probe = { if (++probes < 3) error("transient") }, sleep = {}) { erased = true; true }
+        assertEquals(IdentityErase.Outcome.OPENABLE, out); assertFalse(erased); assertEquals(3, probes)
+    }
+
+    @Test fun a_store_that_still_fails_after_every_reprobe_is_erased_once() {
+        var probes = 0; var erased = 0; var slept = 0
+        val out = IdentityErase.guarded(probe = { probes++; error("locked") }, sleep = { slept++ }) { erased++; true }
+        assertEquals(IdentityErase.Outcome.ERASED, out); assertEquals(3, probes); assertEquals(2, slept); assertEquals(1, erased)
+    }
+
+    @Test fun a_failed_erase_is_reported_as_failed() {
+        assertEquals(IdentityErase.Outcome.FAILED, IdentityErase.guarded(probe = { error("x") }, sleep = {}) { false })
+    }
+
+    // ---- F2: crash-safe erase -----------------------------------------------------------------------
+
+    private fun tmp() = java.nio.file.Files.createTempDirectory("erase").toFile()
+
+    @Test fun keys_are_deleted_before_any_store_file() {
+        val order = ArrayList<String>()
+        IdentityPrefsMigration.eraseWith(listOf("a"), { order += "store:$it" }, { false }, listOf("aes", "mac"), { order += "key:$it" }, { false })
+        assertEquals(listOf("key:aes", "key:mac", "store:a", "store:a.ks"), order)
+    }
+
+    @Test fun the_marker_is_written_before_the_identity_is_touched_and_cleared_before_the_restart() {
+        val dir = tmp(); val steps = ArrayList<String>()
+        val ok = IdentityErase.run(dir,
+            eraseIdentity = { steps += "identity:marker=${IdentityErase.pending(dir)}" },
+            wipeRest = { steps += "rest:marker=${IdentityErase.pending(dir)}" },
+            restart = { steps += "restart:marker=${IdentityErase.pending(dir)}" })
+        assertTrue(ok)
+        assertEquals(listOf("identity:marker=true", "rest:marker=true", "restart:marker=false"), steps)
+    }
+
+    @Test fun a_kill_after_the_first_phase_is_resumed_at_the_next_launch() {
+        val dir = tmp()
+        // Launch 1: identity erased, then the process dies before the rest (the marker stays).
+        IdentityErase.begin(dir)
+        assertTrue(IdentityErase.pending(dir))
+        // Launch 2: the marker is found and the erase is completed BEFORE anything reads the identity.
+        val steps = ArrayList<String>()
+        assertTrue(IdentityErase.resume(dir, { steps += "identity" }, { steps += "storage" }))
+        assertEquals(listOf("identity", "storage"), steps)
+        assertFalse(IdentityErase.pending(dir))
+        assertFalse("nothing pending, nothing to resume", IdentityErase.resume(dir, { error("no") }, { error("no") }))
+    }
+
+    @Test fun a_resume_that_fails_keeps_the_marker_so_it_is_retried() {
+        val dir = tmp(); IdentityErase.begin(dir)
+        assertThrows(IllegalStateException::class.java) { IdentityErase.resume(dir, { throw IllegalStateException("keystore") }, { }) }
+        assertTrue(IdentityErase.pending(dir))
+    }
+
+    @Test fun a_failed_identity_erase_clears_the_marker_and_never_restarts() {
+        val dir = tmp(); var restarted = false; var restWiped = false
+        val ok = IdentityErase.run(dir, { error("alias delete failed") }, { restWiped = true }, { restarted = true })
+        assertFalse(ok); assertFalse(restarted); assertFalse(restWiped); assertFalse(IdentityErase.pending(dir))
+    }
+
+    @Test fun the_storage_wipe_never_deletes_the_marker() {
+        val dir = tmp(); IdentityErase.begin(dir); java.io.File(dir, "other").writeText("x")
+        wipeAppStorageWith({ emptyList() }, { }, listOf(dir))
+        assertTrue(IdentityErase.pending(dir)); assertFalse(java.io.File(dir, "other").exists())
+    }
+
+    // ---- F2c / F3: what the launch probe proves ----------------------------------------------------
+
+    private fun seedlessOk() = FakePrefs().also {
+        it.data["account_bundle_b64"] = "YnVuZGxl"; it.data["account_node_hex"] = "ab".repeat(32); it.data["account_verify_hex"] = "cd".repeat(8)
+        it.data["self_sync_key_b64"] = java.util.Base64.getEncoder().encodeToString(ByteArray(32) { 1 })
+        it.data["credential_b64"] = "Y3JlZA=="; it.data["roster_wire_b64"] = "cm9zdGVy"; it.data["relays_json"] = "[]"
+    }
+
+    @Test fun a_fresh_install_passes_and_the_probe_creates_nothing() {
+        val identity = FakePrefs(); val seedless = FakePrefs()
+        IdentityProbe.check(identity, seedless, onboarded = false) { error("no seed to load") }
+        assertTrue(identity.data.isEmpty() && seedless.data.isEmpty())
+        assertEquals(0, identity.applyCount + seedless.applyCount)
+    }
+
+    @Test fun an_empty_identity_over_an_onboarded_app_throws_instead_of_letting_a_new_seed_be_minted() {
+        val e = assertThrows(IllegalStateException::class.java) { IdentityProbe.check(FakePrefs(), FakePrefs(), onboarded = true) { } }
+        assertTrue(e.message!!.contains("missing"))
+    }
+
+    @Test fun a_readable_seed_loads_and_a_corrupt_one_throws() {
+        val identity = FakePrefs().also { it.data[HavenCore.KEY_SEED] = java.util.Base64.getEncoder().encodeToString(ByteArray(32) { 7 }) }
+        var loaded = 0
+        IdentityProbe.check(identity, FakePrefs(), onboarded = true) { loaded = it.size }
+        assertEquals(32, loaded)
+        assertThrows(IllegalStateException::class.java) { IdentityProbe.check(identity, FakePrefs(), onboarded = true) { throw IllegalStateException("bad seed") } }
+    }
+
+    @Test fun a_complete_seedless_grant_passes_and_any_missing_field_throws() {
+        IdentityProbe.check(FakePrefs(), seedlessOk(), onboarded = true) { error("seedless needs no seed") }
+        for (k in listOf("account_node_hex", "account_verify_hex", "self_sync_key_b64", "credential_b64", "roster_wire_b64")) {
+            val broken = seedlessOk().also { it.data.remove(k) }
+            assertThrows("missing $k", IllegalStateException::class.java) { IdentityProbe.check(FakePrefs(), broken, onboarded = true) { } }
+        }
+        val badKey = seedlessOk().also { it.data["self_sync_key_b64"] = "AAAA" }
+        assertThrows(IllegalStateException::class.java) { IdentityProbe.check(FakePrefs(), badKey, onboarded = true) { } }
     }
 }

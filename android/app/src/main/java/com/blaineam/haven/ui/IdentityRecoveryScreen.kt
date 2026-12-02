@@ -28,7 +28,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -42,13 +44,15 @@ import com.blaineam.haven.R
  * explicit confirmation that states the consequence.
  *
  * @param onTryAgain re-run the open; return true when it now works (the caller then relaunches normally).
- * @param onErase wipe the identity and restart; return false when the wipe failed (nothing was restarted).
+ * @param onErase wipe the identity and restart OFF the main thread; call `done(false)` when the wipe failed
+ *   (nothing was restarted) and `done(true)` otherwise (the activity relaunches or the process ends).
  */
 @Composable
-fun IdentityRecoveryScreen(onTryAgain: () -> Boolean, onErase: () -> Boolean) {
+fun IdentityRecoveryScreen(onTryAgain: () -> Boolean, onErase: (done: (Boolean) -> Unit) -> Unit) {
     var retryFailed by remember { mutableStateOf(false) }
     var confirming by remember { mutableStateOf(false) }
     var eraseFailed by remember { mutableStateOf(false) }
+    var erasing by remember { mutableStateOf(false) }
 
     Column(
         Modifier.fillMaxSize().background(HavenTheme.background).safeDrawingPadding()
@@ -74,25 +78,33 @@ fun IdentityRecoveryScreen(onTryAgain: () -> Boolean, onErase: () -> Boolean) {
             Text(
                 stringResource(R.string.identity_recovery_try_again_failed),
                 color = HavenTheme.textPrimary, fontSize = 14.sp, textAlign = TextAlign.Center,
-                modifier = Modifier.testTag("recoveryRetryFailed"),
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("recoveryRetryFailed"),
             )
         }
         Spacer(Modifier.height(24.dp))
-        BrandButton(stringResource(R.string.identity_recovery_try_again), Modifier.testTag("recoveryTryAgain")) {
+        BrandButton(stringResource(R.string.identity_recovery_try_again), Modifier.testTag("recoveryTryAgain"), enabled = !erasing) {
             eraseFailed = false
             retryFailed = !onTryAgain()
         }
         // Clearly separate from the safe action, and never the default.
         Spacer(Modifier.height(36.dp))
-        TextButton(onClick = { eraseFailed = false; confirming = true }, modifier = Modifier.testTag("recoveryErase")) {
+        TextButton(onClick = { eraseFailed = false; confirming = true }, enabled = !erasing, modifier = Modifier.testTag("recoveryErase")) {
             Text(stringResource(R.string.identity_recovery_erase), color = Color(0xFFF87171), fontWeight = FontWeight.SemiBold)
+        }
+        if (erasing) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                stringResource(R.string.identity_recovery_erasing),
+                color = HavenTheme.textSecondary, fontSize = 14.sp, textAlign = TextAlign.Center,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("recoveryErasing"),
+            )
         }
         if (eraseFailed) {
             Spacer(Modifier.height(8.dp))
             Text(
                 stringResource(R.string.identity_recovery_erase_failed),
                 color = Color(0xFFF87171), fontSize = 14.sp, textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().testTag("recoveryEraseFailed"),
+                modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }.testTag("recoveryEraseFailed"),
             )
         }
     }
@@ -106,7 +118,8 @@ fun IdentityRecoveryScreen(onTryAgain: () -> Boolean, onErase: () -> Boolean) {
             confirmButton = {
                 TextButton(onClick = {
                     confirming = false
-                    eraseFailed = !onErase()
+                    erasing = true
+                    onErase { ok -> erasing = false; eraseFailed = !ok }
                 }, modifier = Modifier.testTag("recoveryEraseConfirm")) {
                     Text(stringResource(R.string.identity_recovery_erase_confirm), color = Color(0xFFF87171))
                 }

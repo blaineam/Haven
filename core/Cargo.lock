@@ -1627,7 +1627,7 @@ dependencies = [
  "log",
  "n0-future",
  "parking_lot",
- "rand 0.8.6",
+ "rand 0.10.1",
  "ravif 0.11.20",
  "reqwest 0.12.28",
  "rgb",
@@ -1667,7 +1667,7 @@ dependencies = [
  "iroh-relay",
  "libc",
  "n0-future",
- "rand 0.8.6",
+ "rand 0.10.1",
  "rustls",
  "serde_json",
  "sha1 0.10.7",
@@ -1692,7 +1692,7 @@ dependencies = [
  "ml-dsa",
  "ml-kem",
  "postcard",
- "rand 0.8.6",
+ "rand 0.10.1",
  "rand_chacha 0.3.1",
  "rand_core 0.6.4",
  "serde",
@@ -1713,7 +1713,7 @@ dependencies = [
  "haven-p2p",
  "libc",
  "qrcode",
- "rand 0.8.6",
+ "rand 0.10.1",
  "reqwest 0.13.4",
  "rustls",
  "serde",
@@ -1728,7 +1728,7 @@ version = "0.1.0"
 dependencies = [
  "data-encoding",
  "ed25519-dalek",
- "rand 0.8.6",
+ "rand 0.10.1",
  "sha2 0.10.9",
 ]
 
@@ -1757,7 +1757,7 @@ dependencies = [
  "iroh",
  "js-sys",
  "log",
- "rand 0.8.6",
+ "rand 0.10.1",
  "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -3763,9 +3763,9 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "rand"
-version = "0.8.6"
+version = "0.8.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5ca0ecfa931c29007047d1bc58e623ab12e5590e8c7cc53200d5202b69266d8a"
+checksum = "e058c7de0b26af77780c769414d6257830bb240f3c38477dbc2c16e5f54d6d4c"
 dependencies = [
  "libc",
  "rand_chacha 0.3.1",
@@ -3872,7 +3872,7 @@ dependencies = [
  "once_cell",
  "paste",
  "profiling",
- "rand 0.8.6",
+ "rand 0.8.8",
  "rand_chacha 0.3.1",
  "simd_helpers",
  "system-deps",

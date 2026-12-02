@@ -12,5 +12,5 @@ license = "AGPL-3.0-or-later"
 [dependencies]
 ed25519-dalek = "3"
 sha2 = "0.10"
-rand = "0.8"
+rand = "0.10"
 data-encoding = "2.11.0"

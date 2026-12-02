@@ -8,9 +8,9 @@ import com.blaineam.haven.core.SyncWorker
 class HavenApplication : Application() {
     override fun onCreate() {
         super.onCreate()
-        // An erase the user confirmed and the process died in the middle of: finish it BEFORE anything below
-        // (or any later HavenCore access) can read half-erased state. A failure is left for the launch gate.
-        runCatching { com.blaineam.haven.core.IdentityGate.resumePending(this) }
+        // An erase the user confirmed and the previous process left unfinished: finish it (off this thread) and
+        // relaunch. Until then NOTHING else initialises — the stores below would recreate files mid-wipe.
+        if (com.blaineam.haven.core.IdentityGate.beginResumeIfPending(this)) return
         com.blaineam.haven.core.QaStats.mark("app_create")   // DEBUG launch timeline
         Notifications.ensureChannel(this)
         com.blaineam.haven.core.CircleLock.init(this)   // cheap; avoids an uninit access during first compose

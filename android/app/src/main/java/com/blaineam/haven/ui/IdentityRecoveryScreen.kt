@@ -48,11 +48,19 @@ import com.blaineam.haven.R
  *   (nothing was restarted) and `done(true)` otherwise (the activity relaunches or the process ends).
  */
 @Composable
-fun IdentityRecoveryScreen(onTryAgain: () -> Boolean, onErase: (done: (Boolean) -> Unit) -> Unit) {
+fun IdentityRecoveryScreen(
+    onTryAgain: () -> Boolean,
+    onErase: (done: (Boolean) -> Unit) -> Unit,
+    /** Process-wide erase state (survives an activity recreation); the local flags below only cover this composition. */
+    externalErasing: () -> Boolean = { false },
+    externalEraseFailed: () -> Boolean = { false },
+) {
     var retryFailed by remember { mutableStateOf(false) }
     var confirming by remember { mutableStateOf(false) }
     var eraseFailed by remember { mutableStateOf(false) }
-    var erasing by remember { mutableStateOf(false) }
+    var erasingLocal by remember { mutableStateOf(false) }
+    val erasing = erasingLocal || externalErasing()
+    val eraseFailedShown = eraseFailed || externalEraseFailed()
 
     Column(
         Modifier.fillMaxSize().background(HavenTheme.background).safeDrawingPadding()
@@ -99,7 +107,7 @@ fun IdentityRecoveryScreen(onTryAgain: () -> Boolean, onErase: (done: (Boolean) 
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("recoveryErasing"),
             )
         }
-        if (eraseFailed) {
+        if (eraseFailedShown && !erasing) {
             Spacer(Modifier.height(8.dp))
             Text(
                 stringResource(R.string.identity_recovery_erase_failed),
@@ -118,8 +126,8 @@ fun IdentityRecoveryScreen(onTryAgain: () -> Boolean, onErase: (done: (Boolean) 
             confirmButton = {
                 TextButton(onClick = {
                     confirming = false
-                    erasing = true
-                    onErase { ok -> erasing = false; eraseFailed = !ok }
+                    erasingLocal = true
+                    onErase { ok -> erasingLocal = false; eraseFailed = !ok }
                 }, modifier = Modifier.testTag("recoveryEraseConfirm")) {
                     Text(stringResource(R.string.identity_recovery_erase_confirm), color = Color(0xFFF87171))
                 }

@@ -9,6 +9,15 @@ import android.util.Base64
  */
 object IdentityProbe {
     /**
+     * The one rule for minting a brand-new identity: only on a genuine first run. An empty identity next to an
+     * onboarded app is a store that lost its contents (a failed erase, a wiped file); minting a seed there would
+     * graft the old contacts, relays and media onto a stranger. Used by the launch probe AND `loadOrCreate`.
+     */
+    fun requireMayMint(seedless: Boolean, onboarded: Boolean) {
+        if (!seedless && onboarded) throw IllegalStateException("identity missing over existing app data")
+    }
+
+    /**
      * @param identity the master-seed store; @param seedless the seedless-grant store.
      * @param onboarded whether app data says an identity already exists.
      * @param loadSeed builds the account from a decoded seed (catches a corrupt seed).
@@ -20,12 +29,7 @@ object IdentityProbe {
             return
         }
         val stored = identity.getString(HavenCore.KEY_SEED, null)
-        if (stored == null) {
-            // An empty identity next to an onboarded app is not a fresh install: it is a store that lost its
-            // contents. Letting loadOrCreate mint a new seed here would graft the old data onto a stranger.
-            if (onboarded) throw IllegalStateException("identity missing over existing app data")
-            return
-        }
+        if (stored == null) { requireMayMint(seedless = false, onboarded = onboarded); return }
         loadSeed(Base64.decode(stored, Base64.NO_WRAP))
     }
 }

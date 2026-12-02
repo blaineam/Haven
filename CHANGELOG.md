@@ -14,6 +14,14 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 A maintenance release for every platform: the dependency and toolchain majors below, behavior-preserving, with the upstream security fixes they carry. Notes for stores are deliberately plain: nothing for users to redo, no change to who can read anything.
 
 ### Changed
+- Android identity erase/recovery, delta-review fixes: `HavenCore.loadOrCreate` and the launch probe share one rule and refuse
+  to mint a seed over an onboarded app ("identity missing over existing app data"); `HavenNet.init` (workers, car, Assistant,
+  FCM) now goes through a memoized `IdentityGate.ensureOpen`, so `blocked` is real outside the activity; a failed Keystore key
+  delete aborts the erase BEFORE any store is touched; one process-wide lock plus an `erasing` flag (surviving activity
+  recreation) keep open, resume and erase from overlapping. The heavy wipe moved to the fresh process after the restart:
+  `Application.onCreate` resumes a pending erase on a background thread (initialising nothing else meanwhile), verifies no
+  `haven.*` prefs/files remain, deletes the marker only then, and relaunches; a failed check keeps the marker and blocks.
+  The marker's directory is fsynced and `restartApp` tolerates a missing launch intent. Settings "Start over" uses the same path.
 - Android: the instrumented Compose tests moved to `androidx.compose.ui.test.junit4.v2.createComposeRule` (the old rule is
   deprecated); all five Compose suites (18 tests) pass on the emulator. Haven now compiles with no warnings in main, unit-test and
   instrumented-test code. The only deprecated library left in use is `security-crypto`, read once by the legacy identity

@@ -15,24 +15,6 @@ import android.content.Intent
 /// the wipe raced the exit and routinely lost: `onboarded` stayed true in prefs, and "start over"
 /// came back to the old identity's app with no welcome screen. Blocking here is correct — this is
 /// a one-shot teardown, and the process is about to die anyway.
-/**
- * Wipe-and-restart skeleton, split out so the ordering is testable. The IDENTITY wipe comes first and is
- * deliberately NOT best-effort: if it fails, nothing else is wiped, the app is NOT restarted, and the
- * caller gets `false` so it can tell the user — a silent failed erase would leave them believing the
- * identity was gone while the seed was still on the device. Everything in [wipeRest] stays best-effort.
- */
-internal fun startOverWith(wipeIdentity: () -> Unit, wipeRest: () -> Unit, restart: () -> Unit): Boolean {
-    try {
-        wipeIdentity()
-    } catch (e: Throwable) {
-        android.util.Log.e("StartOver", "identity wipe failed; leaving the app running", e)
-        return false
-    }
-    wipeRest()
-    restart()
-    return true
-}
-
 /** Every best-effort wipe that is NOT the identity stores (those go first and must not be best-effort). */
 internal fun wipeAllButIdentity(context: Context) {
     runCatching { ProfileStore.get(context).reset() }
@@ -96,26 +78,26 @@ internal fun wipeAppStorage(context: Context) {
     )
 }
 
-/** @return false when the identity could not be erased (nothing else was touched; the app keeps running). */
-fun startOver(context: Context): Boolean {
-    val dir = context.applicationContext.noBackupFilesDir
-    // Same crash-safety as the recovery erase: a kill mid-way is resumed at the next launch (a superset wipe).
-    return startOverWith(
-        wipeIdentity = {
-            IdentityErase.begin(dir)
-            try { HavenCore.get(context).reset() } catch (e: Throwable) { IdentityErase.finish(dir); throw e }   // clears the grant AND the seed; throws on failure
-        },
-        wipeRest = { wipeAllButIdentity(context); IdentityErase.finish(dir) },
-        restart = { restartApp(context) },
-    )
-}
+/**
+ * Settings "Start over". The identity erase (seed + seedless grant) is not best-effort and runs first behind an
+ * fsynced marker; the heavy wipe of everything else happens in the FRESH process after the restart, which
+ * verifies it before deleting the marker (see [IdentityErase]).
+ * @return false when the identity could not be erased (nothing restarted; the app keeps running).
+ */
+fun startOver(context: Context): Boolean = IdentityErase.run(
+    dir = context.applicationContext.noBackupFilesDir,
+    eraseIdentity = { HavenCore.get(context).reset() },   // clears the grant AND the seed; throws on failure
+    wipeRest = { wipeAllButIdentity(context) },
+    restart = { restartApp(context, halt = true) },
+)
 
 /** Relaunch the app from a clean process (used after adopting a transferred identity). */
 fun restartApp(context: Context, halt: Boolean = false) {
     val ctx = context.applicationContext
     val intent = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
         ?.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK) }
-    ctx.startActivity(intent)
+    // No launch intent (or a background start the system refuses) must not stop the process from ending.
+    if (intent != null) runCatching { ctx.startActivity(intent) }
     // halt skips shutdown hooks, so nothing can rewrite a store file we just deleted on the way out.
     if (halt) Runtime.getRuntime().halt(0) else Runtime.getRuntime().exit(0)
 }

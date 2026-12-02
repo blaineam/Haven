@@ -44,7 +44,7 @@ class IdentityRecoveryLogicTest {
         assertTrue(e.message!!.contains("incomplete"))
         // …and wired through the same skeleton as Start over, a failed erase touches nothing else and does not restart.
         val calls = ArrayList<String>()
-        val ok = startOverWith({ IdentityPrefsMigration.eraseWith(listOf("a"), { }, { true }, emptyList(), { }, { false }) }, { calls += "rest" }, { calls += "restart" })
+        val ok = IdentityErase.run(tmp(), { IdentityPrefsMigration.eraseWith(listOf("a"), { }, { true }, emptyList(), { }, { false }) }, { calls += "rest" }, { calls += "restart" })
         assertFalse(ok); assertEquals(emptyList<String>(), calls)
     }
 
@@ -86,14 +86,14 @@ class IdentityRecoveryLogicTest {
         assertEquals(listOf("key:aes", "key:mac", "store:a", "store:a.ks"), order)
     }
 
-    @Test fun the_marker_is_written_before_the_identity_is_touched_and_cleared_before_the_restart() {
+    @Test fun the_marker_is_written_before_the_identity_is_touched_and_survives_the_restart() {
         val dir = tmp(); val steps = ArrayList<String>()
         val ok = IdentityErase.run(dir,
             eraseIdentity = { steps += "identity:marker=${IdentityErase.pending(dir)}" },
             wipeRest = { steps += "rest:marker=${IdentityErase.pending(dir)}" },
             restart = { steps += "restart:marker=${IdentityErase.pending(dir)}" })
         assertTrue(ok)
-        assertEquals(listOf("identity:marker=true", "rest:marker=true", "restart:marker=false"), steps)
+        assertEquals(listOf("identity:marker=true", "rest:marker=true", "restart:marker=true"), steps)
     }
 
     @Test fun a_kill_after_the_first_phase_is_resumed_at_the_next_launch() {
@@ -103,15 +103,15 @@ class IdentityRecoveryLogicTest {
         assertTrue(IdentityErase.pending(dir))
         // Launch 2: the marker is found and the erase is completed BEFORE anything reads the identity.
         val steps = ArrayList<String>()
-        assertTrue(IdentityErase.resume(dir, { steps += "identity" }, { steps += "storage" }))
+        assertTrue(IdentityErase.resume(dir, { steps += "identity" }, { steps += "storage" }, { true }))
         assertEquals(listOf("identity", "storage"), steps)
         assertFalse(IdentityErase.pending(dir))
-        assertFalse("nothing pending, nothing to resume", IdentityErase.resume(dir, { error("no") }, { error("no") }))
+        assertFalse("nothing pending, nothing to resume", IdentityErase.resume(dir, { error("no") }, { error("no") }, { error("no") }))
     }
 
     @Test fun a_resume_that_fails_keeps_the_marker_so_it_is_retried() {
         val dir = tmp(); IdentityErase.begin(dir)
-        assertThrows(IllegalStateException::class.java) { IdentityErase.resume(dir, { throw IllegalStateException("keystore") }, { }) }
+        assertThrows(IllegalStateException::class.java) { IdentityErase.resume(dir, { throw IllegalStateException("keystore") }, { }, { true }) }
         assertTrue(IdentityErase.pending(dir))
     }
 
@@ -163,5 +163,68 @@ class IdentityRecoveryLogicTest {
         }
         val badKey = seedlessOk().also { it.data["self_sync_key_b64"] = "AAAA" }
         assertThrows(IllegalStateException::class.java) { IdentityProbe.check(FakePrefs(), badKey, onboarded = true) { } }
+    }
+
+    // ---- D1: never mint over onboarded data ---------------------------------------------------------
+
+    @Test fun empty_stores_with_a_surviving_alias_and_an_onboarded_app_do_not_mint() {
+        // Stores emptied by a failed erase, key alias still present (so key creation is "allowed"): the mint rule still refuses.
+        assertTrue(IdentityPrefsMigration.keysMayBeCreated(listOf(FakePrefs(), FakePrefs())))
+        assertThrows(IllegalStateException::class.java) { IdentityProbe.requireMayMint(seedless = false, onboarded = true) }
+    }
+
+    @Test fun a_genuine_first_run_and_a_seedless_device_may_proceed() {
+        IdentityProbe.requireMayMint(seedless = false, onboarded = false)   // normal onboarding: seed is minted BEFORE onboarded = true
+        IdentityProbe.requireMayMint(seedless = true, onboarded = true)     // seedless never mints (loadOrCreate returns early)
+    }
+
+    @Test fun a_failed_alias_delete_leaves_the_stores_untouched() {
+        val stores = mutableSetOf("a", "a.ks"); val keys = mutableSetOf("aes", "mac")
+        assertThrows(IllegalStateException::class.java) {
+            IdentityPrefsMigration.eraseWith(listOf("a"), { stores.remove(it) }, { it in stores }, listOf("aes", "mac"),
+                { if (it == "mac") error("keystore") else keys.remove(it) }, { it in keys })
+        }
+        assertEquals("the stores must still be there next to the surviving key", setOf("a", "a.ks"), stores)
+    }
+
+    // ---- D2: erase / resume / open never overlap ----------------------------------------------------
+
+    @Test fun open_refuses_and_stays_blocked_while_an_erase_runs() {
+        assertTrue(IdentityGate.tryBeginErase())
+        try {
+            assertFalse("a second erase while one runs is ignored", IdentityGate.tryBeginErase())
+            var probed = false
+            assertFalse(IdentityGate.open(FakeContext(), resume = { error("must not resume") }) { probed = true })
+            assertFalse(probed); assertTrue(IdentityGate.blocked)
+        } finally { IdentityGate.endErase() }
+        assertTrue(IdentityGate.open(FakeContext(), resume = {}) { })
+    }
+
+    @Test fun a_resume_in_progress_is_serialized_with_an_erase_start() {
+        val inResume = java.util.concurrent.CountDownLatch(1); val release = java.util.concurrent.CountDownLatch(1)
+        val opener = Thread { IdentityGate.open(FakeContext(), resume = { inResume.countDown(); release.await() }) { } }
+        opener.start(); assertTrue(inResume.await(2, java.util.concurrent.TimeUnit.SECONDS))
+        var started: Boolean? = null
+        val eraser = Thread { started = IdentityGate.tryBeginErase() }
+        eraser.start(); eraser.join(300)
+        assertTrue("an erase must wait for the resume that holds the lock", eraser.isAlive && started == null)
+        release.countDown(); opener.join(2000); eraser.join(2000)
+        assertEquals(true, started); IdentityGate.endErase()
+    }
+
+    // ---- D3: the marker is kept until the wipe is VERIFIED ------------------------------------------
+
+    @Test fun the_marker_is_kept_when_the_wipe_is_incomplete() {
+        val dir = tmp(); IdentityErase.begin(dir)
+        assertThrows(IllegalStateException::class.java) { IdentityErase.resume(dir, { }, { }, { false }) }
+        assertTrue(IdentityErase.pending(dir))
+        assertTrue(IdentityErase.resume(dir, { }, { }, { true }))           // the retry that does finish clears it
+        assertFalse(IdentityErase.pending(dir))
+    }
+
+    @Test fun verification_ignores_library_prefs_and_files_but_not_haven_data() {
+        assertTrue(IdentityErase.verifiedEmpty(listOf("com.google.firebase.heartbeat", "WorkManagerPrefs"), listOf("profileInstalled")))
+        assertFalse(IdentityErase.verifiedEmpty(listOf("haven.contacts"), emptyList()))
+        assertFalse(IdentityErase.verifiedEmpty(emptyList(), listOf("media")))
     }
 }

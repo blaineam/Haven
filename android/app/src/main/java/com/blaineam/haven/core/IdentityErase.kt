@@ -4,47 +4,67 @@ import java.io.File
 import java.io.FileOutputStream
 
 /**
- * Crash-safe, re-probing identity erase (used by the recovery screen and Settings "Start over").
+ * Crash-safe, re-probing identity erase (the recovery screen and Settings "Start over").
  *
- * The danger it closes: an erase that dies half-way (process kill, ANR, power loss) must never leave a
- * state that looks "valid and empty" next to existing app data — that would let `HavenCore` mint a NEW
- * identity and attach the old contacts, relays, push token and media to it. So:
- *  * an fsynced marker is written BEFORE anything is destroyed and removed only after everything is gone;
- *  * if the marker exists at launch, the interrupted erase is RESUMED before anything touches the identity;
- *  * the Keystore keys are deleted before the store files ([IdentityPrefsMigration.eraseWith]), so every
- *    partial state is "data without a key" (the gate shows again) or fully empty;
- *  * [IdentityProbe] refuses an empty identity over an onboarded app.
+ * The danger it closes: an erase that dies half-way (process kill, ANR, power loss, a failed delete) must
+ * never leave a state that looks "valid and empty" next to existing app data — that would let `HavenCore`
+ * mint a NEW identity and attach the old contacts, relays, push token and media to it. So:
+ *  * an fsynced marker is written BEFORE anything is destroyed (file and parent directory);
+ *  * phase 1 (this process) erases the identity — Keystore keys first, then the stores, aborting before the
+ *    stores if a key survives — and restarts at once;
+ *  * phase 2 runs in the FRESH process, before anything else opens: erase again (idempotent), wipe all app
+ *    data, VERIFY it is empty, and only then delete the marker. A failed check keeps the marker and blocks;
+ *  * [IdentityProbe] and `HavenCore.loadOrCreate` refuse to mint over an onboarded app.
  * A resume only ever continues an erase the user already confirmed; nothing here erases on its own.
  */
 object IdentityErase {
     const val MARKER = "erase_pending"
+
+    /** Files a library may legitimately recreate in `filesDir` right after a wipe. */
+    private val ALLOWED_FILES = setOf("profileInstalled")
 
     enum class Outcome { ERASED, FAILED, OPENABLE }
 
     fun markerFile(dir: File) = File(dir, MARKER)
     fun pending(dir: File): Boolean = markerFile(dir).exists()
 
-    /** Write the marker and force it to disk before the caller destroys anything. */
+    /** Write the marker and force it (and its directory entry) to disk before the caller destroys anything. */
     fun begin(dir: File) {
         dir.mkdirs()
         FileOutputStream(markerFile(dir)).use { it.write(1); it.flush(); it.fd.sync() }
+        runCatching {
+            val fd = android.system.Os.open(dir.path, android.system.OsConstants.O_RDONLY, 0)
+            try { android.system.Os.fsync(fd) } finally { android.system.Os.close(fd) }
+        }
     }
 
     fun finish(dir: File) { markerFile(dir).delete() }
 
-    /** Finish an interrupted erase. Exceptions propagate (the caller shows the gate again). True when it resumed one. */
-    fun resume(dir: File, eraseIdentity: () -> Unit, wipeStorage: () -> Unit): Boolean {
+    /**
+     * True when no Haven-owned state is left: no `haven.*` preference file and nothing in `filesDir` beyond what
+     * a library recreates on its own. (Library prefs such as Firebase's are not Haven data and are ignored.)
+     */
+    fun verifiedEmpty(prefsNames: List<String>, filesDirNames: List<String>): Boolean =
+        prefsNames.none { it.startsWith("haven.") } && filesDirNames.all { it in ALLOWED_FILES }
+
+    /**
+     * Finish an interrupted erase in a fresh process. Exceptions propagate and the marker stays (the caller
+     * blocks); the marker is deleted only after [verify] says the wipe is complete. True when it resumed one.
+     */
+    fun resume(dir: File, eraseIdentity: () -> Unit, wipeStorage: () -> Unit, verify: () -> Boolean): Boolean {
         if (!pending(dir)) return false
         eraseIdentity()
         wipeStorage()
+        if (!verify()) throw IllegalStateException("erase wipe incomplete; leaving the marker so it is retried")
         finish(dir)
         return true
     }
 
     /**
-     * Marker -> identity -> everything else -> marker removed -> restart. False when the identity erase failed
-     * (the marker is cleared again: every partial state of [IdentityPrefsMigration.eraseWith] is a blocked one,
-     * and the user decides what to do next) — nothing restarts then.
+     * Marker -> identity erase -> light best-effort resets -> restart. The heavy storage wipe and the marker's
+     * deletion happen in the fresh process ([resume]). False when the identity erase failed: the marker is
+     * cleared again (every partial state of [IdentityPrefsMigration.eraseWith] is a blocked one) and nothing
+     * restarts.
      */
     fun run(dir: File, eraseIdentity: () -> Unit, wipeRest: () -> Unit, restart: () -> Unit): Boolean {
         try {
@@ -56,7 +76,6 @@ object IdentityErase {
             return false
         }
         runCatching { wipeRest() }
-        finish(dir)
         restart()
         return true
     }

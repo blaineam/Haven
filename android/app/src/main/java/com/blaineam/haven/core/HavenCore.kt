@@ -20,6 +20,8 @@ import uniffi.haven_ffi.selfTest
  */
 class HavenCore private constructor(
     private val prefs: SharedPreferences,
+    /** Whether app data says an identity already exists (see [IdentityProbe.requireMayMint]). */
+    private val onboarded: () -> Boolean = { false },
 ) {
     /** True on a SEEDLESS device — enrolled via `haven-enroll:`, holding the account PUBLIC bundle +
      *  a granted self-sync key but NO account master seed (seed-drop S4). Fixed for this process; a
@@ -98,6 +100,7 @@ class HavenCore private constructor(
             val seed = Base64.decode(stored, Base64.NO_WRAP)
             return Account.fromSeed(seed)
         }
+        IdentityProbe.requireMayMint(seedless = false, onboarded = onboarded())   // never mint over existing app data
         val acct = Account.generate()
         prefs.edit()
             .putString(KEY_SEED, Base64.encodeToString(acct.secretSeed(), Base64.NO_WRAP))
@@ -176,7 +179,8 @@ class HavenCore private constructor(
             IdentityProbe.check(p, SeedlessStore.rawPrefs(), ProfileStore.get(appContext).onboarded) { Account.fromSeed(it) }
         }
 
-        private fun build(appContext: Context): HavenCore = HavenCore(identityPrefs(appContext))
+        private fun build(appContext: Context): HavenCore =
+            HavenCore(identityPrefs(appContext)) { ProfileStore.get(appContext).onboarded }
 
         /** The identity store. EVERY reader and writer must go through this — see [qaPreseed]. */
         private fun identityPrefs(appContext: Context): SharedPreferences {

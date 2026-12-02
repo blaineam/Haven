@@ -1,6 +1,6 @@
 # Haven calls as Android system calls (Telecom)
 
-Haven's audio calls are registered with Android's **Telecom framework** as a *self-managed* phone account, the
+Haven's audio calls are registered with Android's **Telecom framework** through **Jetpack `core-telecom`** (`CallsManager`, a *self-managed* app registration), the
 counterpart of iOS's CallKit. The platform (and through it the car, Bluetooth headsets and the system call
 controls) knows a Haven call exists, what state it is in and where its audio goes. Haven still draws its own
 call screen and owns the media: the engine (`CallManager`) stays the single source of truth and Telecom is an
@@ -11,21 +11,20 @@ adapter around it, never a second state machine.
 | File | Role |
 |---|---|
 | `core/TelecomPolicy.kt` | The pure rules, JVM-tested: end-cause mapping, route choice, `RouteArbiter`, `Session` (the connection state machine) and `Placer` (placement with a guaranteed fallback). No Android types. |
-| `core/TelecomCalls.kt` | The coordinator. Registers the `PhoneAccount`, places calls (`TelecomManager.placeCall`), reports incoming ones (`addNewIncomingCall`), creates the connections, mirrors the audio route both ways. |
-| `core/HavenTelecomService.kt` | The `android.telecom.ConnectionService` Telecom binds (`BIND_TELECOM_CONNECTION_SERVICE`), and `HavenConnection` (self-managed, VoIP, no hold). Do not confuse with `core/ConnectionService.kt`, Haven's "stay connected" foreground service. |
+| `core/TelecomCalls.kt` | The coordinator, on `androidx.core:core-telecom` (`CallsManager`). Registers the app (`registerAppWithTelecom`), adds outgoing and incoming calls (`addCall`), drives each call through its `CallControlScope` (`answer` / `setActive` / `disconnect` / `requestEndpointChange`), and mirrors the audio endpoint both ways. |
+| _(removed)_ `HavenTelecomService` | The old hand-written `ConnectionService` is gone: core-telecom supplies the platform plumbing (a transactional call on Android 14+, its own ConnectionService below that). `core/ConnectionService.kt` remains Haven's "stay connected" foreground service. |
 | `core/CallManager.kt` | The engine. `startCall` tries Telecom first (`startCallDirect` is the engine's own dial path); a handful of hooks report connect / end / incoming / route to `TelecomCalls`. |
-| `AndroidManifest.xml` | `MANAGE_OWN_CALLS` and the service declaration. No `READ_PHONE_STATE` / `READ_PHONE_NUMBERS`: a self-managed account needs neither. |
+| `AndroidManifest.xml` | `MANAGE_OWN_CALLS`; no Telecom service declaration of our own. No `READ_PHONE_STATE` / `READ_PHONE_NUMBERS`: a self-managed account needs neither. |
 
 ## Flow
 
 * **Outgoing** (phone UI, voice command, QA driver): `CallManager.startCall` -> `TelecomCalls.place` ->
-  `TelecomManager.placeCall(haven:<contact hex>)` -> the system binds `HavenTelecomService` ->
-  `onCreateOutgoingConnection` builds the `HavenConnection` (state **dialing**) and starts the engine
-  (`startCallDirect`). When the far end accepts the engine reports active -> connection **active**.
+  `CallsManager.addCall(OUTGOING)`; once Telecom enters the call's scope the engine dials
+  (`startCallDirect`). When the far end accepts the engine reports active -> `setActive()` on the call.
 * **Incoming**: the engine rings as before (full-screen incoming-call notification stays the UI), then
-  reports it with `addNewIncomingCall` -> `onCreateIncomingConnection` -> connection **ringing**.
-  `onShowIncomingCallUi` re-posts the same notification. Answer / reject from the car or a headset calls
-  `CallManager.accept()` / `decline()`; answering in the app marks the connection active.
+  reports it with `addCall(INCOMING)` (ringing). Answer / reject from the car or a headset calls
+  `CallManager.accept()` / `decline()` (the call's `onAnswer` / `onDisconnect` callbacks); answering in the app
+  calls `answer()` on the call.
 * **Ending**: every way a call ends (local hang-up, remote hang-up, decline, ring timeout) passes through
   `CallManager.teardown`, which reports an end cause (`LOCAL`, `REMOTE`, `REJECTED`, `MISSED`) to Telecom and
   destroys the connection. The echo of our own disconnect is guarded so it never loops into a second hang-up.
@@ -81,13 +80,13 @@ Bluetooth or wired headset beats the speaker, an explicit speaker tap wins) is s
 is kept in step with it:
 
 * when Haven picks a route (the media-start default, a device connecting or leaving, the speaker button) it
-  asks Telecom for the matching route (`setAudioRoute`);
+  asks Telecom for the matching route (`requestEndpointChange`);
 * when the system reports a route Haven did not ask for (the driver picks Bluetooth on the car, the system call
   controls), `RouteArbiter` adopts it as an explicit choice. It only adopts a report after the system has
   acknowledged a route Haven asked for, so Telecom's initial earpiece default can never flip a hands-free call.
 
-`CallAudioState` is used for observation on every API level. Android 14's `CallEndpoint` callbacks are not used
-(the deprecated callbacks are still delivered); that is a deliberate scope limit.
+Routes now use core-telecom's `CallEndpointCompat` (`requestEndpointChange`, `currentCallEndpoint`,
+`availableEndpoints`) instead of the deprecated `CallAudioState`; `RouteArbiter` is unchanged.
 
 ## Parity with iOS CallKit
 
@@ -232,3 +231,20 @@ adb shell dumpsys telecom
 
 Expected during a call: a `PhoneAccount` for `com.blaineam.haven/.core.HavenTelecomService` and a call in state
 DIALING / RINGING / ACTIVE with `SELF_MANAGED`.
+
+
+## core-telecom migration notes (2026-12)
+
+* Replaced the hand-written `ConnectionService`/`Connection` with `CallsManager`. The engine hooks, `TelecomPolicy`
+  (Session / Placer / RouteArbiter / `decideIncoming`) and the "Telecom is an addition, never a dependency"
+  fallback are unchanged; only the transport underneath changed.
+* Incoming calls are now added by Haven after the engine rings, so the old race where Telecom asked for a
+  connection before the engine knew about the call cannot occur; `decideIncoming` still guards a caller who gave up.
+* `onShowIncomingCallUi` no longer exists (core-telecom has no such callback); Haven's own notification is the UI.
+* The Telecom phone account is now built by the library, so car / Bluetooth account pickers show the app identity
+  instead of the old call glyph and accent. A leftover registration from the old ConnectionService is
+  unregistered on first start.
+* Verified on an emulator (API 35): the app registers, a placed call appears in `dumpsys telecom` as a
+  self-managed call and disappears when ended (`TelecomCoreTelecomInstrumentedTest`). NOT verified: a real
+  incoming call, answering from a car or Bluetooth headset, and route changes from a head unit. Run the calls
+  QA on real devices before release.

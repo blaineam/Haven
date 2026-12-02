@@ -34,9 +34,6 @@ class TelecomDeclarationTest {
 
     private val permissions get() = all(manifest(), "uses-permission").map { attr(it, "name") }
 
-    private fun service(): Element =
-        all(manifest(), "service").singleOrNull { attr(it, "name") == ".core.HavenTelecomService" }
-            ?: error("AndroidManifest.xml must declare .core.HavenTelecomService exactly once")
 
     @Test fun `the manifest asks for the own calls permission`() {
         assertTrue(permissions.contains("android.permission.MANAGE_OWN_CALLS"))
@@ -49,15 +46,11 @@ class TelecomDeclarationTest {
         }
     }
 
-    @Test fun `the telecom service is protected by the system only bind permission`() {
-        val s = service()
-        assertEquals("android.permission.BIND_TELECOM_CONNECTION_SERVICE", attr(s, "permission"))
-        assertEquals("true", attr(s, "exported"))
-    }
-
-    @Test fun `the telecom service answers the connection service action`() {
-        val actions = all(service(), "action").map { attr(it, "name") }
-        assertEquals(listOf("android.telecom.ConnectionService"), actions)
+    @Test fun `haven no longer declares its own telecom ConnectionService - core-telecom supplies it`() {
+        assertTrue(all(manifest(), "service").none { attr(it, "name") == ".core.HavenTelecomService" })
+        assertFalse(File(main, "java/com/blaineam/haven/core/HavenTelecomService.kt").exists())
+        val gradle = File(main, "../../build.gradle.kts").readText()
+        assertTrue("calls go through Jetpack core-telecom", gradle.contains("androidx.core:core-telecom:"))
     }
 
     @Test fun `the stay connected service is still its own unexported foreground service`() {
@@ -66,18 +59,11 @@ class TelecomDeclarationTest {
         assertTrue(attr(fg, "foregroundServiceType").contains("microphone"))
     }
 
-    @Test fun `the telecom service class extends the platform ConnectionService`() {
-        val src = File(main, "java/com/blaineam/haven/core/HavenTelecomService.kt").readText()
-        assertTrue(src.contains("class HavenTelecomService : android.telecom.ConnectionService()"))
-        assertTrue(src.contains("class HavenConnection : Connection()"))
-        assertTrue("no hold: the engine has no hold state", src.contains("connectionCapabilities = 0"))
-        assertTrue(src.contains("PROPERTY_SELF_MANAGED"))
-    }
-
-    @Test fun `the account is registered self managed with the haven scheme`() {
+    @Test fun `the app registers with Telecom through CallsManager with no hold capability`() {
         val src = File(main, "java/com/blaineam/haven/core/TelecomCalls.kt").readText()
-        assertTrue(src.contains("CAPABILITY_SELF_MANAGED"))
-        assertTrue(src.contains("addSupportedUriScheme(TelecomPolicy.SCHEME)"))
+        assertTrue(src.contains("registerAppWithTelecom(CallsManager.CAPABILITY_BASELINE)"))
+        assertTrue("no hold: the engine has no hold state", src.contains("callCapabilities = 0"))
+        assertTrue("an audio call", src.contains("CALL_TYPE_AUDIO_CALL"))
         assertEquals("haven", TelecomPolicy.SCHEME)
     }
 
@@ -118,20 +104,19 @@ class TelecomDeclarationTest {
         assertEquals("cleared by teardown", 1, Regex("""telecomLive = false\n""").findAll(cm).count())
     }
 
-    @Test fun `an incoming connection request goes through the tolerant decision and only refuses a duplicate or a finished call`() {
+    @Test fun `an incoming call goes through the tolerant decision and only refuses a duplicate or a finished call`() {
         val t = File(main, "java/com/blaineam/haven/core/TelecomCalls.kt").readText()
-        val create = t.substring(t.indexOf("internal fun createIncoming()"), t.indexOf("internal fun incomingRefused()"))
-        assertTrue(create.contains("TelecomPolicy.decideIncoming("))
-        assertTrue("the engine's volatile flag counts as live", create.contains("CallManager.telecomLive"))
-        assertEquals("only the duplicate and the gone verdicts return a failed connection", 2,
-            Regex("""createFailedConnection""").findAll(create).count())
-        assertTrue("an unverified connection is checked after the grace window", create.contains("TelecomPolicy.GRACE_MS"))
-        assertFalse("the old blunt 'not ringing' refusal is gone", create.contains("if (!CallManager.ringing.value) {"))
+        val admit = t.substring(t.indexOf("private fun admitIncoming("), t.indexOf("// ---------------------------------------------------------------- system"))
+        assertTrue(admit.contains("TelecomPolicy.decideIncoming("))
+        assertTrue("the engine's volatile flag counts as live", admit.contains("CallManager.telecomLive"))
+        assertTrue("only the duplicate and the gone verdicts are refused",
+            admit.contains("REFUSE_GONE || verdict == TelecomPolicy.IncomingVerdict.REFUSE_DUPLICATE"))
+        assertTrue("an unverified call is checked after the grace window", admit.contains("TelecomPolicy.GRACE_MS"))
     }
 
     @Test fun `a stale Telecom session from an earlier call is ended instead of blocking the next one`() {
         val t = File(main, "java/com/blaineam/haven/core/TelecomCalls.kt").readText()
-        assertTrue(t.contains("boundSessionId != CallManager.liveSessionId"))
+        assertTrue(t.contains("boundSessionId == CallManager.liveSessionId"))
         assertTrue(t.contains("stale Telecom session"))
         assertTrue(t.contains("lastEndedAt = SystemClock.elapsedRealtime()"))
     }

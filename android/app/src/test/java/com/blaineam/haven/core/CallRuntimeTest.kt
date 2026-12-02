@@ -81,9 +81,9 @@ class CallRuntimeTest {
         // The car app and the voice route run in processes with no RootScreen to initialise CallManager.
         val files = File(java, "car").walkTopDown().filter { it.isFile && it.extension == "kt" }.toList() +
             File(java, "core/AssistantLaunch.kt")
-        // The Telecom service is an entry point of its own: the system can bind it in a cold process.
-        assertTrue("HavenTelecomService must warm the call stack in onCreate",
-            File(java, "core/HavenTelecomService.kt").readText().contains("CallRuntime.whenReady"))
+        // core-telecom has no service of ours for the system to bind in a cold process: every Telecom call is
+        // added by the app itself after the engine is up, so there is no separate entry point to warm.
+        assertFalse("no ConnectionService entry point remains", File(java, "core/HavenTelecomService.kt").exists())
         for (f in files) {
             val code = f.readText().lineSequence().filterNot { it.trim().startsWith("*") || it.trim().startsWith("//") }.joinToString("\n")
             if (code.contains("CallManager.startCall(")) {

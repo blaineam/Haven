@@ -14,6 +14,13 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 A maintenance release for every platform: the dependency and toolchain majors below, behavior-preserving, with the upstream security fixes they carry. Notes for stores are deliberately plain: nothing for users to redo, no change to who can read anything.
 
 ### Changed
+- Android: calls now use Jetpack `core-telecom` (`CallsManager`) instead of the hand-written Telecom
+  `ConnectionService`; the deprecated `CAPABILITY_SELF_MANAGED` / `CallAudioState` APIs are gone from Haven's own
+  code. The engine hooks, the Session/Placer/RouteArbiter policy and the direct-dial fallback are unchanged. The
+  old service and its manifest entry are removed, and the orphaned phone account is unregistered. The account
+  shown to cars and Bluetooth is now library-built (app identity rather than the call glyph). Verified on an
+  emulator only (registration, outgoing call appears in Telecom and is removed on hang-up); a real incoming
+  call, car and headset answer/route still need a real-device calls QA pass before release.
 - Android: filled the 82 strings that existed only in English (low-data settings, the Instagram import flow, music
   tabs, edit-post screen, `99+`) in all 8 other languages (de, es, fr, it, ja, ko, pt-BR, zh-CN); lint
   `MissingTranslation` is now clean apart from `app_name`. Machine-written: worth a native-speaker pass.

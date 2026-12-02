@@ -187,12 +187,10 @@ class IncomingCallPolicyTest {
         assertTrue(src("java/com/blaineam/haven/core/Notifications.kt").contains("fun clearIncomingCall(context: Context) = IncomingCallUi.stop(context)"))
     }
 
-    @Test fun theConnectionRingsFromOnCreateIncomingConnectionNotOnlyFromOnShowIncomingCallUi() {
+    @Test fun theTelecomCallRingsWhenAdmittedNotOnlyFromTheEnginePath() {
         val t = src("java/com/blaineam/haven/core/TelecomCalls.kt")
-        val create = t.substring(t.indexOf("internal fun createIncoming()"), t.indexOf("internal fun incomingRefused()"))
-        assertTrue(create.contains("IncomingCallUi.ring("))
-        assertTrue(t.contains("IncomingCallUi.reassert("))
-        assertTrue("onShowIncomingCallUi is logged", t.contains("onShowIncomingCallUi"))
+        val admit = t.substring(t.indexOf("private fun admitIncoming("), t.indexOf("// ---------------------------------------------------------------- system"))
+        assertTrue(admit.contains("IncomingCallUi.ring("))
     }
 
     @Test fun nothingButTheSessionPortEverActivatesAConnection() {

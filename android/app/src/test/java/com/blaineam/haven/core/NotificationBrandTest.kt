@@ -40,10 +40,12 @@ class NotificationBrandTest {
         assertTrue("calls use the call glyph", src("core/Notifications.kt").contains("NotificationBrand.SMALL_ICON_CALL"))
     }
 
-    @Test fun theTelecomAccountWearsTheBrandIcon() {
+    @Test fun theTelecomAccountIsBuiltByCoreTelecomSoItCarriesTheAppIcon() {
+        // core-telecom registers the account itself (no icon/highlight hooks), so car and Bluetooth surfaces
+        // show the app's launcher identity rather than the call glyph the old hand-built PhoneAccount used.
         val s = src("core/TelecomCalls.kt")
-        assertTrue(s.contains(".setIcon(") && s.contains("NotificationBrand.SMALL_ICON_CALL"))
-        assertTrue(s.contains(".setHighlightColor(NotificationBrand.accent())"))
+        assertTrue(s.contains("registerAppWithTelecom("))
+        assertFalse(s.contains("PhoneAccount.builder("))
     }
 
     @Test fun monochromeIconsAreVectorsPaintedOnlyWhite() {

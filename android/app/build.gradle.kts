@@ -149,6 +149,7 @@ dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2026.11.01")
     implementation(composeBom)
 
+    implementation("androidx.core:core-telecom:1.1.0")
     implementation("androidx.core:core-ktx:1.13.1")
     // AVIF encode + decode for the 512px preview tier (docs/PREVIEW-TIER-DESIGN.md).
     // Bundled rather than relying on the platform: AVIF is native only from API 31 and minSdk is 29,

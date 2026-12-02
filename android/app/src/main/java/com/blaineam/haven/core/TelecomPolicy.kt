@@ -10,7 +10,7 @@ package com.blaineam.haven.core
  * stays the single source of truth for "is a call ringing / connected", and these types translate.
  */
 object TelecomPolicy {
-    /** The one phone account id; the handle is `ComponentName(HavenTelecomService) + this`. */
+    /** Legacy phone-account id (the pre-core-telecom ConnectionService account); kept for the tests/docs that name it. */
     const val ACCOUNT_ID = "haven-calls"
 
     /** Address scheme of a Haven call: `haven:<64-hex node id>`. */

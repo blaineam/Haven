@@ -5,6 +5,6 @@ plugins {
     // lifts KGP to the matching 2.2.21 — the two must stay on the same Kotlin version.
     // AGP 9 also brought R8's optimized resource shrinking and strict full-mode keep rules
     // (Play vitals flagged the 8.x R8 setup for memory/performance).
-    id("com.android.application") version "9.4.1" apply false
-    id("org.jetbrains.kotlin.plugin.compose") version "2.2.21" apply false
+    id("com.android.application") version "9.5.3" apply false
+    id("org.jetbrains.kotlin.plugin.compose") version "2.4.21" apply false
 }

@@ -25,7 +25,7 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: v
         # Via env, not `${{ }}` interpolation — a tag name is attacker-controllable text and
         # must never be pasted into a shell.
@@ -91,7 +91,7 @@ jobs:
       # `haven-relay version` reports this — the self-updater compares it to the release tag.
       HAVEN_RELAY_BUILD_VERSION: ${{ needs.meta.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -154,7 +154,7 @@ jobs:
     env:
       HAVEN_RELAY_BUILD_VERSION: ${{ needs.meta.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -196,7 +196,7 @@ jobs:
     env:
       HAVEN_RELAY_BUILD_VERSION: ${{ needs.meta.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -229,7 +229,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # The signer builds from this checkout (its trusted-key list must match the relay's).
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           path: dist

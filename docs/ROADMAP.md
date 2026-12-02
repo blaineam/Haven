@@ -255,7 +255,7 @@ no code-signing certificate is needed, because the Store re-signs (`STORE-AUTOPU
 
 ### ✅ Android (M8)
 Native UniFFI → Kotlin/JNI (Jetpack Compose + Material 3, minSdk 29). Identity in an
-Android-Keystore-backed `EncryptedSharedPreferences` (`core/HavenCore.kt:85-97`), circles, feed,
+Android-Keystore-backed `KeystorePrefs` (`core/KeystorePrefs.kt`), circles, feed,
 DMs, reactions/comments, stories, QR handshake, cross-device media chunks + mailbox, WebRTC mesh
 calls + screen share, notifications, nearby, scheduled messages, avatar publish, in-app browser,
 music search, DM parity + own-device sync. Video EXIF/GPS strip and the federated sensitive-content

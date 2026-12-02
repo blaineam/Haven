@@ -24,7 +24,7 @@ script). Verified on a physical **Nokia 6.1 (Android 15)**.
   **in-app browser** for links (Chrome Custom Tabs + system fallback, `ui/LinkText.kt:22-26`) and
   the **music redesign** (`MusicSearch.kt`, iTunes Search API — no account/SDK — wired into the
   composer and feed). Key storage is also real: the 32-byte seed lives in
-  `EncryptedSharedPreferences` under an Android-Keystore `MasterKey` (`core/HavenCore.kt:85-97`),
+  `KeystorePrefs` (AES-256-GCM under an Android-Keystore key, `core/KeystorePrefs.kt`),
   not plain prefs.
 - 🚧 **Actually remaining** (verified against code 2026-07-15):
   - **Sensitive-content blur is not wired.** The FFI exposes `flagSensitive`/`sensitiveRefs`, but
@@ -94,7 +94,7 @@ re-architecture. The parity table is really "which platform API replaces which A
 | iroh P2P transport + mesh relay | Same `haven-net` crate, `aarch64/armv7-linux-android` | **Full** |
 | Nearby offline transport (MultipeerConnectivity) | **Nearby Connections API** (`P2P_CLUSTER`), BLE+Wi-Fi | **Full-ish** — different API, same role; needs the iroh-or-nearby ladder reimplemented in Kotlin |
 | S3 mailbox / BYO-storage / shared relay | Plain HTTPS + SigV4 — port `S3Client.swift` to Kotlin (OkHttp + HMAC), or do SigV4 in Rust and expose via FFI (preferred — one impl) | **Full** |
-| Keychain (key storage) | **Android Keystore** + EncryptedSharedPreferences; same "keys never leave device" rule | **Full** |
+| Keychain (key storage) | **Android Keystore** + `KeystorePrefs` (sealed values); same "keys never leave device" rule | **Full** |
 | Local notifications + background fetch | **WorkManager** periodic sync + `NotificationManager`; no server, same as iOS | **Full** (Android bg is actually *more* permissive) |
 | Camera + story capture | **CameraX** (preview/capture/video) | **Full** — CameraX is modern + clean |
 | Photos export / picker | **MediaStore** + Photo Picker (API 30 `ACTION_PICK_IMAGES` fallback to `GET_CONTENT` on 29) | **Full** |

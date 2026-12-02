@@ -14,6 +14,15 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 A maintenance release for every platform: the dependency and toolchain majors below, behavior-preserving, with the upstream security fixes they carry. Notes for stores are deliberately plain: nothing for users to redo, no change to who can read anything.
 
 ### Changed
+- Android: the identity store (master seed, seedless grant) moved off the deprecated
+  `EncryptedSharedPreferences` to `KeystorePrefs` — AES-256-GCM values bound to their name, HMAC-tagged
+  names, both keys non-exportable in the Android Keystore. Existing installs migrate once on first
+  launch: values are copied, read back and verified before the old store and its Keystore master key are
+  deleted, and any failure leaves the old store in place to retry. A value that can't be opened still
+  throws (never reads as "absent"). Verified on-device by upgrading an install in place: same identity,
+  old files gone. Downgrading to a build older than this one after migrating loses the on-device
+  identity (it would be re-created), so restore from the seed backup first. `security-crypto` remains
+  only for the one-time legacy read and can be removed in a later release.
 - Android: Car App templates moved to the non-deprecated `Header` API (title + start action), same
   screens. `androidx.security-crypto` (identity store) and the Telecom `CAPABILITY_SELF_MANAGED` flag
   are deliberately left on their current APIs with a documented `@Suppress`: the first has no

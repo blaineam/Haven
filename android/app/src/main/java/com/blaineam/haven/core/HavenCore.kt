@@ -3,19 +3,17 @@ package com.blaineam.haven.core
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Base64
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
 import uniffi.haven_ffi.Account
 import uniffi.haven_ffi.SelfTestReport
 import uniffi.haven_ffi.selfTest
 
 /**
  * The Android counterpart of the iOS AccountStore: owns the on-device identity (a 32-byte
- * master seed), persists it encrypted-at-rest in the Android Keystore, and hands out the
+ * master seed), persists it encrypted-at-rest under an Android Keystore key, and hands out the
  * Rust [Account] object from the shared `haven_ffi` core.
  *
  * Mirrors the iOS keychain rule from memory: a *locked* read must never be confused with an
- * *absent* key, or we'd overwrite a real identity with a throwaway one. EncryptedSharedPreferences
+ * *absent* key, or we'd overwrite a real identity with a throwaway one. The identity store
  * does not have the pre-unlock window the iOS Keychain does, but we keep the same "only generate
  * when truly absent" contract.
  */
@@ -125,7 +123,7 @@ class HavenCore private constructor(
         fun qaPreseed(context: Context, seedB64: String): Boolean {
             if (instance != null) return false
             // MUST go through [identityPrefs]. This used to open PREFS_NAME as a PLAIN
-            // SharedPreferences while every reader opens it as EncryptedSharedPreferences — and
+            // SharedPreferences while every reader opens it as an encrypted store — and
             // encrypted prefs encrypt the KEY NAMES too, so the plaintext "master_seed_b64" was
             // invisible to loadOrCreate(). It minted a throwaway account, wrote that back encrypted,
             // and logged "joining the fleet account" anyway. Every Android E2E leg therefore ran under
@@ -167,22 +165,9 @@ class HavenCore private constructor(
         private fun build(appContext: Context): HavenCore = HavenCore(identityPrefs(appContext))
 
         /** The identity store. EVERY reader and writer must go through this — see [qaPreseed]. */
-        // androidx.security-crypto is deprecated upstream with no drop-in successor. Moving off it means
-        // re-encrypting the identity store, which is a crypto/data-migration decision, not a library bump,
-        // so this stays on the stable 1.1.0 API on purpose.
-        @Suppress("DEPRECATION")
         private fun identityPrefs(appContext: Context): SharedPreferences {
             SeedlessStore.init(appContext)
-            val masterKey = MasterKey.Builder(appContext)
-                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-                .build()
-            return EncryptedSharedPreferences.create(
-                appContext,
-                PREFS_NAME,
-                masterKey,
-                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-            )
+            return IdentityPrefsMigration.open(appContext, PREFS_NAME)
         }
     }
 }

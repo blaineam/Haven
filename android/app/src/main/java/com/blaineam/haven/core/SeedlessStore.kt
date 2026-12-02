@@ -3,8 +3,6 @@ package com.blaineam.haven.core
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Base64
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
 import org.json.JSONArray
 import uniffi.haven_ffi.EnrollGrantFfi
 
@@ -21,7 +19,7 @@ import uniffi.haven_ffi.EnrollGrantFfi
  *     rebroadcasts without re-encoding — A3), and
  *   - the bootstrap relays.
  *
- * All of it lives in [EncryptedSharedPreferences] (parity with iOS's keychain/SE stores). The
+ * All of it lives in [KeystorePrefs] (Keystore-sealed) (parity with iOS's keychain/SE stores). The
  * locked-read discipline from [HavenCore] applies verbatim: a *failed* read must NEVER be mistaken for
  * an *absent* value, or we'd clobber a real seedless identity with a throwaway one. Only [install] ever
  * writes, and only an explicit [clear] (Start over) ever erases — never a read path.
@@ -38,26 +36,13 @@ object SeedlessStore {
 
     private lateinit var prefs: SharedPreferences
 
-    // androidx.security-crypto is deprecated upstream with no drop-in successor. Moving off it means
-    // re-encrypting the identity store, which is a crypto/data-migration decision, not a library bump,
-    // so this stays on the stable 1.1.0 API on purpose.
-    @Suppress("DEPRECATION")
     fun init(appContext: Context) {
         if (::prefs.isInitialized) return
-        val masterKey = MasterKey.Builder(appContext)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
-        prefs = EncryptedSharedPreferences.create(
-            appContext,
-            PREFS,
-            masterKey,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-        )
+        prefs = IdentityPrefsMigration.open(appContext, PREFS)
     }
 
     /** True once an enrollment grant has been installed — the app boots into seedless mode. A read
-     *  failure is treated as "not seedless" only because EncryptedSharedPreferences has no pre-unlock
+     *  failure is treated as "not seedless" only because the Keystore-backed store has no pre-unlock
      *  window (see HavenCore); it is never used to DELETE a stored identity. */
     fun isSeedless(): Boolean =
         ::prefs.isInitialized && runCatching { prefs.contains(KEY_BUNDLE) }.getOrDefault(false)

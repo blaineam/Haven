@@ -1,5 +1,6 @@
 package com.blaineam.haven.ui
 
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.material.icons.filled.Check
@@ -1220,16 +1221,37 @@ private fun RelayTypeSeg(text: String, selected: Boolean, onClick: () -> Unit) {
 
 @Composable
 private fun StorageField(label: String, value: String, secret: Boolean = false, onChange: (String) -> Unit) {
-    androidx.compose.material3.OutlinedTextField(
-        value = value, onValueChange = onChange,
-        label = { Text(label) }, singleLine = true,
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        visualTransformation = if (secret) androidx.compose.ui.text.input.PasswordVisualTransformation()
-            else androidx.compose.ui.text.input.VisualTransformation.None,
-        colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = HavenTheme.pink, cursorColor = HavenTheme.pink, focusedLabelColor = HavenTheme.pink),
-    )
+    val colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = HavenTheme.pink, cursorColor = HavenTheme.pink, focusedLabelColor = HavenTheme.pink)
+    if (secret) {
+        // State-based secure field (the VisualTransformation flavours are deprecated). Mirrors the
+        // caller's String in both directions so the stored value stays the single source of truth.
+        val state = androidx.compose.foundation.text.input.rememberTextFieldState(value)
+        val latest = androidx.compose.runtime.rememberUpdatedState(onChange)
+        androidx.compose.runtime.LaunchedEffect(value) {
+            if (state.text.toString() != value) state.setTextAndPlaceCursorAtEnd(value)
+        }
+        androidx.compose.runtime.LaunchedEffect(state) {
+            androidx.compose.runtime.snapshotFlow { state.text.toString() }.collect { text ->
+                if (text != value) latest.value(text)
+            }
+        }
+        androidx.compose.material3.OutlinedSecureTextField(
+            state = state,
+            label = { Text(label) },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            colors = colors,
+        )
+    } else {
+        androidx.compose.material3.OutlinedTextField(
+            value = value, onValueChange = onChange,
+            label = { Text(label) }, singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            colors = colors,
+        )
+    }
 }
 
 /** One-liner copy keeps the detail out of the card — "Learn more" opens the docs at [anchor]. */

@@ -14,6 +14,12 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 A maintenance release for every platform: the dependency and toolchain majors below, behavior-preserving, with the upstream security fixes they carry. Notes for stores are deliberately plain: nothing for users to redo, no change to who can read anything.
 
 ### Changed
+- Android: Compose 1.13 / Material3 1.5 deprecations migrated, no intended behavior change:
+  `rememberModalBottomSheetState` → `rememberBottomSheetState` (same sheet detents), string-based
+  `BasicTextField` → state-based (`TextFieldState`) in the story editor, story reply, and share
+  sheet, the storage secret-key field → `OutlinedSecureTextField` (replaces
+  `PasswordVisualTransformation`; copy/cut are now disabled on that field), and
+  `rememberTransformableState` → the centroid overload (centroid ignored, same pan/zoom/rotate).
 - Android: toolchain bumps from Dependabot #53 — AGP 9.5.3, Kotlin 2.4.21 (Compose compiler plugin),
   Gradle 9.9.3 — plus `play-services-nearby` 19.5.1 (needs Kotlin 2.4). Kotlin 2.4 rejects reading a
   composable (`LocalContext.current`) inside `runCatching`, so the two data-saver reads in

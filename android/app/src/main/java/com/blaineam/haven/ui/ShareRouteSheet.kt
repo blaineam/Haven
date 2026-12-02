@@ -18,6 +18,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldDecorator
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
@@ -237,7 +239,8 @@ private fun RouteRow(glyph: String, title: String, subtitle: String, onClick: ()
 /** Caption + destination + Send. */
 @Composable
 private fun SendStep(payload: ShareInbox.Payload, target: Target, onSent: () -> Unit) {
-    var caption by remember { mutableStateOf("") }
+    val captionState = rememberTextFieldState()
+    val caption = captionState.text.toString()
     var circleId by remember {
         mutableStateOf(
             when (target) {
@@ -262,11 +265,10 @@ private fun SendStep(payload: ShareInbox.Payload, target: Target, onSent: () -> 
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         BasicTextField(
-            value = caption,
-            onValueChange = { caption = it },
+            state = captionState,
             textStyle = TextStyle(color = HavenTheme.textPrimary, fontSize = 15.sp),
             cursorBrush = SolidColor(HavenTheme.pink),
-            decorationBox = { field ->
+            decorator = TextFieldDecorator { field ->
                 Box(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                         .background(HavenTheme.card).padding(12.dp),

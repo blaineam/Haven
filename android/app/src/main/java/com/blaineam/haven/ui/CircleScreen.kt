@@ -49,7 +49,8 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.AccessTime
@@ -2025,7 +2026,7 @@ private fun ConnectionDot() {
     if (showDetail) {
         ModalBottomSheet(
             onDismissRequest = { showDetail = false },
-            sheetState = rememberModalBottomSheetState(),
+            sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.PartiallyExpanded, SheetValue.Expanded)),
             containerColor = HavenTheme.card,
         ) { SyncDetailContent() }
     }
@@ -2063,7 +2064,7 @@ private fun SyncStatusBadge(circleId: String) {
     if (showDetail) {
         ModalBottomSheet(
             onDismissRequest = { showDetail = false },
-            sheetState = rememberModalBottomSheetState(),
+            sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.PartiallyExpanded, SheetValue.Expanded)),
             containerColor = HavenTheme.card,
         ) {
             SyncDetailContent()

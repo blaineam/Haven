@@ -5,6 +5,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldDecorator
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
@@ -208,7 +211,8 @@ private fun StorySongPill(
 fun StoryViewer(groups: List<StoryGroup>, startGroup: Int, onClose: () -> Unit, startItem: Int = 0) {
     var groupIdx by remember { mutableIntStateOf(startGroup) }
     var itemIdx by remember { mutableIntStateOf(startItem) }
-    var replyText by remember { mutableStateOf("") }
+    val replyState = rememberTextFieldState()
+    val replyText = replyState.text.toString()
     var replying by remember { mutableStateOf(false) }   // pauses auto/tap-advance while typing
     var confirmDelete by remember { mutableStateOf(false) }
     var sentNote by remember { mutableStateOf(false) }
@@ -535,13 +539,13 @@ fun StoryViewer(groups: List<StoryGroup>, startGroup: Int, onClose: () -> Unit, 
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 BasicTextField(
-                    value = replyText, onValueChange = { replyText = it },
+                    state = replyState,
                     textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
                     cursorBrush = SolidColor(HavenTheme.pink),
                     modifier = Modifier.weight(1f).onFocusChanged { replying = it.isFocused }
                         .clip(RoundedCornerShape(24.dp)).border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(24.dp))
                         .padding(horizontal = 16.dp, vertical = 12.dp),
-                    decorationBox = { inner ->
+                    decorator = TextFieldDecorator { inner ->
                         if (replyText.isEmpty()) androidx.compose.material3.Text(
                             stringResource(R.string.story_reply_placeholder, com.blaineam.haven.core.HavenNet.displayName(group.authorShort)),
                             color = Color.White.copy(alpha = 0.6f), fontSize = 15.sp)
@@ -558,7 +562,7 @@ fun StoryViewer(groups: List<StoryGroup>, startGroup: Int, onClose: () -> Unit, 
                             storyPostId = item.id,
                             storyCircleId = com.blaineam.haven.core.DEFAULT_CIRCLE,
                         )
-                        replyText = ""; replying = false; sentNote = true
+                        replyState.clearText(); replying = false; sentNote = true
                     }, contentAlignment = Alignment.Center) {
                         androidx.compose.material3.Icon(Icons.AutoMirrored.Filled.Send, stringResource(R.string.common_send), tint = Color.White)
                     }

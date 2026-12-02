@@ -31,6 +31,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldDecorator
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -133,7 +135,8 @@ private fun liveCap(style: CapStyle, color: Color): LiveCap = when (style) {
 fun StoryEditor(ref: String, isVideo: Boolean, initialFilter: Int = 0, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    var caption by remember { mutableStateOf("") }
+    val captionState = rememberTextFieldState()
+    val caption = captionState.text.toString()
     var music by remember { mutableStateOf<uniffi.haven_ffi.TrackRefFfi?>(null) }
     var pickSong by remember { mutableStateOf(false) }
     // Bumped whenever the attached SONG changes, to restart the clip from frame one so the two
@@ -173,7 +176,7 @@ fun StoryEditor(ref: String, isVideo: Boolean, initialFilter: Int = 0, onClose: 
     var mediaOffset by remember { mutableStateOf(Offset.Zero) }
     /** DEGREES here (Compose's gesture + graphicsLayer unit); converted to radians on the wire. */
     var mediaRotation by remember { mutableStateOf(0f) }
-    val mediaTransform = rememberTransformableState { zoom, pan, rotate ->
+    val mediaTransform = rememberTransformableState { _, zoom, pan, rotate ->
         mediaScale = (mediaScale * zoom).coerceIn(0.25f, 5f)
         mediaOffset += pan
         val next = mediaRotation + rotate
@@ -243,14 +246,14 @@ fun StoryEditor(ref: String, isVideo: Boolean, initialFilter: Int = 0, onClose: 
                     .padding(horizontal = 24.dp),
             ) {
                 BasicTextField(
-                    value = caption, onValueChange = { caption = it },
+                    state = captionState,
                     textStyle = TextStyle(color = lc.textColor, fontSize = sizeSp.sp,
                         fontWeight = StoryCaptions.fontWeight(fontIdx % fontFamilies.size),
                         fontFamily = fontFamilies[fontIdx % fontFamilies.size], textAlign = TextAlign.Center, shadow = lc.shadow),
                     cursorBrush = SolidColor(HavenTheme.pink),
                     modifier = Modifier.wrapContentWidth().background(lc.bg, RoundedCornerShape(8.dp))
                         .padding(horizontal = if (lc.bg == Color.Transparent) 0.dp else 12.dp, vertical = if (lc.bg == Color.Transparent) 0.dp else 5.dp),
-                    decorationBox = { inner ->
+                    decorator = TextFieldDecorator { inner ->
                         if (caption.isEmpty()) Text(stringResource(R.string.editor_caption_placeholder), color = Color.White.copy(alpha = 0.65f), fontSize = 22.sp, fontWeight = FontWeight.Bold)
                         inner()
                     },

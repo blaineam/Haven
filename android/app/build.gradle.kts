@@ -6,7 +6,7 @@ plugins {
 android {
     namespace = "com.blaineam.haven"
     // Play Console requires target API 36+ (Android 16) for new uploads / updates.
-    compileSdk = 36
+    compileSdk { version = release(37) { minorApiLevel = 1 } }
 
     defaultConfig {
         applicationId = "com.blaineam.haven"
@@ -146,7 +146,7 @@ android {
 }
 
 dependencies {
-    val composeBom = platform("androidx.compose:compose-bom:2024.10.01")
+    val composeBom = platform("androidx.compose:compose-bom:2026.11.01")
     implementation(composeBom)
 
     implementation("androidx.core:core-ktx:1.13.1")
@@ -167,7 +167,7 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
-    implementation("androidx.navigation:navigation-compose:2.8.3")
+    implementation("androidx.navigation:navigation-compose:2.10.2")
 
     // UniFFI Kotlin bindings need JNA (the Android @aar variant) + coroutines.
     // 5.19.1, not 5.14.0: Play Console flags the older AAR's bundled libjnidispatch.so as unsafe on
@@ -176,35 +176,35 @@ dependencies {
     // aligned (0x1000) where 16 KB devices need >=0x4000, and both ABIs in 5.19.1 are 0x4000. This
     // is a transitive native lib we don't build, so bumping JNA is the only fix available to us.
     implementation("net.java.dev.jna:jna:5.19.1@aar")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 
     // Persisted identity / prefs, encrypted at rest by the Android Keystore.
     implementation("androidx.security:security-crypto:1.1.0")
 
     // QR: generate + decode with zxing-core; scan with a custom in-app CameraX UI.
-    implementation("com.google.zxing:core:3.5.3")
+    implementation("com.google.zxing:core:3.5.4")
     // 1.4.2, not 1.3.4: camera-core ships libimage_processing_util_jni.so, and 1.3.4's is 4 KB
     // aligned (0x1000) on both 64-bit ABIs — the same 16 KB-page hazard Play flagged for JNA, just
     // not called out yet. Verified from the artifacts: 1.4.2's segments are 0x4000. Staying on the
     // 1.4.x line rather than 1.5.0 keeps this a page-alignment fix, not a CameraX major-version
     // migration on the eve of a store release.
-    implementation("androidx.camera:camera-core:1.4.2")
-    implementation("androidx.camera:camera-camera2:1.4.2")
-    implementation("androidx.camera:camera-lifecycle:1.4.2")
-    implementation("androidx.camera:camera-view:1.4.2")
-    implementation("androidx.camera:camera-video:1.4.2")
+    implementation("androidx.camera:camera-core:1.7.0")
+    implementation("androidx.camera:camera-camera2:1.7.0")
+    implementation("androidx.camera:camera-lifecycle:1.7.0")
+    implementation("androidx.camera:camera-view:1.7.0")
+    implementation("androidx.camera:camera-video:1.7.0")
 
     // In-app browser (Chrome Custom Tabs) for opening shared links inside Haven.
-    implementation("androidx.browser:browser:1.8.0")
+    implementation("androidx.browser:browser:1.10.0")
 
     // WebSocket client for the /webrtc/hairpin call-media relay (CallHairpin). Pure Kotlin/Java —
     // it ships no .so, so it sidesteps the 16 KB-page-alignment hazard that forced the JNA and
     // CameraX bumps above. Android has no built-in WebSocket client (java.net.http is not on the
     // platform), and the hairpin is the only media path a call has when ICE cannot pair.
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
 
     // Background sync (serverless, like the iOS BGAppRefreshTask) for local notifications.
-    implementation("androidx.work:work-runtime-ktx:2.9.1")
+    implementation("androidx.work:work-runtime-ktx:2.12.0")
 
     // Play In-App Review (support kit's RatingManager) — gated, earned review prompts.
     implementation("com.google.android.play:review-ktx:2.0.2")
@@ -214,7 +214,7 @@ dependencies {
     // Force a modern Fragment: biometric 1.1.0 drags in fragment 1.2.5, whose legacy 16-bit
     // requestCode check crashes Compose's ActivityResultRegistry permission launcher
     // ("Can only use lower 16 bits for requestCode") on every fresh Android 13+ launch.
-    implementation("androidx.fragment:fragment-ktx:1.8.5")
+    implementation("androidx.fragment:fragment-ktx:1.9.1")
 
     // Android Auto CAR APP (docs/ANDROID-CALLS.md): Haven draws a Calls screen on the head unit with the
     // Car App Library's templates (Recents / Contacts, tap a person to call). Messaging stays
@@ -234,7 +234,7 @@ dependencies {
 
     // WebRTC (maintained libwebrtc fork, prebuilt .so) for mesh group calls — Android side of
     // the same DTLS-SRTP media + SDP/ICE-over-sealed-channel design as iOS.
-    implementation("io.getstream:stream-webrtc-android:1.3.8")
+    implementation("io.getstream:stream-webrtc-android:1.3.10")
 
     // Video filter transcode (MediaCodec + OpenGL decode→shader→encode). Apache-2.0, bundled in
     // the APK — no Google services, offline, de-Google-able. We feed it our own GLSL so the look
@@ -249,15 +249,15 @@ dependencies {
     // Android stubs org.json in unit tests (every method throws), so the archive parser — which is
     // pure JSON walking and the part most worth testing off-device — needs the real thing.
     testImplementation("org.json:json:20260814")
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
 
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.6.1")
     // UI-level smoke tests for the R8 build (MinifiedSmokeTest): drives the app through the
     // accessibility tree, so the test never reaches into obfuscated app internals.
-    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
-    androidTestImplementation(platform("androidx.compose:compose-bom:2024.10.01"))
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.4.1")
+    androidTestImplementation(platform("androidx.compose:compose-bom:2026.11.01"))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

@@ -9,6 +9,15 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Changed
+- Android: dependency majors from Dependabot (#55, #57) with no behavior change: Compose BOM
+  2024.10.01 → 2026.11.01, OkHttp 4.12.0 → 5.5.1, Navigation Compose 2.10.2, Coroutines 1.11.0,
+  CameraX 1.7.0, WorkManager 2.12.0, androidx.browser 1.10.0, Fragment 1.9.1, WebRTC 1.3.10, ZXing 3.5.4.
+  `compileSdk` is now 37.1 (required by Compose 1.13 and OkHttp 5); `targetSdk` stays 36.
+  `play-services-nearby` stays at 19.3.0 until the Kotlin 2.4 plugin lands. Compose now reports
+  deprecations for `rememberModalBottomSheetState`, state-less `BasicTextField`,
+  `PasswordVisualTransformation` and `rememberTransformableState`; migrating them is a follow-up.
+
 ### Fixed
 - Code-scanning cleanups with no product change: the browser-client dev server no longer returns error
   details to the page, and the push-worker tests match hosts by parsed hostname.

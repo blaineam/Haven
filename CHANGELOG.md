@@ -14,6 +14,11 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 A maintenance release for every platform: the dependency and toolchain majors below, behavior-preserving, with the upstream security fixes they carry. Notes for stores are deliberately plain: nothing for users to redo, no change to who can read anything.
 
 ### Changed
+- Android: Car App templates moved to the non-deprecated `Header` API (title + start action), same
+  screens. `androidx.security-crypto` (identity store) and the Telecom `CAPABILITY_SELF_MANAGED` flag
+  are deliberately left on their current APIs with a documented `@Suppress`: the first has no
+  drop-in successor and replacing it means re-encrypting stored identity data, the second has no
+  replacement on the API levels Haven supports. The build is now warning-free.
 - Android: cleared the remaining Kotlin 2.4 compiler warnings (redundant `!!`/`?.`/`?:`, the reflective
   `sync_from` result check, unchecked casts in tests); no behavior change.
 - Android: Compose 1.13 / Material3 1.5 deprecations migrated, no intended behavior change:

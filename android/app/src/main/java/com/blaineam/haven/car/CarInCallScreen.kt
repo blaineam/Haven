@@ -5,6 +5,7 @@ import androidx.car.app.CarContext
 import androidx.car.app.Screen
 import androidx.car.app.model.Action
 import androidx.car.app.model.CarColor
+import androidx.car.app.model.Header
 import androidx.car.app.model.MessageTemplate
 import androidx.car.app.model.Template
 import androidx.compose.runtime.snapshotFlow
@@ -61,8 +62,7 @@ class CarInCallScreen(carContext: CarContext, private val name: String) : Screen
             .setOnClickListener { CallManager.hangup() }
             .build()
         return MessageTemplate.Builder(text)
-            .setTitle(carContext.getString(R.string.car_calls_title))
-            .setHeaderAction(Action.BACK)
+            .setHeader(Header.Builder().setTitle(carContext.getString(R.string.car_calls_title)).setStartHeaderAction(Action.BACK).build())
             .setIcon(CarAvatars.icon(CallManager.participants.firstOrNull().orEmpty(), name))
             .addAction(hangUp)
             .build()

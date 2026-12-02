@@ -99,7 +99,7 @@ class MediaFiltersTest {
     @Test fun shader_constants_use_a_dot_decimal_whatever_the_device_locale() {
         val saved = java.util.Locale.getDefault()
         try {
-            for (loc in listOf(java.util.Locale.GERMANY, java.util.Locale.FRANCE, java.util.Locale("ar", "EG"))) {
+            for (loc in listOf(java.util.Locale.GERMANY, java.util.Locale.FRANCE, java.util.Locale.forLanguageTag("ar-EG"))) {
                 java.util.Locale.setDefault(loc)
                 val s = frag(HavenFilter.KODAK_GOLD)
                 assertFalse("$loc: decimal comma in shader", Regex("""\d,\d""").containsMatchIn(s))

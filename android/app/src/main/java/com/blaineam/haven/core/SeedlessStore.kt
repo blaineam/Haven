@@ -38,6 +38,10 @@ object SeedlessStore {
 
     private lateinit var prefs: SharedPreferences
 
+    // androidx.security-crypto is deprecated upstream with no drop-in successor. Moving off it means
+    // re-encrypting the identity store, which is a crypto/data-migration decision, not a library bump,
+    // so this stays on the stable 1.1.0 API on purpose.
+    @Suppress("DEPRECATION")
     fun init(appContext: Context) {
         if (::prefs.isInitialized) return
         val masterKey = MasterKey.Builder(appContext)

@@ -6,6 +6,7 @@ import androidx.car.app.constraints.ConstraintManager
 import androidx.car.app.model.Action
 import androidx.car.app.model.CarIcon
 import androidx.car.app.model.ItemList
+import androidx.car.app.model.Header
 import androidx.car.app.model.ListTemplate
 import androidx.car.app.model.MessageTemplate
 import androidx.car.app.model.Row
@@ -53,9 +54,9 @@ class CarCallsScreen(carContext: CarContext) : Screen(carContext) {
 
     override fun onGetTemplate(): Template = when (val s = snapshot) {
         CarCalls.Snapshot.Loading ->
-            ListTemplate.Builder().setTitle(str(R.string.car_calls_title)).setHeaderAction(Action.APP_ICON).setLoading(true).build()
+            ListTemplate.Builder().setHeader(Header.Builder().setTitle(str(R.string.car_calls_title)).setStartHeaderAction(Action.APP_ICON).build()).setLoading(true).build()
         CarCalls.Snapshot.NeedsSetup ->
-            MessageTemplate.Builder(str(R.string.car_setup_needed)).setTitle(str(R.string.car_calls_title)).setHeaderAction(Action.APP_ICON).build()
+            MessageTemplate.Builder(str(R.string.car_setup_needed)).setHeader(Header.Builder().setTitle(str(R.string.car_calls_title)).setStartHeaderAction(Action.APP_ICON).build()).build()
         is CarCalls.Snapshot.Ready -> ready(s.people)
     }
 
@@ -106,8 +107,7 @@ class CarCallsScreen(carContext: CarContext) : Screen(carContext) {
         val recents = CarCalls.recents(people, max / 2)
         val rest = (max - recents.size).coerceAtLeast(1)
         return ListTemplate.Builder()
-            .setTitle(str(R.string.car_calls_title))
-            .setHeaderAction(Action.APP_ICON)
+            .setHeader(Header.Builder().setTitle(str(R.string.car_calls_title)).setStartHeaderAction(Action.APP_ICON).build())
             .addSectionedList(SectionedItemList.create(list(recents, str(R.string.car_empty_recents)), str(R.string.car_tab_recents)))
             .addSectionedList(SectionedItemList.create(contactsList(people, rest), str(R.string.car_tab_contacts)))
             .build()

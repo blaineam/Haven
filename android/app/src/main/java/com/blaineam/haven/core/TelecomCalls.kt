@@ -52,6 +52,9 @@ object TelecomCalls {
     @Volatile private var pending: Pending? = null
 
     /** Register the self-managed phone account (idempotent). Returns false when the platform refuses. */
+    // CAPABILITY_SELF_MANAGED is flagged deprecated by the API 37 SDK but is still the only way to
+    // register a self-managed account on every API level Haven supports.
+    @Suppress("DEPRECATION")
     fun register(context: Context): Boolean {
         return runCatching {
             val ctx = context.applicationContext

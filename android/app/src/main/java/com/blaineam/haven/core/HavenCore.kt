@@ -167,6 +167,10 @@ class HavenCore private constructor(
         private fun build(appContext: Context): HavenCore = HavenCore(identityPrefs(appContext))
 
         /** The identity store. EVERY reader and writer must go through this — see [qaPreseed]. */
+        // androidx.security-crypto is deprecated upstream with no drop-in successor. Moving off it means
+        // re-encrypting the identity store, which is a crypto/data-migration decision, not a library bump,
+        // so this stays on the stable 1.1.0 API on purpose.
+        @Suppress("DEPRECATION")
         private fun identityPrefs(appContext: Context): SharedPreferences {
             SeedlessStore.init(appContext)
             val masterKey = MasterKey.Builder(appContext)

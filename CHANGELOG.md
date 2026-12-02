@@ -10,6 +10,8 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 ## Unreleased
 
 ### Fixed
+- Code-scanning cleanups with no product change: the browser-client dev server no longer returns error
+  details to the page, and the push-worker tests match hosts by parsed hostname.
 - The release build no longer attaches the Linux bundler's own tools (three `linuxdeploy*.AppImage`
   files, as v2.2.5 did) to a GitHub Release next to the real installers.
 

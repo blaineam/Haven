@@ -771,11 +771,11 @@ test('a browser registration leaves the account\'s phones exactly as they were',
   const sig = account.signRaw(Buffer.from(`haven-push-register-v1:${account.hex}:${TOKEN_A}:${ts}`)).toString('base64');
   assert.equal((await send(env, '/register', { nodeId: account.hex, token: TOKEN_A, ts, sig })).res.status, 200);
   await send(env, '/register', webReg(account, webDevice(account)));
-  const apns = stubApns((url) => (url.startsWith('https://fcm.googleapis.com') ? 410 : 200));
+  const apns = stubApns((url) => (new URL(url).hostname === 'fcm.googleapis.com' ? 410 : 200));
   try {
     const { res } = await send(env, '/notify', { nodeId: account.hex, ciphertext: 'c2VhbGVk' });
     assert.equal(res.status, 200);
-    assert.equal(apns.calls.filter((c) => c.url.includes('api.push.apple.com')).length, 1, 'the phone is still pushed');
+    assert.equal(apns.calls.filter((c) => new URL(c.url).hostname === 'api.push.apple.com').length, 1, 'the phone is still pushed');
   } finally { apns.restore(); }
   assert.deepEqual((await env.TOKENS.get(account.hex, 'json')).tokens.map((t) => t.token), [TOKEN_A], 'only the dead browser is dropped');
 });

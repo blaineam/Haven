@@ -14,6 +14,10 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 A maintenance release for every platform: the dependency and toolchain majors below, behavior-preserving, with the upstream security fixes they carry. Notes for stores are deliberately plain: nothing for users to redo, no change to who can read anything.
 
 ### Changed
+- Android: the instrumented Compose tests moved to `androidx.compose.ui.test.junit4.v2.createComposeRule` (the old rule is
+  deprecated); all five Compose suites (18 tests) pass on the emulator. Haven now compiles with no warnings in main, unit-test and
+  instrumented-test code. The only deprecated library left in use is `security-crypto`, read once by the legacy identity
+  migration, and the Telecom/audio platform APIs already guarded by API level.
 - Android identity recovery, review hardening: the confirmed Erase now re-probes the store up to 3x first and does
   nothing if it opens (it recreates the app instead; the confirm text points to Try again); the erase runs off the
   main thread with a progress line, deletes the Keystore keys BEFORE the store files, and is crash-safe — an

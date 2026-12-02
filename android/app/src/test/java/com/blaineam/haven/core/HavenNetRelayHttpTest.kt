@@ -311,7 +311,7 @@ class HavenNetRelayHttpTest {
         (HavenNet::class.java.getDeclaredField("sweptRestoreParts").apply { isAccessible = true }).setBoolean(HavenNet, true)
         (HavenNet::class.java.getDeclaredField("refusedUntilMs").apply { isAccessible = true }.get(HavenNet) as MutableMap<*, *>).clear()
         (HavenNet::class.java.getDeclaredField("refusedStreak").apply { isAccessible = true }.get(HavenNet) as MutableMap<*, *>).clear()
-        synchronized(HavenNet::class.java.getDeclaredField("rosterNeeded").apply { isAccessible = true }.get(HavenNet)) {
+        synchronized(HavenNet::class.java.getDeclaredField("rosterNeeded").apply { isAccessible = true }.get(HavenNet)!!) {
             (HavenNet::class.java.getDeclaredField("rosterNeeded").apply { isAccessible = true }.get(HavenNet) as MutableSet<*>).clear()
         }
         liftCooldown()

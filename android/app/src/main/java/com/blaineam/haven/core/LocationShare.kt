@@ -43,6 +43,6 @@ object LocationShare {
             Geocoder(context, Locale.getDefault()).getFromLocation(loc.latitude, loc.longitude, 1)
                 ?.firstOrNull()?.let { it.featureName ?: it.locality ?: it.subAdminArea ?: it.adminArea }
         }.getOrNull() ?: "Pinned location"
-        return ref(loc.latitude, loc.longitude, label ?: "Pinned location")
+        return ref(loc.latitude, loc.longitude, label)
     }
 }

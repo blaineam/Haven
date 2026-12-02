@@ -218,6 +218,7 @@ class HavenNetHandlersTest {
         assertNull(relayNodes()[circle])
     }
 
+    @Suppress("UNCHECKED_CAST")
     @Test fun a_relay_i_deleted_does_not_come_back_on_a_third_partys_echo() {
         (NetEnv.field("suppressedRelays").get(HavenNet) as MutableSet<String>).add(newRelay)
         announce(announceJson(extra = ""","addedAt":0"""))

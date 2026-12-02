@@ -5358,10 +5358,10 @@ object HavenNet : InboundListener {
         val hasTurn = e != null && e.turnUrls.isNotEmpty()
         if (!(hasHttp || addedAt > 0 || hasDerp || hasTurn)) return null
         return org.json.JSONObject().put("node", nodeHex).put("addedAt", addedAt).apply {
-            if (hasHttp) { put("urls", JSONArray(e!!.httpUrls)); put("token", e.httpToken) }
-            if (hasDerp) put("derp", e!!.derpUrl)
+            if (hasHttp) { put("urls", JSONArray(e.httpUrls)); put("token", e.httpToken) }
+            if (hasDerp) put("derp", e.derpUrl)
             if (hasTurn) {
-                put("turn", JSONArray(e!!.turnUrls))
+                put("turn", JSONArray(e.turnUrls))
                 if (e.turnUser.isNotEmpty()) put("turnUser", e.turnUser)
                 if (e.turnPass.isNotEmpty()) put("turnPass", e.turnPass)
             }
@@ -6411,10 +6411,8 @@ object HavenNet : InboundListener {
             val pulled = runCatching {
                 // sync_from is `async fn` → uniffi generates a `suspend` method, surfaced over JNA
                 // as a method returning a value (the bindings drive the future). Reflective call.
-                when (val r = syncFrom.invoke(host, peer)) {
-                    is Number -> r.toLong()
-                    else -> 0L
-                }
+                val r = syncFrom.invoke(host, peer)
+                if (r is Number) r.toLong() else 0L
             }.getOrDefault(0L)
             if (pulled > 0L) {
                 markRelayOk(peer)

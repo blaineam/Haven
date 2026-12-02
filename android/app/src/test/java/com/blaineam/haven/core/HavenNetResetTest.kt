@@ -23,6 +23,7 @@ class HavenNetResetTest {
     @Suppress("UNCHECKED_CAST") private fun initiated() = NetEnv.field("initiated").get(HavenNet) as MutableMap<String, String>
     @Suppress("UNCHECKED_CAST") private fun initiatedAt() = NetEnv.field("initiatedAt").get(HavenNet) as MutableMap<String, Long>
 
+    @Suppress("UNCHECKED_CAST")
     @Test fun a_reset_wipes_contacts_relays_seen_keys_prefs_and_the_engine_state_file() {
         HavenNet.contacts.add(Contact(friend, "Pat", "v"))
         HavenNet.blocked.add("e5".repeat(32))

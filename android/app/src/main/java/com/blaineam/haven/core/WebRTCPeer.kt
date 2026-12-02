@@ -271,7 +271,7 @@ class WebRTCPeer(
             Log.d(TAG, "$peerHex ignoring answer in state ${pc?.signalingState()}")
             return
         }
-        pc?.setRemoteDescription(object : SimpleSdp() {
+        pc.setRemoteDescription(object : SimpleSdp() {
             override fun onSetSuccess() { remoteSet = true; flushCandidates(); renegotiateIfPending() }
             override fun onSetFailure(error: String?) {
                 Log.w(TAG, "$peerHex answer set fail: $error")

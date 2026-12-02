@@ -113,7 +113,7 @@ class ScreenPresentationRulesTest {
     }
 
     private fun capStyle(name: String): Any =
-        Class.forName("com.blaineam.haven.ui.CapStyle").enumConstants.first { (it as Enum<*>).name == name }
+        Class.forName("com.blaineam.haven.ui.CapStyle").enumConstants!!.first { (it as Enum<*>).name == name }
 
     private fun liveCap(style: String, color: Color): Any = fileFn("StoryEditorKt", "liveCap", capStyle(style), color.value.toLong())!!
 

@@ -163,6 +163,18 @@ class HavenCore private constructor(
             runCatching { SelfSyncCoordinator.beginSeedlessEnrollment() }
         }
 
+        /**
+         * Open (and migrate) the identity stores and prove the saved seed / seedless grant can actually be read,
+         * WITHOUT building the singleton or minting anything. Throws when the identity cannot be unlocked.
+         * The launch gate ([IdentityGate]) calls this first so nothing else touches [get] on a broken store.
+         */
+        fun probeIdentityStore(context: Context) {
+            val appContext = context.applicationContext
+            val p = identityPrefs(appContext)
+            SeedlessStore.isSeedless()
+            p.getString(KEY_SEED, null)
+        }
+
         private fun build(appContext: Context): HavenCore = HavenCore(identityPrefs(appContext))
 
         /** The identity store. EVERY reader and writer must go through this — see [qaPreseed]. */

@@ -855,4 +855,13 @@ O que já tentei:
     <string name="handoff_posts_fmt">%1$d de %2$d posts e mensagens</string>
     <string name="handoff_both_fmt">%1$d de %2$d posts e mensagens · %3$d de %4$d fotos e vídeos</string>
     <string name="settings_start_over_failed">Não foi possível apagar sua identidade, então nada foi alterado. Feche e reabra o Haven e tente de novo.</string>
+    <string name="identity_recovery_title">Não foi possível desbloquear sua identidade</string>
+    <string name="identity_recovery_body">Sua identidade salva não pôde ser desbloqueada neste dispositivo. Nada foi apagado ou alterado. Isso pode acontecer logo depois de ligar o celular, então tente de novo primeiro.</string>
+    <string name="identity_recovery_try_again">Tentar de novo</string>
+    <string name="identity_recovery_try_again_failed">Ainda não foi possível desbloquear. Nada foi alterado.</string>
+    <string name="identity_recovery_erase">Apagar esta identidade e recomeçar</string>
+    <string name="identity_recovery_erase_title">Apagar esta identidade?</string>
+    <string name="identity_recovery_erase_body">A identidade e as mensagens deste dispositivo serão perdidas e isso não pode ser desfeito. Só é possível recuperar esta identidade com sua frase de recuperação, se você tiver uma.</string>
+    <string name="identity_recovery_erase_confirm">Apagar e recomeçar</string>
+    <string name="identity_recovery_erase_failed">Não foi possível apagar a identidade, então nada foi reiniciado. Feche e reabra o Haven e tente de novo.</string>
 </resources>

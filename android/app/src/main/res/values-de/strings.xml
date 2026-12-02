@@ -820,4 +820,13 @@
     <string name="handoff_posts_fmt">%1$d von %2$d Beiträgen und Nachrichten</string>
     <string name="handoff_both_fmt">%1$d von %2$d Beiträgen und Nachrichten · %3$d von %4$d Fotos und Videos</string>
     <string name="settings_start_over_failed">Deine Identität konnte nicht gelöscht werden, daher wurde nichts geändert. Schließe Haven, öffne es erneut und versuche es noch einmal.</string>
+    <string name="identity_recovery_title">Deine Identität konnte nicht entsperrt werden</string>
+    <string name="identity_recovery_body">Deine gespeicherte Identität konnte auf diesem Gerät nicht entsperrt werden. Es wurde nichts gelöscht oder geändert. Das kann kurz nach dem Start des Telefons passieren – versuche es daher zuerst noch einmal.</string>
+    <string name="identity_recovery_try_again">Erneut versuchen</string>
+    <string name="identity_recovery_try_again_failed">Sie lässt sich weiterhin nicht entsperren. Es wurde nichts geändert.</string>
+    <string name="identity_recovery_erase">Diese Identität löschen und neu beginnen</string>
+    <string name="identity_recovery_erase_title">Diese Identität löschen?</string>
+    <string name="identity_recovery_erase_body">Die Identität und die Nachrichten dieses Geräts gehen verloren und lassen sich nicht wiederherstellen. Du bekommst diese Identität nur mit deiner Wiederherstellungsphrase zurück, falls du eine hast.</string>
+    <string name="identity_recovery_erase_confirm">Löschen und neu beginnen</string>
+    <string name="identity_recovery_erase_failed">Die Identität konnte nicht gelöscht werden, daher wurde nichts neu gestartet. Schließe Haven, öffne es erneut und versuche es noch einmal.</string>
 </resources>

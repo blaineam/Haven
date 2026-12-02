@@ -826,4 +826,13 @@ Se configura para arrancar en cada reinicio y luego muestra un id de nodo. Añá
     <string name="handoff_posts_fmt">%1$d de %2$d publicaciones y mensajes</string>
     <string name="handoff_both_fmt">%1$d de %2$d publicaciones y mensajes · %3$d de %4$d fotos y videos</string>
     <string name="settings_start_over_failed">No se pudo borrar tu identidad, así que no se cambió nada. Cierra y vuelve a abrir Haven e inténtalo de nuevo.</string>
+    <string name="identity_recovery_title">No se pudo desbloquear tu identidad</string>
+    <string name="identity_recovery_body">Tu identidad guardada no se pudo desbloquear en este dispositivo. No se ha borrado ni cambiado nada. Esto puede ocurrir un momento después de encender el teléfono, así que primero inténtalo de nuevo.</string>
+    <string name="identity_recovery_try_again">Intentar de nuevo</string>
+    <string name="identity_recovery_try_again_failed">Todavía no se puede desbloquear. No se cambió nada.</string>
+    <string name="identity_recovery_erase">Borrar esta identidad y empezar de nuevo</string>
+    <string name="identity_recovery_erase_title">¿Borrar esta identidad?</string>
+    <string name="identity_recovery_erase_body">La identidad y los mensajes de este dispositivo se perderán y no se podrán recuperar. Solo puedes recuperar esta identidad con tu frase de recuperación, si tienes una.</string>
+    <string name="identity_recovery_erase_confirm">Borrar y empezar de nuevo</string>
+    <string name="identity_recovery_erase_failed">No se pudo borrar la identidad, así que no se reinició nada. Cierra y vuelve a abrir Haven e inténtalo de nuevo.</string>
 </resources>

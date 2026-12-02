@@ -820,4 +820,13 @@
     <string name="handoff_posts_fmt">%1$d di %2$d post e messaggi</string>
     <string name="handoff_both_fmt">%1$d di %2$d post e messaggi · %3$d di %4$d foto e video</string>
     <string name="settings_start_over_failed">Impossibile cancellare la tua identità, quindi non è stato modificato nulla. Chiudi e riapri Haven, poi riprova.</string>
+    <string name="identity_recovery_title">Impossibile sbloccare la tua identità</string>
+    <string name="identity_recovery_body">Non è stato possibile sbloccare la tua identità salvata su questo dispositivo. Non è stato eliminato né modificato nulla. Può capitare brevemente subito dopo l\'avvio del telefono, quindi riprova prima.</string>
+    <string name="identity_recovery_try_again">Riprova</string>
+    <string name="identity_recovery_try_again_failed">Ancora impossibile sbloccarla. Non è stato modificato nulla.</string>
+    <string name="identity_recovery_erase">Cancella questa identità e ricomincia</string>
+    <string name="identity_recovery_erase_title">Cancellare questa identità?</string>
+    <string name="identity_recovery_erase_body">L\'identità e i messaggi di questo dispositivo andranno persi e non potranno essere ripristinati. Puoi riavere questa identità solo con la tua frase di recupero, se ne hai una.</string>
+    <string name="identity_recovery_erase_confirm">Cancella e ricomincia</string>
+    <string name="identity_recovery_erase_failed">Impossibile cancellare l\'identità, quindi non è stato riavviato nulla. Chiudi e riapri Haven, poi riprova.</string>
 </resources>

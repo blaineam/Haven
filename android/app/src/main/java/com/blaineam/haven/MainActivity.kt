@@ -94,6 +94,20 @@ class MainActivity : FragmentActivity() {
         com.blaineam.haven.core.QaStats.mark("activity_create")   // DEBUG launch timeline
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // The identity store must be unlockable BEFORE anything below touches HavenCore (the engine boot,
+        // the QA seed adoption, RootScreen). When it is not, show the recovery screen instead of crashing:
+        // it never erases by itself — see IdentityRecoveryScreen. Nothing is booted behind it.
+        if (!com.blaineam.haven.core.IdentityGate.open(this)) {
+            setContent {
+                HavenAppTheme {
+                    com.blaineam.haven.ui.IdentityRecoveryScreen(
+                        onTryAgain = { com.blaineam.haven.core.IdentityGate.open(this).also { if (it) recreate() } },
+                        onErase = { com.blaineam.haven.core.IdentityGate.eraseAndRestart(this) },
+                    )
+                }
+            }
+            return
+        }
         DemoEnv.configure(intent)   // DEBUG-only: arms demo mode from launch-intent extras
         if (BuildConfig.DEBUG) {
             // qa-cmd v2 driver (docs/QA.md): adopt the fleet seed BEFORE anything boots the engine

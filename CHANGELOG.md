@@ -14,6 +14,18 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 A maintenance release for every platform: the dependency and toolchain majors below, behavior-preserving, with the upstream security fixes they carry. Notes for stores are deliberately plain: nothing for users to redo, no change to who can read anything.
 
 ### Changed
+- Android: recovery screen for an identity that cannot be unlocked. `IdentityGate` probes the identity store at
+  launch BEFORE anything touches `HavenCore`; if it can't be opened or migrated (legacy migration incomplete,
+  Keystore key lost over existing data, legacy/new mismatch) the app shows `IdentityRecoveryScreen` instead of
+  crashing: a plain explanation that nothing was deleted or changed, a "Try again" button (re-runs the open;
+  success relaunches normally), and a clearly separate "Erase this identity and start over" that needs a second
+  confirmation stating the consequence (identity and messages lost; recoverable only with the recovery phrase).
+  Nothing is ever erased automatically. The erase wipes the identity stores and their Keystore keys (failing
+  loudly, never restarting on a partial wipe), then ALL other app data (the engine never booted there, so
+  engine-dependent resets would be no-ops and old contacts would otherwise attach to the new identity), then
+  restarts. Only the exception class is logged — no identity data. Localized in all 9 languages. Background
+  entry points (sync worker, boot service, car/Assistant cold starts) still fail loudly on a broken store until
+  the app is opened; only the UI path shows the recovery screen.
 - Android "Start over" no longer fails silently: the identity wipe (seed + seedless grant) now runs first and is not
   best-effort. If it fails, nothing else is wiped, the app is not restarted, and a message says the identity could
   not be erased (new `settings_start_over_failed`, all 9 languages). The remaining wipes stay best-effort.

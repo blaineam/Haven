@@ -820,4 +820,13 @@ Tout ce que vous publiez est chiffré de bout en bout pour votre cercle.</string
     <string name="handoff_posts_fmt">%1$d sur %2$d posts et messages</string>
     <string name="handoff_both_fmt">%1$d sur %2$d posts et messages · %3$d sur %4$d photos et vidéos</string>
     <string name="settings_start_over_failed">Impossible d\'effacer votre identité, rien n\'a donc été modifié. Fermez puis rouvrez Haven, puis réessayez.</string>
+    <string name="identity_recovery_title">Votre identité n\'a pas pu être déverrouillée</string>
+    <string name="identity_recovery_body">Votre identité enregistrée n\'a pas pu être déverrouillée sur cet appareil. Rien n\'a été supprimé ni modifié. Cela peut arriver brièvement juste après le démarrage du téléphone : réessayez d\'abord.</string>
+    <string name="identity_recovery_try_again">Réessayer</string>
+    <string name="identity_recovery_try_again_failed">Impossible de la déverrouiller pour l\'instant. Rien n\'a été modifié.</string>
+    <string name="identity_recovery_erase">Effacer cette identité et recommencer</string>
+    <string name="identity_recovery_erase_title">Effacer cette identité ?</string>
+    <string name="identity_recovery_erase_body">L\'identité et les messages de cet appareil seront perdus et ne pourront pas être récupérés. Vous ne pouvez retrouver cette identité qu\'avec votre phrase de récupération, si vous en avez une.</string>
+    <string name="identity_recovery_erase_confirm">Effacer et recommencer</string>
+    <string name="identity_recovery_erase_failed">L\'identité n\'a pas pu être effacée, rien n\'a donc été redémarré. Fermez puis rouvrez Haven, puis réessayez.</string>
 </resources>

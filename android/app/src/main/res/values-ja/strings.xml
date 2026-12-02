@@ -820,4 +820,13 @@
     <string name="handoff_posts_fmt">%2$d 件中 %1$d 件の投稿とメッセージ</string>
     <string name="handoff_both_fmt">投稿とメッセージ %2$d 件中 %1$d 件 · 写真とビデオ %4$d 件中 %3$d 件</string>
     <string name="settings_start_over_failed">IDを消去できなかったため、何も変更されていません。Havenを一度閉じて開き直してから、もう一度お試しください。</string>
+    <string name="identity_recovery_title">IDのロックを解除できませんでした</string>
+    <string name="identity_recovery_body">保存されているIDをこの端末で解除できませんでした。何も削除・変更されていません。端末の起動直後に一時的に起こることがあるため、まずもう一度お試しください。</string>
+    <string name="identity_recovery_try_again">もう一度試す</string>
+    <string name="identity_recovery_try_again_failed">まだ解除できません。何も変更されていません。</string>
+    <string name="identity_recovery_erase">このIDを消去してやり直す</string>
+    <string name="identity_recovery_erase_title">このIDを消去しますか？</string>
+    <string name="identity_recovery_erase_body">この端末のIDとメッセージは失われ、元に戻せません。リカバリーフレーズをお持ちの場合のみ、このIDを復元できます。</string>
+    <string name="identity_recovery_erase_confirm">消去してやり直す</string>
+    <string name="identity_recovery_erase_failed">IDを消去できなかったため、再起動していません。Havenを一度閉じて開き直し、もう一度お試しください。</string>
 </resources>

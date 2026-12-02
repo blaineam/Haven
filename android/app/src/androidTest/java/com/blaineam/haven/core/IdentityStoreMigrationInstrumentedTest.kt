@@ -158,4 +158,36 @@ class IdentityStoreMigrationInstrumentedTest {
         assertTrue("nothing was written to either store",
             ctx.getSharedPreferences("$seedless.ks", Context.MODE_PRIVATE).all.isEmpty())
     }
+
+    @Test fun the_launch_gate_reports_blocked_for_a_lost_key_over_data_and_erase_clears_everything() {
+        open(identity).edit().putString("master_seed_b64", seed).commit()
+        ks().deleteEntry(mac)
+        assertFalse(IdentityGate.open(ctx) { open(identity).getString("master_seed_b64", null) })
+        assertTrue(IdentityGate.blocked)
+
+        // The recovery screen's erase path, on real files and a real Keystore (throwaway names/aliases).
+        IdentityPrefsMigration.eraseWith(
+            names, { ctx.deleteSharedPreferences(it) },
+            { File(ctx.dataDir, "shared_prefs/$it.xml").exists() },
+            listOf(aes, mac, master), { ks().deleteEntry(it) }, { ks().containsAlias(it) },
+        )
+        assertFalse(legacyFile(identity).exists())
+        assertFalse(File(ctx.dataDir, "shared_prefs/$identity.ks.xml").exists())
+        assertFalse(ks().containsAlias(aes))
+        // After an erase the store is brand new: keys may be created again and it works.
+        val fresh = open(identity)
+        assertNull(fresh.getString("master_seed_b64", null))
+        fresh.edit().putString("master_seed_b64", "bmV3").commit()
+        assertEquals("bmV3", open(identity).getString("master_seed_b64", null))
+        assertTrue(IdentityGate.open(ctx) { })
+    }
+
+    /**
+     * Manual emulator check only (does nothing unless `-e destroyRealMacAlias yes` is passed): deletes the REAL
+     * app's MAC key so the next launch hits the recovery screen. Destroys the on-device identity — emulators only.
+     */
+    @Test fun manual_destroy_real_mac_alias_for_the_recovery_screen_check() {
+        org.junit.Assume.assumeTrue(androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("destroyRealMacAlias") == "yes")
+        ks().deleteEntry(AndroidKeystoreCipher.MAC_ALIAS)
+    }
 }

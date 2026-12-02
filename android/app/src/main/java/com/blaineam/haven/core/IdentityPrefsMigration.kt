@@ -92,6 +92,39 @@ internal object IdentityPrefsMigration {
             "identity store migration incomplete; refusing to start with an empty identity store (legacy data is untouched)")
     }
 
+    /**
+     * Destroy every identity store and the Keystore keys that seal them, for the recovery screen's explicit
+     * "erase this identity". Works even when the stores cannot be opened (that is why it exists). THROWS if
+     * anything survives, so the caller never restarts into a half-erased state.
+     */
+    internal fun eraseWith(
+        names: List<String>,
+        deleteStore: (String) -> Unit,
+        storeExists: (String) -> Boolean,
+        aliases: List<String>,
+        deleteAlias: (String) -> Unit,
+        aliasExists: (String) -> Boolean,
+    ) {
+        val stores = names.flatMap { listOf(it, "$it.ks") }
+        stores.forEach { runCatching { deleteStore(it) } }
+        aliases.forEach { runCatching { deleteAlias(it) } }
+        val left = stores.filter(storeExists) + aliases.filter(aliasExists)
+        if (left.isNotEmpty()) throw IllegalStateException("identity erase incomplete (${left.size} item(s) remain)")
+    }
+
+    fun eraseAll(context: Context) {
+        val app = context.applicationContext
+        val ks = KeyStore.getInstance(AndroidKeystoreCipher.PROVIDER).apply { load(null) }
+        eraseWith(
+            names = STORES,
+            deleteStore = { app.deleteSharedPreferences(it) },
+            storeExists = { File(app.dataDir, "shared_prefs/$it.xml").exists() || File(app.dataDir, "shared_prefs/$it.bak").exists() },
+            aliases = listOf(AndroidKeystoreCipher.AES_ALIAS, AndroidKeystoreCipher.MAC_ALIAS, LEGACY_MASTER_KEY_ALIAS),
+            deleteAlias = { ks.deleteEntry(it) },
+            aliasExists = { ks.containsAlias(it) },
+        )
+    }
+
     @Synchronized
     fun open(
         context: Context,

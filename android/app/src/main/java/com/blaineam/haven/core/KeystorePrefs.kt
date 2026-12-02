@@ -25,19 +25,34 @@ internal interface ValueCipher {
 }
 
 /**
+ * Key-provisioning policy, kept pure so it is unit-testable: an existing key is used; a MISSING key is
+ * only created when [allowCreate] (the store holds no entries yet). A missing key over a store that
+ * already has data means the key was lost or regenerated, and silently minting a fresh one would make
+ * every existing entry look absent and let the caller create a throwaway identity — so it throws.
+ */
+internal fun <T : Any> provisionKey(existing: T?, allowCreate: Boolean, what: String, create: () -> T): T =
+    existing ?: if (allowCreate) create() else throw IllegalStateException(
+        "$what is missing but the identity store already has data; refusing to create a new key over it")
+
+/**
  * AES-256-GCM values + HMAC-SHA256 name tags, both keys generated inside and never leaving the Android
  * Keystore (not exportable, no user-auth requirement — same posture as the Jetpack security-crypto
- * store this replaces). Keys are created only when absent; a lost key makes existing entries fail to
- * OPEN (a loud error), never silently read as empty.
+ * store this replaces). Keys are created ONLY while the store is empty ([allowCreate]); a lost key over
+ * existing data fails loudly instead of reading as empty. Note this guards against a lost KEY; it does
+ * not make the Keystore itself more available than before.
  */
-internal class AndroidKeystoreCipher : ValueCipher {
+internal class AndroidKeystoreCipher(
+    private val allowCreate: () -> Boolean,
+    private val aesAlias: String = AES_ALIAS,
+    private val macAlias: String = MAC_ALIAS,
+) : ValueCipher {
     private fun keyStore(): KeyStore = KeyStore.getInstance(PROVIDER).apply { load(null) }
 
     private fun aesKey(): SecretKey = synchronized(lock) {
-        (keyStore().getKey(AES_ALIAS, null) as? SecretKey) ?: run {
+        provisionKey(keyStore().getKey(aesAlias, null) as? SecretKey, allowCreate(), "AES key $aesAlias") {
             val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, PROVIDER)
             gen.init(
-                KeyGenParameterSpec.Builder(AES_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                KeyGenParameterSpec.Builder(aesAlias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                     .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                     .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                     .setKeySize(256)
@@ -48,9 +63,9 @@ internal class AndroidKeystoreCipher : ValueCipher {
     }
 
     private fun macKey(): SecretKey = synchronized(lock) {
-        (keyStore().getKey(MAC_ALIAS, null) as? SecretKey) ?: run {
+        provisionKey(keyStore().getKey(macAlias, null) as? SecretKey, allowCreate(), "MAC key $macAlias") {
             val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256, PROVIDER)
-            gen.init(KeyGenParameterSpec.Builder(MAC_ALIAS, KeyProperties.PURPOSE_SIGN).build())
+            gen.init(KeyGenParameterSpec.Builder(macAlias, KeyProperties.PURPOSE_SIGN).build())
             gen.generateKey()
         }
     }
@@ -92,8 +107,9 @@ internal class AndroidKeystoreCipher : ValueCipher {
  * Deliberately narrow: only the String operations the identity stores use (`getString`, `contains`, and
  * an editor with `putString`/`remove`/`clear`) exist. Everything else throws
  * [UnsupportedOperationException] rather than silently storing something unencrypted. A value that is
- * present but cannot be opened THROWS from [getString]; it is never returned as the default, so a
- * failed read can never be mistaken for an absent identity (the rule documented in [HavenCore]).
+ * present but cannot be opened THROWS from [getString]; it is never returned as the default. Together
+ * with [AndroidKeystoreCipher] refusing to mint keys over existing data, a failed read is not mistaken
+ * for an absent identity by this class (callers must still not swallow the exception — see [HavenCore]).
  */
 internal class KeystorePrefs(
     private val backing: SharedPreferences,

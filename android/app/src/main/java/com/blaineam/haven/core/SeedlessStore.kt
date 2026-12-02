@@ -41,11 +41,10 @@ object SeedlessStore {
         prefs = IdentityPrefsMigration.open(appContext, PREFS)
     }
 
-    /** True once an enrollment grant has been installed — the app boots into seedless mode. A read
-     *  failure is treated as "not seedless" only because the Keystore-backed store has no pre-unlock
-     *  window (see HavenCore); it is never used to DELETE a stored identity. */
-    fun isSeedless(): Boolean =
-        ::prefs.isInitialized && runCatching { prefs.contains(KEY_BUNDLE) }.getOrDefault(false)
+    /** True once an enrollment grant has been installed — the app boots into seedless mode. This is the
+     *  seeded-vs-seedless DECISION, so a failed read THROWS rather than answering "not seedless": a false
+     *  negative would make a seedless-enrolled device mint a seeded throwaway account. */
+    fun isSeedless(): Boolean = ::prefs.isInitialized && prefs.contains(KEY_BUNDLE)
 
     private fun bytes(key: String): ByteArray? =
         runCatching { prefs.getString(key, null)?.let { Base64.decode(it, Base64.NO_WRAP) } }.getOrNull()

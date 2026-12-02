@@ -13,9 +13,10 @@ import uniffi.haven_ffi.selfTest
  * Rust [Account] object from the shared `haven_ffi` core.
  *
  * Mirrors the iOS keychain rule from memory: a *locked* read must never be confused with an
- * *absent* key, or we'd overwrite a real identity with a throwaway one. The identity store
- * does not have the pre-unlock window the iOS Keychain does, but we keep the same "only generate
- * when truly absent" contract.
+ * *absent* key, or we'd overwrite a real identity with a throwaway one. Android can still fail a
+ * Keystore read transiently (TEE hiccup at boot), so the store fails LOUDLY: a value that can't be
+ * opened throws, the migration from the old store refuses to hand back an empty store, and nothing on
+ * the read path may swallow those exceptions. We only generate when the store is verifiably empty.
  */
 class HavenCore private constructor(
     private val prefs: SharedPreferences,

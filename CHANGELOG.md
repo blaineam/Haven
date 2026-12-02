@@ -18,8 +18,12 @@ A maintenance release for every platform: the dependency and toolchain majors be
   `EncryptedSharedPreferences` to `KeystorePrefs` — AES-256-GCM values bound to their name, HMAC-tagged
   names, both keys non-exportable in the Android Keystore. Existing installs migrate once on first
   launch: values are copied, read back and verified before the old store and its Keystore master key are
-  deleted, and any failure leaves the old store in place to retry. A value that can't be opened still
-  throws (never reads as "absent"). Verified on-device by upgrading an install in place: same identity,
+  deleted. If the old store can't be fully read and verified (retried 3x) the app THROWS at startup instead
+  of opening an empty store, so a transient Keystore failure can never mint a throwaway identity; the old
+  store is deleted only after every value is read back identical from the new one, and a value that
+  differs between the two stores is never auto-resolved. A lost Keystore key over existing data throws
+  rather than being regenerated, `SeedlessStore.isSeedless()` no longer swallows read errors, and a value
+  that can't be opened still throws (never reads as "absent"). Verified on-device by upgrading an install in place: same identity,
   old files gone. Downgrading to a build older than this one after migrating loses the on-device
   identity (it would be re-created), so restore from the seed backup first. `security-crypto` remains
   only for the one-time legacy read and can be removed in a later release.

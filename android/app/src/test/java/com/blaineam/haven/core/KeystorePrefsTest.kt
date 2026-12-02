@@ -115,12 +115,89 @@ class KeystorePrefsTest {
         assertTrue(deleted)
     }
 
-    @Test fun migration_never_overwrites_a_value_the_new_store_already_has() {
-        val legacy = FakePrefs().also { it.data["master_seed_b64"] = "old" }
+    @Test fun disagreeing_values_keep_legacy_and_fail_instead_of_letting_either_side_win() {
+        val legacy = FakePrefs().also { it.data["master_seed_b64"] = "real" }
         val target = KeystorePrefs(FakePrefs(), SoftCipher())
-        target.edit().putString("master_seed_b64", "newer").commit()
-        assertTrue(IdentityPrefsMigration.migrate({ legacy }, target) {})
-        assertEquals("newer", target.getString("master_seed_b64", null))
+        target.edit().putString("master_seed_b64", "throwaway").commit()
+        var deleted = false
+        assertFalse(IdentityPrefsMigration.migrate({ legacy }, target) { deleted = true })
+        assertFalse(deleted)
+        assertEquals("real", legacy.data["master_seed_b64"])
+        assertEquals("throwaway", target.getString("master_seed_b64", null))
+    }
+
+    @Test fun a_kill_between_commit_and_delete_is_completed_by_the_next_launch_with_the_real_seed() {
+        val legacy = FakePrefs().also { it.data["master_seed_b64"] = "real" }
+        val backing = FakePrefs(); val c = SoftCipher()
+        // Launch 1: values committed to the new store, process dies before deleteLegacy runs.
+        runCatching { IdentityPrefsMigration.migrate({ legacy }, KeystorePrefs(backing, c)) { throw IllegalStateException("killed") } }
+        assertTrue(legacy.data.containsKey("master_seed_b64"))
+        // Launch 2: legacy still present, new store already has the SAME value.
+        var deleted = false
+        val target2 = KeystorePrefs(backing, c)
+        assertTrue(IdentityPrefsMigration.migrate({ legacy }, target2) { deleted = true })
+        assertTrue(deleted)
+        assertEquals("real", target2.getString("master_seed_b64", null))
+    }
+
+    @Test fun seeded_and_seedless_stores_migrate_independently() {
+        val seededLegacy = FakePrefs().also { it.data["master_seed_b64"] = "seed" }
+        val seedlessLegacy = FakePrefs().also { it.data["account_bundle_b64"] = "bundle"; it.data["self_sync_key_b64"] = "key" }
+        val seeded = KeystorePrefs(FakePrefs(), SoftCipher())
+        val seedless = KeystorePrefs(FakePrefs(), SoftCipher())
+        var seedlessDeleted = false
+        assertTrue(IdentityPrefsMigration.migrate({ seededLegacy }, seeded) {})
+        // seedless legacy unreadable: must not be treated as "no seedless grant"
+        assertFalse(IdentityPrefsMigration.migrate({ throw IllegalStateException("tee") }, seedless) { seedlessDeleted = true })
+        assertFalse(seedless.contains("account_bundle_b64")); assertFalse(seedlessDeleted)
+        assertTrue(IdentityPrefsMigration.migrate({ seedlessLegacy }, seedless) { seedlessDeleted = true })
+        assertEquals("bundle", seedless.getString("account_bundle_b64", null))
+        assertEquals("key", seedless.getString("self_sync_key_b64", null))
+        assertEquals("seed", seeded.getString("master_seed_b64", null))
+    }
+
+    @Test fun a_legacy_store_that_never_migrates_throws_instead_of_returning_an_empty_store() {
+        var tries = 0; var slept = 0
+        val e = assertThrows(IllegalStateException::class.java) {
+            IdentityPrefsMigration.ensureMigrated(legacyExists = true, attempts = 3, sleep = { slept++ }) { tries++; false }
+        }
+        assertEquals(3, tries); assertEquals(2, slept)
+        assertTrue(e.message!!.contains("refusing"))
+    }
+
+    @Test fun a_transient_legacy_failure_is_retried_and_then_succeeds() {
+        var tries = 0
+        IdentityPrefsMigration.ensureMigrated(legacyExists = true, sleep = {}) { ++tries == 2 }
+        assertEquals(2, tries)
+    }
+
+    @Test fun an_exception_in_an_attempt_counts_as_a_failed_attempt() {
+        assertThrows(IllegalStateException::class.java) {
+            IdentityPrefsMigration.ensureMigrated(legacyExists = true, sleep = {}) { throw RuntimeException("keystore") }
+        }
+    }
+
+    @Test fun no_legacy_store_means_nothing_to_do() {
+        var tries = 0
+        IdentityPrefsMigration.ensureMigrated(legacyExists = false) { tries++; false }
+        assertEquals(0, tries)
+    }
+
+    @Test fun a_missing_key_over_existing_data_throws_but_an_empty_store_may_create_one() {
+        assertEquals("k", provisionKey("k", allowCreate = false, what = "AES") { "new" })
+        assertEquals("new", provisionKey<String>(null, allowCreate = true, what = "AES") { "new" })
+        assertThrows(IllegalStateException::class.java) { provisionKey<String>(null, allowCreate = false, what = "AES") { "new" } }
+    }
+
+    @Test fun corrupted_ciphertext_throws() {
+        val backing = FakePrefs(); val c = SoftCipher()
+        val p = KeystorePrefs(backing, c)
+        p.edit().putString("k", "v").commit()
+        val tag = c.tag("k")
+        val raw = java.util.Base64.getDecoder().decode(backing.data[tag] as String)
+        raw[raw.size - 1] = (raw[raw.size - 1].toInt() xor 1).toByte()
+        backing.data[tag] = java.util.Base64.getEncoder().encodeToString(raw)
+        assertThrows(Exception::class.java) { p.getString("k", null) }
     }
 
     @Test fun an_unreadable_legacy_store_is_kept_untouched() {
@@ -128,6 +205,13 @@ class KeystorePrefsTest {
         val ok = IdentityPrefsMigration.migrate({ throw IllegalStateException("keystore locked") },
             KeystorePrefs(FakePrefs(), SoftCipher())) { deleted = true }
         assertFalse(ok); assertFalse(deleted)
+    }
+
+    @Test fun a_legacy_read_that_silently_drops_entries_keeps_the_legacy_store() {
+        val legacy = FakePrefs().also { it.data["a"] = "1" }   // library only decrypted 1 of 2 entries
+        var deleted = false
+        assertFalse(IdentityPrefsMigration.migrate({ legacy }, KeystorePrefs(FakePrefs(), SoftCipher()), legacyEntryCount = { 2 }) { deleted = true })
+        assertFalse(deleted)
     }
 
     @Test fun a_non_string_legacy_value_keeps_the_legacy_store() {

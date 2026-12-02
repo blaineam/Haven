@@ -13,12 +13,16 @@ import java.security.KeyStore
  * [KeystorePrefs] and, once, moves anything an older build kept in the deprecated
  * `EncryptedSharedPreferences` across.
  *
- * The migration is built so a failure can never cost an identity:
- *  - the legacy file is only READ until every value has been written to the new store AND read back
- *    equal; only then is it deleted;
- *  - if the new store already holds a name, it wins (never overwritten by an older value);
- *  - any legacy read error, non-string value, or write/verify failure leaves the legacy store untouched
- *    and the app keeps working from it next launch (the migration simply retries).
+ * Hard rules, because the value being moved is the account identity:
+ *  - **Never hand back an empty store while a legacy store still exists.** If the legacy store can't be
+ *    read or migrated (after a few retries) [open] THROWS, so the app fails loudly and retryably, as it
+ *    did before, instead of letting `HavenCore` mint a throwaway identity next to the real one.
+ *  - **Never delete the legacy store until EVERY legacy value is verifiably in the new store.** That
+ *    means each key is read back (decrypted) from the new store and compared to the legacy value — not
+ *    merely "present". If both stores hold a key with different values, nothing is deleted and [open]
+ *    throws; neither side silently wins.
+ *  - The legacy store is read-only until that verification passes, so a kill at any point (including
+ *    between the new store's commit and the legacy delete) leaves a state the next launch completes.
  *
  * `androidx.security:security-crypto` stays as a dependency ONLY for this read; drop it (and this
  * file's legacy half) once old installs have had time to upgrade.
@@ -28,52 +32,97 @@ internal object IdentityPrefsMigration {
     private const val LEGACY_MASTER_KEY_ALIAS = "_androidx_security_master_key_"
     private val STORES = listOf("haven.identity", "haven.seedless")
 
-    /** Pure migration step, JVM-testable. Returns true when the legacy store is gone afterwards. */
-    fun migrate(legacy: () -> SharedPreferences, target: SharedPreferences, deleteLegacy: () -> Unit): Boolean {
-        val old: Map<String, *> = try { legacy().all } catch (e: Throwable) {
-            Log.w(TAG, "legacy store unreadable; keeping it", e); return false
-        }
-        if (old.values.any { it !is String }) { Log.w(TAG, "legacy store has non-string values; keeping it"); return false }
-        val wrote = LinkedHashMap<String, String>()
+    /** One migration attempt, JVM-testable. True only when the legacy store is verifiably fully copied and deleted. */
+    fun migrate(
+        legacy: () -> SharedPreferences,
+        target: SharedPreferences,
+        legacyEntryCount: (() -> Int)? = null,
+        deleteLegacy: () -> Unit,
+    ): Boolean {
         try {
-            for ((k, v) in old) {
-                if (!target.contains(k)) wrote[k] = v as String
+            val old: Map<String, *> = legacy().all
+            if (old.values.any { it !is String }) { Log.w(TAG, "legacy store has non-string values; keeping it"); return false }
+            // The library can quietly drop entries it can't decrypt (e.g. after it regenerates a damaged
+            // keyset). Cross-check against the raw entry count so a partial read can never look complete.
+            legacyEntryCount?.invoke()?.let { n ->
+                if (n != old.size) { Log.e(TAG, "legacy store has $n entries but only ${old.size} decrypted; keeping it"); return false }
             }
-            if (wrote.isNotEmpty()) {
+            val pending = LinkedHashMap<String, String>()
+            for ((k, v) in old) {
+                if (target.contains(k)) {
+                    // Both stores hold this name: only fine when they agree (e.g. a previous attempt was
+                    // killed after committing but before deleting). A mismatch is never auto-resolved.
+                    if (target.getString(k, null) != v) { Log.e(TAG, "legacy and new store disagree on a value; keeping both"); return false }
+                } else pending[k] = v as String
+            }
+            if (pending.isNotEmpty()) {
                 val e = target.edit()
-                for ((k, v) in wrote) e.putString(k, v)
+                for ((k, v) in pending) e.putString(k, v)
                 if (!e.commit()) return false
             }
-            for ((k, v) in wrote) if (target.getString(k, null) != v) return false
+            // Verify EVERY legacy value by decrypting it back out of the new store.
+            for ((k, v) in old) if (target.getString(k, null) != v) return false
         } catch (e: Throwable) {
-            Log.w(TAG, "migration write/verify failed; keeping legacy store", e); return false
+            Log.w(TAG, "migration attempt failed; keeping legacy store", e); return false
         }
         deleteLegacy()
         return true
     }
 
-    @Synchronized
-    fun open(context: Context, name: String): SharedPreferences {
-        val app = context.applicationContext
-        val target = KeystorePrefs(app.getSharedPreferences("$name.ks", Context.MODE_PRIVATE), AndroidKeystoreCipher())
-        if (legacyFile(app, name).exists()) {
-            val done = runCatching {
-                migrate(
-                    legacy = { legacyPrefs(app, name) },
-                    target = target,
-                    deleteLegacy = { deleteLegacy(app, name) },
-                )
-            }.getOrDefault(false)
-            if (done && STORES.none { legacyFile(app, it).exists() }) dropLegacyMasterKey()
+    /**
+     * Run [attempt] until it succeeds (up to [attempts] tries, pausing between) when a legacy store
+     * exists; THROW if it never does. Returning normally means it is safe to use the new store.
+     */
+    fun ensureMigrated(
+        legacyExists: Boolean,
+        attempts: Int = 3,
+        pauseMs: Long = 250,
+        sleep: (Long) -> Unit = { Thread.sleep(it) },
+        attempt: () -> Boolean,
+    ) {
+        if (!legacyExists) return
+        repeat(attempts) { i ->
+            if (runCatching { attempt() }.getOrDefault(false)) return
+            if (i < attempts - 1) sleep(pauseMs)
         }
+        throw IllegalStateException(
+            "identity store migration incomplete; refusing to start with an empty identity store (legacy data is untouched)")
+    }
+
+    @Synchronized
+    fun open(
+        context: Context,
+        name: String,
+        allNames: List<String> = STORES,
+        masterKeyAlias: String = LEGACY_MASTER_KEY_ALIAS,
+        aesAlias: String = AndroidKeystoreCipher.AES_ALIAS,
+        macAlias: String = AndroidKeystoreCipher.MAC_ALIAS,
+    ): SharedPreferences {
+        val app = context.applicationContext
+        val backing = app.getSharedPreferences("$name.ks", Context.MODE_PRIVATE)
+        val target = KeystorePrefs(backing, AndroidKeystoreCipher({ backing.all.isEmpty() }, aesAlias, macAlias))
+        val legacyExists = legacyFile(app, name).exists()
+        ensureMigrated(legacyExists) {
+            migrate(
+                legacy = { legacyPrefs(app, name, masterKeyAlias) },
+                target = target,
+                legacyEntryCount = { rawLegacyEntryCount(app, name) },
+                deleteLegacy = { deleteLegacy(app, name, masterKeyAlias) },
+            )
+        }
+        if (legacyExists && allNames.none { legacyFile(app, it).exists() }) dropLegacyMasterKey(masterKeyAlias)
         return target
     }
+
+    /** Data entries physically present in the legacy file (its two reserved keyset records excluded). */
+    private fun rawLegacyEntryCount(app: Context, name: String): Int =
+        app.getSharedPreferences(name, Context.MODE_PRIVATE).all.keys.count { !it.startsWith("__androidx_security_crypto_encrypted_prefs_") }
 
     private fun legacyFile(app: Context, name: String) = File(app.dataDir, "shared_prefs/$name.xml")
 
     @Suppress("DEPRECATION")
-    private fun legacyPrefs(app: Context, name: String): SharedPreferences {
-        val masterKey = MasterKey.Builder(app).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
+    private fun legacyPrefs(app: Context, name: String, alias: String): SharedPreferences {
+        val masterKey = MasterKey.Builder(app, alias).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
         return EncryptedSharedPreferences.create(
             app, name, masterKey,
             EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
@@ -81,14 +130,14 @@ internal object IdentityPrefsMigration {
         )
     }
 
-    private fun deleteLegacy(app: Context, name: String) {
-        runCatching { legacyPrefs(app, name).edit().clear().commit() }
+    private fun deleteLegacy(app: Context, name: String, alias: String) {
+        runCatching { legacyPrefs(app, name, alias).edit().clear().commit() }
         app.deleteSharedPreferences(name)
     }
 
-    private fun dropLegacyMasterKey() {
+    private fun dropLegacyMasterKey(alias: String) {
         runCatching {
-            KeyStore.getInstance(AndroidKeystoreCipher.PROVIDER).apply { load(null) }.deleteEntry(LEGACY_MASTER_KEY_ALIAS)
+            KeyStore.getInstance(AndroidKeystoreCipher.PROVIDER).apply { load(null) }.deleteEntry(alias)
         }
     }
 }

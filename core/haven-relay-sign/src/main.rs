@@ -89,14 +89,14 @@ fn load_seed(args: &[String]) -> Result<[u8; 32], String> {
 }
 
 fn keygen(args: &[String]) -> Result<(), String> {
-    use rand::RngCore;
+    use rand::TryRng;
     let out = flag(args, "--out").ok_or("keygen needs --out FILE")?;
     let out = Path::new(&out);
     if out.exists() {
         return Err(format!("{} already exists — refusing to overwrite a signing key", out.display()));
     }
     let mut seed = [0u8; 32];
-    rand::rngs::OsRng.fill_bytes(&mut seed);
+    rand::rngs::SysRng.try_fill_bytes(&mut seed).expect("OS CSPRNG unavailable");
     write_private(out, &format!("{}\n", data_encoding::BASE64.encode(&seed)))?;
     let pk = sig::public_key(&seed);
     // Only PUBLIC material is printed.

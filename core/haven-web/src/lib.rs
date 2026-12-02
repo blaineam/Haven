@@ -63,7 +63,7 @@ fn now_secs() -> u64 {
 pub fn generate_device_seed() -> Vec<u8> {
     let mut s = [0u8; 32];
     // getrandom's `js` backend: `crypto.getRandomValues`.
-    rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut s);
+    rand::TryRng::try_fill_bytes(&mut rand::rngs::SysRng, &mut s).expect("OS CSPRNG unavailable");
     s.to_vec()
 }
 

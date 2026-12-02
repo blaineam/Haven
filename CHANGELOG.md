@@ -18,6 +18,14 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   deprecations for `rememberModalBottomSheetState`, state-less `BasicTextField`,
   `PasswordVisualTransformation` and `rememberTransformableState`; migrating them is a follow-up.
 
+- Rust dependency majors (core + desktop): rand 0.8 → 0.10, sha2 0.10 → 0.11 (with hkdf 0.13 and
+  hmac 0.13, which it requires), uniffi 0.31 → 0.33, windows-sys 0.59 → 0.61, plus the minor/patch
+  lockfile group. Behavior-preserving: new known-answer tests pin SHA-256 / HKDF / HMAC vectors and
+  the bytes of seed-derived identity and TreeKEM node keys, captured from the pre-migration tree.
+  Every key, nonce and token still comes from the OS CSPRNG (`SysRng` on rand 0.10, `OsRng` on
+  `rand_core` 0.6 in `haven-p2p`, which ML-KEM / X25519 pin). Generated Swift/Kotlin FFI bindings
+  keep the same public API.
+
 ### Fixed
 - Code-scanning cleanups with no product change: the browser-client dev server no longer returns error
   details to the page, and the push-worker tests match hosts by parsed hostname.

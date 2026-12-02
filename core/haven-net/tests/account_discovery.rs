@@ -20,7 +20,7 @@
 
 use std::time::Duration;
 
-use rand::RngCore;
+use rand::Rng;
 
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
@@ -32,7 +32,7 @@ async fn account_record_round_trips_through_the_public_directory() {
     // A throwaway ACCOUNT key, distinct from the endpoint's own key — exactly the production shape
     // (the account is an identity, the endpoint is a device).
     let mut account_seed = [0u8; 32];
-    rand::thread_rng().fill_bytes(&mut account_seed);
+    rand::rng().fill_bytes(&mut account_seed);
     let account_hex = hex(
         ed25519_dalek::SigningKey::from_bytes(&account_seed)
             .verifying_key()
@@ -44,7 +44,7 @@ async fn account_record_round_trips_through_the_public_directory() {
     let devices: Vec<String> = (1u8..=2)
         .map(|i| {
             let mut s = [0u8; 32];
-            rand::thread_rng().fill_bytes(&mut s);
+            rand::rng().fill_bytes(&mut s);
             s[0] = i;
             hex(ed25519_dalek::SigningKey::from_bytes(&s).verifying_key().as_bytes())
         })
@@ -81,7 +81,7 @@ async fn an_account_that_never_published_resolves_empty_not_an_error() {
     // (callers keep every existing dial path) and never as an error or as "this account has no
     // devices" — the difference between additive discovery and a regression.
     let mut seed = [0u8; 32];
-    rand::thread_rng().fill_bytes(&mut seed);
+    rand::rng().fill_bytes(&mut seed);
     let unknown = hex(ed25519_dalek::SigningKey::from_bytes(&seed).verifying_key().as_bytes());
 
     let node = haven_net::Node::spawn([9u8; 32], std::sync::Arc::new(|_, _| {}))

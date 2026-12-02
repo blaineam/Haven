@@ -20,8 +20,8 @@
 //! PURE, like `treekem.rs`: no engine state. Randomness enters only through
 //! [`KeyPackage::generate`]; [`KeyPackage::build`] is deterministic for tests and vectors.
 
-use rand::rngs::OsRng;
-use rand::RngCore;
+use rand_core::OsRng;
+use rand_core::RngCore;
 
 use crate::device::DeviceCredential;
 use crate::identity::{HavenId, Identity};

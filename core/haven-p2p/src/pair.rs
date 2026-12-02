@@ -29,8 +29,8 @@
 //! Pure like `enroll.rs`: no clock, and the only randomness is the explicit CSPRNG in
 //! [`PairCode::issue`] and the nonce in [`pair_offer_wire`].
 
-use rand::rngs::OsRng;
-use rand::RngCore;
+use rand_core::OsRng;
+use rand_core::RngCore;
 
 use crate::identity::HavenId;
 use crate::wire::{lp, Reader, WireTag};

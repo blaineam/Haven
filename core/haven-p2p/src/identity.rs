@@ -20,8 +20,8 @@ use ml_dsa::{
     Signer as _, SigningKey as DsaSigningKey, Verifier as _, VerifyingKey as DsaVerifyingKey, B32,
 };
 use ml_kem::{Encoded, EncodedSizeUser, KemCore, MlKem768};
-use rand::rngs::OsRng;
-use rand::{RngCore, SeedableRng};
+use rand_core::OsRng;
+use rand_core::{RngCore, SeedableRng};
 use rand_chacha::ChaCha20Rng;
 use sha2::Sha256;
 use x25519_dalek::{PublicKey as XPublicKey, StaticSecret as XStaticSecret};

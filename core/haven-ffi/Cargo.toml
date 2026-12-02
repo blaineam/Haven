@@ -41,12 +41,12 @@ serde_json = "1.0.150"
 haven-net = { version = "0.0.1", path = "../haven-net" }
 haven-s3 = { path = "../haven-s3" }
 tokio = { version = "1.52.3", features = ["rt-multi-thread"] }
-uniffi = { version = "0.31.2", features = ["cli", "tokio"] }
+uniffi = { version = "0.33.0", features = ["cli", "tokio"] }
 
 # Browser build: UniFFI still expands the same `#[uniffi::export]` items (one source of truth for
 # the API), but in its single-threaded wasm mode — no CLI/bindgen, no tokio.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-uniffi = { version = "0.31.2", default-features = false, features = ["wasm-unstable-single-threaded"] }
+uniffi = { version = "0.33.0", default-features = false, features = ["wasm-unstable-single-threaded"] }
 # The page clock behind `clock` (already in the tree via iroh).
 web-time = "1"
 

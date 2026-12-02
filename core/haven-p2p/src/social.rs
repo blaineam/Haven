@@ -25,8 +25,8 @@
 
 use std::collections::BTreeMap;
 
-use rand::rngs::OsRng;
-use rand::RngCore;
+use rand_core::OsRng;
+use rand_core::RngCore;
 use serde::{Deserialize, Serialize};
 
 use crate::crypto::{decapsulate, encapsulate_to, open, seal, Encapsulation};

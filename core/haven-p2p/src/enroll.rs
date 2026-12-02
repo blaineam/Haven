@@ -24,8 +24,8 @@
 //! the only RNG is the explicit CSPRNG in [`EnrollTicket::issue`]) so it is deterministic and
 //! testable on every platform, including WASM.
 
-use rand::rngs::OsRng;
-use rand::RngCore;
+use rand_core::OsRng;
+use rand_core::RngCore;
 
 use crate::device::{open_self_sync_key, ContactDevices, DeviceCredential, DeviceList};
 use crate::identity::{HavenId, Identity};

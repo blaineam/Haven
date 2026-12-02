@@ -38,8 +38,8 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use rand::rngs::OsRng;
-use rand::RngCore;
+use rand::rngs::SysRng;
+use rand::TryRng;
 
 pub const RELAY_MAGIC: &[u8; 4] = b"HVR1";
 /// Frame type byte the APPS use for a relay-forward request (iOS/Android/desktop `[9]…`). Kept in
@@ -76,7 +76,7 @@ impl RoutingFrame {
     /// Build a frame addressed to one or more destination node ids with a fresh msg_id.
     pub fn new(dest: Vec<[u8; 32]>, payload: Vec<u8>, ttl: u8) -> Self {
         let mut msg_id = [0u8; 16];
-        OsRng.fill_bytes(&mut msg_id);
+        SysRng.try_fill_bytes(&mut msg_id).expect("OS CSPRNG unavailable");
         Self { ttl, msg_id, dest, payload }
     }
 

@@ -898,10 +898,10 @@ fn circle_creator_tag(creator: &[u8; 32]) -> [u8; 16] {
 /// account the id commits to can be its creator. The random tail keeps two circles the same account
 /// creates distinct.
 pub fn mint_owned_circle_id(creator: &[u8; 32]) -> String {
-    use rand::RngCore;
+    use rand_core::RngCore;
     let mut raw = [0u8; 32];
     raw[..16].copy_from_slice(&circle_creator_tag(creator));
-    rand::rngs::OsRng.fill_bytes(&mut raw[16..]);
+    rand_core::OsRng.fill_bytes(&mut raw[16..]);
     format!("{OWNED_CIRCLE_PREFIX}{}", data_encoding::BASE32_NOPAD.encode(&raw))
 }
 

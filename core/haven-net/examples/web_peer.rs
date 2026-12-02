@@ -31,7 +31,7 @@ async fn main() -> anyhow::Result<()> {
     set_endpoint_policy(EndpointPolicy::haven_only([url]));
 
     let mut secret = [0u8; 32];
-    rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut secret);
+    rand::TryRng::try_fill_bytes(&mut rand::rngs::SysRng, &mut secret).expect("OS CSPRNG unavailable");
     let slot: Arc<OnceLock<Arc<Node>>> = Arc::new(OnceLock::new());
     let rt = tokio::runtime::Handle::current();
     let handler: InboundHandler = {

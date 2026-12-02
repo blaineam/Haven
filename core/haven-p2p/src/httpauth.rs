@@ -38,7 +38,7 @@ pub fn auth_header_at(node_secret: &[u8; 32], token: &str, method: &str, key: &s
     let sk = SigningKey::from_bytes(node_secret);
     let node = hex(sk.verifying_key().as_bytes());
     let mut n = [0u8; 16];
-    rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut n);
+    rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut n);
     let nonce = hex(&n);
     let digest = body_digest(body);
     let sig = sk.sign(&transcript(token, method, key, ts, &nonce, &digest));

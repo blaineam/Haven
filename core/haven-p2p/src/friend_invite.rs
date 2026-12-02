@@ -25,8 +25,8 @@
 //! a grant. Everything here is pure (no clock, no I/O; the only RNG is the explicit CSPRNG in
 //! [`FriendTicket::issue`]) so it is deterministic and testable on every platform.
 
-use rand::rngs::OsRng;
-use rand::RngCore;
+use rand_core::OsRng;
+use rand_core::RngCore;
 
 use crate::crypto;
 use crate::identity::HavenId;

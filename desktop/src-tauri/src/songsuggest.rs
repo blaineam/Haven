@@ -491,9 +491,9 @@ pub async fn song(
     month: u32,
     exclude: &HashSet<String>,
 ) -> Option<HavenTrack> {
-    use rand::seq::SliceRandom;
+    use rand::seq::IndexedRandom;
     let pool = suggestions(themes, genre, year, month, exclude, 8).await;
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
     pool.choose(&mut rng).cloned()
 }
 
@@ -519,7 +519,7 @@ pub struct HavenTrack {
 /// is what supplies the variety. (Android `rankedByEra` does exactly this.)
 fn ranked_by_era(mut hits: Vec<Track>) -> Vec<Track> {
     use rand::seq::SliceRandom;
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
     hits.shuffle(&mut rng);
     hits
 }

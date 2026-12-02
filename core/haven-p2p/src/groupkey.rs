@@ -15,8 +15,8 @@
 //! the legacy per-recipient path until the integration increment (see the rollout in the design doc).
 
 use hkdf::Hkdf;
-use rand::rngs::OsRng;
-use rand::RngCore;
+use rand_core::OsRng;
+use rand_core::RngCore;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 

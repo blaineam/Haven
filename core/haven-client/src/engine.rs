@@ -6820,9 +6820,9 @@ impl Engine {
         let token = {
             let mut p = self.prefs.lock();
             if p.relay_http_token.is_empty() {
-                use rand::RngCore;
+                use rand::TryRng;
                 let mut bytes = [0u8; 16];
-                rand::rngs::OsRng.fill_bytes(&mut bytes);
+                rand::rngs::SysRng.try_fill_bytes(&mut bytes).expect("OS CSPRNG unavailable");
                 p.relay_http_token = bytes.iter().map(|b| format!("{b:02x}")).collect();
                 let _ = p.save(&self.paths);
             }
@@ -7163,9 +7163,9 @@ impl Engine {
         let secret = {
             let mut p = self.prefs.lock();
             if p.relay_turn_token.is_empty() {
-                use rand::RngCore;
+                use rand::TryRng;
                 let mut bytes = [0u8; 16];
-                rand::rngs::OsRng.fill_bytes(&mut bytes);
+                rand::rngs::SysRng.try_fill_bytes(&mut bytes).expect("OS CSPRNG unavailable");
                 p.relay_turn_token = bytes.iter().map(|b| format!("{b:02x}")).collect();
                 let _ = p.save(&self.paths);
             }
@@ -13452,8 +13452,8 @@ impl Engine {
         }
         let mut msg_id = [0u8; 16];
         {
-            use rand::RngCore;
-            rand::rngs::OsRng.fill_bytes(&mut msg_id);
+            use rand::TryRng;
+            rand::rngs::SysRng.try_fill_bytes(&mut msg_id).expect("OS CSPRNG unavailable");
         }
         self.seen_relay.lock().insert(bytes_to_hex(&msg_id)); // don't reprocess our own
         let mut p = Vec::with_capacity(18 + dest_bytes.len() * 32 + inner.len());

@@ -1180,7 +1180,7 @@ use std::collections::BTreeMap;
 use hkdf::Hkdf;
 use ml_kem::kem::{Decapsulate, Encapsulate};
 use ml_kem::{Encoded, EncodedSizeUser, KemCore, MlKem768};
-use rand::SeedableRng;
+use rand_core::SeedableRng;
 use rand_chacha::ChaCha20Rng;
 use sha2::Sha256;
 use x25519_dalek::{PublicKey as XPublicKey, StaticSecret as XStaticSecret};
@@ -3171,7 +3171,31 @@ mod m2_tests {
 #[cfg(test)]
 mod m1_tests {
     use super::*;
-    use rand::{Rng, RngCore};
+    use rand_core::RngCore;
+
+    /// Seeded-model-test helpers (the `rand` 0.8 `gen_range`/`gen_bool` shape) over
+    /// `rand_core` 0.6, which ML-KEM / X25519 pin. Test-only: never touches key material.
+    trait Bounded: Copy {
+        fn to_u64(self) -> u64;
+        fn from_u64(v: u64) -> Self;
+    }
+    macro_rules! bounded {
+        ($($t:ty),*) => {$(impl Bounded for $t {
+            fn to_u64(self) -> u64 { self as u64 }
+            fn from_u64(v: u64) -> Self { v as $t }
+        })*};
+    }
+    bounded!(u8, u32, usize);
+    trait TestRngExt: RngCore {
+        fn gen_range<T: Bounded>(&mut self, r: std::ops::Range<T>) -> T {
+            let (lo, hi) = (r.start.to_u64(), r.end.to_u64());
+            T::from_u64(lo + self.next_u64() % (hi - lo))
+        }
+        fn gen_bool(&mut self, p: f64) -> bool {
+            ((self.next_u32() as f64) / 4_294_967_296.0) < p
+        }
+    }
+    impl<R: RngCore + ?Sized> TestRngExt for R {}
 
     const GID: &[u8] = b"m1-test-circle";
 

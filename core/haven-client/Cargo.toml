@@ -29,9 +29,9 @@ haven-p2p = { path = "../haven-p2p" }
 haven-s3 = { path = "../haven-s3" }
 anyhow = "1"
 thiserror = "1"
-sha2 = "0.10"
-hkdf = "0.12"
-rand = "0.8"
+sha2 = "0.11"
+hkdf = "0.13"
+rand = "0.10"
 hex = "0.4"
 data-encoding = "2"
 base64 = "0.22"
@@ -68,7 +68,7 @@ iroh = { version = "1", default-features = false, features = ["tls-ring"] }
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt"] }

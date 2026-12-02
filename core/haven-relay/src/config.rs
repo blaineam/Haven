@@ -5,8 +5,8 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Result};
-use rand::rngs::OsRng;
-use rand::RngCore;
+use rand::rngs::SysRng;
+use rand::TryRng;
 use serde::{Deserialize, Serialize};
 
 use crate::link::RelayLink;
@@ -629,7 +629,7 @@ fn load_or_create_hex_secret(data_dir: &(impl AsRef<Path> + ?Sized), filename: &
         }
     }
     let mut bytes = [0u8; 16];
-    OsRng.fill_bytes(&mut bytes);
+    SysRng.try_fill_bytes(&mut bytes).expect("OS CSPRNG unavailable");
     let tok: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
     std::fs::write(&path, &tok).map_err(|e| anyhow!("write {filename}: {e}"))?;
     set_owner_only(&path);
@@ -715,7 +715,7 @@ pub fn load_or_create_seed(data_dir: &(impl AsRef<Path> + ?Sized)) -> Result<[u8
     }
 
     let mut seed = [0u8; 32];
-    OsRng.fill_bytes(&mut seed);
+    SysRng.try_fill_bytes(&mut seed).expect("OS CSPRNG unavailable");
     let sf = SeedFile { seed_hex: hex32(&seed) };
     std::fs::write(&seed_path, serde_json::to_vec_pretty(&sf)?)
         .map_err(|e| anyhow!("write seed: {e}"))?;

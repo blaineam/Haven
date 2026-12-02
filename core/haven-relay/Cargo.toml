@@ -54,12 +54,12 @@ start = false
 haven-net = { path = "../haven-net" }
 haven-p2p = { path = "../haven-p2p" }
 anyhow = "1"
-sha2 = "0.10"
+sha2 = "0.11"
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 data-encoding = "2.11.0"
-rand = "0.8"
+rand = "0.10"
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 # Pure-Rust QR encoder (no image backend) for the terminal "paste this into the app" code.
 qrcode = { version = "0.14", default-features = false }

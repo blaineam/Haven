@@ -81,14 +81,14 @@ keyring = { version = "3", features = ["apple-native", "windows-native", "sync-s
 # drops entries. `deflate-flate2` only — flate2 is already in the tree (via tauri), and we never
 # WRITE a zip, so zopfli's compressor would be dead weight.
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
-sha2 = "0.10"
+sha2 = "0.11"
 # Client for relays' plain-HTTP media interfaces (the default cross-NAT media transport) — same
 # version/features as haven-s3, so it's already in the dependency tree.
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 # HKDF for the own-device media key (HKDF-SHA256 over the account seed) — symmetric-seal own-device
 # media chunks so a sibling can open them (KEM-to-self doesn't decap reliably). Matches iOS.
-hkdf = "0.12"
-rand = "0.8"
+hkdf = "0.13"
+rand = "0.10"
 hex = "0.4"
 data-encoding = "2"
 dirs = "5"
@@ -102,7 +102,7 @@ log = "0.4"
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
 # The engine test helpers (throwaway data dir + engine) the command/QA/import tests build on.

@@ -11,8 +11,8 @@ license = "AGPL-3.0-or-later"
 # can adopt it later (it's the one Rust SigV4 impl, retiring per-platform S3 clients).
 
 [dependencies]
-hmac = "0.12"
-sha2 = "0.10"
+hmac = "0.13"
+sha2 = "0.11"
 hex = "0.4"
 anyhow = "1"
 percent-encoding = "2"

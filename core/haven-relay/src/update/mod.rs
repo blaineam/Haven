@@ -347,8 +347,8 @@ pub fn spawn_loop(data_dir: PathBuf, channel: Channel, interval: Duration) {
         Plan::NotifyOnly(why) => println!("  auto-update : {} channel, notify only — {why}", channel.as_str()),
     }
     tokio::spawn(async move {
-        use rand::Rng;
-        let first = Duration::from_secs(rand::thread_rng().gen_range(600..1800));
+        use rand::RngExt;
+        let first = Duration::from_secs(rand::rng().random_range(600..1800));
         tokio::time::sleep(first).await;
         loop {
             let up = Updater::from_env(&data_dir, channel);
@@ -363,7 +363,7 @@ pub fn spawn_loop(data_dir: PathBuf, channel: Channel, interval: Duration) {
                 // No detail beyond the error class — nothing here identifies anyone.
                 Err(e) => eprintln!("⚠ auto-update check failed: {e:#}"),
             }
-            let jitter = Duration::from_secs(rand::thread_rng().gen_range(0..3600));
+            let jitter = Duration::from_secs(rand::rng().random_range(0..3600));
             tokio::time::sleep(interval + jitter).await;
         }
     });

@@ -37,7 +37,7 @@ pub fn device_id(paths: &Paths) -> [u8; 32] {
         }
     }
     let mut id = [0u8; 32];
-    rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut id);
+    rand::Rng::fill_bytes(&mut rand::rng(), &mut id);
     let _ = crate::fs::write(&path, id);
     id
 }

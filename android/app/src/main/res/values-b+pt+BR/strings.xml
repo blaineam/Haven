@@ -854,4 +854,5 @@ O que já tentei:
     <string name="handoff_media_fmt">%1$d de %2$d fotos e vídeos</string>
     <string name="handoff_posts_fmt">%1$d de %2$d posts e mensagens</string>
     <string name="handoff_both_fmt">%1$d de %2$d posts e mensagens · %3$d de %4$d fotos e vídeos</string>
+    <string name="settings_start_over_failed">Não foi possível apagar sua identidade, então nada foi alterado. Feche e reabra o Haven e tente de novo.</string>
 </resources>

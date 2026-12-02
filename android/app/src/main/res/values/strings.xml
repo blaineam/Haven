@@ -941,4 +941,5 @@
     <string name="handoff_media_fmt">%1$d of %2$d photos and videos</string>
     <string name="handoff_posts_fmt">%1$d of %2$d posts and messages</string>
     <string name="handoff_both_fmt">%1$d of %2$d posts and messages · %3$d of %4$d photos and videos</string>
+    <string name="settings_start_over_failed">Couldn\'t erase your identity, so nothing was changed. Close and reopen Haven, then try again.</string>
 </resources>

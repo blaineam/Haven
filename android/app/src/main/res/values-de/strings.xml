@@ -819,4 +819,5 @@
     <string name="handoff_media_fmt">%1$d von %2$d Fotos und Videos</string>
     <string name="handoff_posts_fmt">%1$d von %2$d Beiträgen und Nachrichten</string>
     <string name="handoff_both_fmt">%1$d von %2$d Beiträgen und Nachrichten · %3$d von %4$d Fotos und Videos</string>
+    <string name="settings_start_over_failed">Deine Identität konnte nicht gelöscht werden, daher wurde nichts geändert. Schließe Haven, öffne es erneut und versuche es noch einmal.</string>
 </resources>

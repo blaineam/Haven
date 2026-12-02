@@ -819,4 +819,5 @@
     <string name="handoff_media_fmt">사진과 동영상 %2$d개 중 %1$d개</string>
     <string name="handoff_posts_fmt">게시물과 메시지 %2$d개 중 %1$d개</string>
     <string name="handoff_both_fmt">게시물과 메시지 %2$d개 중 %1$d개 · 사진과 동영상 %4$d개 중 %3$d개</string>
+    <string name="settings_start_over_failed">신원을 지우지 못해 아무것도 변경되지 않았습니다. Haven을 닫았다가 다시 열고 다시 시도해 주세요.</string>
 </resources>

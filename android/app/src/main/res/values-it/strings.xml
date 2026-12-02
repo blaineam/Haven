@@ -819,4 +819,5 @@
     <string name="handoff_media_fmt">%1$d di %2$d foto e video</string>
     <string name="handoff_posts_fmt">%1$d di %2$d post e messaggi</string>
     <string name="handoff_both_fmt">%1$d di %2$d post e messaggi · %3$d di %4$d foto e video</string>
+    <string name="settings_start_over_failed">Impossibile cancellare la tua identità, quindi non è stato modificato nulla. Chiudi e riapri Haven, poi riprova.</string>
 </resources>

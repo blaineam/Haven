@@ -819,4 +819,5 @@ Tout ce que vous publiez est chiffré de bout en bout pour votre cercle.</string
     <string name="handoff_media_fmt">%1$d sur %2$d photos et vidéos</string>
     <string name="handoff_posts_fmt">%1$d sur %2$d posts et messages</string>
     <string name="handoff_both_fmt">%1$d sur %2$d posts et messages · %3$d sur %4$d photos et vidéos</string>
+    <string name="settings_start_over_failed">Impossible d\'effacer votre identité, rien n\'a donc été modifié. Fermez puis rouvrez Haven, puis réessayez.</string>
 </resources>

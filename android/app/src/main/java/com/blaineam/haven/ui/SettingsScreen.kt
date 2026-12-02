@@ -521,7 +521,12 @@ fun SettingsScreen(onBack: () -> Unit) {
                     color = HavenTheme.textSecondary)
             },
             confirmButton = {
-                TextButton(onClick = { startOver(context) }) {
+                TextButton(onClick = {
+                    if (!startOver(context)) {
+                        confirmReset = false
+                        android.widget.Toast.makeText(context, R.string.settings_start_over_failed, android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }) {
                     Text(stringResource(R.string.settings_erase_everything), color = Color(0xFFF87171))
                 }
             },

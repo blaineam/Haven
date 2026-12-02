@@ -14,6 +14,9 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 A maintenance release for every platform: the dependency and toolchain majors below, behavior-preserving, with the upstream security fixes they carry. Notes for stores are deliberately plain: nothing for users to redo, no change to who can read anything.
 
 ### Changed
+- Android "Start over" no longer fails silently: the identity wipe (seed + seedless grant) now runs first and is not
+  best-effort. If it fails, nothing else is wiped, the app is not restarted, and a message says the identity could
+  not be erased (new `settings_start_over_failed`, all 9 languages). The remaining wipes stay best-effort.
 - Android identity store, refuse-to-start behavior: if an older install's identity data cannot be migrated
   (legacy store unreadable, or it disagrees with the new store) the app crashes at launch on purpose rather
   than creating a new identity; the old data is never deleted in that state. The only recovery is clearing the

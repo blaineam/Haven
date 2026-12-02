@@ -825,4 +825,5 @@ Se configura para arrancar en cada reinicio y luego muestra un id de nodo. Añá
     <string name="handoff_media_fmt">%1$d de %2$d fotos y videos</string>
     <string name="handoff_posts_fmt">%1$d de %2$d publicaciones y mensajes</string>
     <string name="handoff_both_fmt">%1$d de %2$d publicaciones y mensajes · %3$d de %4$d fotos y videos</string>
+    <string name="settings_start_over_failed">No se pudo borrar tu identidad, así que no se cambió nada. Cierra y vuelve a abrir Haven e inténtalo de nuevo.</string>
 </resources>

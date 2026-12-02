@@ -240,4 +240,28 @@ class KeystorePrefsTest {
         assertTrue(IdentityPrefsMigration.migrate({ legacy }, target) {})
         assertEquals("v", target.getString("k", null))
     }
+
+    @Test fun keys_may_be_created_only_when_every_identity_store_is_empty() {
+        val identity = FakePrefs(); val seedless = FakePrefs()
+        assertTrue(IdentityPrefsMigration.keysMayBeCreated(listOf(identity, seedless)))
+        identity.data["x"] = "y"                      // identity populated, seedless empty
+        assertFalse(IdentityPrefsMigration.keysMayBeCreated(listOf(identity, seedless)))
+        assertFalse(IdentityPrefsMigration.keysMayBeCreated(listOf(seedless, identity)))
+    }
+
+    @Test fun commit_or_throw_fails_loudly_when_the_write_does_not_land() {
+        val failing = object : android.content.SharedPreferences.Editor by FakePrefs().edit() {
+            override fun commit(): Boolean = false
+        }
+        assertThrows(IllegalStateException::class.java) { failing.commitOrThrow("seed") }
+        FakePrefs().edit().putString("k", "v").commitOrThrow("seed")   // success path does not throw
+    }
+
+    @Test fun a_populated_identity_store_with_a_lost_key_cannot_be_papered_over_by_the_empty_seedless_store() {
+        // The decision N1 guards: allowCreate for the (empty) seedless store must be false while identity has data.
+        val identity = FakePrefs().also { it.data["tag"] = "sealed" }
+        val seedless = FakePrefs()
+        val allowCreate = IdentityPrefsMigration.keysMayBeCreated(listOf(identity, seedless))
+        assertThrows(IllegalStateException::class.java) { provisionKey<String>(null, allowCreate, "MAC key") { "minted" } }
+    }
 }

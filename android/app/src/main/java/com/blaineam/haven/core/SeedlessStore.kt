@@ -46,13 +46,15 @@ object SeedlessStore {
      *  negative would make a seedless-enrolled device mint a seeded throwaway account. */
     fun isSeedless(): Boolean = ::prefs.isInitialized && prefs.contains(KEY_BUNDLE)
 
+    // Reads distinguish ABSENT (null / "" / empty) from FAILED (throws): a store that can't be opened must
+    // never look like "no grant".
     private fun bytes(key: String): ByteArray? =
-        runCatching { prefs.getString(key, null)?.let { Base64.decode(it, Base64.NO_WRAP) } }.getOrNull()
+        prefs.getString(key, null)?.let { Base64.decode(it, Base64.NO_WRAP) }
 
     /** The account PUBLIC bundle (the seedless engine's `me_pub`). */
     fun accountBundle(): ByteArray? = bytes(KEY_BUNDLE)
-    fun accountNodeHex(): String = runCatching { prefs.getString(KEY_NODE_HEX, null) }.getOrNull() ?: ""
-    fun accountVerifyHex(): String = runCatching { prefs.getString(KEY_VERIFY_HEX, null) }.getOrNull() ?: ""
+    fun accountNodeHex(): String = prefs.getString(KEY_NODE_HEX, null) ?: ""
+    fun accountVerifyHex(): String = prefs.getString(KEY_VERIFY_HEX, null) ?: ""
 
     /** The granted 32-byte self-sync key — seed-grade; used with seal/openAccountStateWithKey. */
     fun selfSyncKey(): ByteArray? = bytes(KEY_SELF_SYNC)?.takeIf { it.size == 32 }
@@ -63,11 +65,11 @@ object SeedlessStore {
     /** The primary-signed roster wire VERBATIM (incl. capability trailer). */
     fun rosterWire(): ByteArray? = bytes(KEY_ROSTER)
 
-    fun relays(): List<String> = runCatching {
+    fun relays(): List<String> {
         val raw = prefs.getString(KEY_RELAYS, null) ?: return emptyList()
         val a = JSONArray(raw)
-        (0 until a.length()).map { a.getString(it) }
-    }.getOrDefault(emptyList())
+        return (0 until a.length()).map { a.getString(it) }
+    }
 
     /**
      * Persist an accepted enrollment grant. The SOLE writer. Called only after
@@ -87,9 +89,9 @@ object SeedlessStore {
             .putString(KEY_CREDENTIAL, Base64.encodeToString(grant.credential, Base64.NO_WRAP))
             .putString(KEY_ROSTER, Base64.encodeToString(grant.rosterWire, Base64.NO_WRAP))
             .putString(KEY_RELAYS, JSONArray(grant.relays).toString())
-            .apply()
+            .commitOrThrow("seedless enrollment grant")
     }
 
     /** Wipe seedless state (Start over / adopting a different identity). Explicit writer only. */
-    fun clear() { if (::prefs.isInitialized) runCatching { prefs.edit().clear().commit() } }
+    fun clear() { if (::prefs.isInitialized) prefs.edit().clear().commitOrThrow("seedless state wipe") }
 }

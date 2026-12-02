@@ -67,7 +67,7 @@ class HavenCore private constructor(
     /** Wipe the identity and start over (parity with iOS "Start over"). Clears BOTH the seeded master
      *  seed and any seedless grant, so the next launch onboards fresh. */
     fun reset() {
-        prefs.edit().remove(KEY_SEED).commit()
+        prefs.edit().remove(KEY_SEED).commitOrThrow("identity reset")
         SeedlessStore.clear()
     }
 
@@ -80,7 +80,7 @@ class HavenCore private constructor(
         val b64 = uri.trim().removePrefix("haven-seed:")
         val s = runCatching { Base64.decode(b64, Base64.NO_WRAP) }.getOrNull() ?: return false
         if (s.size != 32) return false
-        prefs.edit().putString(KEY_SEED, Base64.encodeToString(s, Base64.NO_WRAP)).apply()
+        prefs.edit().putString(KEY_SEED, Base64.encodeToString(s, Base64.NO_WRAP)).commitOrThrow("adopted seed")
         // Adopting a DIFFERENT identity: clear the self-sync base so this device doesn't diff its (about
         // to be reloaded) empty engine against the old identity's base and tombstone the new account.
         runCatching { SelfSyncCoordinator.reset() }
@@ -99,7 +99,7 @@ class HavenCore private constructor(
         val acct = Account.generate()
         prefs.edit()
             .putString(KEY_SEED, Base64.encodeToString(acct.secretSeed(), Base64.NO_WRAP))
-            .apply()
+            .commitOrThrow("new identity seed")
         return acct
     }
 
@@ -155,7 +155,7 @@ class HavenCore private constructor(
             SeedlessStore.init(appContext)
             SeedlessStore.install(grant, accountNodeHex, accountVerifyHex)
             // Discard the random account seed created on first run — this device is now seedless.
-            get(appContext).prefs.edit().remove(KEY_SEED).apply()
+            get(appContext).prefs.edit().remove(KEY_SEED).commitOrThrow("seedless enrollment (seed removal)")
             // Clear the self-sync base + arm the additive-only guard so the first pass ADDS the primary's
             // pushed slot rather than diffing an empty engine and tombstoning (mirrors importSeed's base
             // reset, extended for seedless).

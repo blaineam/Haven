@@ -32,6 +32,9 @@ internal object IdentityPrefsMigration {
     private const val LEGACY_MASTER_KEY_ALIAS = "_androidx_security_master_key_"
     private val STORES = listOf("haven.identity", "haven.seedless")
 
+    /** Keys may be created only when every identity store's backing file is empty. */
+    fun keysMayBeCreated(backings: List<SharedPreferences>): Boolean = backings.all { it.all.isEmpty() }
+
     /** One migration attempt, JVM-testable. True only when the legacy store is verifiably fully copied and deleted. */
     fun migrate(
         legacy: () -> SharedPreferences,
@@ -100,7 +103,10 @@ internal object IdentityPrefsMigration {
     ): SharedPreferences {
         val app = context.applicationContext
         val backing = app.getSharedPreferences("$name.ks", Context.MODE_PRIVATE)
-        val target = KeystorePrefs(backing, AndroidKeystoreCipher({ backing.all.isEmpty() }, aesAlias, macAlias))
+        // The Keystore aliases are SHARED by every identity store, so creation is allowed only while ALL of
+        // them are empty. An empty store next to a populated one must never mint a key the populated one lacks.
+        val allBackings = allNames.map { app.getSharedPreferences("$it.ks", Context.MODE_PRIVATE) }
+        val target = KeystorePrefs(backing, AndroidKeystoreCipher({ keysMayBeCreated(allBackings) }, aesAlias, macAlias))
         val legacyExists = legacyFile(app, name).exists()
         ensureMigrated(legacyExists) {
             migrate(

@@ -142,4 +142,20 @@ class IdentityStoreMigrationInstrumentedTest {
         backing.edit().putString(k, java.util.Base64.getEncoder().encodeToString(raw)).commit()
         assertThrows(Exception::class.java) { s.getString("master_seed_b64", null) }
     }
+
+    @Test fun a_lost_mac_key_with_a_populated_identity_store_and_empty_seedless_store_throws_and_mints_nothing() {
+        // Production order: SeedlessStore (empty for a non-seedless user) is consulted first.
+        val identityStore = open(identity)
+        identityStore.edit().putString("master_seed_b64", seed).commit()
+        val seedlessStore = open(seedless)
+        assertEquals(seed, open(identity).getString("master_seed_b64", null))
+
+        ks().deleteEntry(mac)
+
+        assertThrows(Exception::class.java) { seedlessStore.contains("account_bundle_b64") }   // isSeedless()
+        assertNull("no MAC key may be minted", runCatching { ks().getKey(mac, null) }.getOrNull())
+        assertThrows(Exception::class.java) { open(identity).getString("master_seed_b64", null) }
+        assertTrue("nothing was written to either store",
+            ctx.getSharedPreferences("$seedless.ks", Context.MODE_PRIVATE).all.isEmpty())
+    }
 }

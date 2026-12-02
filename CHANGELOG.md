@@ -14,6 +14,14 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 A maintenance release for every platform: the dependency and toolchain majors below, behavior-preserving, with the upstream security fixes they carry. Notes for stores are deliberately plain: nothing for users to redo, no change to who can read anything.
 
 ### Changed
+- Android identity store, refuse-to-start behavior: if an older install's identity data cannot be migrated
+  (legacy store unreadable, or it disagrees with the new store) the app crashes at launch on purpose rather
+  than creating a new identity; the old data is never deleted in that state. The only recovery is clearing the
+  app's storage, which destroys the on-device identity (restore from the seed backup) — intended, there is no
+  recovery screen. Hardening from review: Keystore keys are created only while BOTH identity stores are
+  empty (they share the aliases), identity/seedless writes use `commit()` (not `apply()`, which the restart
+  paths' `Runtime.exit` can drop) and fail loudly, and `SeedlessStore` reads throw on failure instead of
+  looking like "no grant".
 - Android: the identity store (master seed, seedless grant) moved off the deprecated
   `EncryptedSharedPreferences` to `KeystorePrefs` — AES-256-GCM values bound to their name, HMAC-tagged
   names, both keys non-exportable in the Android Keystore. Existing installs migrate once on first

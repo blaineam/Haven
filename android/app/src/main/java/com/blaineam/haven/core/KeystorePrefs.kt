@@ -24,6 +24,11 @@ internal interface ValueCipher {
     fun open(tag: String, sealed: ByteArray): ByteArray
 }
 
+/** Commit and fail loudly: `apply()` is skipped by the `Runtime.exit(0)` the restart paths use, which can lose an identity write. */
+internal fun SharedPreferences.Editor.commitOrThrow(what: String) {
+    if (!commit()) throw IllegalStateException("could not persist $what")
+}
+
 /**
  * Key-provisioning policy, kept pure so it is unit-testable: an existing key is used; a MISSING key is
  * only created when [allowCreate] (the store holds no entries yet). A missing key over a store that

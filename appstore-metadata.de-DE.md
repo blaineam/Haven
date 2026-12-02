@@ -35,20 +35,19 @@ privat,verschlüsselt,Familie,Freunde,sicher,Messenger,offline,Anrufe,ohne Werbu
 Neu in 2.0: Dein Relay übernimmt die schwere Arbeit bei Fotos und Videos, damit dein Handy kühl bleibt – und du siehst immer genau, wen ein Beitrag erreicht. Kostenlos.
 
 ## whats_new
-2.2.6 — Ein kleines Update mit neuen Beispielfotos und neuen Store-Screenshots. Haven funktioniert wie bisher.
+2.2.8 — Updates im Hintergrund halten Haven sicher und aktuell.
+• Die Verschlüsselungs-, Netzwerk- und Medienkomponenten, auf denen Haven aufbaut, wurden aktualisiert, einschließlich ihrer neuesten Sicherheitskorrekturen.
+• Deine Identität, deine Schlüssel und deine Kreise bleiben unverändert, und du musst nichts neu einrichten.
 
 ## whats_new_macos
-2.2.6 — Ein kleines Update mit neuen Beispielfotos und neuen Store-Screenshots. Haven funktioniert wie bisher.
+2.2.8 — Updates im Hintergrund halten Haven sicher und aktuell.
+• Die Verschlüsselungs-, Netzwerk- und Medienkomponenten, auf denen Haven aufbaut, wurden aktualisiert, einschließlich ihrer neuesten Sicherheitskorrekturen.
+• Deine Identität, deine Schlüssel und deine Kreise bleiben unverändert, und du musst nichts neu einrichten.
 
 ## whats_new_windows
-2.2.5 — Verknüpfte Browser funktionieren viel besser, und Relays behalten Videos vollständig.
-• Freunde sehen einen Videobeitrag, sobald sie ihn abspielen können, und du siehst, wie weit Vorbereitung und Upload sind.
-• Ein verknüpfter Browser oder ein verknüpftes Gerät erhält jetzt auch die Nachrichten deiner Freunde aus euren Unterhaltungen, und deine gespeicherten Stories lassen sich dort öffnen.
-• Haven im Browser ist jetzt unter wemiller.com/apps/haven/app erreichbar (Browser neu verknüpfen). Es lädt zuerst, was du gerade ansiehst, behält deine Position im Feed, zeigt, ob Medien noch laden oder fehlgeschlagen sind, und spielt Videos, Sprachnachrichten und Songs ab.
-• Die erneute Optimierung umfasst jetzt auch die Fotos deiner gespeicherten Stories, und ein Klick erledigt alles.
-• Deine Kontakte werden jetzt zuverlässig zwischen allen eigenen Geräten synchronisiert, sodass Freunde Namen und Bild behalten.
-• Speicherlimits eines Relays löschen nicht mehr nur einen Teil eines Videos, und wer ein Foto oder Video öffnet, verhindert, dass es abläuft. Aktualisiere das Gerät, auf dem dein Relay läuft. Bereits gelöschte Teile werden nicht wiederhergestellt.
-• Klicke ein Foto an, um es groß zu öffnen, nutze Pfeile bei Fotoreihen und wische durch Stories.
+2.2.8 — Updates im Hintergrund halten Haven sicher und aktuell.
+• Die Verschlüsselungs-, Netzwerk- und Medienkomponenten, auf denen Haven aufbaut, wurden aktualisiert, einschließlich ihrer neuesten Sicherheitskorrekturen.
+• Deine Identität, deine Schlüssel und deine Kreise bleiben unverändert, und du musst nichts neu einrichten.
 
 ## marketing_url
 https://wemiller.com/apps/haven/

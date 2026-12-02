@@ -9,6 +9,10 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+## 2.2.8 (2026-12-02)
+
+A maintenance release for every platform: the dependency and toolchain majors below, behavior-preserving, with the upstream security fixes they carry. Notes for stores are deliberately plain: nothing for users to redo, no change to who can read anything.
+
 ### Changed
 - Android: toolchain bumps from Dependabot #53 — AGP 9.5.3, Kotlin 2.4.21 (Compose compiler plugin),
   Gradle 9.9.3 — plus `play-services-nearby` 19.5.1 (needs Kotlin 2.4). Kotlin 2.4 rejects reading a

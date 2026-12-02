@@ -35,20 +35,19 @@ privado,cifrado,familia,amigos,mensajería,seguro,sin conexión,llamadas,sin anu
 Novedad en 2.0: tu relay hace el trabajo pesado con fotos y vídeos para que tu móvil no se caliente, y siempre ves a quién llega cada publicación. Sigue siendo gratis.
 
 ## whats_new
-2.2.6 — Una pequeña actualización con nuevas fotos de ejemplo y capturas renovadas en la tienda. Haven funciona igual que antes.
+2.2.8 — Actualizaciones internas mantienen Haven seguro y al día.
+• Se actualizaron los componentes de cifrado, red y multimedia en los que se basa Haven, con sus últimas correcciones de seguridad.
+• Tu identidad, tus claves y tus círculos no cambian, y no tienes que rehacer nada.
 
 ## whats_new_macos
-2.2.6 — Una pequeña actualización con nuevas fotos de ejemplo y capturas renovadas en la tienda. Haven funciona igual que antes.
+2.2.8 — Actualizaciones internas mantienen Haven seguro y al día.
+• Se actualizaron los componentes de cifrado, red y multimedia en los que se basa Haven, con sus últimas correcciones de seguridad.
+• Tu identidad, tus claves y tus círculos no cambian, y no tienes que rehacer nada.
 
 ## whats_new_windows
-2.2.5 — Los navegadores vinculados funcionan mucho mejor y los relés conservan los vídeos enteros.
-• Tus amigos ven una publicación con vídeo cuando ya pueden reproducirlo, y tú ves cuánto llevan la preparación y la subida.
-• Un navegador o dispositivo vinculado recibe ahora también los mensajes de tus amigos en vuestras conversaciones, y allí se abren tus historias guardadas.
-• Haven en el navegador está ahora en wemiller.com/apps/haven/app (vuelve a vincular el navegador). Carga primero lo que estás viendo, mantiene tu posición en el feed, indica si un archivo sigue cargando o ha fallado, y reproduce vídeos, notas de voz y canciones.
-• La reoptimización incluye ahora las fotos de tus historias guardadas, y con un clic se procesa todo.
-• Tus contactos se sincronizan ahora de forma fiable entre todos tus dispositivos, así que tus amigos conservan su nombre y su foto.
-• Los límites de almacenamiento de un relé ya no borran parte de un vídeo, y abrir una foto o un vídeo evita que caduque. Actualiza el dispositivo que aloja tu relé. Las partes ya borradas no se recuperan.
-• Haz clic en una foto para verla en grande, usa las flechas en los grupos de fotos y desliza entre las historias.
+2.2.8 — Actualizaciones internas mantienen Haven seguro y al día.
+• Se actualizaron los componentes de cifrado, red y multimedia en los que se basa Haven, con sus últimas correcciones de seguridad.
+• Tu identidad, tus claves y tus círculos no cambian, y no tienes que rehacer nada.
 
 ## marketing_url
 https://wemiller.com/apps/haven/

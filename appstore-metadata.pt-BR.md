@@ -35,20 +35,19 @@ privado,criptografado,família,amigos,mensagens,seguro,offline,chamadas,sem anú
 Novo no 2.0: seu relay faz o trabalho pesado com fotos e vídeos para o celular não esquentar, e você sempre vê quem uma publicação alcança. Continua grátis.
 
 ## whats_new
-2.2.6 — Uma pequena atualização com novas fotos de exemplo e novas capturas de tela na loja. O Haven funciona como antes.
+2.2.8 — Atualizações nos bastidores mantêm o Haven seguro e em dia.
+• Atualizamos os componentes de criptografia, rede e mídia em que o Haven se baseia, com as correções de segurança mais recentes.
+• Sua identidade, suas chaves e seus círculos continuam iguais, e você não precisa refazer nada.
 
 ## whats_new_macos
-2.2.6 — Uma pequena atualização com novas fotos de exemplo e novas capturas de tela na loja. O Haven funciona como antes.
+2.2.8 — Atualizações nos bastidores mantêm o Haven seguro e em dia.
+• Atualizamos os componentes de criptografia, rede e mídia em que o Haven se baseia, com as correções de segurança mais recentes.
+• Sua identidade, suas chaves e seus círculos continuam iguais, e você não precisa refazer nada.
 
 ## whats_new_windows
-2.2.5 — Navegadores vinculados funcionam muito melhor, e os relays mantêm os vídeos inteiros.
-• Seus amigos veem uma publicação com vídeo quando já podem reproduzi-la, e você acompanha a preparação e o envio.
-• Um navegador ou aparelho vinculado agora recebe também as mensagens dos seus amigos nas conversas, e seus stories salvos abrem nele.
-• O Haven no navegador agora fica em wemiller.com/apps/haven/app (vincule o navegador de novo). Ele carrega primeiro o que você está vendo, mantém sua posição no feed, mostra se uma mídia ainda está carregando ou falhou, e toca vídeos, mensagens de voz e músicas.
-• A reotimização agora inclui as fotos dos seus stories salvos, e um clique processa tudo.
-• Seus contatos agora sincronizam de forma confiável entre todos os seus aparelhos, e seus amigos mantêm nome e foto.
-• Os limites de armazenamento de um relay não apagam mais parte de um vídeo, e abrir uma foto ou um vídeo impede que expire. Atualize o aparelho que hospeda seu relay. Partes já apagadas não são recuperadas.
-• Clique numa foto para abri-la grande, use as setas nos conjuntos de fotos e deslize pelos stories.
+2.2.8 — Atualizações nos bastidores mantêm o Haven seguro e em dia.
+• Atualizamos os componentes de criptografia, rede e mídia em que o Haven se baseia, com as correções de segurança mais recentes.
+• Sua identidade, suas chaves e seus círculos continuam iguais, e você não precisa refazer nada.
 
 ## marketing_url
 https://wemiller.com/apps/haven/

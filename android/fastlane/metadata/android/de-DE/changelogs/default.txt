@@ -1,4 +1,3 @@
-2.2.7 — Symbol repariert.
-• Das Benachrichtigungssymbol von Haven zeigt wieder das Fünfeck statt eines X.
-• Das App-Symbol entspricht jetzt dem auf dem iPhone, und für Themen-Symbole gibt es ein eigenes Haven-Fünfeck.
-• Behoben: In Kommentaren fehlte das Leerzeichen nach dem Namen.
+2.2.8 — Updates im Hintergrund halten Haven sicher und aktuell.
+• Die Verschlüsselungs-, Netzwerk- und Medienkomponenten, auf denen Haven aufbaut, wurden aktualisiert, einschließlich ihrer neuesten Sicherheitskorrekturen.
+• Deine Identität, deine Schlüssel und deine Kreise bleiben unverändert, und du musst nichts neu einrichten.

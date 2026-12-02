@@ -1,4 +1,3 @@
-2.2.7 — Icono corregido.
-• El icono de notificación de Haven vuelve a mostrar su pentágono en lugar de una X.
-• El icono de la app ahora coincide con el del iPhone, y los iconos temáticos tienen su propio pentágono de Haven.
-• Corregido: faltaba el espacio después del nombre en los comentarios.
+2.2.8 — Actualizaciones internas mantienen Haven seguro y al día.
+• Se actualizaron los componentes de cifrado, red y multimedia en los que se basa Haven, con sus últimas correcciones de seguridad.
+• Tu identidad, tus claves y tus círculos no cambian, y no tienes que rehacer nada.

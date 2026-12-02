@@ -33,20 +33,19 @@ private,encrypted,family,friends,circle,secure,messaging,offline,stories,calls,n
 New in 2.0: your relay does the heavy lifting for photos and videos, so your phone stays cool — and you always see exactly who a post reaches. Still free.
 
 ## whats_new
-2.2.6 — A small update with new sample photos and refreshed store screenshots. Haven works the same as before.
+2.2.8 — Behind-the-scenes updates keep Haven secure and current.
+• Updated the encryption, networking and media components Haven is built on, including their latest security fixes.
+• Your identity, keys and circles are unchanged, and nothing needs to be redone.
 
 ## whats_new_macos
-2.2.6 — A small update with new sample photos and refreshed store screenshots. Haven works the same as before.
+2.2.8 — Behind-the-scenes updates keep Haven secure and current.
+• Updated the encryption, networking and media components Haven is built on, including their latest security fixes.
+• Your identity, keys and circles are unchanged, and nothing needs to be redone.
 
 ## whats_new_windows
-2.2.5 — Linked browsers work much better, and relays keep videos whole.
-• Friends see a video post once they can play it, and you see how far preparing and uploading it have come.
-• A linked browser or device now receives your friends’ side of your conversations, and your saved stories open there.
-• Haven in a browser is now at wemiller.com/apps/haven/app (link your browser again). It loads what you are looking at first, keeps your place in the feed, shows whether media is still loading or failed, and plays videos, voice notes and songs.
-• Re-optimize now includes your saved story photos, and one click works through everything.
-• Your contacts now sync reliably between all your own devices, so friends keep their names and pictures.
-• A relay’s storage limits no longer delete part of a video, and opening a photo or video keeps it from expiring. Update the device that hosts your relay. Parts already deleted are not restored.
-• Click a photo to open it large, use arrows on photo sets, and swipe through stories.
+2.2.8 — Behind-the-scenes updates keep Haven secure and current.
+• Updated the encryption, networking and media components Haven is built on, including their latest security fixes.
+• Your identity, keys and circles are unchanged, and nothing needs to be redone.
 
 ## whats_new_previous
 2.0.2 — Optimized for iPhone Duo. Opened flat on a dual-screen phone, and on iPad, the feed and profile now sit in a centered column, so photos and videos are no longer huge and you scroll less.
@@ -65,8 +64,8 @@ https://wemiller.com/
 https://wemiller.com/privacy/
 
 ## review_notes
-WHAT IS NEW IN 2.2.6
-This update exists to refresh the store screenshots. The only app change since 2.2.5 is the sample content of the built-in offline demo used for screenshots (two photos and one caption). No change to features, permissions, entitlements, data collection or encryption.
+WHAT IS NEW IN 2.2.8
+A maintenance update. The cryptography, networking and media libraries Haven is built on were upgraded to their current major versions, with their security fixes. Behavior is unchanged: known-answer tests pin the hash, key-derivation and seed-derivation outputs byte-for-byte against 2.2.6, and all keys, nonces and tokens still come from the operating system's random source. No change to features, permissions, entitlements, data collection or who can read anything.
 
 Haven is a serverless, peer-to-peer, end-to-end encrypted social app for small private circles. There is no central server and no login.
 

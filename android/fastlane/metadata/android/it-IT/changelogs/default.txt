@@ -1,4 +1,3 @@
-2.2.7 — Icona corretta.
-• L’icona delle notifiche di Haven mostra di nuovo il pentagono invece di una X.
-• L’icona dell’app ora corrisponde a quella su iPhone, e le icone a tema hanno un pentagono Haven dedicato.
-• Risolto: mancava lo spazio dopo il nome nei commenti.
+2.2.8 — Aggiornamenti dietro le quinte mantengono Haven sicuro e aggiornato.
+• Abbiamo aggiornato i componenti di cifratura, rete e contenuti multimediali su cui si basa Haven, con le loro ultime correzioni di sicurezza.
+• La tua identità, le tue chiavi e i tuoi cerchi restano invariati e non devi rifare nulla.

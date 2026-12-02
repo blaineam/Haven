@@ -14,6 +14,9 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 A maintenance release for every platform: the dependency and toolchain majors below, behavior-preserving, with the upstream security fixes they carry. Notes for stores are deliberately plain: nothing for users to redo, no change to who can read anything.
 
 ### Changed
+- Apple build fix: the iOS and macOS Rust core did not build with the 2.2.8 dependency refresh — `libc` 0.2.191 breaks `nix` 0.26.4 on
+  iOS (pinned back to 0.2.189, with `mio` 1.2.1 and `dbus-secret-service` 4.1.0 which it needed), and `netdev` 0.48 (iroh 1.5) needs
+  `-lresolv` on iOS (added to the project link flags). Android, desktop and web are unaffected; their CI does not build the Apple targets.
 - Android identity erase, last hardening: a marker that cannot be removed makes `finish` throw (so a stuck delete ends on the
   recovery screen instead of an endless wipe/relaunch loop), the verification also treats Firebase installation files as
   library-owned and logs only per-location counts on failure, and the push-wake call-stack boot

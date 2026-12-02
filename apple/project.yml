@@ -36,6 +36,8 @@ settings:
     # `xcodebuild -exportLocalizations` sees them and Localizable.xcstrings can
     # serve the ja/de/es/ko/pt-BR/it translations at runtime.
     SWIFT_EMIT_LOC_STRINGS: YES
+    # netdev 0.48 (iroh 1.5's network watcher) calls libresolv's res_9_* on iOS but does not link it.
+    OTHER_LDFLAGS: "$(inherited) -lresolv"
 
 targets:
   # iOS/iPadOS app. macOS now ships from the native `HavenMac` target (Mac Catalyst dropped

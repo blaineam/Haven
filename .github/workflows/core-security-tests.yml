@@ -44,3 +44,26 @@ jobs:
           sudo apt-get install -y libdbus-1-dev pkg-config nasm
       - name: Test the core workspace
         run: cargo test --workspace --manifest-path core/Cargo.toml
+
+  apple-targets:
+    # The Apple apps link the core as a static library for iOS, the iOS simulator, Mac Catalyst and
+    # macOS. Nothing else in CI builds those targets, and a dependency refresh broke them in 2.2.8
+    # (libc 0.2.191 against nix on iOS) without any check noticing. This compiles each target from
+    # the committed lockfile. It cannot catch a missing system library at the final link (netdev
+    # needing -lresolv); the Xcode archive is what exercises that.
+    name: Core builds for Apple targets
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,aarch64-apple-ios-macabi,aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+      - name: Build haven_ffi for every Apple target
+        run: |
+          for t in aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-ios-macabi aarch64-apple-darwin; do
+            cargo build -p haven_ffi --lib --release --locked --target "$t" --manifest-path core/Cargo.toml
+          done

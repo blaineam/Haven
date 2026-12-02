@@ -84,12 +84,26 @@ internal fun wipeAppStorage(context: Context) {
  * verifies it before deleting the marker (see [IdentityErase]).
  * @return false when the identity could not be erased (nothing restarted; the app keeps running).
  */
-fun startOver(context: Context): Boolean = IdentityErase.run(
-    dir = context.applicationContext.noBackupFilesDir,
-    eraseIdentity = { HavenCore.get(context).reset() },   // clears the grant AND the seed; throws on failure
-    wipeRest = { wipeAllButIdentity(context) },
-    restart = { restartApp(context, halt = true) },
+fun startOver(context: Context): Boolean = startOverGuarded(
+    begin = { IdentityGate.tryBeginErase() },
+    end = { IdentityGate.endErase() },
+    run = {
+        IdentityErase.run(
+            dir = context.applicationContext.noBackupFilesDir,
+            eraseIdentity = { HavenCore.get(context).reset() },   // clears the grant AND the seed; throws on failure
+            wipeRest = { wipeAllButIdentity(context) },
+            restart = { restartApp(context, halt = true) },
+        )
+    },
 )
+
+/** Phase 1 of Start over holds the process-wide erasing flag, so no worker boots an engine mid-erase. */
+internal fun startOverGuarded(begin: () -> Boolean, end: () -> Unit, run: () -> Boolean): Boolean {
+    if (!begin()) return false
+    var ok = false
+    try { ok = run() } finally { if (!ok) end() }   // on success the process ends; the fresh one owns the rest
+    return ok
+}
 
 /** Relaunch the app from a clean process (used after adopting a transferred identity). */
 fun restartApp(context: Context, halt: Boolean = false) {

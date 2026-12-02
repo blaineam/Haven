@@ -20,8 +20,14 @@ import java.io.FileOutputStream
 object IdentityErase {
     const val MARKER = "erase_pending"
 
-    /** Files a library may legitimately recreate in `filesDir` right after a wipe. */
-    private val ALLOWED_FILES = setOf("profileInstalled")
+    /**
+     * Names a LIBRARY (not Haven) may legitimately recreate right after a wipe, in `filesDir`, `databases` or
+     * `no_backup`: androidx.profileinstaller (`profileInstalled`, `profileinstaller_profileWrittenFor_…`), WorkManager's
+     * database, Firebase / Google Play services files. Haven itself keeps nothing outside `shared_prefs`, `filesDir`
+     * and the cache (no external dirs, no `getDir`, no databases of its own).
+     */
+    private val LIBRARY_PREFIXES = listOf("profileinstall", "androidx.", "google_", "com.google", "firebase", "datastore")
+    private fun libraryOwned(name: String): Boolean = name.lowercase().let { n -> LIBRARY_PREFIXES.any { n.startsWith(it) } }
 
     enum class Outcome { ERASED, FAILED, OPENABLE }
 
@@ -32,20 +38,36 @@ object IdentityErase {
     fun begin(dir: File) {
         dir.mkdirs()
         FileOutputStream(markerFile(dir)).use { it.write(1); it.flush(); it.fd.sync() }
+        syncDir(dir)
+    }
+
+    /** Delete the marker and force the deletion durable: a non-durable delete could resurrect it after a power cut. */
+    fun finish(dir: File) {
+        markerFile(dir).delete()
+        syncDir(dir)
+    }
+
+    private fun syncDir(dir: File) {
         runCatching {
             val fd = android.system.Os.open(dir.path, android.system.OsConstants.O_RDONLY, 0)
             try { android.system.Os.fsync(fd) } finally { android.system.Os.close(fd) }
         }
     }
 
-    fun finish(dir: File) { markerFile(dir).delete() }
-
     /**
      * True when no Haven-owned state is left: no `haven.*` preference file and nothing in `filesDir` beyond what
      * a library recreates on its own. (Library prefs such as Firebase's are not Haven data and are ignored.)
      */
-    fun verifiedEmpty(prefsNames: List<String>, filesDirNames: List<String>): Boolean =
-        prefsNames.none { it.startsWith("haven.") } && filesDirNames.all { it in ALLOWED_FILES }
+    fun verifiedEmpty(
+        prefsNames: List<String>,
+        filesDirNames: List<String>,
+        databaseNames: List<String> = emptyList(),
+        noBackupNames: List<String> = emptyList(),
+    ): Boolean =
+        prefsNames.none { it.startsWith("haven.") } &&
+            filesDirNames.all(::libraryOwned) &&
+            databaseNames.all(::libraryOwned) &&
+            noBackupNames.all { it == MARKER || libraryOwned(it) }
 
     /**
      * Finish an interrupted erase in a fresh process. Exceptions propagate and the marker stays (the caller
@@ -67,12 +89,13 @@ object IdentityErase {
      * restarts.
      */
     fun run(dir: File, eraseIdentity: () -> Unit, wipeRest: () -> Unit, restart: () -> Unit): Boolean {
+        val hadMarker = pending(dir)   // a pre-existing marker belongs to an earlier, confirmed erase: never delete it here
         try {
             begin(dir)
             eraseIdentity()
         } catch (e: Throwable) {
             android.util.Log.e("IdentityErase", "identity erase failed (${e.javaClass.simpleName}); leaving the app running")
-            runCatching { finish(dir) }
+            if (!hadMarker) runCatching { finish(dir) }
             return false
         }
         runCatching { wipeRest() }

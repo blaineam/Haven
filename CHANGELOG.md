@@ -14,6 +14,14 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 A maintenance release for every platform: the dependency and toolchain majors below, behavior-preserving, with the upstream security fixes they carry. Notes for stores are deliberately plain: nothing for users to redo, no change to who can read anything.
 
 ### Changed
+- Android identity gate, third review round: while an erase marker is pending the gate is never open — a confirmed Erase
+  with a pending marker only resumes (no "store opens fine" shortcut), and Try again / `open()` start the same
+  background resume + relaunch instead of wiping inline on the main thread; background starts get `false` until it
+  succeeds. `ensureOpen` checks the erasing flag first and retries a blocked gate at most every 30 s (a transient Keystore
+  failure before first unlock no longer stalls sync for the process lifetime); Start over holds the erasing flag for
+  phase 1. The verification allows any library-recreated file (profileinstaller*, WorkManager/Firebase files) and also
+  checks `databases/` and `no_backup/`; a failed erase no longer deletes a marker that existed before it, and deleting
+  the marker is fsynced.
 - Android identity erase/recovery, delta-review fixes: `HavenCore.loadOrCreate` and the launch probe share one rule and refuse
   to mint a seed over an onboarded app ("identity missing over existing app data"); `HavenNet.init` (workers, car, Assistant,
   FCM) now goes through a memoized `IdentityGate.ensureOpen`, so `blocked` is real outside the activity; a failed Keystore key

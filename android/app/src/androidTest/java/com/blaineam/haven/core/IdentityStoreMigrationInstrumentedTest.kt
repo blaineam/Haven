@@ -165,7 +165,7 @@ class IdentityStoreMigrationInstrumentedTest {
     @Test fun the_launch_gate_reports_blocked_for_a_lost_key_over_data_and_erase_clears_everything() {
         open(identity).edit().putString("master_seed_b64", seed).commit()
         ks().deleteEntry(mac)
-        assertFalse(IdentityGate.open(ctx, resume = {}) { open(identity).getString("master_seed_b64", null) })
+        assertFalse(IdentityGate.open(ctx, markerPending = { false }) { open(identity).getString("master_seed_b64", null) })
         assertTrue(IdentityGate.blocked)
 
         // The recovery screen's erase path, on real files and a real Keystore (throwaway names/aliases).
@@ -182,7 +182,7 @@ class IdentityStoreMigrationInstrumentedTest {
         assertNull(fresh.getString("master_seed_b64", null))
         fresh.edit().putString("master_seed_b64", "bmV3").commit()
         assertEquals("bmV3", open(identity).getString("master_seed_b64", null))
-        assertTrue(IdentityGate.open(ctx, resume = {}) { })
+        assertTrue(IdentityGate.open(ctx, markerPending = { false }) { })
     }
 
     /**
@@ -228,5 +228,20 @@ class IdentityStoreMigrationInstrumentedTest {
         assertThrows(Exception::class.java) { open(identity).getString("master_seed_b64", null) }
         assertThrows(Exception::class.java) { open(seedless).contains("account_bundle_b64").also { open(identity) } ; open(identity).contains("x") }
         assertNull("no key was minted over the data", runCatching { ks().getKey(mac, null) }.getOrNull())
+    }
+
+    @Test fun a_precreated_marker_blocks_the_real_gate_and_starts_the_resume_but_never_opens_or_wipes_inline() {
+        val dir = ctx.noBackupFilesDir
+        val had = IdentityErase.pending(dir)
+        org.junit.Assume.assumeFalse("the app's own marker is present", had)
+        IdentityErase.begin(dir)
+        try {
+            var started = 0; var probed = false
+            // startResume is injected: the real one would erase this app's data.
+            assertFalse(IdentityGate.open(ctx, startResume = { started++ }) { probed = true })
+            assertEquals(1, started); assertFalse("must not probe while a marker is pending", probed)
+            assertTrue(IdentityGate.blocked)
+            assertFalse("a pending marker keeps the gate closed for background starts too", IdentityGate.ensureOpen(ctx))
+        } finally { IdentityErase.finish(dir); IdentityGate.markBlocked(); IdentityGate.open(ctx, markerPending = { false }) { } }
     }
 }

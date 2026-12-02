@@ -12,19 +12,19 @@ class IdentityRecoveryLogicTest {
     @Test fun a_failing_open_blocks_and_a_later_working_open_unblocks() {
         var fail = true
         val c = ctx()
-        assertFalse(IdentityGate.open(c, resume = {}) { if (fail) throw IllegalStateException("identity store migration incomplete") })
+        assertFalse(IdentityGate.open(c, markerPending = { false }) { if (fail) throw IllegalStateException("identity store migration incomplete") })
         assertTrue(IdentityGate.blocked)
         fail = false
-        assertTrue(IdentityGate.open(c, resume = {}) { })        // "Try again" re-runs the open
+        assertTrue(IdentityGate.open(c, markerPending = { false }) { })        // "Try again" re-runs the open
         assertFalse(IdentityGate.blocked)
     }
 
     @Test fun every_kind_of_open_failure_is_caught_by_the_gate() {
         val c = ctx()
         for (e in listOf<Throwable>(IllegalStateException("x"), SecurityException("x"), java.security.GeneralSecurityException("x"), RuntimeException("x"), UnsatisfiedLinkError("x"))) {
-            assertFalse(IdentityGate.open(c, resume = {}) { throw e }); assertTrue(IdentityGate.blocked)
+            assertFalse(IdentityGate.open(c, markerPending = { false }) { throw e }); assertTrue(IdentityGate.blocked)
         }
-        IdentityGate.open(c, resume = {}) { }
+        IdentityGate.open(c, markerPending = { false }) { }
     }
 
     @Test fun erase_removes_every_store_and_key_and_reports_nothing_left() {
@@ -194,15 +194,15 @@ class IdentityRecoveryLogicTest {
         try {
             assertFalse("a second erase while one runs is ignored", IdentityGate.tryBeginErase())
             var probed = false
-            assertFalse(IdentityGate.open(FakeContext(), resume = { error("must not resume") }) { probed = true })
+            assertFalse(IdentityGate.open(FakeContext(), markerPending = { error("must not even look") }) { probed = true })
             assertFalse(probed); assertTrue(IdentityGate.blocked)
         } finally { IdentityGate.endErase() }
-        assertTrue(IdentityGate.open(FakeContext(), resume = {}) { })
+        assertTrue(IdentityGate.open(FakeContext(), markerPending = { false }) { })
     }
 
-    @Test fun a_resume_in_progress_is_serialized_with_an_erase_start() {
+    @Test fun an_open_in_progress_is_serialized_with_an_erase_start() {
         val inResume = java.util.concurrent.CountDownLatch(1); val release = java.util.concurrent.CountDownLatch(1)
-        val opener = Thread { IdentityGate.open(FakeContext(), resume = { inResume.countDown(); release.await() }) { } }
+        val opener = Thread { IdentityGate.open(FakeContext(), markerPending = { false }) { inResume.countDown(); release.await() } }
         opener.start(); assertTrue(inResume.await(2, java.util.concurrent.TimeUnit.SECONDS))
         var started: Boolean? = null
         val eraser = Thread { started = IdentityGate.tryBeginErase() }
@@ -222,9 +222,93 @@ class IdentityRecoveryLogicTest {
         assertFalse(IdentityErase.pending(dir))
     }
 
-    @Test fun verification_ignores_library_prefs_and_files_but_not_haven_data() {
+    @Test fun verification_ignores_library_prefs_and_files_but_not_haven_data_old() {
         assertTrue(IdentityErase.verifiedEmpty(listOf("com.google.firebase.heartbeat", "WorkManagerPrefs"), listOf("profileInstalled")))
         assertFalse(IdentityErase.verifiedEmpty(listOf("haven.contacts"), emptyList()))
         assertFalse(IdentityErase.verifiedEmpty(emptyList(), listOf("media")))
+    }
+
+    // ---- round 3: F1 / F3 -----------------------------------------------------------------------------
+
+    @Test fun a_pending_marker_never_opens_the_gate_and_starts_the_background_resume_instead_of_wiping_inline() {
+        var probed = false; var started = 0
+        assertFalse(IdentityGate.open(FakeContext(), markerPending = { true }, startResume = { started++ }) { probed = true })
+        assertFalse("no probe: it would see 'no seed, not onboarded' and look openable", probed)
+        assertEquals(1, started); assertTrue(IdentityGate.blocked); assertFalse(IdentityGate.isVerified)
+    }
+
+    @Test fun the_erase_decision_with_a_pending_marker_only_resumes_and_never_probes_or_erases() {
+        var probed = 0; var erased = 0; var resumed = 0
+        val ok = IdentityGate.eraseFlow({ true }, { resumed++; true }, { probed++ }, { erased++; true })
+        assertEquals(IdentityErase.Outcome.ERASED, ok); assertEquals(1, resumed); assertEquals(0, probed); assertEquals(0, erased)
+        val failed = IdentityGate.eraseFlow({ true }, { false }, { probed++ }, { erased++; true })
+        assertEquals(IdentityErase.Outcome.FAILED, failed); assertEquals(0, probed); assertEquals(0, erased)
+    }
+
+    @Test fun an_openable_outcome_with_a_pending_marker_does_not_open_or_verify_the_gate() {
+        IdentityGate.markBlocked()
+        IdentityGate.applyOutcome(IdentityErase.Outcome.OPENABLE, markerPending = true)
+        assertTrue(IdentityGate.blocked); assertFalse(IdentityGate.isVerified)
+        IdentityGate.applyOutcome(IdentityErase.Outcome.OPENABLE, markerPending = false)
+        assertFalse(IdentityGate.blocked); assertTrue(IdentityGate.isVerified)
+        IdentityGate.markBlocked()
+    }
+
+    @Test fun the_application_skips_every_init_when_a_resume_is_pending() {
+        var started = 0
+        assertTrue(IdentityGate.beginResume(true) { started++ }); assertEquals(1, started)
+        assertFalse(IdentityGate.beginResume(false) { started++ }); assertEquals(1, started)
+        val app = java.io.File(System.getProperty("user.dir")!!.substringBefore("/android") + "/android/app/src/main/java/com/blaineam/haven/HavenApplication.kt").readText()
+        val guard = app.indexOf("if (com.blaineam.haven.core.IdentityGate.beginResumeIfPending(this)) return")
+        assertTrue(guard > 0 && guard < app.indexOf("CircleLock.init(this)") && guard < app.indexOf("SyncWorker.schedule(this)"))
+    }
+
+    // ---- round 3: F4 ----------------------------------------------------------------------------------
+
+    @Test fun ensure_memoizes_retries_a_blocked_gate_at_most_every_30_seconds_and_refuses_while_a_marker_is_pending() {
+        IdentityGate.markBlocked()
+        var opens = 0
+        assertFalse(IdentityGate.ensure(100_000, pending = true) { opens++; true }); assertEquals(0, opens)   // pending marker: never
+        assertTrue(IdentityGate.ensure(100_000, pending = false) { opens++; false }.not()); assertEquals(1, opens)
+        assertFalse("inside the 30s window: no new attempt", IdentityGate.ensure(120_000, pending = false) { opens++; true }); assertEquals(1, opens)
+        assertTrue("after the window it retries and can recover", IdentityGate.ensure(131_000, pending = false) { opens++; IdentityGate.open(FakeContext(), markerPending = { false }) { }; true }); assertEquals(2, opens)
+        assertTrue("memoized: no more opens", IdentityGate.ensure(999_999, pending = false) { opens++; true }); assertEquals(2, opens)
+        IdentityGate.markBlocked()
+    }
+
+    @Test fun ensure_says_no_while_erasing_even_when_verified() {
+        IdentityGate.open(FakeContext(), markerPending = { false }) { }       // verified
+        assertTrue(IdentityGate.tryBeginErase())
+        try { assertFalse(IdentityGate.ensure(1, pending = false) { true }) } finally { IdentityGate.endErase() }
+        assertTrue(IdentityGate.ensure(1, pending = false) { false })
+        IdentityGate.markBlocked()
+    }
+
+    @Test fun start_over_holds_the_erasing_flag_for_phase_one_and_releases_it_on_failure() {
+        var ended = 0
+        assertTrue(startOverGuarded({ true }, { ended++ }) { true }); assertEquals("success: the process ends, the fresh one owns the flag", 0, ended)
+        assertFalse(startOverGuarded({ true }, { ended++ }) { false }); assertEquals(1, ended)
+        assertFalse(startOverGuarded({ false }, { ended++ }) { error("must not run") }); assertEquals(1, ended)
+        assertEquals(1, ended)
+        assertThrows(IllegalStateException::class.java) { startOverGuarded({ true }, { ended++ }) { error("boom") } }; assertEquals(2, ended)
+    }
+
+    // ---- round 3: F2 / F5 -----------------------------------------------------------------------------
+
+    @Test fun library_files_in_files_databases_and_no_backup_are_allowed_but_haven_data_is_not() {
+        assertTrue(IdentityErase.verifiedEmpty(emptyList(), listOf("profileInstalled", "profileinstaller_profileWrittenFor_lastUpdateTime.dat", "ProfileInstaller.tmp"),
+            listOf("androidx.work.workdb", "androidx.work.workdb-wal", "google_app_measurement.db"), listOf(IdentityErase.MARKER, "androidx.work.workdb")))
+        assertFalse(IdentityErase.verifiedEmpty(emptyList(), emptyList(), listOf("haven.db"), emptyList()))
+        assertFalse(IdentityErase.verifiedEmpty(emptyList(), emptyList(), emptyList(), listOf("something_of_ours.bin")))
+        assertFalse(IdentityErase.verifiedEmpty(emptyList(), listOf("node-ticket.txt"), emptyList(), emptyList()))
+    }
+
+    @Test fun a_failed_run_never_deletes_a_marker_that_existed_before_it() {
+        val dir = tmp(); IdentityErase.begin(dir)                       // an earlier, confirmed erase left this
+        assertFalse(IdentityErase.run(dir, { error("alias delete failed") }, { }, { }))
+        assertTrue("the earlier erase's marker must survive", IdentityErase.pending(dir))
+        val fresh = tmp()
+        assertFalse(IdentityErase.run(fresh, { error("x") }, { }, { }))
+        assertFalse("a marker this call created is removed again", IdentityErase.pending(fresh))
     }
 }

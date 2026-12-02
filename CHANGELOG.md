@@ -14,6 +14,9 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 A maintenance release for every platform: the dependency and toolchain majors below, behavior-preserving, with the upstream security fixes they carry. Notes for stores are deliberately plain: nothing for users to redo, no change to who can read anything.
 
 ### Changed
+- Android: filled the 82 strings that existed only in English (low-data settings, the Instagram import flow, music
+  tabs, edit-post screen, `99+`) in all 8 other languages (de, es, fr, it, ja, ko, pt-BR, zh-CN); lint
+  `MissingTranslation` is now clean apart from `app_name`. Machine-written: worth a native-speaker pass.
 - Android: recovery screen for an identity that cannot be unlocked. `IdentityGate` probes the identity store at
   launch BEFORE anything touches `HavenCore`; if it can't be opened or migrated (legacy migration incomplete,
   Keystore key lost over existing data, legacy/new mismatch) the app shows `IdentityRecoveryScreen` instead of

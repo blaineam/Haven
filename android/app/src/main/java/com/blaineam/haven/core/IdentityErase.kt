@@ -26,7 +26,7 @@ object IdentityErase {
      * database, Firebase / Google Play services files. Haven itself keeps nothing outside `shared_prefs`, `filesDir`
      * and the cache (no external dirs, no `getDir`, no databases of its own).
      */
-    private val LIBRARY_PREFIXES = listOf("profileinstall", "androidx.", "google_", "com.google", "firebase", "datastore")
+    private val LIBRARY_PREFIXES = listOf("profileinstall", "androidx.", "google_", "com.google", "firebase", "datastore", "persistedinstallation", "generatefid")
     private fun libraryOwned(name: String): Boolean = name.lowercase().let { n -> LIBRARY_PREFIXES.any { n.startsWith(it) } }
 
     enum class Outcome { ERASED, FAILED, OPENABLE }
@@ -45,6 +45,9 @@ object IdentityErase {
     fun finish(dir: File) {
         markerFile(dir).delete()
         syncDir(dir)
+        // A marker that cannot be removed would make every launch wipe, halt and relaunch forever without ever
+        // reaching the recovery screen: fail loudly so the resume reports it and the app stays up, blocked.
+        if (markerFile(dir).exists()) throw java.io.IOException("erase marker could not be removed")
     }
 
     private fun syncDir(dir: File) {
@@ -63,11 +66,20 @@ object IdentityErase {
         filesDirNames: List<String>,
         databaseNames: List<String> = emptyList(),
         noBackupNames: List<String> = emptyList(),
-    ): Boolean =
-        prefsNames.none { it.startsWith("haven.") } &&
-            filesDirNames.all(::libraryOwned) &&
-            databaseNames.all(::libraryOwned) &&
-            noBackupNames.all { it == MARKER || libraryOwned(it) }
+    ): Boolean = offenders(prefsNames, filesDirNames, databaseNames, noBackupNames).values.all { it == 0 }
+
+    /** How many names in each location are NOT allowed after a wipe. Counts only — never the names or their contents. */
+    fun offenders(
+        prefsNames: List<String>,
+        filesDirNames: List<String>,
+        databaseNames: List<String> = emptyList(),
+        noBackupNames: List<String> = emptyList(),
+    ): Map<String, Int> = linkedMapOf(
+        "prefs" to prefsNames.count { it.startsWith("haven.") },
+        "files" to filesDirNames.count { !libraryOwned(it) },
+        "databases" to databaseNames.count { !libraryOwned(it) },
+        "noBackup" to noBackupNames.count { it != MARKER && !libraryOwned(it) },
+    )
 
     /**
      * Finish an interrupted erase in a fresh process. Exceptions propagate and the marker stays (the caller

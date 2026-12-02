@@ -52,7 +52,9 @@ object CallRuntime {
 
     private class ProdBoot(private val app: Context) : Boot {
         override fun callsReady() = CallManager.isReady
-        override fun onboarded() = ProfileStore.get(app).onboarded
+        // A locked, erasing or half-erased identity must not boot the call stack (a push wake runs this on a worker
+        // with no runCatching around it): report "not ready" before anything reads the stores or boots the engine.
+        override fun onboarded() = IdentityGate.ensureOpen(app) && ProfileStore.get(app).onboarded
         override fun bootEngine() { HavenNet.init(app); HavenNet.start() }
         override fun initCalls() = CallManager.init(app, HavenNet.nodeIdHex)
     }

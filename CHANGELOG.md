@@ -14,6 +14,11 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 A maintenance release for every platform: the dependency and toolchain majors below, behavior-preserving, with the upstream security fixes they carry. Notes for stores are deliberately plain: nothing for users to redo, no change to who can read anything.
 
 ### Changed
+- Android identity erase, last hardening: a marker that cannot be removed makes `finish` throw (so a stuck delete ends on the
+  recovery screen instead of an endless wipe/relaunch loop), the verification also treats Firebase installation files as
+  library-owned and logs only per-location counts on failure, and the push-wake call-stack boot
+  (`CallRuntime.ensureReadyNow`) is gated by `IdentityGate.ensureOpen`, so it reports "not ready" during a resume window
+  instead of touching half-erased stores.
 - Android identity gate, third review round: while an erase marker is pending the gate is never open — a confirmed Erase
   with a pending marker only resumes (no "store opens fine" shortcut), and Try again / `open()` start the same
   background resume + relaunch instead of wiping inline on the main thread; background starts get `false` until it

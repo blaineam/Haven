@@ -57,12 +57,16 @@ object IdentityGate {
             eraseIdentity = { IdentityPrefsMigration.eraseAll(app) },
             wipeStorage = { wipeAppStorage(app) },
             verify = {
-                IdentityErase.verifiedEmpty(
+                val left = IdentityErase.offenders(
                     prefsNames = names(File(app.dataDir, "shared_prefs")).filter { it.endsWith(".xml") }.map { it.removeSuffix(".xml") },
                     filesDirNames = names(app.filesDir),
                     databaseNames = names(File(app.dataDir, "databases")),
                     noBackupNames = names(app.noBackupFilesDir),
                 )
+                val ok = left.values.all { it == 0 }
+                // Counts per location only: never a file name or any contents.
+                if (!ok) Log.e("IdentityGate", "wipe verification failed: " + left.entries.filter { it.value > 0 }.joinToString { "${it.key}=${it.value}" })
+                ok
             },
         )
     }

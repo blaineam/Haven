@@ -311,4 +311,39 @@ class IdentityRecoveryLogicTest {
         assertFalse(IdentityErase.run(fresh, { error("x") }, { }, { }))
         assertFalse("a marker this call created is removed again", IdentityErase.pending(fresh))
     }
+
+    // ---- final hardening -------------------------------------------------------------------------------
+
+    @Test fun a_marker_that_cannot_be_removed_makes_finish_throw_instead_of_looping() {
+        val dir = tmp()
+        // A non-empty directory in the marker's place cannot be deleted with File.delete().
+        val m = IdentityErase.markerFile(dir); m.mkdirs(); java.io.File(m, "stuck").writeText("x")
+        val e = assertThrows(java.io.IOException::class.java) { IdentityErase.finish(dir) }
+        assertTrue(e.message!!.contains("could not be removed"))
+        // run()'s own cleanup is wrapped and unaffected
+        assertFalse(IdentityErase.run(dir, { error("x") }, { }, { }))
+    }
+
+    @Test fun a_resume_whose_marker_cannot_be_removed_fails_and_keeps_the_gate_blocked() {
+        val dir = tmp()
+        val m = IdentityErase.markerFile(dir); m.mkdirs(); java.io.File(m, "stuck").writeText("x")
+        assertThrows(java.io.IOException::class.java) { IdentityErase.resume(dir, { }, { }, { true }) }
+    }
+
+    @Test fun firebase_installation_files_are_library_owned() {
+        assertTrue(IdentityErase.verifiedEmpty(emptyList(), listOf("PersistedInstallation.abc123.json", "generatefid.lock"), emptyList(), emptyList()))
+        assertTrue(IdentityErase.verifiedEmpty(emptyList(), emptyList(), emptyList(), listOf("PersistedInstallation.x.json")))
+    }
+
+    @Test fun offenders_report_counts_per_location_and_never_names() {
+        val left = IdentityErase.offenders(listOf("haven.contacts", "haven.dm", "other"), listOf("media", "profileInstalled"), listOf("x.db"), listOf(IdentityErase.MARKER, "mine.bin"))
+        assertEquals(mapOf("prefs" to 2, "files" to 1, "databases" to 1, "noBackup" to 1), left)
+        assertFalse(left.keys.any { it.contains("haven.") })
+    }
+
+    @Test fun the_push_wake_call_stack_boot_is_gated_by_the_identity_gate() {
+        val src = java.io.File(System.getProperty("user.dir")!!.substringBefore("/android") + "/android/app/src/main/java/com/blaineam/haven/core/CallRuntime.kt").readText()
+        val onboarded = src.substring(src.indexOf("override fun onboarded()"), src.indexOf("override fun bootEngine()"))
+        assertTrue(onboarded.contains("IdentityGate.ensureOpen(app) &&"))
+    }
 }

@@ -55,7 +55,7 @@ jobs:
       is_rc: ${{ steps.v.outputs.is_rc }}
       commit: ${{ steps.v.outputs.commit }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: v
         env:
           INPUT_VERSION: ${{ github.event.inputs.version }}
@@ -109,7 +109,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 240          # Xcode Cloud can take an hour; processing another; review is not waited on
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0          # the script looks at origin/main to know whether main's tip is the tagged commit
 

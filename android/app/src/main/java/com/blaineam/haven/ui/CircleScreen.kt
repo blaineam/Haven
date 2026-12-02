@@ -1485,10 +1485,9 @@ private fun MediaPage(circleId: String, ref: String, containerAspect: Float?, pl
     if (LocalMedia.isFile(ref)) { FileAttachmentPage(circleId, ref); return }
     val aspect = rememberAspect(circleId, ref)
     val isVideo = LocalMedia.isVideo(ref)
+    val dataSaverContext = androidx.compose.ui.platform.LocalContext.current
     val dataSaver = runCatching {
-        com.blaineam.haven.core.ProfileStore.get(
-            androidx.compose.ui.platform.LocalContext.current
-        ).dataSaverActive
+        com.blaineam.haven.core.ProfileStore.get(dataSaverContext).dataSaverActive
     }.getOrDefault(false)
     // Observe download progress so a super-data-saver poster tap re-renders into play once bytes land.
     com.blaineam.haven.core.HavenNet.downloadingMedia
@@ -2628,10 +2627,9 @@ fun PostCard(
                 LocalPostMediaContext provides PostMediaContext(circleId, item.id, item.authorShort, item.isMe)
             ) {
                 // Super data saver: never autoplay video in the feed (tap-to-play only).
+                val dataSaverContext = androidx.compose.ui.platform.LocalContext.current
                 val dataSaver = runCatching {
-                    com.blaineam.haven.core.ProfileStore.get(
-                        androidx.compose.ui.platform.LocalContext.current
-                    ).dataSaverActive
+                    com.blaineam.haven.core.ProfileStore.get(dataSaverContext).dataSaverActive
                 }.getOrDefault(false)
                 MediaGallery(
                     circleId,

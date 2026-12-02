@@ -10,6 +10,11 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 ## Unreleased
 
 ### Changed
+- Android: toolchain bumps from Dependabot #53 — AGP 9.5.3, Kotlin 2.4.21 (Compose compiler plugin),
+  Gradle 9.9.3 — plus `play-services-nearby` 19.5.1 (needs Kotlin 2.4). Kotlin 2.4 rejects reading a
+  composable (`LocalContext.current`) inside `runCatching`, so the two data-saver reads in
+  `CircleScreen.kt` now read the context first; behavior is unchanged. Rebuilt and re-tested against
+  the uniffi 0.33 Kotlin bindings with no binding-API changes needed.
 - Android: dependency majors from Dependabot (#55, #57) with no behavior change: Compose BOM
   2024.10.01 → 2026.11.01, OkHttp 4.12.0 → 5.5.1, Navigation Compose 2.10.2, Coroutines 1.11.0,
   CameraX 1.7.0, WorkManager 2.12.0, androidx.browser 1.10.0, Fragment 1.9.1, WebRTC 1.3.10, ZXing 3.5.4.

@@ -179,7 +179,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 
     // Persisted identity / prefs, encrypted at rest by the Android Keystore.
-    implementation("androidx.security:security-crypto:1.1.0-alpha06")
+    implementation("androidx.security:security-crypto:1.1.0")
 
     // QR: generate + decode with zxing-core; scan with a custom in-app CameraX UI.
     implementation("com.google.zxing:core:3.5.3")

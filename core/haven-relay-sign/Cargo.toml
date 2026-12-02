@@ -10,7 +10,7 @@ license = "AGPL-3.0-or-later"
 # the publish runner. The signature format lives in haven-relay/src/update/sig.rs and is compiled
 # into BOTH this tool and the relay, so signer and verifier can never drift apart.
 [dependencies]
-ed25519-dalek = "2"
+ed25519-dalek = "3"
 sha2 = "0.10"
 rand = "0.8"
 data-encoding = "2.11.0"

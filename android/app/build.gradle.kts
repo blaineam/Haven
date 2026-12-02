@@ -225,7 +225,7 @@ dependencies {
     implementation("androidx.exifinterface:exifinterface:1.3.7")
 
     // Nearby Connections — offline mesh over BLE/Wi-Fi (the Android take on MultipeerConnectivity).
-    implementation("com.google.android.gms:play-services-nearby:19.3.0")
+    implementation("com.google.android.gms:play-services-nearby:19.5.1")
 
     // Optional FCM wake-up: messaging ONLY (no analytics / no google-services plugin). The app initialises
     // Firebase itself from BuildConfig values and only when the user opts in AND Play services exist; the

@@ -1626,6 +1626,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "haven-agent"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "dirs",
+ "haven-client",
+ "haven_ffi",
+ "hex",
+ "image",
+ "libc",
+ "log",
+ "rand 0.10.4",
+ "rcgen",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2",
+ "subtle",
+ "tokio",
+ "tokio-rustls",
+]
+
+[[package]]
 name = "haven-client"
 version = "0.0.1"
 dependencies = [

@@ -6,6 +6,10 @@ Updated continuously. (Times in your local day.)
 ---
 
 ## 🆕 Latest waves (newest first)
+- **The Haven agent (2026-12-02, not in a release)** — `core/haven-agent`: a headless, seedless linked device that posts to
+  your circles for a tool such as Shoutfetti, over a bearer-token API where one `Idempotency-Key` makes at most one post (fsynced
+  journal, intent-before-authoring, same `created_at` on recovery). Verified against a real throwaway account incl. 14 kill -9s
+  during 20 posts. See `docs/HAVEN-AGENT.md`.
 - **2.2.5 — a linked browser that works day to day (2026-11-28)** — history and keys arrive
   complete (both sides of a conversation, saved stories), sending them no longer crashes or stalls,
   the browser loads what is on screen first and says when something is stuck, the feed holds its

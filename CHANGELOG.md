@@ -9,6 +9,17 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Added
+- **The Haven agent** (`core/haven-agent`, [`docs/HAVEN-AGENT.md`](docs/HAVEN-AGENT.md)): a headless, always-on, seedless linked device of one
+  account that posts to the owner's circles over a small bearer-token HTTP API (`/v1/hello`, `/v1/circles`, `/v1/circles/{id}/posts`),
+  so a tool such as Shoutfetti can schedule posts to Haven circles. A key in `Idempotency-Key` makes at most one post: keys are kept 90
+  days in an fsynced journal, the intent and its `created_at` are written before authoring (event ids are content-addressed, so a
+  re-authoring after a crash is the same post), racing identical requests are serialised, and the agent never posts when it cannot
+  record. Plain http only on loopback, or https with a supplied certificate (or `tailscale serve`); token shown once and stored as a
+  hash; pictures are stripped of EXIF; rate limit and wrong-token lock-out; no CORS; nothing secret is logged. New in `haven-client`:
+  `Engine::post_with_ts`, `authored_post_id`, `flush_state`, and `HAVEN_DEVICE_NAME` to name a headless device. Covered by
+  `cargo test --workspace` in the core CI. No app, store or version change.
+
 ## 2.2.9 (2026-12-02, Android only)
 
 Android only: the identity store moves to a Keystore-sealed store with a verified in-place migration and a recovery screen (never a silent new identity), calls move to Jetpack core-telecom (emulator-verified only; no real-device or car testing before release), Compose 1.13 and Kotlin 2.4 cleanups, and 82 formerly English-only strings translated into the eight other languages. Rolled out in stages on Google Play.

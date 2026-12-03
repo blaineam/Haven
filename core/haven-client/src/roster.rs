@@ -86,6 +86,15 @@ impl DeviceRoster {
     pub fn device_name() -> String {
         #[cfg(not(target_arch = "wasm32"))]
         {
+            // A headless device (the Haven agent) names itself, so the owner can tell it apart in the
+            // device list. Printable and short, and never able to carry the web-device mark.
+            if let Ok(name) = std::env::var("HAVEN_DEVICE_NAME") {
+                let clean: String = name.chars().filter(|c| !c.is_control()).take(48).collect();
+                let clean = clean.trim().to_string();
+                if !clean.is_empty() && !haven_ffi::is_web_device_name(clean.clone()) {
+                    return clean;
+                }
+            }
             format!("{} desktop", std::env::consts::OS)
         }
         #[cfg(target_arch = "wasm32")]

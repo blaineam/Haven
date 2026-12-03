@@ -4700,8 +4700,14 @@ impl Engine {
     /// Author ONE post with an explicit `created_at`, returning its event id (None if nothing was
     /// authored). `post` is this with the wall clock.
     fn post_at(self: &Arc<Self>, circle_id: String, body: String, media: Vec<String>, music: Option<TrackRefFfi>, mute_video: bool, retention_secs: Option<u64>, ts: u64) -> Option<String> {
+        self.try_post_at(circle_id, body, media, music, mute_video, retention_secs, ts).ok().flatten()
+    }
+
+    /// [`Self::post_at`] that says why nothing was authored. `Ok(None)` is an empty post (nothing to
+    /// author); `Err` is the core refusing it (not in the circle, no key yet).
+    fn try_post_at(self: &Arc<Self>, circle_id: String, body: String, media: Vec<String>, music: Option<TrackRefFfi>, mute_video: bool, retention_secs: Option<u64>, ts: u64) -> std::result::Result<Option<String>, String> {
         if body.trim().is_empty() && media.is_empty() && music.is_none() {
-            return None;
+            return Ok(None);
         }
         // The timestamp is hoisted so the engine-derived id of THIS post can be read back (ids are
         // content-addressed at author time) — the sealed banner's `p` tag. Apple FeedView parity.
@@ -4710,13 +4716,37 @@ impl Engine {
                 let post_id = self.social.last_authored_event_id(circle_id.clone(), ts);
                 self.announce_post(&circle_id, &env, post_id.clone(), &body, &media, false);
                 self.upload_authored_media(circle_id, media);
-                post_id
+                Ok(post_id)
             }
             Err(e) => {
                 log::error!("post failed: {e}");
-                None
+                Err(e.to_string())
             }
         }
+    }
+
+    /// Author one post at an EXPLICIT `created_at` and return its event id. Event ids are
+    /// content-addressed (BLAKE3 of author, `created_at`, kind), so authoring the same post at the
+    /// same `ts` a second time yields the same id, which every device folds into one item. The
+    /// Haven agent relies on that to make a crash between "authored" and "recorded" harmless: it
+    /// writes `ts` down first, and after a restart authors at that same `ts` again. The caller owns
+    /// `ts` uniqueness (two different posts at one `ts` collide).
+    pub fn post_with_ts(self: &Arc<Self>, circle_id: &str, body: String, media: Vec<String>, ts: u64) -> std::result::Result<String, String> {
+        match self.try_post_at(circle_id.to_string(), body, media, None, false, None, ts)? {
+            Some(id) => Ok(id),
+            None => Err("nothing to post".into()),
+        }
+    }
+
+    /// Write the engine's state to disk now (the normal path coalesces writes). The agent calls it
+    /// after authoring and before it records a request as done.
+    pub fn flush_state(&self) {
+        self.persist();
+    }
+
+    /// The id of the post THIS device authored in `circle_id` at exactly `ts`, if it holds one.
+    pub fn authored_post_id(&self, circle_id: &str, ts: u64) -> Option<String> {
+        self.social.last_authored_event_id(circle_id.to_string(), ts)
     }
 
     /// Post the same content to several circles and remember the copies as one group, so a later

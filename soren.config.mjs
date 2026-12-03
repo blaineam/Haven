@@ -414,15 +414,20 @@ export default {
     //    labelled). When a guest smoke agent exists, add a `guest: { host, user,
     //    cmd }` block and the leg will ssh in and run it. See docs/QA.md. Driven by
     //    UUID (two VMs can share a name). Missing UTM/VM ⇒ the leg SKIPS, not hangs.
+    // Both run on the NAS (nas-vm: fresh, networkless guest per run), not UTM, so the Mac stays
+    // free. Launch-level checks: the real desktop session comes up and answers. Set
+    // SOREN_VM_DOCKER_HOST=ssh://<nas> (already in the owner's environment).
     'vm-linux': {
-      type: 'utm',
-      vm: '5B499FD3-0839-46A8-8D7A-35CCBEE35D31', // "haven-linux"
-      description: 'Launch the Linux desktop VM (haven-linux) — launch-only for now',
+      type: 'nas-desktop',
+      desktop: 'debian13-kde',
+      run: 'uname -srm && test -n "$(ls /run/user/1000 2>/dev/null)" && echo desktop-session-ok',
+      description: 'Boot the Debian 13 KDE desktop VM on the NAS and check its session answers',
     },
     'vm-windows': {
-      type: 'utm',
-      vm: '3EEB5FD1-0FEA-404C-8C36-D90488168294', // "Windows"
-      description: 'Launch the Windows desktop VM — launch-only for now',
+      type: 'nas-desktop',
+      desktop: 'windows11',
+      run: 'ver',
+      description: 'Boot the Windows 11 desktop VM on the NAS and check its session answers',
     },
 
     // ── Desktop (Tauri): the Rust side tests + a JS syntax gate on the web UI.

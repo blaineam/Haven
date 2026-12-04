@@ -45,8 +45,7 @@ Novedad en 2.0: tu relay hace el trabajo pesado con fotos y vídeos para que tu 
 • Tu identidad, tus claves y tus círculos no cambian, y no tienes que rehacer nada.
 
 ## whats_new_windows
-2.2.8 — Actualizaciones internas mantienen Haven seguro y al día.
-• Se actualizaron los componentes de cifrado, red y multimedia en los que se basa Haven, con sus últimas correcciones de seguridad.
+2.2.9 — Una pequeña actualización de mantenimiento para mantener Haven al día.
 • Tu identidad, tus claves y tus círculos no cambian, y no tienes que rehacer nada.
 
 ## marketing_url

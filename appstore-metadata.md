@@ -43,8 +43,7 @@ New in 2.0: your relay does the heavy lifting for photos and videos, so your pho
 • Your identity, keys and circles are unchanged, and nothing needs to be redone.
 
 ## whats_new_windows
-2.2.8 — Behind-the-scenes updates keep Haven secure and current.
-• Updated the encryption, networking and media components Haven is built on, including their latest security fixes.
+2.2.9 — A small maintenance update to keep Haven current.
 • Your identity, keys and circles are unchanged, and nothing needs to be redone.
 
 ## whats_new_previous

@@ -69,7 +69,7 @@ jobs:
       - name: Soren — apple suites
         working-directory: Haven
         run: node ../_shared/soren/soren.mjs ci Haven ${{ github.event.inputs.suites || 'ios macos' }} --junit soren-apple.xml
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: soren-junit-apple, path: Haven/soren-apple.xml, if-no-files-found: warn, retention-days: 3 }
 
@@ -90,7 +90,7 @@ jobs:
       - name: Soren — core suite (incl. migration harness)
         working-directory: Haven
         run: node ../_shared/soren/soren.mjs ci Haven ${{ github.event.inputs.suites || 'core' }} --junit soren-core.xml
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: soren-junit-core, path: Haven/soren-core.xml, if-no-files-found: warn, retention-days: 3 }
 
@@ -116,7 +116,7 @@ jobs:
       - name: Soren — desktop suites
         working-directory: Haven
         run: node ../_shared/soren/soren.mjs ci Haven ${{ github.event.inputs.suites || 'desktop desktop-ui' }} --junit soren-desktop.xml
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: soren-junit-desktop, path: Haven/soren-desktop.xml, if-no-files-found: warn, retention-days: 3 }
 
@@ -159,6 +159,6 @@ jobs:
         # path that doesn't exist here, so the runner keeps the CI JAVA_HOME. It runs
         # testDebugUnitTest and skips connectedDebugAndroidTest (no emulator on the runner).
         run: node ../_shared/soren/soren.mjs ci Haven ${{ github.event.inputs.suites || 'android' }} --junit soren-android.xml
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with: { name: soren-junit-android, path: Haven/soren-android.xml, if-no-files-found: warn, retention-days: 3 }

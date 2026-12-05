@@ -220,7 +220,7 @@ jobs:
         continue-on-error: true
         working-directory: core
         run: cargo deb -p haven-relay --no-build --no-strip --target ${{ matrix.target }} --output ../dist/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: relay-${{ matrix.target }}
           path: dist/*
@@ -257,7 +257,7 @@ jobs:
         run: |
           mkdir -p dist
           cp "core/target/${{ matrix.target }}/release/haven-relay.exe" "dist/haven-relay-${{ matrix.target }}.exe"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: relay-${{ matrix.target }}
           path: dist/*
@@ -540,7 +540,7 @@ jobs:
       # desktop-windows is the PRIVATE download channel for the Windows GUI (Microsoft Store is the
       # public one; PUBLISH_WINDOWS_TO_GH=false keeps it off the Release). Short retention so it
       # stays recent-only rather than accumulating a long artifact history.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: desktop-${{ matrix.name }}
           path: out/*
@@ -663,7 +663,7 @@ jobs:
           manifest-path: desktop/flatpak/com.blaineam.haven.yml
           cache: false
           upload-artifact: false
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: flatpak
           path: haven.flatpak

@@ -138,7 +138,7 @@ jobs:
         # --no-build reuses the zigbuild artifact above; cargo-deb maps the .deb arch
         # (amd64/arm64/armhf) from the target triple automatically.
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: relay-${{ matrix.target }}
           path: dist/*
@@ -179,7 +179,7 @@ jobs:
           mkdir -p dist
           cp "core/target/${{ matrix.target }}/release/haven-relay" \
              "dist/haven-relay-${{ matrix.target }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: relay-${{ matrix.target }}
           path: dist/*
@@ -216,7 +216,7 @@ jobs:
           mkdir -p dist
           cp "core/target/${{ matrix.target }}/release/haven-relay.exe" \
              "dist/haven-relay-${{ matrix.target }}.exe"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: relay-${{ matrix.target }}
           path: dist/*

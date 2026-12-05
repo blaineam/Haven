@@ -333,7 +333,7 @@ jobs:
 
       # The APK is now the PRIVATE download channel for the Android GUI (Play Store is the public
       # one). Keep only recent builds — short retention so it never becomes a long artifact history.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: haven-android-apk
           path: out/*.apk
@@ -397,7 +397,7 @@ jobs:
       # `retrace mapping.txt stack.txt`. Built by the same R8 run as the AAB, so it matches it exactly.
       - name: Keep the R8 mapping (deobfuscates release stack traces)
         if: (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && steps.keystore.outputs.have_keystore == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: haven-android-mapping
           path: android/app/build/outputs/mapping/release/mapping.txt
@@ -411,7 +411,7 @@ jobs:
       # chicken-and-egg the retained bundle breaks.
       - name: Keep the signed AAB (manual Console upload when the API refuses)
         if: (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && steps.keystore.outputs.have_keystore == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: haven-android-aab
           path: out/*.aab

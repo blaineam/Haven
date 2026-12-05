@@ -350,7 +350,7 @@ jobs:
       # sideload is a candidate nobody tests.
       - name: Attach APKs to the GitHub Release (on v* tags, until Play is public)
         if: startsWith(github.ref, 'refs/tags/v') && vars.PUBLISH_ANDROID_TO_GH != 'false'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: out/*.apk
           fail_on_unmatched_files: true
@@ -424,7 +424,7 @@ jobs:
       # rc GUARD (see above): rc AABs stay CI-artifact-only + go to the internal Play track for QA.
       - name: Attach AAB to the GitHub Release (stopgap for manual Play upload, until Play is public)
         if: startsWith(github.ref, 'refs/tags/v') && steps.keystore.outputs.have_keystore == 'true' && vars.PUBLISH_ANDROID_TO_GH != 'false'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: out/*.aab
           fail_on_unmatched_files: false

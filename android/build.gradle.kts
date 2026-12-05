@@ -6,5 +6,5 @@ plugins {
     // AGP 9 also brought R8's optimized resource shrinking and strict full-mode keep rules
     // (Play vitals flagged the 8.x R8 setup for memory/performance).
     id("com.android.application") version "9.5.3" apply false
-    id("org.jetbrains.kotlin.plugin.compose") version "2.4.21" apply false
+    id("org.jetbrains.kotlin.plugin.compose") version "2.5.0" apply false
 }

@@ -138,7 +138,7 @@ jobs:
           java-version: "17"
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
         with:
           # The action's default is "tools platform-tools". The runner's cmdline-tools 16.0 repo no
           # longer carries the long-deprecated `tools` package, so sdkmanager exits 1 and EVERY

@@ -124,7 +124,7 @@ jobs:
           fi
 
       - name: Upload installers
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: haven-${{ matrix.name }}
           path: |
@@ -186,7 +186,7 @@ jobs:
           manifest-path: desktop/flatpak/com.blaineam.haven.yml
           cache: false
           upload-artifact: false
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: haven-steamos-flatpak
           path: haven.flatpak

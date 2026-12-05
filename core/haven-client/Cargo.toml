@@ -23,7 +23,7 @@ serde_json = "1"
 # Clocks that exist in a browser too (std's on native — the same types).
 web-time = "1"
 # Non-poisoning mutexes. See the StdMutex alias in engine.rs for why.
-parking_lot = "0.12"
+parking_lot = "0.13"
 haven_ffi = { path = "../haven-ffi" }
 haven-p2p = { path = "../haven-p2p" }
 haven-s3 = { path = "../haven-s3" }

@@ -799,7 +799,7 @@ jobs:
           "$signer" sign --version "$FULL_VERSION" "${bins[@]}"
           "$signer" verify --version "$FULL_VERSION" "${bins[@]}"
       - name: Publish
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           # A tag push publishes to THAT tag verbatim — which for an rc is `vX.Y.Z-rc.N`, so a
           # candidate can never overwrite the stable `vX.Y.Z` release's assets. A workflow_dispatch

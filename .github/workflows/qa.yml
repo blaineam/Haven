@@ -135,7 +135,7 @@ jobs:
           token: ${{ secrets.SHARED_REPO_TOKEN || github.token }}
       - uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: "17" }
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
         with: { packages: platform-tools }   # the default's `tools` no longer exists — see android.yml
       - name: Install NDK + platform + build-tools
         run: |

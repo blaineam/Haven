@@ -54,7 +54,7 @@ web-time = "1"
 # verifier can reach the system trust store (otherwise the node panics with
 # "android context was not initialized"). No effect on Apple/wasm builds.
 [target.'cfg(target_os = "android")'.dependencies]
-jni = "0.21"
+jni = "0.22"
 ndk-context = "0.1"
 
 # Unix-only: the engine-lock watchdog reads the holder thread's CPU clock (CLOCK_THREAD_CPUTIME_ID)

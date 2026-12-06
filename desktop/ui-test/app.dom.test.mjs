@@ -64,7 +64,7 @@ test('settings sheet lists every area and each row opens its own sheet', async (
   await tab(app, 'you');
   await click(app, '#tb-right button.icon-btn');
   const rows = () => app.qa('#modal-root .set-row').filter((r) => r.tagName === 'BUTTON');
-  const expected = { 0: /Relays/, 1: /Blocked/, 2: /Identities/, 3: /Devices/, 4: /Scheduled/, 5: /Privacy/, 11: /Instagram/, 12: /Advanced/ };
+  const expected = { 0: /Relays/, 1: /Blocked/, 2: /Identities/, 3: /Devices/, 4: /Scheduled/, 5: /Privacy/, 6: /Motion/, 12: /Instagram/, 13: /Advanced/ };
   for (const [i, re] of Object.entries(expected)) {
     await click(app, '#tb-right button.icon-btn');
     await click(app, rows()[Number(i)]);

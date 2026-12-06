@@ -4706,6 +4706,7 @@ impl Engine {
     /// [`Self::post_at`] that says why nothing was authored. `Ok(None)` is an empty post (nothing to
     /// author); `Err` is the core refusing it (not in the circle, no key yet).
     fn try_post_at(self: &Arc<Self>, circle_id: String, body: String, media: Vec<String>, music: Option<TrackRefFfi>, mute_video: bool, retention_secs: Option<u64>, ts: u64) -> std::result::Result<Option<String>, String> {
+        let body = self.rewrite_emoji_body(&circle_id, body);
         if body.trim().is_empty() && media.is_empty() && music.is_none() {
             return Ok(None);
         }
@@ -4829,10 +4830,24 @@ impl Engine {
         if body.trim().is_empty() {
             return;
         }
+        let body = self.rewrite_emoji_body(&circle_id, body);
         let banner = haven_p2p::pushbanner::for_comment(&body, &circle_id, &self.circle_name(&circle_id));
         if let Ok(env) = self.social.comment(circle_id.clone(), target.clone(), body, vec![], now_ms()) {
             // `p` = the PARENT post, so the tap opens the thread the comment landed on.
             self.after_author(&circle_id, &env, Some(banner), Some(target));
+        }
+    }
+
+    /// A reply with attachments (a GIF, a photo). Text may be empty when there is media.
+    pub fn comment_with_media(self: &Arc<Self>, circle_id: String, target: String, body: String, media: Vec<String>) {
+        if body.trim().is_empty() && media.is_empty() {
+            return;
+        }
+        let body = self.rewrite_emoji_body(&circle_id, body);
+        let banner = haven_p2p::pushbanner::for_comment(&body, &circle_id, &self.circle_name(&circle_id));
+        if let Ok(env) = self.social.comment(circle_id.clone(), target.clone(), body, media.clone(), now_ms()) {
+            self.after_author(&circle_id, &env, Some(banner), Some(target));
+            self.upload_authored_media(circle_id, media);
         }
     }
 
@@ -4841,6 +4856,361 @@ impl Engine {
         if let Ok(env) = self.social.react(circle_id.clone(), target.clone(), emoji, now_ms()) {
             self.after_author(&circle_id, &env, Some(banner), Some(target)); // `p` = the reacted post
         }
+    }
+
+    /// Add a custom emoji (`:name:`) to the circle's shared set. `content_ref` is the media ref of
+    /// the already-stored image. Anyone in the circle may add; the core refuses a bad name or an
+    /// over-cap image, which comes back as the error string.
+    pub fn add_emoji(
+        self: &Arc<Self>,
+        circle_id: String,
+        name: String,
+        content_ref: String,
+        animated: bool,
+        w: u32,
+        h: u32,
+        bytes: u64,
+    ) -> Result<(), String> {
+        let env = self
+            .social
+            .add_emoji(circle_id.clone(), name, content_ref, animated, w, h, bytes, now_ms())
+            .map_err(|e| e.to_string())?;
+        self.after_author(&circle_id, &env, None, None);
+        Ok(())
+    }
+
+    /// Remove a custom emoji you added.
+    pub fn remove_emoji(self: &Arc<Self>, circle_id: String, name: String) {
+        if let Ok(env) = self.social.remove_emoji(circle_id.clone(), name, now_ms()) {
+            self.after_author(&circle_id, &env, None, None);
+        }
+    }
+
+    /// The circle's custom emoji set (sorted by name).
+    pub fn circle_emoji(&self, circle_id: &str) -> Vec<haven_ffi::CircleEmojiFfi> {
+        self.social.circle_emoji(circle_id.to_string())
+    }
+
+    /// `:name:` → `:name#ref8:` for every name in the circle's emoji set — the ONE rewrite every
+    /// send path (posts, comments, messages, edits, the QA driver) goes through.
+    pub fn rewrite_emoji_body(&self, circle_id: &str, body: String) -> String {
+        if !body.contains(':') {
+            return body;
+        }
+        let mut set: Vec<(String, String)> = self.circle_emoji(circle_id).into_iter().map(|e| (e.name, e.token)).collect();
+        // A name the circle does not define may name a TRUSTED relay-pack emoji (circle set first).
+        for pack in self.relay_emoji_packs().into_iter().filter(|p| p.trusted) {
+            for e in pack.entries {
+                if !set.iter().any(|(n, _)| *n == e.name) {
+                    set.push((e.name, e.token));
+                }
+            }
+        }
+        crate::emojitext::rewrite_tokens(&body, &set)
+    }
+
+    fn relay_emoji_root(&self) -> String {
+        self.paths.root.to_string_lossy().to_string()
+    }
+
+    fn relay_emoji_dir(&self) -> std::path::PathBuf {
+        self.paths.root.join("relay-emoji")
+    }
+
+    /// Load the on-disk copy of the last refresh into the cache once per launch, so a relay that is
+    /// offline still has its emoji. Never touches the network.
+    fn relay_emoji_ensure_loaded(&self) {
+        let root = self.relay_emoji_root();
+        let need = crate::emojitext::with_relay_cache(&root, |s| !std::mem::replace(&mut s.loaded, true));
+        if !need {
+            return;
+        }
+        let Ok(raw) = std::fs::read(self.relay_emoji_dir().join("packs.json")) else { return };
+        let Ok(rows) = serde_json::from_slice::<Vec<(String, String, Vec<u8>)>>(&raw) else { return };
+        let mut p = self.prefs.lock();
+        let restored = crate::relayemoji::PackCache::restore(rows, &mut p.relay_emoji_pins);
+        crate::emojitext::with_relay_cache(&root, |s| s.cache = restored);
+    }
+
+    /// The relay packs as last verified, each with its trusted / verified / rejected state.
+    pub fn relay_emoji_packs(&self) -> Vec<crate::relayemoji::PackRec> {
+        self.relay_emoji_ensure_loaded();
+        let pins = self.prefs.lock().relay_emoji_pins.clone();
+        crate::emojitext::with_relay_cache(&self.relay_emoji_root(), |s| s.cache.view(&pins))
+    }
+
+    /// Every (relay, pack id) the cache knows — including one that never verified — with its
+    /// refusal count, for the QA dump.
+    pub fn relay_emoji_states(&self) -> Vec<(String, String, bool, u32)> {
+        self.relay_emoji_ensure_loaded();
+        crate::emojitext::with_relay_cache(&self.relay_emoji_root(), |s| {
+            s.cache.states.iter().map(|st| (st.relay.clone(), st.id.clone(), st.verified, st.rejected)).collect()
+        })
+    }
+
+    /// Ask every relay with an HTTP interface for its emoji packs, through the same signed relay GET
+    /// the media fetch uses: `haven/emoji/index`, then each manifest, each verified against the pack
+    /// id the index named (a refused manifest is counted and the last good pack kept; a pack the
+    /// index stops listing is dropped). At most every 15 minutes unless `force`. The images of
+    /// trusted packs are then fetched and hash-checked (bounded per refresh).
+    pub async fn relay_emoji_refresh(self: &Arc<Self>, force: bool) -> Vec<crate::relayemoji::PackRec> {
+        self.relay_emoji_ensure_loaded();
+        let root = self.relay_emoji_root();
+        let at = crate::emojitext::with_relay_cache(&root, |s| s.refreshed_at_ms);
+        let now = now_ms();
+        if !force && at != 0 && now.saturating_sub(at) < 15 * 60 * 1000 {
+            return self.relay_emoji_packs();
+        }
+        let relays: Vec<String> = {
+            let p = self.prefs.lock();
+            p.relay_entries.iter().filter(|(_, e)| !e.http_urls.is_empty() && !e.http_token.is_empty()).map(|(h, _)| h.clone()).collect()
+        };
+        for relay in relays {
+            // A relay that cannot be reached says nothing about its packs: change nothing.
+            let Some(index) = self.http_get_from_relay(&relay, "haven/emoji/index").await else { continue };
+            let ids = crate::relayemoji::parse_index(&index);
+            crate::emojitext::with_relay_cache(&root, |s| s.cache.index_seen(&relay, &ids));
+            for id in ids {
+                let Some(bytes) = self.http_get_from_relay(&relay, &format!("haven/emoji/{id}")).await else { continue };
+                let r = {
+                    let mut p = self.prefs.lock();
+                    let r = crate::emojitext::with_relay_cache(&root, |s| s.cache.offer(&relay, &id, &bytes, &mut p.relay_emoji_pins));
+                    let _ = p.save(&self.paths);
+                    r
+                };
+                if let Err(e) = r {
+                    log::warn!("relay emoji pack {id} from {} refused: {e}", &relay[..relay.len().min(12)]);
+                }
+            }
+        }
+        let rows = crate::emojitext::with_relay_cache(&root, |s| s.cache.raw_rows());
+        let _ = std::fs::create_dir_all(self.relay_emoji_dir());
+        if let Ok(j) = serde_json::to_vec(&rows) {
+            let _ = std::fs::write(self.relay_emoji_dir().join("packs.json"), j);
+        }
+        crate::emojitext::with_relay_cache(&root, |s| s.refreshed_at_ms = now);
+        // Fetch and hash-check the images of trusted packs (a refusal marks the ref bad, never drawn).
+        let mut budget = 64;
+        for pack in self.relay_emoji_packs().into_iter().filter(|p| p.trusted) {
+            for e in pack.entries.into_iter().filter(|e| !e.image_ok) {
+                if budget == 0 {
+                    break;
+                }
+                budget -= 1;
+                let _ = self.relay_emoji_image(&e.content_ref).await;
+            }
+        }
+        self.emit_changed();
+        self.relay_emoji_packs()
+    }
+
+    /// Trust another pack id from `relay` (it replaces the pinned one).
+    pub fn relay_emoji_trust(&self, relay: &str, pack_id: &str) {
+        {
+            let mut p = self.prefs.lock();
+            crate::relayemoji::trust(&mut p.relay_emoji_pins, relay, pack_id);
+            let _ = p.save(&self.paths);
+        }
+        self.emit_changed();
+    }
+
+    /// The bytes of a relay-pack image: from the on-disk cache, else fetched from the relay that
+    /// lists it and checked against its ref before being cached. `None` = not available (yet), or
+    /// the relay served bytes that do not hash to the ref — which is remembered, so the image is
+    /// never drawn and never re-served.
+    pub async fn relay_emoji_image(self: &Arc<Self>, content_ref: &str) -> Option<Vec<u8>> {
+        if !crate::relayemoji::ref_is_file_safe(content_ref) {
+            return None;
+        }
+        let root = self.relay_emoji_root();
+        self.relay_emoji_ensure_loaded();
+        if crate::emojitext::with_relay_cache(&root, |s| s.cache.image_known_bad(content_ref)) {
+            return None;
+        }
+        let cache = self.relay_emoji_dir().join("img").join(content_ref);
+        if let Ok(b) = std::fs::read(&cache) {
+            if crate::relayemoji::image_ok(&b, content_ref) {
+                crate::emojitext::with_relay_cache(&root, |s| s.cache.image_checked(content_ref, true));
+                return Some(b);
+            }
+        }
+        let (relay, id) = self
+            .relay_emoji_packs()
+            .into_iter()
+            .find(|p| p.entries.iter().any(|e| e.content_ref == content_ref))
+            .map(|p| (p.relay, p.id))?;
+        let bytes = self.http_get_from_relay(&relay, &crate::relayemoji::image_key(&id, content_ref)).await?;
+        let ok = crate::relayemoji::image_ok(&bytes, content_ref);
+        crate::emojitext::with_relay_cache(&root, |s| s.cache.image_checked(content_ref, ok));
+        if !ok {
+            log::warn!("relay emoji image {} failed verification", &content_ref[..content_ref.len().min(12)]);
+            return None;
+        }
+        let _ = std::fs::create_dir_all(cache.parent()?);
+        let _ = std::fs::write(&cache, &bytes);
+        Some(bytes)
+    }
+
+    /// Store an emoji image (already downscaled by the UI, or raw from the QA driver) and add it to
+    /// the circle's set. Sniffs the bytes (never trusts a file name or MIME type), enforces the
+    /// size/shape caps and the name rules, seals the image as circle media, authors `EmojiAdd` and
+    /// uploads the image so other members can fetch it.
+    pub fn emoji_add_image(self: &Arc<Self>, circle_id: String, name: String, bytes: Vec<u8>) -> Result<(), String> {
+        let info = haven_p2p::emoji::sniff_image(&bytes).ok_or("not a PNG, GIF, WebP or JPEG image")?;
+        if !haven_p2p::emoji::valid_name(&name) {
+            return Err("name must be 1-32 characters of a-z, 0-9, _ or -".into());
+        }
+        let cap = if info.animated { haven_p2p::emoji::MAX_EMOJI_ANIMATED_BYTES } else { haven_p2p::emoji::MAX_EMOJI_STATIC_BYTES };
+        let edge = haven_p2p::emoji::MAX_EMOJI_EDGE_PX;
+        if bytes.len() as u64 > cap || info.w == 0 || info.h == 0 || info.w > edge || info.h > edge {
+            return Err(if info.animated {
+                "animated emoji must be at most 256x256 px and 2 MB".into()
+            } else {
+                "emoji must be at most 256x256 px and 256 KB".into()
+            });
+        }
+        if let Some(existing) = self.circle_emoji(&circle_id).into_iter().find(|e| e.name == name) {
+            if existing.author != self.node_id_hex() {
+                return Err("that name is already taken in this circle".into());
+            }
+        }
+        let n = bytes.len() as u64;
+        let content_ref = self.add_local_media(&circle_id, &bytes, false);
+        self.add_emoji(circle_id.clone(), name, content_ref.clone(), info.animated, info.w, info.h, n)?;
+        self.upload_authored_media(circle_id, vec![content_ref]);
+        Ok(())
+    }
+
+    /// Stage a GIF / animated image for a post, comment, message or reaction: sniff it, enforce
+    /// `cap` bytes, seal it as circle media. Returns `(ref, animated, bytes)`. The QA dump's
+    /// `last_gif` records the outcome whether or not it was accepted.
+    pub fn stage_gif(self: &Arc<Self>, circle_id: &str, bytes: &[u8], cap: u64) -> Result<(String, bool, u64), String> {
+        let n = bytes.len() as u64;
+        let info = haven_p2p::emoji::sniff_image(bytes);
+        let animated = info.map(|i| i.animated).unwrap_or(false);
+        let refuse = |why: &str| -> Result<(String, bool, u64), String> {
+            crate::emojitext::set_last_gif(&self.relay_emoji_root(), Some((animated, n, false)));
+            Err(why.to_string())
+        };
+        if info.is_none() {
+            return refuse("not a PNG, GIF, WebP or JPEG image");
+        }
+        if n > cap {
+            return refuse(&format!("that image is over the {} MB limit", cap / (1024 * 1024)));
+        }
+        let r = self.add_local_media(circle_id, bytes, false);
+        crate::emojitext::set_last_gif(&self.relay_emoji_root(), Some((animated, n, true)));
+        Ok((r, animated, n))
+    }
+
+    /// React to `target` with a GIF (`gif:<ref>`): at most 2 MB, sealed as circle media and uploaded
+    /// so the other members can fetch it for the chip.
+    pub fn gif_react(self: &Arc<Self>, circle_id: String, target: String, bytes: Vec<u8>) -> Result<(), String> {
+        let (r, animated, _) = self.stage_gif(&circle_id, &bytes, haven_p2p::emoji::MAX_GIF_REACTION_BYTES)?;
+        if !animated {
+            return Err("a GIF reaction needs an animated image".into());
+        }
+        let emoji = format!("gif:{r}");
+        if !haven_p2p::emoji::valid_reaction(&emoji) {
+            return Err("that image cannot be used as a reaction".into());
+        }
+        self.upload_authored_media(circle_id.clone(), vec![r]);
+        self.react(circle_id, target, emoji);
+        Ok(())
+    }
+
+    /// What the webview's animation controller last reported (playing / resting / peak large).
+    pub fn set_emoji_motion_report(&self, playing: u32, resting: u32, max_playing_large: u32) {
+        crate::emojitext::set_motion_report(&self.relay_emoji_root(), crate::emojitext::MotionReport { playing, resting, max_playing_large });
+    }
+
+    /// Settings → Motion: `"auto"` | `"tap"` | `"never"`.
+    pub fn motion_mode(&self) -> String {
+        crate::emojitext::normalize_motion(self.prefs.lock().motion_mode.as_deref().unwrap_or("auto")).to_string()
+    }
+
+    pub fn set_motion_mode(&self, mode: &str) {
+        let m = crate::emojitext::normalize_motion(mode);
+        {
+            let mut p = self.prefs.lock();
+            p.motion_mode = Some(m.into());
+            let _ = p.save(&self.paths);
+        }
+        crate::emojitext::reset_motion_peak(&self.relay_emoji_root());
+        self.emit_changed();
+    }
+
+    /// The QA dump's `emoji` section (docs/GIFS-AND-CUSTOM-EMOJI.md, "Soren QA coverage"): the
+    /// circle sets, how many `:name#ref8:` tokens in posts / comments / messages resolve, the
+    /// reaction chips by kind, the motion state the webview last reported, and the last staged GIF.
+    pub fn emoji_qa_section(&self) -> serde_json::Value {
+        use serde_json::json;
+        let circles = self.feed_circles();
+        let mut set: Vec<(String, String, bool, u64)> = Vec::new();
+        let mut known: Vec<String> = Vec::new();
+        for c in &circles {
+            for e in self.circle_emoji(&c.id) {
+                known.push(e.token.clone());
+                if !set.iter().any(|(n, r, ..)| *n == e.name && *r == e.content_ref) {
+                    set.push((e.name, e.content_ref, e.animated, e.bytes));
+                }
+            }
+        }
+        set.sort();
+        // Trusted relay-pack emoji resolve exactly like circle ones.
+        let relay_view = self.relay_emoji_packs();
+        for p in relay_view.iter().filter(|p| p.trusted) {
+            known.extend(p.entries.iter().map(|e| e.token.clone()));
+        }
+        let relay_packs: Vec<serde_json::Value> = self
+            .relay_emoji_states()
+            .into_iter()
+            .map(|(relay, id, verified, rejected)| {
+                let rec = relay_view.iter().find(|p| p.relay == relay && p.id == id);
+                json!({
+                    "relay": relay, "id": id,
+                    "name": rec.map(|p| p.name.clone()).unwrap_or_default(),
+                    "rev": rec.map(|p| p.rev).unwrap_or(0),
+                    "verified": verified, "rejected": rejected,
+                    "entries": rec.map(|p| p.entries.iter().map(|e| json!({
+                        "name": e.name, "ref": e.content_ref, "animated": e.animated, "image_ok": e.image_ok,
+                    })).collect::<Vec<_>>()).unwrap_or_default(),
+                })
+            })
+            .collect();
+        let mut texts: Vec<String> = Vec::new();
+        let mut reactions: Vec<String> = Vec::new();
+        for c in &circles {
+            for it in self.feed(&c.id) {
+                texts.push(it.body.clone());
+                reactions.extend(it.reactions.iter().map(|r| r.emoji.clone()));
+                for cm in &it.comments {
+                    texts.push(cm.body.clone());
+                    reactions.extend(cm.reactions.iter().map(|r| r.emoji.clone()));
+                }
+            }
+        }
+        for (cid, ..) in self.dm_threads() {
+            for m in self.messages(&cid) {
+                texts.push(m.body.clone());
+                reactions.extend(m.reactions.iter().map(|r| r.emoji.clone()));
+            }
+        }
+        let (resolved, unresolved) = crate::emojitext::count_tokens(texts.iter().map(String::as_str), &known);
+        let (e, c, g) = crate::emojitext::count_chips(reactions.iter().map(String::as_str));
+        let m = crate::emojitext::motion_report(&self.relay_emoji_root());
+        let last = crate::emojitext::last_gif(&self.relay_emoji_root());
+        json!({
+            "circle_set": set.iter().map(|(n, r, a, b)| json!({ "name": n, "ref": r, "animated": a, "bytes": b })).collect::<Vec<_>>(),
+            "inline": { "resolved": resolved, "unresolved": unresolved },
+            "reaction_chips": { "emoji": e, "custom": c, "gif": g },
+            "motion": { "mode": self.motion_mode(), "playing": m.playing, "resting": m.resting, "max_playing_large": m.max_playing_large },
+            "relay_packs": relay_packs,
+            "last_gif": match last {
+                Some((animated, bytes, attached)) => json!({ "animated": animated, "bytes": bytes, "attached": attached }),
+                None => json!({ "animated": false, "bytes": 0, "attached": false }),
+            },
+        })
     }
 
     pub fn unreact(self: &Arc<Self>, circle_id: String, target: String, emoji: String) {
@@ -4873,6 +5243,7 @@ impl Engine {
         // circle — a setting the author chose, changed by an edit that never mentioned it.
         mute_video: Option<bool>,
     ) -> Result<(), String> {
+        let body = self.rewrite_emoji_body(&circle_id, body);
         // `reoptimize_targets` lists every one of my items that carries media (it is NOT filtered to
         // oversized ones — that happens later), so "absent" genuinely means "carries none".
         let looked_up = self
@@ -5401,6 +5772,7 @@ impl Engine {
         if body.trim().is_empty() && media.is_empty() && music.is_none() {
             return;
         }
+        let body = self.rewrite_emoji_body(&circle_id, body);
         let ts = now_ms(); // hoisted for the `p` read-back (see `post`)
         if let Ok(env) = self.social.post(circle_id.clone(), body.clone(), media.clone(), music, retention_secs, false, false, ts) {
             let post_id = self.social.last_authored_event_id(circle_id.clone(), ts);

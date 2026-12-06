@@ -302,7 +302,7 @@ export default {
     'desktop-ui-test': {
       type: 'cmd',
       cmd: 'node',
-      args: ['--test', 'desktop/ui/ui.test.mjs', 'desktop/ui-test/app.dom.test.mjs', 'desktop/ui-test/app.regressions.test.mjs', 'desktop/ui-test/app.webclient.test.mjs', 'desktop/ui-test/desktop-cov.test.mjs'],
+      args: ['--test', 'desktop/ui/ui.test.mjs', 'desktop/ui-test/app.dom.test.mjs', 'desktop/ui-test/app.regressions.test.mjs', 'desktop/ui-test/app.webclient.test.mjs', 'desktop/ui-test/desktop-cov.test.mjs', 'desktop/ui-test/emoji-data.test.mjs', 'desktop/ui-test/emoji-gif.test.mjs'],
       description: 'Desktop UI i18n + pure-helper tests + whole-app.js DOM-stub tests (node --test)',
     },
 

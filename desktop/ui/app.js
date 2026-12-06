@@ -320,7 +320,10 @@ async function loadMedia(node, circleId, ref) {
     // what it used to be.
     const url = await invoke("media_data_url", { circleId, reference: ref });
     if (isVideoRef(ref)) showVideoPoster(node, circleId, ref);
-    if (url) { node.src = url; return; }
+    if (url) { node.src = url; if (!isVideoRef(ref)) Anim.consider(node, url); return; }
+    // A custom emoji / GIF chip lives inside a line of text: no placeholder box. Ask for the bytes;
+    // the engine re-renders when they land.
+    if (node.dataset && node.dataset.small === "1") { invoke("media_want", { circleId, references: [ref] }).catch(() => {}); return; }
     const isVideo = isVideoRef(ref);
     // Which post this tile sits in, if any — read off the card rather than threaded through every
     // gallery/pager helper in between. Absent for a tile that isn't inside a post (a DM attachment,
@@ -830,7 +833,7 @@ async function activityPanel() {
   invoke("mark_activity_seen").catch(() => {});
   const verb = (r) => {
     switch (r.kind) {
-      case "react": return t("reacted", r.emoji || "👍");
+      case "react": return t("reacted", plainEmoji(r.emoji) || "👍");
       case "comment": return t("commented");
       case "vote": return t("voted");
       case "story": return t("shared_a_story");
@@ -1939,6 +1942,15 @@ function buildComposer(onPost, placeholder = t("share_something"), opts = {}) {
   // Grow with the text up to the CSS max-height, then scroll — the macOS field is `axis: .vertical`.
   const autoGrow = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 132) + "px"; };
   ta.addEventListener("input", autoGrow);
+  attachEmojiAutocomplete(ta, () => circleId);
+  // A GIF from the system keyboard's GIF search (or any image on the clipboard) arrives as a pasted
+  // file. It joins the attachments through the same pipeline as a picked photo — and stays animated.
+  ta.addEventListener("paste", (e) => {
+    const files = pastedImageFiles(e);
+    if (!files.length) return;
+    e.preventDefault();
+    handleFiles(files, drawPreviews);
+  });
   const previews = el("div", { class: "attach-preview" });
   const musicRow = el("div", {});
   const retentionRow = el("div", {});
@@ -2048,6 +2060,12 @@ function buildComposer(onPost, placeholder = t("share_something"), opts = {}) {
   const plus = el("button", { class: "composer-plus", title: t("attach"), "aria-label": t("attach") }, icon("plus"));
   plus.addEventListener("click", () => popMenu(plus, [
     { label: t("photo_or_video"), icon: "photo", on: () => fileInput.click() },
+    { label: t("gif_my_gifs"), icon: "play.rectangle", on: () => myGifsPopup(plus, async (u8) => {
+      try {
+        const r = await invoke("stage_gif", { circleId, dataBase64: bytesToB64(u8) });
+        await addAttachment(r.ref, false, false);
+      } catch (err) { toast(String(err && err.message || err)); }
+    }) },
     { label: t("camera"), icon: "camera.fill", on: async () => { const r = await cameraDialog(circleId); if (r) addAttachment(r.ref, r.isVideo, false); } },
     { label: t("voice"), icon: "mic", on: async () => { const r = await recordVoice(circleId); if (r) addAttachment(r, false, true); } },
     // The caption is read WHEN THE PICKER OPENS, not when this menu was built — the user usually
@@ -3243,7 +3261,11 @@ async function sanitizeMediaFile(f, isVideo) {
   // optimizeVideoStrippingMetadata, once the decoder reports it.
   if (!mediaSourceAllowed(f.size, isVideo, f.name)) return null;
   try {
-    if (!isVideo) return await imageToJpegBase64(f);
+    if (!isVideo) {
+      const animated = await animatedPassthrough(f);        // a GIF / animated WebP / APNG goes up unchanged
+      if (animated !== undefined) return animated;
+      return await imageToJpegBase64(f);
+    }
     const showProgress = !mediaQuiet;
     if (showProgress) PrepProgress.show(0);
     try {
@@ -4012,7 +4034,7 @@ function postCard(it, circleId, reports = []) {
 
   const body = it.unsent
     ? el("div", { class: "post-body muted" }, t("post_unsent_tombstone"))
-    : el("div", { class: "post-body" }, it.body);
+    : richBlock("post-body", it.body);
 
   const mediaRefs = it.media || [];
   const audioRefs = mediaRefs.filter((r) => isAudioRef(r));
@@ -4096,7 +4118,7 @@ function postCard(it, circleId, reports = []) {
   for (const r of cappedReactions(it.reactions, 4)) {
     actions.append(el("button", { class: "react-pill glass" + (r.mine ? " tint-pink mine" : ""), title: r.mine ? t("remove_reaction") : t("react"),
       onclick: () => toggleReact(circleId, it.id, r.emoji, it.reactions) },
-      el("span", {}, r.emoji), el("span", { class: "n" }, String(r.count))));
+      el("span", {}, reactGlyph(r.emoji)), el("span", { class: "n" }, String(r.count))));
   }
   const hiddenCount = Math.max(0, (it.reactions || []).length - cappedReactions(it.reactions, 4).length);
   if (hiddenCount > 0) actions.append(el("span", { class: "react-pill glass" }, el("span", { class: "n" }, "+" + hiddenCount)));
@@ -4120,7 +4142,8 @@ function postCard(it, circleId, reports = []) {
           el("div", { class: "row", style: "gap:6px" },
             el("span", { class: "who" + (c.is_me ? " me" : "") }, c.is_me ? t("you") : c.author_name),
             el("span", { class: "when muted small" }, relTime(c.created_at))),
-          el("div", {}, c.body)),
+          richBlock("comment-body", c.body),
+          ...(c.media || []).filter((r) => !isAudioRef(r) && !String(r).startsWith("geo:") && !String(r).includes(":")).map((r) => el("div", { class: "comment-media" }, mediaNode(r, "max-width:240px;border-radius:12px;display:block")))),
       ));
     }
     comments.append(cl);
@@ -4129,14 +4152,43 @@ function postCard(it, circleId, reports = []) {
   // Replies are read by the whole circle, not just the author — the placeholder says so.
   const replyCircle = circleId === state.activeCircle ? state.activeCircleName : circleDisplayName(circleId);
   const cin = el("input", { placeholder: (replyCircle || "").length <= 14 ? t("reply_to_everyone_in", replyCircle) : t("reply_to_everyone"), onkeydown: (e) => { if (e.key === "Enter") sendComment(); } });
+  // A reply can carry a picture or a GIF (picked, pasted from the system keyboard, or from My GIFs).
+  const replyMedia = [];
+  const replyChips = el("div", { class: "attach-preview" });
+  const drawReplyChips = () => replyChips.replaceChildren(...replyMedia.map((a, i) => el("div", { class: "chip" },
+    a.url ? el("img", { src: a.url, alt: "" }) : el("span", {}, "\u{1F4CE}"),
+    el("span", { class: "x", onclick: () => { replyMedia.splice(i, 1); drawReplyChips(); } }, "\u00D7"))));
+  const addReplyFiles = async (files) => {
+    for (const f of files) {
+      try {
+        const a = await stageAttachmentFile(f, circleId);
+        if (a) { replyMedia.push(a); drawReplyChips(); }
+      } catch (err) { toast(t("couldnt_attach", String(err && err.message || err))); }
+    }
+  };
+  attachEmojiAutocomplete(cin, () => circleId);
+  cin.addEventListener("paste", (e) => { const fs = pastedImageFiles(e); if (!fs.length) return; e.preventDefault(); addReplyFiles(fs); });
+  const replyFile = el("input", { type: "file", accept: "image/*", multiple: "", style: "display:none", onchange: (e) => { addReplyFiles(Array.from(e.target.files || [])); e.target.value = ""; } });
   const sendComment = async () => {
     const b = cin.value.trim();
-    if (!b) return;
-    await invoke("comment", { circleId, target: it.id, body: b });
+    if (!b && !replyMedia.length) return;
+    if (replyMedia.length) await invoke("comment_media", { circleId, target: it.id, body: b, media: replyMedia.map((a) => a.ref) });
+    else await invoke("comment", { circleId, target: it.id, body: b });
     cin.value = "";
+    replyMedia.length = 0; drawReplyChips();
   };
-  comments.append(el("div", { class: "reply-row" },
-    el("button", { class: "icon-btn sm pink", title: t("attach"), onclick: () => toast(t("attach_reply_phone")) }, icon("paperclip")),
+  const attachBtn = el("button", { class: "icon-btn sm pink", title: t("attach"), onclick: () => popMenu(attachBtn, [
+    { label: t("photo_or_video"), icon: "photo", on: () => replyFile.click() },
+    { label: t("gif_my_gifs"), icon: "play.rectangle", on: () => myGifsPopup(attachBtn, async (u8) => {
+      try {
+        const r = await invoke("stage_gif", { circleId, dataBase64: bytesToB64(u8) });
+        replyMedia.push({ ref: r.ref, url: await invoke("media_data_url", { circleId, reference: r.ref }).catch(() => null) });
+        drawReplyChips();
+      } catch (err) { toast(String(err && err.message || err)); }
+    }) },
+  ]) }, icon("paperclip"));
+  comments.append(replyChips, replyFile, el("div", { class: "reply-row" },
+    attachBtn,
     cin,
     el("button", { class: "send-sm", title: t("send"), "aria-label": t("send_reply"), onclick: sendComment }, icon("paperplane.fill")),
   ));
@@ -4338,10 +4390,622 @@ function frequentEmoji(n) {
   return ranked.slice(0, n);
 }
 
-/** The full picker, anchored at the `＋` (macOS `ReactionPicker`): your most-used first, a search
- *  box, then every emoji Unicode defines (generated `emoji-data.js`, loaded the first time the
- *  picker opens) minus any this system font cannot draw. Right-click an emoji with skin-tone or
- *  gender variants to choose one. */
+// ===========================================================================================
+// Custom emoji, GIFs and calm animation (docs/GIFS-AND-CUSTOM-EMOJI.md "Client contract").
+//
+// The core owns every rule that matters (name + size caps, sniffing, the `:name:` → `:name#ref8:`
+// rewrite on send, the relay-pack verification); this section only RENDERS what the core returns and
+// owns one thing itself: when an animated image is allowed to move (`Anim`).
+// ===========================================================================================
+
+const EMOJI_TOKEN_RE = /:([a-z0-9_-]{1,32})#([0-9a-f]{8}):/g;
+const EMOJI_TOKEN_ONLY_RE = /^:([a-z0-9_-]{1,32})#([0-9a-f]{8}):$/;
+const MAX_GIF_COMMENT_BYTES = 16 * 1024 * 1024;     // a GIF in a post / reply / message
+const MAX_GIF_REACTION_BYTES = 2 * 1024 * 1024;     // a GIF reaction, and an animated emoji
+const MAX_EMOJI_STATIC_BYTES = 256 * 1024;
+const MAX_EMOJI_EDGE = 256;
+
+/** Text → parts: `{ text }` runs and `{ token, name }` custom-emoji tokens, in order. */
+function splitEmojiText(text) {
+  const s = String(text == null ? "" : text);
+  const out = [];
+  let last = 0;
+  for (const m of s.matchAll(EMOJI_TOKEN_RE)) {
+    if (m.index > last) out.push({ text: s.slice(last, m.index) });
+    out.push({ token: m[0], name: m[1] });
+    last = m.index + m[0].length;
+  }
+  if (last < s.length) out.push({ text: s.slice(last) });
+  return out;
+}
+
+/** 1–3 when the text is nothing but that many custom emoji (and spaces) — they render "jumbo". */
+function jumboTokenCount(text) {
+  const parts = splitEmojiText(text);
+  const n = parts.filter((p) => p.token).length;
+  return n >= 1 && n <= 3 && parts.every((p) => p.token || !p.text.trim()) ? n : 0;
+}
+
+/** A message's body as DOM children: plain text, with each custom-emoji token as a slot that
+ *  `EmojiSets.resolve` swaps for the image once the circle's set is known. Unresolved tokens stay
+ *  readable as `:name:`. */
+function richNodes(text) {
+  const parts = splitEmojiText(text);
+  if (!parts.some((p) => p.token)) return [String(text == null ? "" : text)];
+  return parts.map((p) => p.token
+    ? el("span", { class: "cemoji-slot", "data-emoji-token": p.token, title: ":" + p.name + ":" }, ":" + p.name + ":")
+    : p.text);
+}
+
+/** `<div class=cls>` holding a rich body; "jumbo" when it is only a few emoji. */
+function richBlock(cls, text, extraProps) {
+  const jumbo = jumboTokenCount(text) > 0;
+  return el("div", Object.assign({ class: cls + (jumbo ? " jumbo" : "") }, extraProps || {}), ...richNodes(text));
+}
+
+/** A reaction's glyph: text for a Unicode emoji, an image slot for a custom emoji token, a small
+ *  looping-then-resting image for a `gif:<ref>` reaction. */
+function reactGlyph(emoji) {
+  const e = String(emoji == null ? "" : emoji);
+  if (e.startsWith("gif:") && e.length > 4) {
+    return el("img", { class: "gif-chip", "data-ref": e.slice(4), "data-small": "1", alt: "GIF", title: "GIF" });
+  }
+  const m = EMOJI_TOKEN_ONLY_RE.exec(e);
+  if (m) return el("span", { class: "cemoji-slot chip", "data-emoji-token": e, title: ":" + m[1] + ":" }, ":" + m[1] + ":");
+  return e;
+}
+
+/** A reaction as plain text (activity list, notifications): `:name:` for a custom emoji, "GIF". */
+function plainEmoji(emoji) {
+  const e = String(emoji == null ? "" : emoji);
+  if (e.startsWith("gif:")) return "GIF";
+  const m = EMOJI_TOKEN_ONLY_RE.exec(e);
+  return m ? ":" + m[1] + ":" : e;
+}
+
+/** A suggested emoji name from a file name: lowercase, `[a-z0-9_-]`, at most 32. */
+function emojiNameFromFile(fileName) {
+  const base = String(fileName || "").replace(/\.[^.]*$/, "").toLowerCase();
+  return base.replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32);
+}
+const validEmojiName = (n) => /^[a-z0-9_-]{1,32}$/.test(String(n || ""));
+
+function bytesToB64(u8) {
+  let s = "";
+  for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+function b64ToBytes(b64) {
+  const bin = atob(b64);
+  const u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  return u;
+}
+
+/** What the bytes say about motion. GIF: frames and total loop time (from the frame delays); WebP:
+ *  the animation flag; PNG: an `acTL` chunk before the first `IDAT` (APNG). `animated:false` for
+ *  anything that holds one picture, `null` for bytes that are none of these. */
+function sniffImageBytes(b) {
+  if (!b || b.length < 12) return null;
+  if (b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38) {              // GIF8
+    const flags = b[10];
+    let i = 13;
+    if (flags & 0x80) i += 3 * (1 << ((flags & 7) + 1));
+    let frames = 0, total = 0, pending = 0;
+    while (i < b.length) {
+      const c = b[i];
+      if (c === 0x21) {                                                                  // extension
+        if (b[i + 1] === 0xF9 && b[i + 2] === 4) pending = (b[i + 4] | (b[i + 5] << 8)) * 10;
+        i += 2;
+        while (i < b.length && b[i] !== 0) i += b[i] + 1;
+        i += 1;
+      } else if (c === 0x2C) {                                                           // image
+        frames++;
+        total += pending <= 10 ? 100 : pending;                                          // browsers clamp tiny delays
+        pending = 0;
+        const lf = b[i + 9];
+        i += 10;
+        if (lf & 0x80) i += 3 * (1 << ((lf & 7) + 1));
+        i += 1;
+        while (i < b.length && b[i] !== 0) i += b[i] + 1;
+        i += 1;
+      } else break;
+    }
+    return { format: "gif", animated: frames >= 2, loopMs: total, w: b[6] | (b[7] << 8), h: b[8] | (b[9] << 8) };
+  }
+  if (b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) { // RIFF…WEBP
+    const vp8x = b[12] === 0x56 && b[13] === 0x50 && b[14] === 0x38 && b[15] === 0x58;
+    return { format: "webp", animated: !!(vp8x && (b[20] & 0x02)), loopMs: 0 };
+  }
+  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4E && b[3] === 0x47) {              // PNG
+    let i = 8, animated = false;
+    while (i + 8 <= b.length) {
+      const len = ((b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]) >>> 0;
+      const type = String.fromCharCode(b[i + 4], b[i + 5], b[i + 6], b[i + 7]);
+      if (type === "acTL") { animated = true; break; }
+      if (type === "IDAT") break;
+      i += 12 + len;
+    }
+    return { format: "png", animated, loopMs: 0 };
+  }
+  if (b[0] === 0xFF && b[1] === 0xD8) return { format: "jpeg", animated: false, loopMs: 0 };
+  return null;
+}
+
+/** How long an animated image may move: two loops, at least 3 s, never more than 6 s. */
+function animRunMs(loopMs) {
+  return Math.min(6000, Math.max(3000, 2 * (loopMs || 0)));
+}
+
+/** Sniff an image data URL cheaply: a GIF needs every frame (its length decides), WebP / PNG only
+ *  their first few KB, JPEG nothing. */
+function sniffDataUrl(url) {
+  const m = /^data:image\/(gif|webp|png);base64,/.exec(url || "");
+  if (!m) return null;
+  const body = url.slice(m[0].length);
+  const take = m[1] === "gif" ? body.length : Math.min(body.length, 8192);
+  return sniffImageBytes(b64ToBytes(body.slice(0, take - (take % 4))));
+}
+
+/** The first frame of an animated image as a still data URL (the poster it rests on). */
+async function firstFramePoster(url) {
+  try {
+    const probe = new Image();
+    probe.src = url;
+    await probe.decode();
+    const c = document.createElement("canvas");
+    c.width = probe.naturalWidth || 1;
+    c.height = probe.naturalHeight || 1;
+    c.getContext("2d").drawImage(probe, 0, 0);
+    return { poster: c.toDataURL("image/webp", 0.85), w: c.width, h: c.height };
+  } catch (_) { return null; }
+}
+
+// ---- circle + relay emoji sets -----------------------------------------------------------------
+
+const EmojiSets = {
+  gen: 0,
+  circles: new Map(),       // circleId → { gen, list, byToken }
+  inflight: new Map(),
+  relay: { gen: -1, packs: [], byToken: new Map(), refreshedAt: 0 },
+  invalidate() { this.gen++; },
+  async load(circleId) {
+    const key = circleId || "default";
+    const have = this.circles.get(key);
+    if (have && have.gen === this.gen) return have;
+    if (this.inflight.has(key)) return this.inflight.get(key);
+    const p = (async () => {
+      const [got] = await Promise.all([
+        invoke("circle_emoji", { circleId: key }).catch(() => (have ? have.list : [])),
+        this.loadRelay(),
+      ]);
+      const list = Array.isArray(got) ? got : [];
+      const slot = { gen: this.gen, list, byToken: new Map(list.map((e) => [e.token, e])) };
+      this.circles.set(key, slot);
+      // Their images are not in any post, so the engine would never fetch them on its own.
+      const wanted = list.filter((e) => !(have && have.byToken.has(e.token))).map((e) => e.content_ref);
+      if (wanted.length) invoke("media_want", { circleId: key, references: wanted }).catch(() => {});
+      return slot;
+    })().finally(() => this.inflight.delete(key));
+    this.inflight.set(key, p);
+    return p;
+  },
+  async loadRelay() {
+    if (this.relay.gen === this.gen) return this.relay;
+    const got = await invoke("relay_emoji_packs").catch(() => []);
+    const packs = Array.isArray(got) ? got : [];
+    this.relay = { gen: this.gen, packs, byToken: new Map(), refreshedAt: this.relay.refreshedAt };
+    for (const p of packs) {
+      if (!p.trusted) continue;                      // an unpinned pack is listed, never resolved
+      for (const e of p.emoji) this.relay.byToken.set(e.token, Object.assign({ relay: true, pack: p.name }, e));
+    }
+    // Ask the relays again at most every 15 minutes (the engine enforces the same).
+    if (Date.now() - this.relay.refreshedAt > 15 * 60 * 1000) {
+      this.relay.refreshedAt = Date.now();
+      invoke("relay_emoji_refresh", { force: false }).then((fresh) => {
+        if (fresh && JSON.stringify(fresh) !== JSON.stringify(packs)) { this.gen++; this.relay.gen = -1; }
+      }).catch(() => {});
+    }
+    return this.relay;
+  },
+  /** Synchronous lookup from what is loaded (autocomplete, tests). */
+  cached(circleId) {
+    const c = this.circles.get(circleId || "default");
+    return c ? c.list : [];
+  },
+  lookup(circleId, token) {
+    const c = this.circles.get(circleId || "default");
+    return (c && c.byToken.get(token)) || this.relay.byToken.get(token) || null;
+  },
+  /** Every name usable in `circleId` (circle first, then trusted relay packs), for `:` autocomplete. */
+  names(circleId) {
+    const out = [...this.cached(circleId).map((e) => Object.assign({ is_me: e.is_me }, e))];
+    for (const e of this.relay.byToken.values()) if (!out.some((o) => o.name === e.name)) out.push(e);
+    return out;
+  },
+  /** Swap every unresolved token slot under `root` for its image. */
+  async resolve(root, circleId) {
+    const slots = $$("[data-emoji-token]:not([data-resolved])", root || document);
+    if (!slots.length) return;
+    const circles = new Set(slots.map((s) => s.closest?.("[data-media-circle]")?.dataset.mediaCircle || circleId || "default"));
+    await Promise.all([...circles].map((c) => this.load(c)));
+    for (const slot of slots) {
+      const circle = slot.closest?.("[data-media-circle]")?.dataset.mediaCircle || circleId || "default";
+      const entry = this.lookup(circle, slot.dataset.emojiToken);
+      if (!entry) { slot.dataset.resolved = "0"; continue; }
+      const img = emojiImage(entry, circle, slot.classList.contains("chip") ? "chip" : "inline");
+      slot.dataset.resolved = "1";
+      slot.replaceWith(img);
+    }
+  },
+};
+
+/** One custom emoji as an <img>, fetched through the normal media path (circle) or the verified
+ *  relay-image command (relay pack — an image that fails its hash is never drawn). */
+function emojiImage(entry, circleId, kind) {
+  const img = el("img", {
+    class: "cemoji" + (kind ? " " + kind : ""), alt: ":" + entry.name + ":", title: ":" + entry.name + ":",
+    "data-small": "1", "data-emoji-name": entry.name,
+  });
+  if (kind === "picker" || kind === "ac") img.dataset.noanim = "1";
+  if (entry.relay) {
+    invoke("relay_emoji_image", { contentRef: entry.content_ref }).then((url) => {
+      if (!url) return;
+      img.src = url;
+      Anim.consider(img, url);
+    }).catch(() => {});
+  } else {
+    img.dataset.ref = entry.content_ref;
+    img.dataset.hydrated = "1";
+    loadMedia(img, circleId, entry.content_ref);
+  }
+  return img;
+}
+
+// ---- Anim: one controller decides when any animated image may move --------------------------------
+
+const Anim = {
+  mode: "auto",                  // Settings → Motion (the engine holds the truth: `motion_mode`)
+  items: new Set(),
+  peakLarge: 0,
+  io: null,
+  lastReport: "",
+  cfg: { visible: 0.5, replayGapMs: 1000, largeEdge: 96 },
+  reduced() { try { return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); } catch (_) { return false; } },
+  saveData() { try { return !!(navigator.connection && navigator.connection.saveData); } catch (_) { return false; } },
+  /** The mode that actually applies: Reduce Motion / Data Saver turn Automatic into Tap to play. */
+  effective() {
+    if (this.mode === "never") return "never";
+    if (this.mode === "tap" || this.reduced() || this.saveData() || state.superDataSaver) return "tap";
+    return "auto";
+  },
+  /** Called for every media <img> that has just been given its bytes. Only a GIF / animated WebP /
+   *  APNG becomes an item; everything else costs one regex. */
+  async consider(img, url) {
+    try {
+      if (!img || !/^data:image\/(gif|webp|png);base64,/.test(url || "")) return;
+      if (img._anim) { return; }
+      const info = sniffDataUrl(url);
+      if (!info || !info.animated) return;
+      const shot = await firstFramePoster(url);
+      if (img.dataset.noanim === "1") {        // picker / autocomplete: still until you point at it
+        if (shot && shot.poster) {
+          img.src = shot.poster;
+          img.addEventListener("mouseenter", () => { img.src = url; });
+          img.addEventListener("mouseleave", () => { img.src = shot.poster; });
+        }
+        return;
+      }
+      this.add(img, url, info, shot);
+    } catch (_) { /* a still stays a still */ }
+  },
+  /** Register an animated image. `shot` = `{ poster, w, h }`; without a poster it simply keeps
+   *  playing (never worse than before this existed). */
+  add(img, url, info, shot) {
+    if (!shot || !shot.poster) return null;
+    const small = img.dataset.small === "1";
+    const it = {
+      img, url, poster: shot.poster, loopMs: info.loopMs || 0, state: "rest", ratio: 0, leftAt: 0,
+      playedThisVisit: false, timer: 0, small,
+      large: !small && Math.max(shot.w || 0, shot.h || 0) >= this.cfg.largeEdge, badge: null,
+    };
+    img._anim = it;
+    this.items.add(it);
+    img.dataset.anim = "1";
+    this.rest(it);
+    if (it.large) this.installBadge(it);
+    img.addEventListener("click", (e) => this.tap(it, e));
+    img.addEventListener("contextmenu", (e) => { e.preventDefault(); gifImageMenu(e, it); });
+    this.observe(it);
+    this.report();
+    return it;
+  },
+  observe(it) {
+    if (typeof IntersectionObserver === "undefined") { this.setRatio(it, 1); return; }
+    if (!this.io) {
+      this.io = new IntersectionObserver((entries) => {
+        for (const e of entries) if (e.target._anim) this.setRatio(e.target._anim, e.intersectionRatio);
+      }, { threshold: [0, 0.25, 0.5, 0.75, 1] });
+    }
+    this.io.observe(it.img);
+  },
+  installBadge(it) {
+    try {
+      const parent = it.img.parentElement;
+      if (!parent) return;
+      if (getComputedStyle(parent).position === "static") parent.style.position = "relative";
+      it.badge = el("span", { class: "anim-badge", title: t("gif_play"), "aria-label": t("gif_play"), onclick: (e) => this.tap(it, e) }, "▶");
+      it.img.after(it.badge);
+      this.syncBadge(it);
+    } catch (_) {}
+  },
+  syncBadge(it) { if (it.badge) it.badge.style.display = it.state === "rest" && this.effective() !== "never" ? "" : "none"; },
+  /** Visibility changed. Re-entering after a short gap does not replay; coming back later does. */
+  setRatio(it, r) {
+    const was = it.ratio >= this.cfg.visible;
+    it.ratio = r;
+    const now = r >= this.cfg.visible;
+    if (was && !now) { it.leftAt = Date.now(); if (it.state === "play") this.rest(it); }
+    if (!was && now && (!it.leftAt || Date.now() - it.leftAt >= this.cfg.replayGapMs)) it.playedThisVisit = false;
+    this.evaluate();
+  },
+  playingLarge() { return [...this.items].filter((x) => x.state === "play" && x.large); },
+  /** Automatic mode: play what is on screen — emoji-sized ones together, large ones one at a time
+   *  (the most visible first). Everything else rests. */
+  evaluate() {
+    for (const it of [...this.items]) if (!it.img.isConnected) { this.drop(it); }
+    const mode = this.effective();
+    if (mode !== "auto") {
+      for (const it of this.items) if (it.state === "play" && !it.forced) this.rest(it);
+      if (mode === "never") for (const it of this.items) if (it.state === "play") this.rest(it);
+      this.report();
+      return;
+    }
+    if (typeof document !== "undefined" && document.hidden) { for (const it of this.items) if (it.state === "play") this.rest(it); this.report(); return; }
+    const cands = [...this.items].filter((it) => it.state === "rest" && it.ratio >= this.cfg.visible && !it.playedThisVisit);
+    for (const it of cands.filter((x) => !x.large)) this.play(it);
+    const larges = cands.filter((x) => x.large).sort((a, b) => b.ratio - a.ratio);
+    if (!this.playingLarge().length && larges.length) this.play(larges[0]);
+    this.report();
+  },
+  play(it, forced) {
+    clearTimeout(it.timer);
+    if (forced && it.large) for (const o of this.playingLarge()) if (o !== it) this.rest(o);    // one large at a time, even on a tap
+    it.state = "play";
+    it.forced = !!forced;
+    it.playedThisVisit = true;
+    it.img.src = it.url;                       // a fresh src restarts the animation from frame one
+    this.syncBadge(it);
+    this.peakLarge = Math.max(this.peakLarge, this.playingLarge().length);
+    it.timer = setTimeout(() => { this.rest(it); this.evaluate(); }, animRunMs(it.loopMs));
+    this.report();
+  },
+  rest(it) {
+    clearTimeout(it.timer);
+    it.state = "rest";
+    it.forced = false;
+    if (it.poster) it.img.src = it.poster;
+    this.syncBadge(it);
+    this.report();
+  },
+  drop(it) {
+    clearTimeout(it.timer);
+    this.items.delete(it);
+    try { if (this.io) this.io.unobserve(it.img); if (it.badge) it.badge.remove(); } catch (_) {}
+  },
+  /** A tap on a resting image plays it (in Automatic and Tap to play); in Never it does nothing. */
+  tap(it, e) {
+    if (it.state !== "rest" || this.effective() === "never") return;
+    if (e) { e.stopPropagation(); e.preventDefault(); }
+    this.play(it, true);
+  },
+  /** Change Settings → Motion. `persist` is false when the engine told us (the QA driver, another view). */
+  setMode(mode, persist) {
+    this.mode = mode === "tap" || mode === "never" ? mode : "auto";
+    this.peakLarge = 0;
+    for (const it of this.items) { it.playedThisVisit = false; if (it.state === "play") this.rest(it); }
+    if (persist !== false) invoke("set_motion_mode", { mode: this.mode }).catch(() => {});
+    this.evaluate();
+  },
+  async syncMode() {
+    const m = await invoke("motion_mode").catch(() => null);
+    if (m && m !== this.mode) this.setMode(m, false);
+  },
+  stats() {
+    let playing = 0, resting = 0;
+    for (const it of this.items) { if (it.state === "play") playing++; else resting++; }
+    return { playing, resting, maxPlayingLarge: this.peakLarge };
+  },
+  /** Tell the engine what is moving, so the QA dump can assert the policy. Only on a change. */
+  report() {
+    const s = this.stats();
+    const key = s.playing + "/" + s.resting + "/" + s.maxPlayingLarge;
+    if (key === this.lastReport) return;
+    this.lastReport = key;
+    invoke("emoji_motion_report", { playing: s.playing, resting: s.resting, maxPlayingLarge: s.maxPlayingLarge }).catch(() => {});
+  },
+};
+document.addEventListener("visibilitychange", () => Anim.evaluate());
+
+// ---- My GIFs: a per-device library of saved animated images -----------------------------------
+
+const MyGifs = {
+  MAX: 60,
+  mem: new Map(),
+  dbp: null,
+  db() {
+    if (this.dbp) return this.dbp;
+    this.dbp = new Promise((res) => {
+      try {
+        if (typeof indexedDB === "undefined") return res(null);
+        const rq = indexedDB.open("haven-my-gifs", 1);
+        rq.onupgradeneeded = () => rq.result.createObjectStore("gifs", { keyPath: "id" });
+        rq.onsuccess = () => res(rq.result);
+        rq.onerror = () => res(null);
+      } catch (_) { res(null); }
+    });
+    return this.dbp;
+  },
+  async all() {
+    const db = await this.db();
+    if (!db) return [...this.mem.values()];
+    return new Promise((res) => {
+      const rq = db.transaction("gifs").objectStore("gifs").getAll();
+      rq.onsuccess = () => res(rq.result || []);
+      rq.onerror = () => res([]);
+    });
+  },
+  async list() { return (await this.all()).sort((a, b) => b.savedAt - a.savedAt); },
+  async put(rec) {
+    const db = await this.db();
+    if (!db) { this.mem.set(rec.id, rec); return; }
+    await new Promise((res) => { const tx = db.transaction("gifs", "readwrite"); tx.objectStore("gifs").put(rec); tx.oncomplete = res; tx.onerror = res; });
+  },
+  async remove(id) {
+    const db = await this.db();
+    if (!db) { this.mem.delete(id); return; }
+    await new Promise((res) => { const tx = db.transaction("gifs", "readwrite"); tx.objectStore("gifs").delete(id); tx.oncomplete = res; tx.onerror = res; });
+  },
+  /** FNV-1a over the bytes + length — a stable id so saving the same GIF twice is one entry. */
+  idOf(u8) {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < u8.length; i++) { h ^= u8[i]; h = Math.imul(h, 0x01000193) >>> 0; }
+    return h.toString(16) + "-" + u8.length.toString(16);
+  },
+  /** Save an animated image. Returns the record, or throws a user-facing message. */
+  async save(u8, name) {
+    const info = sniffImageBytes(u8);
+    if (!info || !info.animated) throw new Error(t("gif_not_animated"));
+    if (u8.length > MAX_GIF_COMMENT_BYTES) throw new Error(t("gif_too_big", fmtMB(MAX_GIF_COMMENT_BYTES)));
+    const mime = info.format === "gif" ? "image/gif" : info.format === "webp" ? "image/webp" : "image/png";
+    const url = "data:" + mime + ";base64," + bytesToB64(u8);
+    const shot = await firstFramePoster(url);
+    const rec = { id: this.idOf(u8), name: name || "", size: u8.length, mime, savedAt: Date.now(), bytes: u8, poster: shot ? shot.poster : null };
+    await this.put(rec);
+    const all = await this.list();
+    for (const old of all.slice(this.MAX)) await this.remove(old.id);
+    return rec;
+  },
+};
+
+/** Right-click an animated image → save it to My GIFs. */
+function gifImageMenu(e, it) {
+  const anchor = { getBoundingClientRect: () => ({ left: e.clientX, right: e.clientX, top: e.clientY, bottom: e.clientY }) };
+  popMenu(anchor, [{
+    label: t("gif_save_my"), icon: "square.and.arrow.down",
+    on: async () => {
+      try {
+        const m = /^data:[^;]+;base64,(.*)$/.exec(it.url);
+        await MyGifs.save(b64ToBytes(m[1]), "");
+        toast(t("gif_saved"));
+      } catch (err) { toast(String(err && err.message || err)); }
+    },
+  }]);
+}
+
+// ---- adding images: emoji and GIFs --------------------------------------------------------------
+
+/** A static emoji image to ≤256 px and ≤256 KB (PNG, then WebP at falling quality). An animated
+ *  one is left exactly as it is — redrawing it would flatten it — and the core says why if it is
+ *  too big. */
+async function prepareEmojiImage(file) {
+  const buf = new Uint8Array(await file.arrayBuffer());
+  const b64 = bytesToB64(buf);
+  const info = await invoke("emoji_sniff", { dataBase64: b64 });
+  if (!info) throw new Error(t("emoji_not_image"));
+  if (info.animated) return { b64, info, bytes: buf.length };
+  if (info.w <= MAX_EMOJI_EDGE && info.h <= MAX_EMOJI_EDGE && buf.length <= MAX_EMOJI_STATIC_BYTES) return { b64, info, bytes: buf.length };
+  const bmp = new Image();
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    bmp.src = objectUrl;
+    await bmp.decode();
+  } finally { URL.revokeObjectURL(objectUrl); }
+  const scale = Math.min(1, MAX_EMOJI_EDGE / Math.max(bmp.naturalWidth, bmp.naturalHeight));
+  const c = document.createElement("canvas");
+  c.width = Math.max(1, Math.round(bmp.naturalWidth * scale));
+  c.height = Math.max(1, Math.round(bmp.naturalHeight * scale));
+  c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+  const attempts = [["image/png", 1], ["image/webp", 0.9], ["image/webp", 0.7], ["image/webp", 0.5], ["image/webp", 0.3]];
+  for (const [type, q] of attempts) {
+    const url = c.toDataURL(type, q);
+    if (!url.startsWith("data:" + type)) continue;
+    const out = url.slice(url.indexOf(",") + 1);
+    if (out.length * 0.75 <= MAX_EMOJI_STATIC_BYTES) return { b64: out, info: { w: c.width, h: c.height, animated: false }, bytes: Math.round(out.length * 0.75) };
+  }
+  throw new Error(t("emoji_too_big"));
+}
+
+/** "Add emoji": choose an image, name it, add it to the circle's set (anyone in the circle may). */
+function addEmojiDialog(circleId, onDone) {
+  const name = el("input", { type: "text", placeholder: t("emoji_name_ph"), maxlength: "32", "aria-label": t("emoji_name") });
+  const preview = el("div", { class: "emoji-add-preview" });
+  const status = el("div", { class: "muted small" }, t("emoji_name_hint"));
+  let prepared = null;
+  const file = el("input", { type: "file", accept: "image/png,image/jpeg,image/webp,image/gif", style: "display:none",
+    onchange: async (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (!f) return;
+      try {
+        prepared = await prepareEmojiImage(f);
+        if (!name.value) name.value = emojiNameFromFile(f.name);
+        const mime = prepared.info.animated ? f.type || "image/gif" : "image/png";
+        preview.replaceChildren(el("img", { class: "cemoji big", src: `data:${prepared.info.animated ? mime : "image/png"};base64,${prepared.b64}`, alt: "" }));
+        status.textContent = `${prepared.info.w}×${prepared.info.h} · ${fmtBytes(prepared.bytes)}${prepared.info.animated ? " · GIF" : ""}`;
+      } catch (err) { prepared = null; preview.replaceChildren(); status.textContent = String(err && err.message || err); }
+    } });
+  const pick = el("button", { class: "btn ghost", onclick: () => file.click() }, t("emoji_choose_image"));
+  const add = el("button", { class: "btn primary", onclick: async () => {
+    const n = name.value.trim().toLowerCase();
+    if (!prepared) { status.textContent = t("emoji_choose_image"); return; }
+    if (!validEmojiName(n)) { status.textContent = t("emoji_name_hint"); return; }
+    add.disabled = true;
+    try {
+      await invoke("emoji_add_image", { circleId, name: n, dataBase64: prepared.b64 });
+      EmojiSets.invalidate();
+      closeModal();
+      toast(t("emoji_added", n));
+      if (onDone) onDone();
+    } catch (err) { status.textContent = String(err && err.message || err); add.disabled = false; }
+  } }, t("emoji_add"));
+  sheet(t("emoji_add_title"), el("div", { class: "col", style: "gap:10px" }, preview, pick, file, name, status), add);
+}
+
+/** Bytes of an image File that may be a GIF: `undefined` = not animated (use the normal still
+ *  pipeline), `null` = refused (over the 16 MB limit — already toasted), else the base64 to send
+ *  unchanged so the animation survives. */
+async function animatedPassthrough(f) {
+  if (!/^image\/(gif|webp|png)$/.test(f.type) && !/\.(gif|webp|png|apng)$/i.test(f.name || "")) return undefined;
+  if (f.size > 64 * 1024 * 1024) return undefined;
+  const u8 = new Uint8Array(await f.arrayBuffer());
+  const info = sniffImageBytes(u8);
+  if (!info || !info.animated) return undefined;
+  if (u8.length > MAX_GIF_COMMENT_BYTES) { toast(t("gif_too_big", fmtMB(MAX_GIF_COMMENT_BYTES))); return null; }
+  return bytesToB64(u8);
+}
+
+/** Pasted / dropped image Files from the system keyboard's GIF search or the clipboard. */
+function pastedImageFiles(e) {
+  const dt = e.clipboardData || e.dataTransfer;
+  return dt && dt.files ? Array.from(dt.files).filter((f) => /^image\//.test(f.type)) : [];
+}
+
+/** A GIF (or any image) as an attachment ref for `circleId`: animated ones stay animated. */
+async function stageAttachmentFile(file, circleId) {
+  const anim = await animatedPassthrough(file);
+  if (anim === null) return null;
+  if (anim !== undefined) {
+    const r = await invoke("stage_gif", { circleId, dataBase64: anim });
+    return { ref: r.ref, animated: true, url: await invoke("media_data_url", { circleId, reference: r.ref }).catch(() => null) };
+  }
+  const b64 = await sanitizeMediaFile(file, false);
+  if (b64 === null) return null;
+  const ref = await invoke("add_media", { circleId, dataBase64: b64, isVideo: false });
+  return { ref, animated: false, url: await invoke("media_data_url", { circleId, reference: ref }).catch(() => null) };
+}
+
+// ---- the picker: Emoji | Custom | GIF ---------------------------------------------------------------
+
 const EmojiProbe = {
   ctx: null, tofu: null, base: 0, cache: new Map(),
   init() {
@@ -4381,50 +5045,213 @@ function loadEmojiCatalog() {
       })]).filter(([, items]) => items.length));
   return emojiCatalogPromise;
 }
-function emojiPicker(anchor, circleId, target) {
+
+/** The reaction picker, anchored at the `＋`: Emoji (your most-used, search, every Unicode emoji,
+ *  right-click for skin tones) · Custom (this circle's emoji + relay packs, add your own) · GIF
+ *  (My GIFs). A GIF is sent as a reaction at most 2 MB. */
+function emojiPicker(anchor, circleId, target, opts) {
   const root = $("#menu-root");
-  const pick = async (c) => { closeMenu(); EmojiStore.record(c); await invoke("react", { circleId, target, emoji: c }); };
-  const cell = (it) => {
-    const b = el("button", { class: "emoji-cell", title: it.label || it.glyph, "aria-label": it.label || it.glyph, onclick: () => pick(it.glyph) }, it.glyph);
-    if (it.variants && it.variants.length) {
-      b.addEventListener("contextmenu", (ev) => {
-        ev.preventDefault();
-        const row = el("div", { class: "emoji-variants glass" }, ...it.variants.map((v) => el("button", { class: "emoji-cell", onclick: () => pick(v) }, v)));
-        b.after(row);
-      });
-    }
-    return b;
-  };
+  const react = async (emoji) => { closeMenu(); EmojiStore.record(emoji); await invoke("react", { circleId, target, emoji }); };
+  const pick = async (c) => { if (opts && opts.onPick) { closeMenu(); opts.onPick(c); } else await react(c); };
+  let tab = (opts && opts.tab) || "emoji";
   const body = el("div", { class: "emoji-body" });
   const search = el("input", { type: "search", class: "emoji-search", placeholder: t("search"), "aria-label": t("search") });
-  const grid = el("div", { class: "menu glass emoji-picker" }, search, body);
-  const backdrop = el("div", { class: "menu-backdrop", onclick: closeMenu });
-  root.replaceChildren(backdrop, grid);
+  const tabBar = el("div", { class: "emoji-tabs", role: "tablist" });
+  const grid = el("div", { class: "menu glass emoji-picker" }, tabBar, search, body);
+  root.replaceChildren(el("div", { class: "menu-backdrop", onclick: closeMenu }), grid);
   const place = () => {
     const r = anchor.getBoundingClientRect();
     const gw = grid.offsetWidth, gh = grid.offsetHeight;
     grid.style.left = Math.max(8, Math.min(r.right - gw, window.innerWidth - gw - 8)) + "px";
     grid.style.top = (r.top - gh - 6 > 8 ? r.top - gh - 6 : r.bottom + 6) + "px";
   };
-  const section = (title, items) => [el("div", { class: "menu-head" }, title), el("div", { class: "emoji-grid" }, ...items.map(cell))];
-  const quick = frequentEmoji(16).map((glyph) => ({ glyph, label: "", variants: [] }));
-  const draw = (groups, q) => {
-    const needle = q.trim().toLowerCase();
-    body.replaceChildren(...(needle
-      ? (() => {
-          const hits = groups.flatMap(([, items]) => items).filter((i) => i.label.includes(needle) || i.glyph === needle);
-          return hits.length ? section(t("search"), hits) : [el("div", { class: "menu-head" }, "—")];
-        })()
-      : [...section(t("more_reactions"), quick), ...groups.flatMap(([name, items]) => section(name, items))]));
+  const section = (title, items) => [el("div", { class: "menu-head" }, title), el("div", { class: "emoji-grid" }, ...items)];
+
+  // -- Emoji tab
+  const glyphCell = (it) => {
+    const b = el("button", { class: "emoji-cell", title: it.label || it.glyph, "aria-label": it.label || it.glyph, onclick: () => pick(it.glyph) }, it.glyph);
+    if (it.variants && it.variants.length) {
+      b.addEventListener("contextmenu", (ev) => {
+        ev.preventDefault();
+        b.after(el("div", { class: "emoji-variants glass" }, ...it.variants.map((v) => el("button", { class: "emoji-cell", onclick: () => pick(v) }, v))));
+      });
+    }
+    return b;
   };
-  draw([], "");
-  place();
-  loadEmojiCatalog().then((groups) => {
-    draw(groups, search.value);
-    search.addEventListener("input", () => draw(groups, search.value));
+  const drawEmoji = (groups) => {
+    const needle = search.value.trim().toLowerCase();
+    if (needle) {
+      const hits = groups.flatMap(([, items]) => items).filter((i) => i.label.includes(needle) || i.glyph === needle);
+      body.replaceChildren(...(hits.length ? section(t("search"), hits.map(glyphCell)) : [el("div", { class: "menu-head" }, "—")]));
+      return;
+    }
+    const quick = frequentEmoji(16).map((glyph) => ({ glyph, label: "", variants: [] }));
+    body.replaceChildren(...section(t("more_reactions"), quick.map(glyphCell)), ...groups.flatMap(([name, items]) => section(name, items.map(glyphCell))));
+  };
+
+  // -- Custom tab
+  const customCell = (entry, circle, own) => {
+    const img = emojiImage(entry, circle, "picker");
+    const b = el("button", { class: "emoji-cell custom", title: ":" + entry.name + ":", "aria-label": ":" + entry.name + ":", onclick: () => pick(entry.token) }, img);
+    if (own) b.addEventListener("contextmenu", (ev) => {
+      ev.preventDefault();
+      popMenu(b, [{ label: t("emoji_remove"), icon: "xmark", danger: true, on: async () => {
+        await invoke("remove_emoji", { circleId, name: entry.name }).catch(() => {});
+        EmojiSets.invalidate(); drawCustom(); toast(t("emoji_removed"));
+      } }]);
+    });
+    return b;
+  };
+  const drawCustom = async () => {
+    const set = await EmojiSets.load(circleId);
+    const relay = EmojiSets.relay;
+    const needle = search.value.trim().toLowerCase();
+    const match = (e) => !needle || e.name.includes(needle);
+    const nodes = [el("button", { class: "btn small ghost emoji-add-btn", onclick: () => { closeMenu(); addEmojiDialog(circleId, () => {}); } }, "+ " + t("emoji_add"))];
+    const mine = set.list.filter(match);
+    nodes.push(...section(t("emoji_this_circle"), mine.map((e) => customCell(e, circleId, e.is_me))));
+    if (!set.list.length) nodes.push(el("div", { class: "muted small", style: "padding:6px 4px" }, t("emoji_none_yet")));
+    for (const p of relay.packs) {
+      const entries = p.emoji.filter(match);
+      if (!p.trusted) {
+        nodes.push(el("div", { class: "menu-head" }, t("emoji_relay_pack", p.name)),
+          el("div", { class: "muted small", style: "padding:2px 4px" }, t("emoji_untrusted_pack")),
+          el("button", { class: "btn small ghost", onclick: async () => { await invoke("relay_emoji_trust", { relay: p.relay, packId: p.id }); EmojiSets.invalidate(); drawCustom(); } }, t("emoji_trust")));
+        continue;
+      }
+      if (entries.length) nodes.push(...section(t("emoji_relay_pack", p.name), entries.map((e) => customCell(Object.assign({ relay: true }, e), circleId, false))));
+    }
+    body.replaceChildren(...nodes);
     place();
-  }).catch(() => {});
+  };
+
+  // -- GIF tab (My GIFs)
+  const drawGif = async () => {
+    const list = (await MyGifs.list()).filter((g) => g.size <= MAX_GIF_REACTION_BYTES);
+    const cells = list.map((g) => {
+      const img = el("img", { class: "gif-cell-img", src: g.poster || "", alt: "GIF" });
+      // Still until you point at it — opening the picker never starts a wall of animation.
+      const url = "data:" + g.mime + ";base64," + bytesToB64(g.bytes);
+      const b = el("button", { class: "emoji-cell gif", title: "GIF", onclick: async () => {
+        closeMenu();
+        try { await invoke("gif_react", { circleId, target, dataBase64: bytesToB64(g.bytes) }); }
+        catch (err) { toast(String(err && err.message || err)); }
+      } }, img);
+      b.addEventListener("mouseenter", () => { img.src = url; });
+      b.addEventListener("mouseleave", () => { if (g.poster) img.src = g.poster; });
+      b.addEventListener("contextmenu", (ev) => { ev.preventDefault(); popMenu(b, [{ label: t("gif_remove"), danger: true, icon: "xmark", on: async () => { await MyGifs.remove(g.id); drawGif(); } }]); });
+      return b;
+    });
+    const file = el("input", { type: "file", accept: "image/gif,image/webp,image/png", multiple: "", style: "display:none", onchange: async (e) => {
+      for (const f of Array.from(e.target.files || [])) {
+        try { await MyGifs.save(new Uint8Array(await f.arrayBuffer()), f.name); } catch (err) { toast(String(err && err.message || err)); }
+      }
+      drawGif();
+    } });
+    body.replaceChildren(
+      el("button", { class: "btn small ghost emoji-add-btn", onclick: () => file.click() }, "+ " + t("gif_add")), file,
+      ...section(t("gif_my_gifs"), cells),
+      list.length ? null : el("div", { class: "muted small", style: "padding:6px 4px" }, t("gif_none_yet")),
+      el("div", { class: "muted small", style: "padding:4px" }, t("gif_reaction_limit", fmtMB(MAX_GIF_REACTION_BYTES))));
+    place();
+  };
+
+  const draw = async () => {
+    for (const b of tabBar.children) b.classList.toggle("on", b.dataset.tab === tab);
+    search.style.display = tab === "gif" ? "none" : "";
+    if (tab === "custom") return drawCustom();
+    if (tab === "gif") return drawGif();
+    drawEmoji(await loadEmojiCatalog().catch(() => []));
+    place();
+  };
+  for (const [id, label] of [["emoji", t("emoji_tab_emoji")], ["custom", t("emoji_tab_custom")], ["gif", t("emoji_tab_gif")]]) {
+    tabBar.append(el("button", { class: "emoji-tab", "data-tab": id, role: "tab", onclick: () => { tab = id; draw(); } }, label));
+  }
+  search.addEventListener("input", () => { if (tab !== "gif") draw(); });
+  drawEmoji([]);          // your most-used show at once; the Unicode catalog lands a moment later
+  for (const b of tabBar.children) b.classList.toggle("on", b.dataset.tab === tab);
+  place();
+  if (tab !== "emoji") draw(); else loadEmojiCatalog().then((g) => { if (tab === "emoji") { drawEmoji(g); place(); } }).catch(() => {});
   search.focus();
+}
+
+/** "My GIFs" as a popup for a composer: choosing one hands its bytes to `onPick(u8, name)`. */
+async function myGifsPopup(anchor, onPick) {
+  const list = await MyGifs.list();
+  if (!list.length) { toast(t("gif_none_yet")); return; }
+  popMenu(anchor, list.slice(0, 12).map((g) => ({
+    label: (g.name || "GIF") + " · " + fmtBytes(g.size), icon: "photo",
+    on: () => onPick(g.bytes, g.name),
+  })));
+}
+
+// ---- ':' autocomplete in composers --------------------------------------------------------------------
+
+/** Type `:par` → a list of this circle's emoji (then trusted relay packs) to complete `:party:`. */
+function attachEmojiAutocomplete(field, getCircleId) {
+  let pop = null, rows = [], sel = 0, start = 0, caret = 0;
+  const close = () => { if (pop) pop.remove(); pop = null; rows = []; };
+  const accept = (entry) => {
+    const v = field.value;
+    const ins = ":" + entry.name + ": ";
+    field.value = v.slice(0, start) + ins + v.slice(caret);
+    field.selectionStart = field.selectionEnd = start + ins.length;
+    close();
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    field.focus();
+  };
+  const draw = () => {
+    if (!pop) { pop = el("div", { class: "emoji-ac glass", role: "listbox" }); document.body.append(pop); }
+    pop.replaceChildren(...rows.map((e, i) => {
+      const circle = getCircleId();
+      const row = el("div", { class: "emoji-ac-row" + (i === sel ? " on" : ""), role: "option",
+        onmousedown: (ev) => { ev.preventDefault(); accept(e); } },
+        emojiImage(e.relay ? e : e, circle, "ac"), el("span", {}, ":" + e.name + ":"));
+      return row;
+    }));
+    const r = field.getBoundingClientRect();
+    pop.style.left = Math.max(8, r.left) + "px";
+    pop.style.bottom = Math.max(8, window.innerHeight - r.top + 6) + "px";
+  };
+  const update = async () => {
+    const pos = field.selectionStart == null ? field.value.length : field.selectionStart;
+    const m = /(?:^|\s):([a-z0-9_-]{1,32})$/i.exec(field.value.slice(0, pos));
+    if (!m) { close(); return; }
+    const circle = getCircleId();
+    if (!EmojiSets.circles.has(circle || "default") || EmojiSets.circles.get(circle || "default").gen !== EmojiSets.gen) await EmojiSets.load(circle);
+    const q = m[1].toLowerCase();
+    const all = EmojiSets.names(circle);
+    rows = [...all.filter((e) => e.name.startsWith(q)), ...all.filter((e) => !e.name.startsWith(q) && e.name.includes(q))].slice(0, 8);
+    if (!rows.length) { close(); return; }
+    start = pos - m[1].length - 1; caret = pos; sel = 0;
+    draw();
+  };
+  field.addEventListener("input", update);
+  field.addEventListener("blur", () => setTimeout(close, 120));
+  field.addEventListener("keydown", (e) => {
+    if (!pop || !rows.length) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); sel = (sel + (e.key === "ArrowDown" ? 1 : rows.length - 1)) % rows.length; draw(); }
+    else if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); e.stopImmediatePropagation(); accept(rows[sel]); }
+    else if (e.key === "Escape") { e.stopPropagation(); close(); }
+  }, true);
+  return { close };
+}
+
+// ---- Settings → Motion ----------------------------------------------------------------------------------
+
+function motionSheet() {
+  const opts = [["auto", t("motion_auto")], ["tap", t("motion_tap")], ["never", t("motion_never")]];
+  const box = el("div", { class: "col", style: "gap:4px" });
+  for (const [value, label] of opts) {
+    const radio = el("input", { type: "radio", name: "motion-mode", style: "width:auto" });
+    radio.checked = Anim.mode === value;
+    radio.onchange = () => { if (radio.checked) { Anim.setMode(value, true); toast(t("saved")); } };
+    box.append(el("label", { class: "row", style: "gap:8px;align-items:center;cursor:pointer" }, radio, el("span", {}, label)));
+  }
+  sheet(t("motion_title"), el("div", { class: "col", style: "gap:10px" },
+    el("div", { class: "muted small", style: "font-weight:600" }, t("motion_play_gifs")),
+    el("div", { class: "set-group" }, box),
+    el("div", { class: "set-foot" }, t("motion_note"))));
 }
 
 /** The post's `···` menu — a popover at the glyph, matching macOS `header`'s Menu (not a modal). */
@@ -4717,6 +5544,8 @@ async function manageCircleDialog(circle) {
 }
 
 function hydrateMedia(root, circleId) {
+  // Custom-emoji tokens in the text under `root` become images (their own media loads from there).
+  EmojiSets.resolve(root, circleId).catch(() => {});
   // Skip anything already resolved. A node keeps its data-ref after loading (the toggle and the
   // evicted/retry paths look it up), so a second hydrate over the same subtree would re-invoke
   // media_data_url for every tile it already has. That was harmless while a feed was hydrated once;
@@ -5708,7 +6537,7 @@ async function renderThread(root, dm) {
     let bubble;
     if (m.unsent) bubble = el("div", { class: "chat-bubble tombstone" }, t("message_unsent"));
     else if (isSecret(m.body)) { bubble = secretBubble(m.body, m.is_me); if (mediaEls.length) bubble.append(...mediaEls); }
-    else if (bodyText) bubble = el("div", { class: "chat-bubble" + (m.is_me ? " me" : "") }, bodyText);
+    else if (bodyText) bubble = richBlock("chat-bubble" + (m.is_me ? " me" : ""), bodyText);
     else bubble = null;
 
     const col = el("div", { class: "bubble-col" });
@@ -5750,7 +6579,7 @@ async function renderThread(root, dm) {
       for (const r of m.reactions) {
         rr.append(el("button", { class: "msg-react" + (r.mine ? " mine" : ""), title: r.mine ? t("remove_reaction") : t("react"),
           onclick: () => invoke(r.mine ? "unreact" : "react", { circleId: dm.id, target: m.id, emoji: r.emoji }) },
-          r.emoji + (r.count > 1 ? " " + r.count : "")));
+          reactGlyph(r.emoji), r.count > 1 ? " " + r.count : ""));
       }
       col.append(rr);
     }
@@ -5782,6 +6611,21 @@ async function renderThread(root, dm) {
   const input = el("textarea", { class: "composer-field glass", placeholder: t("message_ph"), rows: 1 });
   const autoGrow = () => { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 132) + "px"; };
   input.addEventListener("input", autoGrow);
+  attachEmojiAutocomplete(input, () => dm.id);
+  // A GIF pasted from the system keyboard is sent as the message (with whatever text is typed).
+  input.addEventListener("paste", async (e) => {
+    const files = pastedImageFiles(e);
+    if (!files.length) return;
+    e.preventDefault();
+    for (const f of files) {
+      try {
+        const a = await stageAttachmentFile(f, dm.id);
+        if (!a) continue;
+        await invoke("send_dm", { circleId: dm.id, body: input.value.trim(), media: [a.ref], music: null, retentionSecs: null });
+        input.value = ""; autoGrow();
+      } catch (err) { toast(t("couldnt_attach", String(err && err.message || err))); }
+    }
+  });
   // A draft staged elsewhere ("Message the author" on a post) lands here, UNSENT. Appended rather
   // than assigned, so re-entering a thread can't discard something half-typed, and consumed once.
   if (state.pendingDraft && state.pendingDraft.id === dm.id) {
@@ -5857,6 +6701,13 @@ async function renderThread(root, dm) {
   const plus = el("button", { class: "composer-plus", title: t("attach"), "aria-label": t("attach") }, icon("plus"));
   plus.addEventListener("click", () => popMenu(plus, [
     { label: t("photo_or_video"), icon: "photo", on: async () => { const r = await cameraDialog(dm.id); if (r) await invoke("send_dm", { circleId: dm.id, body: "", media: [r.ref], music: null, retentionSecs: dmRetentionSecs }); } },
+    { label: t("gif_my_gifs"), icon: "play.rectangle", on: () => myGifsPopup(plus, async (u8) => {
+      try {
+        const r = await invoke("stage_gif", { circleId: dm.id, dataBase64: bytesToB64(u8) });
+        await invoke("send_dm", { circleId: dm.id, body: input.value.trim(), media: [r.ref], music: null, retentionSecs: dmRetentionSecs });
+        input.value = ""; autoGrow();
+      } catch (err) { toast(String(err && err.message || err)); }
+    }) },
     { label: t("voice_message_menu"), icon: "mic", on: async () => { const r = await recordVoice(dm.id); if (r) await invoke("send_dm", { circleId: dm.id, body: "", media: [r], music: null, retentionSecs: dmRetentionSecs }); } },
     // Attaches to the NEXT send rather than firing immediately — a song usually accompanies a
     // message, and the composer shows it as a removable chip until you hit send (same as the feed).
@@ -6759,6 +7610,9 @@ async function settingsSheet() {
 
     group(row(t("privacy_media"), "lock.shield.fill", () => privacyMediaSheet())),
     foot(t("privacy_media_foot")),
+
+    group(row(t("motion_row"), "play.rectangle", () => motionSheet())),
+    foot(t("motion_note")),
 
     // Feedback & Support — the MillerKit block, one row per guided template. The translation row
     // renders only when the UI is actually displaying one of the non-English languages.
@@ -9505,7 +10359,10 @@ async function boot() {
     try { await invoke("reset"); } catch (_) {}
     location.reload();
   });
+  Anim.syncMode();                             // pick up Settings → Motion from the engine at launch
   listen("haven:changed", () => {
+    EmojiSets.invalidate();                    // the circle's emoji set may have moved
+    Anim.syncMode();                           // Settings → Motion is the engine's (the QA driver sets it too)
     if (changePending) return;                 // already scheduled — one read will cover both
     changePending = setTimeout(fireChanged, 400);
   });

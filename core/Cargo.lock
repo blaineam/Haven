@@ -1657,6 +1657,7 @@ dependencies = [
  "base64 0.22.1",
  "data-encoding",
  "dirs",
+ "ed25519-dalek",
  "futures-util",
  "haven-net",
  "haven-p2p",

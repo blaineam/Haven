@@ -1052,6 +1052,90 @@ pub struct SongDto {
 
 // ---- misc --------------------------------------------------------------------------------
 
+/// One custom emoji of a circle (see `haven_p2p::emoji`): the UI draws `content_ref` as an image
+/// wherever it finds `token` (`:name#ref8:`) in a body or a reaction.
+#[derive(Serialize)]
+pub struct CircleEmojiDto {
+    pub name: String,
+    pub content_ref: String,
+    pub animated: bool,
+    pub w: u32,
+    pub h: u32,
+    pub bytes: u64,
+    pub author: String,
+    pub token: String,
+    pub is_me: bool,
+}
+
+fn decode_b64(data_base64: &str) -> R<Vec<u8>> {
+    base64::engine::general_purpose::STANDARD
+        .decode(data_base64.trim())
+        .map_err(|e| format!("bad base64: {e}"))
+}
+
+/// What the core says an image file is — the UI never sniffs bytes itself.
+#[derive(Serialize)]
+pub struct ImageSniffDto {
+    pub format: String,
+    pub w: u32,
+    pub h: u32,
+    pub animated: bool,
+}
+
+#[derive(Serialize)]
+pub struct StagedGifDto {
+    #[serde(rename = "ref")]
+    pub reference: String,
+    pub animated: bool,
+    pub bytes: u64,
+}
+
+/// One relay-pack emoji (verified; the image is fetched separately by `relay_emoji_image`).
+#[derive(Serialize)]
+pub struct RelayEmojiDto {
+    pub name: String,
+    pub content_ref: String,
+    pub animated: bool,
+    pub w: u32,
+    pub h: u32,
+    pub bytes: u64,
+    pub token: String,
+    /// The image was fetched and hashed to its ref; until then (or if it failed) it is not drawn.
+    pub image_ok: bool,
+}
+
+#[derive(Serialize)]
+pub struct RelayEmojiPackDto {
+    pub relay: String,
+    pub id: String,
+    pub name: String,
+    pub rev: u64,
+    pub trusted: bool,
+    pub verified: bool,
+    pub rejected: u32,
+    pub emoji: Vec<RelayEmojiDto>,
+}
+
+fn relay_pack_dtos(packs: Vec<crate::relayemoji::PackRec>) -> Vec<RelayEmojiPackDto> {
+    packs
+        .into_iter()
+        .map(|p| RelayEmojiPackDto {
+            relay: p.relay,
+            id: p.id,
+            name: p.name,
+            rev: p.rev,
+            trusted: p.trusted,
+            verified: p.verified,
+            rejected: p.rejected,
+            emoji: p
+                .entries
+                .into_iter()
+                .map(|e| RelayEmojiDto { name: e.name, content_ref: e.content_ref, animated: e.animated, w: e.w, h: e.h, bytes: e.bytes, token: e.token, image_ok: e.image_ok })
+                .collect(),
+        })
+        .collect()
+}
+
 commands! {
 
 pub fn bootstrap(engine: Eng) -> BootstrapDto {
@@ -1272,9 +1356,48 @@ pub fn comment(engine: Eng, circle_id: String, target: String, body: String) {
     engine.comment(cid, target, body);
 }
 
+/// Reply with attachments already stored as media (`add_media` / `stage_gif`).
+pub fn comment_media(engine: Eng, circle_id: String, target: String, body: String, media: Vec<String>) {
+    let cid = if circle_id.is_empty() { DEFAULT_CIRCLE.to_string() } else { circle_id };
+    engine.comment_with_media(cid, target, body, media);
+}
+
 pub fn react(engine: Eng, circle_id: String, target: String, emoji: String) {
     let cid = if circle_id.is_empty() { DEFAULT_CIRCLE.to_string() } else { circle_id };
     engine.react(cid, target, emoji);
+}
+
+/// The circle's shared custom emoji, sorted by name.
+pub fn circle_emoji(engine: Eng, circle_id: String) -> Vec<CircleEmojiDto> {
+    let cid = if circle_id.is_empty() { DEFAULT_CIRCLE.to_string() } else { circle_id };
+    let me = engine.node_id_hex();
+    engine
+        .circle_emoji(&cid)
+        .into_iter()
+        .map(|e| CircleEmojiDto {
+            is_me: e.author == me,
+            name: e.name,
+            content_ref: e.content_ref,
+            animated: e.animated,
+            w: e.w,
+            h: e.h,
+            bytes: e.bytes,
+            author: e.author,
+            token: e.token,
+        })
+        .collect()
+}
+
+/// Add a custom emoji whose image is already stored as media `content_ref`.
+pub fn add_emoji(engine: Eng, circle_id: String, name: String, content_ref: String, animated: bool, w: u32, h: u32, bytes: u64) -> R<()> {
+    let cid = if circle_id.is_empty() { DEFAULT_CIRCLE.to_string() } else { circle_id };
+    engine.add_emoji(cid, name, content_ref, animated, w, h, bytes)
+}
+
+/// Remove a custom emoji you added.
+pub fn remove_emoji(engine: Eng, circle_id: String, name: String) {
+    let cid = if circle_id.is_empty() { DEFAULT_CIRCLE.to_string() } else { circle_id };
+    engine.remove_emoji(cid, name);
 }
 
 pub fn unreact(engine: Eng, circle_id: String, target: String, emoji: String) {
@@ -1968,6 +2091,78 @@ pub fn add_media(engine: Eng, circle_id: String, data_base64: String, is_video: 
     Ok(engine.add_local_media(&cid, &bytes, is_video))
 }
 
+/// Sniff an image's format, size and whether it moves (GIF / APNG / animated WebP). `null` when the
+/// bytes are not a PNG, GIF, WebP or JPEG.
+pub fn emoji_sniff(_engine: Eng, data_base64: String) -> R<Option<ImageSniffDto>> {
+    let bytes = decode_b64(&data_base64)?;
+    Ok(haven_p2p::emoji::sniff_image(&bytes).map(|i| ImageSniffDto {
+        format: format!("{:?}", i.format).to_lowercase(),
+        w: i.w,
+        h: i.h,
+        animated: i.animated,
+    }))
+}
+
+/// Add a custom emoji from an image: sniff, caps, seal as media, `EmojiAdd`. The error string is
+/// shown to the user as-is ("emoji must be at most 256x256 px and 256 KB").
+pub fn emoji_add_image(engine: Eng, circle_id: String, name: String, data_base64: String) -> R<()> {
+    let cid = if circle_id.is_empty() { DEFAULT_CIRCLE.to_string() } else { circle_id };
+    engine.emoji_add_image(cid, name, decode_b64(&data_base64)?)
+}
+
+/// Stage a GIF / animated image (system keyboard paste, drag-drop, My GIFs) as an attachment:
+/// sniffed, capped at `max_bytes` (default 16 MB) and sealed. Returns the media ref to attach.
+pub fn stage_gif(engine: Eng, circle_id: String, data_base64: String, max_bytes: Option<u64>) -> R<StagedGifDto> {
+    let cid = if circle_id.is_empty() { DEFAULT_CIRCLE.to_string() } else { circle_id };
+    let cap = max_bytes.unwrap_or(haven_p2p::emoji::MAX_GIF_COMMENT_BYTES).min(haven_p2p::emoji::MAX_GIF_COMMENT_BYTES);
+    let (reference, animated, bytes) = engine.stage_gif(&cid, &decode_b64(&data_base64)?, cap)?;
+    Ok(StagedGifDto { reference, animated, bytes })
+}
+
+/// React with a GIF (`gif:<ref>`, at most 2 MB, must be animated).
+pub fn gif_react(engine: Eng, circle_id: String, target: String, data_base64: String) -> R<()> {
+    let cid = if circle_id.is_empty() { DEFAULT_CIRCLE.to_string() } else { circle_id };
+    engine.gif_react(cid, target, decode_b64(&data_base64)?)
+}
+
+/// The relay emoji packs as last fetched (no network).
+pub fn relay_emoji_packs(engine: Eng) -> Vec<RelayEmojiPackDto> {
+    relay_pack_dtos(engine.relay_emoji_packs())
+}
+
+/// Ask the relays for their packs now (otherwise at most every 15 minutes).
+pub async fn relay_emoji_refresh(engine: Eng<'_>, force: Option<bool>) -> Vec<RelayEmojiPackDto> {
+    relay_pack_dtos(engine.relay_emoji_refresh(force.unwrap_or(false)).await)
+}
+
+/// Trust another pack id from a relay (replaces the one pinned on first sight).
+pub fn relay_emoji_trust(engine: Eng, relay: String, pack_id: String) {
+    engine.relay_emoji_trust(&relay, &pack_id);
+}
+
+/// A verified relay-pack image as a data URL (fetched and cached on first use); `null` if the relay
+/// cannot be reached or served bytes that do not match their ref.
+pub async fn relay_emoji_image(engine: Eng<'_>, content_ref: String) -> Option<String> {
+    let bytes = engine.relay_emoji_image(&content_ref).await?;
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    Some(format!("data:{};base64,{b64}", crate::localmedia::image_mime(&bytes)))
+}
+
+/// Settings → Motion for this device: `"auto"` | `"tap"` | `"never"`.
+pub fn motion_mode(engine: Eng) -> String {
+    engine.motion_mode()
+}
+
+pub fn set_motion_mode(engine: Eng, mode: String) {
+    engine.set_motion_mode(&mode);
+}
+
+/// The webview's animation controller reports how many animated images are playing / resting (and
+/// the peak of simultaneously playing LARGE ones) so the QA dump can assert the policy.
+pub fn emoji_motion_report(engine: Eng, playing: u32, resting: u32, max_playing_large: u32) {
+    engine.set_emoji_motion_report(playing, resting, max_playing_large);
+}
+
 /// Re-seal already-attached media so EVERY circle in `circle_ids` can open it (multi-circle post
 /// with attachments). One blob, same content-addressed ref; call before authoring the per-circle
 /// posts. Errors (and changes nothing for that ref) if a blob can't be re-sealed.
@@ -2198,6 +2393,143 @@ mod dispatch_tests {
         for must in ["bootstrap", "feed", "post", "circles", "dm_threads", "seedless_status", "start_hosting"] {
             assert!(NAMES.contains(&must), "{must} is not dispatchable");
         }
+    }
+
+    #[tokio::test]
+    async fn custom_emoji_commands_round_trip_through_dispatch() {
+        let (e, _) = new_engine(202);
+        let eng = Eng(&e);
+        for must in ["add_emoji", "remove_emoji", "circle_emoji", "emoji_sniff", "emoji_add_image", "stage_gif", "gif_react", "motion_mode", "set_motion_mode", "emoji_motion_report", "relay_emoji_packs", "relay_emoji_refresh", "relay_emoji_trust", "relay_emoji_image", "comment_media"] {
+            assert!(NAMES.contains(&must), "{must} is not dispatchable");
+        }
+        assert_eq!(dispatch(eng, "circle_emoji", &json!({ "circleId": "" })).await.unwrap(), json!([]));
+        let add = |name: &str, bytes: u64| json!({ "circleId": "", "name": name, "contentRef": "abcdef0123456789", "animated": false, "w": 64, "h": 64, "bytes": bytes });
+        assert_eq!(dispatch(eng, "add_emoji", &add("party-parrot", 900)).await, Ok(serde_json::Value::Null));
+        let set = dispatch(eng, "circle_emoji", &json!({ "circleId": "" })).await.unwrap();
+        assert_eq!(set.as_array().unwrap().len(), 1);
+        assert_eq!(set[0]["name"], "party-parrot");
+        assert_eq!(set[0]["token"], ":party-parrot#abcdef01:");
+        assert_eq!(set[0]["is_me"], true);
+        assert_eq!(set[0]["animated"], false);
+        // A bad name and an over-cap image come back as errors, not a silent no-op.
+        assert!(matches!(dispatch(eng, "add_emoji", &add("Bad Name", 900)).await, Err(DispatchError::Failed(_))));
+        assert!(dispatch(eng, "add_emoji", &add("big", 999_999)).await.is_err());
+        assert_eq!(dispatch(eng, "circle_emoji", &json!({ "circleId": "" })).await.unwrap().as_array().unwrap().len(), 1);
+        // The set also drives a reaction: a custom-emoji token is accepted as a reaction string.
+        dispatch(eng, "post", &json!({ "circleId": "", "body": "hi", "media": [] })).await.unwrap();
+        let id = dispatch(eng, "feed", &json!({ "circleId": "" })).await.unwrap()[0]["id"].as_str().unwrap().to_string();
+        dispatch(eng, "react", &json!({ "circleId": "", "target": id, "emoji": ":party-parrot#abcdef01:" })).await.unwrap();
+        let feed = dispatch(eng, "feed", &json!({ "circleId": "" })).await.unwrap();
+        assert_eq!(feed[0]["reactions"][0]["emoji"], ":party-parrot#abcdef01:");
+        dispatch(eng, "remove_emoji", &json!({ "circleId": "", "name": "party-parrot" })).await.unwrap();
+        assert_eq!(dispatch(eng, "circle_emoji", &json!({ "circleId": "" })).await.unwrap(), json!([]));
+    }
+
+    /// A two-frame GIF `w`×`h` (the sniffer walks the blocks; it does not decode the pixels).
+    fn gif(w: u16, h: u16, frames: usize) -> Vec<u8> {
+        let mut g = b"GIF89a".to_vec();
+        g.extend([w as u8, (w >> 8) as u8, h as u8, (h >> 8) as u8, 0x80, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff]);
+        for _ in 0..frames {
+            g.extend([0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0x02, 0x02, 0x44, 0x01, 0x00]);
+        }
+        g.push(0x3B);
+        g
+    }
+
+    fn png() -> Vec<u8> {
+        vec![
+            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01,
+            0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41,
+            0x54, 0x78, 0xda, 0x63, 0x64, 0x60, 0xf8, 0x5f, 0x0f, 0x00, 0x02, 0x87, 0x01, 0x80, 0xeb, 0x47, 0xba, 0x92, 0x00, 0x00,
+            0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+        ]
+    }
+
+    fn b64(b: &[u8]) -> String {
+        base64::engine::general_purpose::STANDARD.encode(b)
+    }
+
+    #[tokio::test]
+    async fn emoji_images_are_sniffed_capped_rewritten_and_reacted_to() {
+        let (e, _) = new_engine(203);
+        let eng = Eng(&e);
+        let call = |name: &'static str, args: serde_json::Value| async move { dispatch(eng, name, &args).await };
+
+        // The core sniffs: animation is read from the bytes, never from a name or MIME type.
+        let s = call("emoji_sniff", json!({ "dataBase64": b64(&gif(64, 64, 2)) })).await.unwrap();
+        assert_eq!((s["format"].as_str(), s["animated"].as_bool(), s["w"].as_u64()), (Some("gif"), Some(true), Some(64)));
+        assert_eq!(call("emoji_sniff", json!({ "dataBase64": b64(&gif(64, 64, 1)) })).await.unwrap()["animated"], false);
+        assert_eq!(call("emoji_sniff", json!({ "dataBase64": b64(b"not an image") })).await.unwrap(), serde_json::Value::Null);
+
+        // Add an animated and a static emoji; both land in the set with the right flags.
+        let add = |name: &str, bytes: &[u8]| json!({ "circleId": "", "name": name, "dataBase64": b64(bytes) });
+        assert_eq!(call("emoji_add_image", add("wave", &gif(64, 64, 2))).await, Ok(serde_json::Value::Null));
+        assert_eq!(call("emoji_add_image", add("dot", &png())).await, Ok(serde_json::Value::Null));
+        let set = call("circle_emoji", json!({ "circleId": "" })).await.unwrap();
+        let by = |n: &str| set.as_array().unwrap().iter().find(|x| x["name"] == n).cloned().unwrap();
+        assert_eq!(by("wave")["animated"], true);
+        assert_eq!(by("dot")["animated"], false);
+        assert!(by("wave")["token"].as_str().unwrap().starts_with(":wave#"));
+
+        // Rejections change nothing: bad name, not an image, over the edge cap, a name someone owns
+        // is replaced only by its author (here: me), and the set stays at two.
+        for bad in [add("Bad Name", &png()), add("junk", b"not an image"), add("huge", &gif(300, 300, 2))] {
+            assert!(call("emoji_add_image", bad).await.is_err());
+        }
+        assert_eq!(call("circle_emoji", json!({ "circleId": "" })).await.unwrap().as_array().unwrap().len(), 2);
+
+        // The send path rewrites `:name:` to the token — posts and comments alike — and leaves other text.
+        let token = by("wave")["token"].as_str().unwrap().to_string();
+        call("post", json!({ "circleId": "", "body": "hello :wave: and :nope: at 10:30:45", "media": [] })).await.unwrap();
+        let feed = call("feed", json!({ "circleId": "" })).await.unwrap();
+        assert_eq!(feed[0]["body"], format!("hello {token} and :nope: at 10:30:45"));
+        let id = feed[0]["id"].as_str().unwrap().to_string();
+        call("comment", json!({ "circleId": "", "target": id, "body": ":wave:" })).await.unwrap();
+        let feed = call("feed", json!({ "circleId": "" })).await.unwrap();
+        assert_eq!(feed[0]["comments"][0]["body"], token);
+
+        // GIF reaction: animated + under 2 MB only. A static image is refused; so is an oversize GIF.
+        assert_eq!(call("gif_react", json!({ "circleId": "", "target": id, "dataBase64": b64(&gif(32, 32, 3)) })).await, Ok(serde_json::Value::Null));
+        assert!(call("gif_react", json!({ "circleId": "", "target": id, "dataBase64": b64(&png()) })).await.is_err());
+        let mut big = gif(32, 32, 2);
+        big.resize(2 * 1024 * 1024 + 1, 0);
+        assert!(call("gif_react", json!({ "circleId": "", "target": id, "dataBase64": b64(&big) })).await.is_err());
+        let feed = call("feed", json!({ "circleId": "" })).await.unwrap();
+        let chips: Vec<&str> = feed[0]["reactions"].as_array().unwrap().iter().map(|r| r["emoji"].as_str().unwrap()).collect();
+        assert_eq!(chips.len(), 1);
+        assert!(chips[0].starts_with("gif:"), "{chips:?}");
+
+        // A GIF post attachment: 16 MB cap, `last_gif` records what happened.
+        let ok = call("stage_gif", json!({ "circleId": "", "dataBase64": b64(&gif(40, 40, 2)) })).await.unwrap();
+        assert_eq!(ok["animated"], true);
+        assert!(ok["ref"].as_str().unwrap().len() > 4);
+        let mut huge = gif(40, 40, 2);
+        huge.resize(16 * 1024 * 1024 + 1, 0);
+        assert!(call("stage_gif", json!({ "circleId": "", "dataBase64": b64(&huge) })).await.is_err());
+        let q = e.emoji_qa_section();
+        assert_eq!(q["last_gif"]["attached"], false);
+        assert_eq!(q["last_gif"]["animated"], true);
+
+        // The QA section reflects the converged state.
+        assert_eq!(q["circle_set"].as_array().unwrap().len(), 2);
+        assert_eq!(q["inline"]["resolved"], 2); // the post and the comment
+        assert_eq!(q["inline"]["unresolved"], 0);
+        assert_eq!(q["reaction_chips"]["gif"], 1);
+    }
+
+    #[tokio::test]
+    async fn motion_mode_persists_and_the_report_feeds_the_qa_section() {
+        let (e, _) = new_engine(204);
+        let eng = Eng(&e);
+        assert_eq!(dispatch(eng, "motion_mode", &serde_json::Value::Null).await.unwrap(), "auto");
+        dispatch(eng, "set_motion_mode", &json!({ "mode": "tap" })).await.unwrap();
+        assert_eq!(dispatch(eng, "motion_mode", &serde_json::Value::Null).await.unwrap(), "tap");
+        dispatch(eng, "set_motion_mode", &json!({ "mode": "bogus" })).await.unwrap();
+        assert_eq!(e.motion_mode(), "auto", "an unknown mode is auto");
+        dispatch(eng, "emoji_motion_report", &json!({ "playing": 1, "resting": 4, "maxPlayingLarge": 1 })).await.unwrap();
+        let m = e.emoji_qa_section()["motion"].clone();
+        assert_eq!((m["mode"].as_str(), m["playing"].as_u64(), m["resting"].as_u64(), m["max_playing_large"].as_u64()),
+                   (Some("auto"), Some(1), Some(4), Some(1)));
     }
 
     #[tokio::test]

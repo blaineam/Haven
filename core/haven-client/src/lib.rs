@@ -24,6 +24,7 @@
 
 pub mod callwire;
 pub mod commands;
+pub mod emojitext;
 pub mod engine;
 pub mod fs;
 pub mod host;
@@ -36,6 +37,7 @@ pub mod netgate;
 pub mod pairing;
 pub mod postgroups;
 pub mod preview;
+pub mod relayemoji;
 pub mod relayhealth;
 pub mod relayintro;
 pub mod relayparking;

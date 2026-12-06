@@ -1330,3 +1330,29 @@ button.media-mark { cursor: pointer; }
 .emoji-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; }
 .menu .emoji-cell { font-size: 20px; padding: 4px 0; justify-content: center; }
 .emoji-variants { grid-column: 1 / -1; display: flex; gap: 2px; padding: 4px; border-radius: 10px; }
+
+/* Custom emoji, GIF reactions, calm animation. */
+.cemoji { height: 1.4em; width: auto; max-width: 3em; vertical-align: -0.32em; display: inline-block; object-fit: contain; }
+.cemoji.chip { height: 20px; vertical-align: middle; }
+.cemoji.picker { height: 28px; vertical-align: middle; }
+.cemoji.ac { height: 22px; vertical-align: middle; }
+.cemoji.big { height: 64px; vertical-align: middle; }
+.jumbo .cemoji, .jumbo.post-body .cemoji { height: 3.4em; max-width: 6em; vertical-align: middle; }
+.cemoji-slot { color: var(--muted); }
+.gif-chip { height: 28px; width: auto; max-width: 64px; border-radius: 6px; vertical-align: middle; object-fit: contain; }
+.comment-media { margin-top: 4px; }
+.comment-media img { display: block; }
+.anim-badge { position: absolute; right: 10px; bottom: 10px; z-index: 3; width: 28px; height: 28px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center; font-size: 11px; line-height: 1; color: #fff; cursor: pointer;
+  background: rgba(0, 0, 0, 0.55); backdrop-filter: blur(6px); box-shadow: 0 1px 6px rgba(0, 0, 0, 0.35); }
+.anim-badge:hover { background: rgba(0, 0, 0, 0.7); }
+.emoji-tabs { display: flex; gap: 4px; margin-bottom: 6px; }
+.emoji-tab { flex: 1; padding: 6px 8px; border-radius: 9px; border: 0; background: transparent; color: var(--muted); font-size: 12px; font-weight: 600; cursor: pointer; }
+.emoji-tab.on { background: var(--panel2); color: var(--text); }
+.emoji-add-btn { margin: 2px 0 6px; }
+.menu .emoji-cell.custom, .menu .emoji-cell.gif { min-height: 38px; }
+.gif-cell-img { width: 100%; height: 36px; object-fit: contain; border-radius: 6px; }
+.emoji-add-preview { display: flex; justify-content: center; min-height: 64px; }
+.emoji-ac { position: fixed; z-index: 90; min-width: 200px; max-height: 260px; overflow-y: auto; padding: 6px; border-radius: 12px; box-shadow: 0 14px 34px rgba(0, 0, 0, 0.4); }
+.emoji-ac-row { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 8px; font-size: 13px; cursor: pointer; }
+.emoji-ac-row.on, .emoji-ac-row:hover { background: var(--panel2); }

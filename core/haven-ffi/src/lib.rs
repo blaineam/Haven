@@ -254,17 +254,6 @@ pub fn init_logging(dir: String) {
     });
 }
 
-/// Install known circle DERP HTTPS URLs as the process-wide iroh fabric policy.
-///
-/// Empty → stock n0 only. Non-empty → Haven-only (n0 off). Call **before** [`HavenNode::start`]
-/// when prefs already know a fabric, and again whenever frame 19 / adopt learns a `derp` URL.
-///
-/// **Limit:** iroh binds `RelayMap` at endpoint construct time. This updates the process policy
-/// for the *next* bind. Live messaging nodes must be stopped and re-started (see
-/// [`HavenNode::shutdown`]) to pick up a new map — desktop does this via soft rebind when fabric
-/// is first learned mid-session. WebRTC ICE still follows app-side fabric prefs
-/// (Apple `HavenFabric` / Android `haven.fabric`).
-#[cfg(not(target_arch = "wasm32"))]
 /// What an image's header says (see `haven_p2p::emoji::sniff_image`). `format` is `png|gif|webp|jpeg`.
 #[derive(uniffi::Record, Clone, Debug)]
 pub struct EmojiImageInfoFfi {
@@ -324,6 +313,17 @@ pub fn emoji_image_matches(bytes: Vec<u8>, content_ref: String) -> bool {
     haven_p2p::emoji::image_matches_ref(&bytes, &content_ref)
 }
 
+/// Install known circle DERP HTTPS URLs as the process-wide iroh fabric policy.
+///
+/// Empty → stock n0 only. Non-empty → Haven-only (n0 off). Call **before** [`HavenNode::start`]
+/// when prefs already know a fabric, and again whenever frame 19 / adopt learns a `derp` URL.
+///
+/// **Limit:** iroh binds `RelayMap` at endpoint construct time. This updates the process policy
+/// for the *next* bind. Live messaging nodes must be stopped and re-started (see
+/// [`HavenNode::shutdown`]) to pick up a new map — desktop does this via soft rebind when fabric
+/// is first learned mid-session. WebRTC ICE still follows app-side fabric prefs
+/// (Apple `HavenFabric` / Android `haven.fabric`).
+#[cfg(not(target_arch = "wasm32"))]
 #[uniffi::export]
 pub fn apply_derp_urls(urls: Vec<String>) {
     haven_net::apply_derp_urls(urls);

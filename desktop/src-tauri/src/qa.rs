@@ -45,6 +45,39 @@ const QA_PNG: &[u8] = &[
     0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
 ];
 
+/// The last op's outcome, surfaced as the dump's `last_op` so a harness can tell a REJECTED op
+/// (`emoji_add` with a bad name or an oversize image) from one that was merely slow.
+static LAST_OP: std::sync::Mutex<Vec<(String, (String, Option<String>))>> = std::sync::Mutex::new(Vec::new());
+
+/// Keyed by the engine's data root: one engine per process in the app, many in parallel tests.
+fn set_last_op(engine: &Arc<Engine>, op: &str, error: Option<String>) {
+    let root = engine.data_root().to_string_lossy().to_string();
+    let mut g = LAST_OP.lock().unwrap_or_else(|e| e.into_inner());
+    match g.iter_mut().find(|(r, _)| *r == root) {
+        Some(slot) => slot.1 = (op.to_string(), error),
+        None => g.push((root, (op.to_string(), error))),
+    }
+}
+
+fn last_op_json(engine: &Arc<Engine>) -> Value {
+    let root = engine.data_root().to_string_lossy().to_string();
+    let g = LAST_OP.lock().unwrap_or_else(|e| e.into_inner());
+    match g.iter().find(|(r, _)| *r == root) {
+        Some((_, (op, error))) => json!({ "op": op, "error": error }),
+        None => Value::Null,
+    }
+}
+
+/// `image_b64` of an op, decoded; `Err` is a message for `last_op.error`.
+fn image_bytes(cmd: &Value) -> Result<Vec<u8>, String> {
+    use base64::Engine as _;
+    let b = field(cmd, "image_b64");
+    if b.is_empty() {
+        return Err("image_b64 missing".into());
+    }
+    base64::engine::general_purpose::STANDARD.decode(b).map_err(|e| format!("bad image_b64: {e}"))
+}
+
 fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
@@ -136,6 +169,7 @@ fn content_circle(engine: &Arc<Engine>, cmd: &Value) -> String {
 /// Execute one v2 op through the engine (the same methods `commands.rs` routes UI clicks to).
 fn apply(engine: &Arc<Engine>, cmd: &Value) {
     let op = field(cmd, "op");
+    set_last_op(engine, &op, None);
     match op.as_str() {
         // QA: force the link constraint so the satellite path can be exercised without a satellite.
         // Desktop has no path monitor at all (docs/PREVIEW-TIER-DESIGN.md §2), so this is also the
@@ -160,6 +194,54 @@ fn apply(engine: &Arc<Engine>, cmd: &Value) {
             let circle = content_circle(engine, cmd);
             let refs = stage_media(engine, &circle, cmd);
             engine.post(circle, field(cmd, "body"), refs, None, false, None);
+        }
+        // ── custom emoji / GIFs (docs/GIFS-AND-CUSTOM-EMOJI.md "Soren QA coverage") ──────────────
+        // Every op below goes through the SAME engine methods the UI's commands call: sniffing, the
+        // size caps, sealing and the `:name:` rewrite are never bypassed. A rejection is reported in
+        // the dump's `last_op.error`, and changes nothing.
+        "emoji_add" => {
+            let circle = content_circle(engine, cmd);
+            match image_bytes(cmd).and_then(|b| engine.emoji_add_image(circle, field(cmd, "name"), b)) {
+                Ok(()) => {}
+                Err(e) => {
+                    log::warn!("qa-cmd emoji_add refused: {e}");
+                    set_last_op(engine, &op, Some(e));
+                }
+            }
+        }
+        "emoji_remove" => {
+            engine.remove_emoji(content_circle(engine, cmd), field(cmd, "name"));
+        }
+        "gif_react" => {
+            let target = field(cmd, "target_id");
+            match (find_circle_of(engine, &target), image_bytes(cmd)) {
+                (Some(cid), Ok(b)) => {
+                    if let Err(e) = engine.gif_react(cid, target, b) {
+                        set_last_op(engine, &op, Some(e));
+                    }
+                }
+                (None, _) => set_last_op(engine, &op, Some("no circle holds target_id".into())),
+                (_, Err(e)) => set_last_op(engine, &op, Some(e)),
+            }
+        }
+        "gif_post" => {
+            let circle = content_circle(engine, cmd);
+            match image_bytes(cmd).and_then(|b| engine.stage_gif(&circle, &b, 16 * 1024 * 1024)) {
+                Ok((r, ..)) => engine.post(circle, field(cmd, "body"), vec![r], None, false, None),
+                Err(e) => {
+                    log::warn!("qa-cmd gif_post refused: {e}");
+                    set_last_op(engine, &op, Some(e));
+                }
+            }
+        }
+        "motion" => engine.set_motion_mode(&field(cmd, "mode")),
+        // Fetch every adopted relay's emoji packs NOW (bypass the 15-minute poll) — the same call
+        // the picker makes. The driver thread is synchronous, so it blocks on the engine's runtime.
+        "relay_emoji_refresh" => {
+            let e = engine.clone();
+            haven_client::rt::block_on(async move {
+                e.relay_emoji_refresh(true).await;
+            });
         }
         "story" => {
             // UI stories live in the default circle; an explicit circle_id overrides (spec).
@@ -533,6 +615,9 @@ fn write_dump(engine: &Arc<Engine>) -> DumpTiming {
         "relay_first": crate::engine::qa_media::snapshot(),
         "relay_history": engine.relay_history_status(),
         "circles": circles,
+        // Custom emoji + GIF state (circle sets, token resolution, chips, motion, last staged GIF).
+        "emoji": engine.emoji_qa_section(),
+        "last_op": last_op_json(engine),
         // What the engine is HOLDING BACK: parked (received-but-unopenable) envelopes per circle,
         // plus the rosters we know. A short feed alone cannot tell "never arrived" from "arrived and
         // could not be opened", and those have opposite fixes.

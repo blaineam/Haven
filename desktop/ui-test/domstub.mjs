@@ -217,7 +217,7 @@ export class Element {
     ev.target ??= this;
     for (let n = this; n; n = n.parentNode) {
       ev.currentTarget = n;
-      for (const fn of [...(n._listeners?.get(ev.type) ?? [])]) fn.call(n, ev);
+      for (const fn of [...(n._listeners?.get(ev.type) ?? [])]) { if (ev._immediate) break; fn.call(n, ev); }
       const h = n['on' + ev.type]; if (typeof h === 'function') h.call(n, ev);
       if (ev._stopped || !ev.bubbles) break;
     }
@@ -234,7 +234,7 @@ export class DomEvent {
   constructor(type, init = {}) { this.type = type; this.bubbles = !!init.bubbles; this.defaultPrevented = false; this._stopped = false; Object.assign(this, init); }
   preventDefault() { this.defaultPrevented = true; }
   stopPropagation() { this._stopped = true; }
-  stopImmediatePropagation() { this._stopped = true; }
+  stopImmediatePropagation() { this._stopped = true; this._immediate = true; }
 }
 
 class Fragment extends Element {
@@ -287,7 +287,7 @@ export class Document {
   execCommand() { return true; }
   addEventListener(t, f) { if (!this._listeners.has(t)) this._listeners.set(t, []); this._listeners.get(t).push(f); }
   removeEventListener(t, f) { const l = this._listeners.get(t); if (l) this._listeners.set(t, l.filter((x) => x !== f)); }
-  dispatchEvent(ev) { ev.target ??= this; for (const f of [...(this._listeners.get(ev.type) ?? [])]) f.call(this, ev); return !ev.defaultPrevented; }
+  dispatchEvent(ev) { ev.target ??= this; for (const f of [...(this._listeners.get(ev.type) ?? [])]) { if (ev._immediate) break; f.call(this, ev); } return !ev.defaultPrevented; }
 }
 
 // ── manual timers: nothing ever fires unless a test asks ───────────────────────────────────────

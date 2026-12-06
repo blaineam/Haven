@@ -412,6 +412,13 @@ pub struct Prefs {
     /// [`Self::super_data_saver`] is on.
     #[serde(default)]
     pub low_data_level: Option<String>,
+    /// Settings → Motion: `"auto"` | `"tap"` | `"never"` (how animated GIFs / emoji play).
+    /// `None` = never chosen = `"auto"`. Device-local.
+    #[serde(default)]
+    pub motion_mode: Option<String>,
+    /// Relay → the emoji pack id pinned the first time that relay showed one (see `relayemoji`).
+    #[serde(default)]
+    pub relay_emoji_pins: std::collections::BTreeMap<String, String>,
     /// Also send original media companions when attaching (Apple parity).
     #[serde(default)]
     pub send_original: bool,

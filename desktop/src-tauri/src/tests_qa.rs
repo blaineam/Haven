@@ -210,3 +210,90 @@ async fn presence_cache_asks_the_engine_once_per_ref() {
     assert!(c.has(&r), "cached");
     assert!(!PresentCache::new(&e).has(&r), "a fresh cache sees the deletion");
 }
+
+// ── custom emoji / GIF ops (the e2e `emoji` step drives these) ──────────────────────────────────
+
+fn qa_gif(w: u16, frames: usize) -> String {
+    use base64::Engine as _;
+    let mut g = b"GIF89a".to_vec();
+    g.extend([w as u8, (w >> 8) as u8, w as u8, (w >> 8) as u8, 0x80, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff]);
+    for _ in 0..frames {
+        g.extend([0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0x02, 0x02, 0x44, 0x01, 0x00]);
+    }
+    g.push(0x3B);
+    base64::engine::general_purpose::STANDARD.encode(g)
+}
+
+#[tokio::test]
+async fn emoji_ops_add_rewrite_react_and_report_through_the_dump() {
+    let (e, _) = new_engine(71);
+    // Add an animated emoji through the driver: it lands in the dump's circle_set.
+    apply(&e, &json!({"op": "emoji_add", "name": "wave", "image_b64": qa_gif(64, 2)}));
+    let d = dump_of(&e);
+    assert_eq!(d["emoji"]["circle_set"][0]["name"], "wave");
+    assert_eq!(d["emoji"]["circle_set"][0]["animated"], true);
+    assert_eq!(d["last_op"]["op"], "emoji_add");
+    assert_eq!(d["last_op"]["error"], Value::Null);
+
+    // Rejections (bad name, oversize edge, not an image) change nothing and name the reason.
+    for (name, img) in [("Bad Name", qa_gif(64, 2)), ("huge", qa_gif(300, 2)), ("junk", "bm90IGFuIGltYWdl".to_string())] {
+        apply(&e, &json!({"op": "emoji_add", "name": name, "image_b64": img}));
+        let d = dump_of(&e);
+        assert!(d["last_op"]["error"].is_string(), "{name} should be refused: {}", d["last_op"]);
+        assert_eq!(d["emoji"]["circle_set"].as_array().unwrap().len(), 1, "{name} must not change the set");
+    }
+
+    // A post typed `:wave:` is rewritten by the send path: the token resolves in the dump.
+    apply(&e, &json!({"op": "post", "body": "hi :wave:"}));
+    let d = dump_of(&e);
+    assert!(d["posts"][0]["body"].as_str().unwrap().contains("#"), "{}", d["posts"][0]["body"]);
+    assert_eq!(d["emoji"]["inline"]["resolved"], 1);
+    assert_eq!(d["emoji"]["inline"]["unresolved"], 0);
+    let id = d["posts"][0]["id"].as_str().unwrap().to_string();
+
+    // Token reaction + GIF reaction land as chips of the right kind.
+    let token = e.circle_emoji(DEFAULT_CIRCLE)[0].token.clone();
+    apply(&e, &json!({"op": "react", "target_id": id, "emoji": token}));
+    apply(&e, &json!({"op": "gif_react", "target_id": id, "image_b64": qa_gif(32, 3)}));
+    let d = dump_of(&e);
+    assert_eq!(d["emoji"]["reaction_chips"]["custom"], 1);
+    assert_eq!(d["emoji"]["reaction_chips"]["gif"], 1);
+    apply(&e, &json!({"op": "gif_react", "target_id": id, "image_b64": qa_gif(32, 1)}));
+    assert!(dump_of(&e)["last_op"]["error"].is_string(), "a still image is not a GIF reaction");
+
+    // A GIF post: staged through the keyboard-paste path, animated, attached.
+    apply(&e, &json!({"op": "gif_post", "body": "look", "image_b64": qa_gif(48, 2)}));
+    let d = dump_of(&e);
+    assert_eq!(d["emoji"]["last_gif"]["animated"], true);
+    assert_eq!(d["emoji"]["last_gif"]["attached"], true);
+    assert!(d["posts"].as_array().unwrap().iter().any(|p| p["media_refs"].as_array().map_or(false, |m| !m.is_empty())));
+
+    // Motion mode: set through the driver, echoed in the dump; the shape is exactly the contract's.
+    apply(&e, &json!({"op": "motion", "mode": "never"}));
+    let d = dump_of(&e);
+    assert_eq!(d["emoji"]["motion"]["mode"], "never");
+    for k in ["playing", "resting", "max_playing_large"] {
+        assert!(d["emoji"]["motion"][k].is_number(), "motion.{k}");
+    }
+    assert!(d["emoji"]["inline"].is_object() && d["emoji"]["reaction_chips"]["emoji"].is_number());
+
+    // Removing the emoji empties the set (the token in old text then reads as unresolved).
+    apply(&e, &json!({"op": "emoji_remove", "name": "wave"}));
+    let d = dump_of(&e);
+    assert_eq!(d["emoji"]["circle_set"].as_array().unwrap().len(), 0);
+    assert_eq!(d["emoji"]["inline"]["unresolved"], 1);
+}
+
+#[tokio::test]
+async fn relay_emoji_refresh_op_runs_and_the_dump_lists_relay_packs() {
+    let (e, _) = new_engine(72);
+    // No relay with an HTTP interface: the refresh is a clean no-op and the section is present,
+    // empty. (Fetching, tamper handling and removal are the PackCache cargo tests and the e2e
+    // multirelay step; the driver thread is synchronous, hence the OS thread.)
+    let e2 = e.clone();
+    std::thread::spawn(move || apply(&e2, &json!({"op": "relay_emoji_refresh"}))).join().unwrap();
+    let d = dump_of(&e);
+    assert_eq!(d["emoji"]["relay_packs"], json!([]));
+    assert_eq!(d["last_op"]["op"], "relay_emoji_refresh");
+    assert_eq!(d["last_op"]["error"], Value::Null);
+}

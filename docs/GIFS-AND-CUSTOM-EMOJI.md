@@ -123,6 +123,48 @@ render the literal text of custom emoji and a static poster for GIFs.
    leave it a plain link and Haven never fetches it (that would contact the GIF vendor).
 4. **Size caps:** 16 MB for a GIF in a comment/reply, 2 MB for reaction-sized GIFs and animated emoji.
 
+## Client contract (all platforms build to this)
+
+Wire / core (done, `core/haven-p2p/src/emoji.rs`, FFI `add_emoji` / `remove_emoji` / `circle_emoji`):
+- Circle set = `EventKind::EmojiAdd/EmojiRemove`, reduced by `circle_emoji`; entry has `name`,
+  `content_ref`, `animated`, `w`, `h`, `bytes`, `author`, `token` (`:name#ref8:`).
+- **Inline token in text**: the user types `:name:`; on send the client rewrites each `:name:` that
+  exists in the circle set to that entry's `token` (`:name#ref8:`) in post / comment / message
+  bodies. Rendering replaces every `:name#ref8:` that resolves (by ref8 prefix of a set entry's
+  `content_ref`, name as hint) with the inline image; unresolved tokens render as `:name:` text.
+  A body that is only 1–3 tokens (plus whitespace) renders "jumbo" (≈ 2.4× text height).
+- **Reactions**: emoji string is the token (`:name#ref8:`) or `gif:<contentref>`; chips render the
+  image (custom emoji ≈ 20 pt; GIF ≈ 28 pt tall, rounded), otherwise literal text.
+- **Custom emoji images** are ordinary sealed circle media (same store/upload/fetch as post
+  attachments). Static images are downscaled to ≤ 256 px and ≤ 256 KB before add; animated
+  (GIF / animated WebP / APNG) must be ≤ 256 px and ≤ 2 MB (resize if the platform can, else reject
+  with a clear message). Name: `[a-z0-9_-]{1,32}` (auto-suggest from the file name), unique in the set.
+- **GIFs** are ordinary media attachments; animation is detected by sniffing bytes
+  (`GIF8`, `RIFF…WEBP` with an `ANIM` chunk, PNG with an `acTL` chunk). Caps: 16 MB for a GIF in a
+  post / comment / reply / message, 2 MB for a GIF reaction. Never fetch URLs: a keyboard that
+  pastes a link stays a plain link.
+- **GIF input**: composers (post, comment, message) accept image paste / content insertion from the
+  system keyboard (iOS pasteboard + keyboard image insertion, Android `commitContent` /
+  `OnReceiveContentListener`, desktop/web paste + drag-drop) and stage it as an attachment.
+- **My GIFs**: per-device library of saved animated images. "Save to My GIFs" on any animated
+  image (long-press / context menu); a "GIF" tab in the reaction picker lists My GIFs ≤ 2 MB and
+  reacting uploads the image as sealed media and sends `gif:<ref>`; composers get a "My GIFs"
+  entry that stages one as an attachment. (Cross-device sync of the library is a later step.)
+- **Picker**: reaction picker gets tabs `Emoji | Custom | GIF`; Custom lists the circle's set (+ an
+  "Add emoji" cell and long-press-to-remove on your own); `:` autocomplete in composers.
+- **AnimationPolicy** (one shared controller per platform): play when ≥ 50 % visible; at most one
+  large GIF playing at a time (the most visible); finite run = max(2 loops, 3 s) capped at 6 s, then
+  rest on the first frame (poster) with a ▶ badge on large images (none on emoji-sized ones); tap
+  replays; replays on each re-entry to the viewport after ≥ 1 s off-screen; inline emoji/reaction
+  chips animate together; picker/browse cells are static and animate only under hover / long-press.
+  Settings → Motion: Play GIFs = Automatically (default) / Tap to play / Never; Reduce Motion, Low
+  Power Mode, Low Data mode ⇒ behave as Tap to play (Low Data also skips fetching animated frames
+  over cellular: poster only). The setting is per device, stored locally.
+- Watch / CarPlay / notifications / Android Wear: text fallback `:name:`, `🖼 GIF`.
+- All new user-visible strings need the nine shipped languages (see `loc-glossary.json`, the
+  localization CI gate). Tests: unit tests for pure logic (token rewrite/parse, name validation,
+  animation policy state machine, animated-image sniffing) on every platform + a Soren suite entry.
+
 ## Progress
 
 - [x] Core `emoji.rs`: reaction grammar, caps, signed packs; feed drops malformed reactions.

@@ -182,6 +182,42 @@ and token resolution search circle set first, then relay packs. Reaction/inline 
 FFI helpers now available: `emoji_sniff_image(bytes)` (format/size/animated), `emoji_reaction_valid(s)`.
 Relay packs are read-only for members (operator curates); circle sets stay anyone-adds.
 
+## Soren QA coverage (required)
+
+1. **Unit/logic tests live inside suites Soren already runs** — Rust in `core` (cargo workspace),
+   Swift in `ios` / `macos` (HavenLogicTests, HavenMacUnitTests via the apple-unit lane),
+   Kotlin in `android` (JVM unit tests), JS in `desktop` + `web` (node --test). New test files must be
+   picked up by those suites (xcodegen globs, Gradle source sets, node test lists) and the coverage
+   gates (`apple-unit-cov`, `android-cov`, `desktop-cov`) must not regress: new logic needs tests.
+2. **Cross-device E2E step `emoji`** in `Scripts/qa-e2e-full.mjs` (decisions unit-tested in
+   `Scripts/lib/e2e-steps.mjs` → suite `qa-harness`). Every client's QA driver implements these ops
+   with the SAME code paths the UI uses (never a shortcut around sniffing, caps, sealing, rewrite):
+   - `emoji_add {circle?, name, image_b64}` — sniff, enforce caps, seal as media, `add_emoji`. Fails
+     with `error` in the dump's `last_op` when rejected.
+   - `emoji_remove {circle?, name}`.
+   - `post` / `comment` / `dm` with `body` containing `:name:` — the send path rewrites to the token.
+   - `react {target_id, emoji}` with a token or `gif:<ref>`.
+   - `gif_react {target_id, image_b64}` — upload a ≤ 2 MB animated image as sealed media, react `gif:<ref>`.
+   - `gif_post {image_b64, body?}` — stage via the same code as keyboard paste/insert, 16 MB cap.
+   - `motion {mode: "auto"|"tap"|"never"}` — sets Settings → Motion.
+   - Dump section `emoji` (in `qa-dump.json` / the desktop equivalent), exact shape:
+     `{ "circle_set": [{"name","ref","animated","bytes"}], "inline": {"resolved": n, "unresolved": n},
+        "reaction_chips": {"emoji": n, "custom": n, "gif": n},
+        "motion": {"mode": "auto|tap|never", "playing": n, "resting": n, "max_playing_large": n},
+        "last_gif": {"animated": bool, "bytes": n, "attached": bool} }`
+     `resolved`/`unresolved` count `:name#ref8:` tokens in rendered text of posts/comments/messages in
+     the current dump scope; `playing` / `resting` count animated images currently animating vs frozen
+     on the poster; `max_playing_large` is the high-water mark of simultaneously playing large GIFs.
+   - Harness asserts: device A adds an animated and a static emoji → B and C converge on the same
+     `circle_set` (perf-budgeted like other steps); A posts `:name:` text → everyone's `inline.resolved`
+     rises and `unresolved` doesn't; a token reaction and a GIF reaction land as chips everywhere;
+     GIF post arrives `animated: true` within the cap; oversize / bad-name adds are rejected without
+     changing anyone's set; `motion tap/never` ⇒ `playing == 0`; auto ⇒ finite run then `resting`
+     (never more than 1 `max_playing_large`).
+3. The relay CLI/store and verification are covered by cargo tests (`core` suite); add a Soren
+   assertion in the harness's relay step that `haven-relay emoji add` content is served over HTTP and
+   verifies, when a relay is part of the fleet.
+
 ## Progress
 
 - [x] Core `emoji.rs`: reaction grammar, caps, signed packs; feed drops malformed reactions.

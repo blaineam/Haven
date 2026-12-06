@@ -480,3 +480,46 @@ export function emojiToken(name, ref) {
 export function emojiName(tag, kind) {
   return `${String(tag).toLowerCase().replace(/[^a-z0-9]/g, '').slice(-8)}${kind}`.slice(0, 32);
 }
+
+// ── relay emoji packs (the multirelay step) ─────────────────────────────────────────────────────
+// A client's dump lists `emoji.relay_packs: [{relay, id, name, rev, verified, rejected, entries:
+// [{name, ref, animated, image_ok}]}]` — what it fetched from each relay's `haven/emoji/` and what
+// its own signature + image-hash checks concluded. The harness proves the SERVER side itself (it
+// fetches the same URLs) and judges the CLIENT side from the dump.
+
+const packsOf = (d) => (Array.isArray(section(d).relay_packs) ? section(d).relay_packs : []);
+
+/** The pack `id` as a client reports it (undefined if it has not fetched it). */
+export function relayPackOf(dump, id) {
+  return packsOf(dump).find((p) => p.id === id);
+}
+
+/** The client fetched pack `id`, its manifest verified, and each named entry's image matched its ref. */
+export function relayPackAccepted(dump, id, names) {
+  const p = relayPackOf(dump, id);
+  if (!p || p.verified !== true) return { ok: false, reason: p ? 'manifest not verified' : 'pack not fetched' };
+  const missing = names.filter((n) => !(p.entries || []).some((e) => e.name === n && e.image_ok === true));
+  return { ok: missing.length === 0, reason: missing.length ? `missing or unverified: ${missing.join(', ')}` : '' };
+}
+
+/** A tampered manifest was refused: the rejection counter rose and the entries still shown are the last good ones. */
+export function tamperHeld(before, after, id) {
+  const b = relayPackOf(before, id), a = relayPackOf(after, id);
+  if (!b || !a) return { ok: false, reason: 'pack missing from a dump' };
+  const keys = (p) => JSON.stringify((p.entries || []).map((e) => `${e.name}:${e.ref}`).sort());
+  if (num(a.rejected) <= num(b.rejected)) return { ok: false, reason: 'tampered manifest was not counted as rejected' };
+  if (keys(a) !== keys(b)) return { ok: false, reason: 'the shown entries changed after a tampered manifest' };
+  if (num(a.rev) !== num(b.rev)) return { ok: false, reason: 'rev moved after a tampered manifest' };
+  return { ok: true, reason: '' };
+}
+
+/** An entry whose image bytes do not hash to its ref must never be drawable. */
+export function imageRefused(dump, id, name) {
+  const e = (relayPackOf(dump, id)?.entries || []).find((x) => x.name === name);
+  return !e || e.image_ok !== true;
+}
+
+/** The entry is gone after the operator removed it. */
+export function entryGone(dump, id, name) {
+  return !(relayPackOf(dump, id)?.entries || []).some((e) => e.name === name);
+}

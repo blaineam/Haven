@@ -2901,8 +2901,19 @@ pub(crate) fn blob_forbidden(auth: &Arc<Mutex<RelayAuth>>, peer: &str, verb: u8,
     if key == RELAY_INTERFACE_KEY && matches!(verb, VERB_GET | VERB_HAS) {
         return false;
     }
+    // The relay's shared custom-emoji pack (`haven/emoji/index`, `haven/emoji/<id>`,
+    // `haven/emoji/<id>.img/<ref>`): READ-ONLY to anyone this relay serves. Only the operator
+    // publishes it — the `haven-relay emoji` CLI writes the store on the relay's own disk, so no
+    // remote write verb is ever needed — and a client verifies the signed manifest and each image's
+    // hash before drawing, so serving it to members widens nothing. LIST/TOUCH/PUT stay denied.
+    if key.starts_with(EMOJI_PREFIX) && matches!(verb, VERB_GET | VERB_HAS) {
+        return false;
+    }
     true // unrecognized key under haven/ → deny
 }
+
+/// The relay operator's shared custom-emoji pack (see `haven_p2p::emoji`, `haven-relay emoji`).
+pub const EMOJI_PREFIX: &str = "haven/emoji/";
 
 /// Reserved key under which a relay publishes its OWN current interface (JSON:
 /// `{v, gen, node, urls, token, derp, turn, turnUser, turnPass}`). Written locally by the relay
@@ -4285,6 +4296,28 @@ mod tests {
             vec![("haven/media/brand_new".to_string(), 0)]
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn relay_emoji_pack_is_read_only_to_served_members_and_closed_to_strangers() {
+        let auth: Arc<Mutex<RelayAuth>> = Arc::new(Mutex::new(RelayAuth::default()));
+        let member = "aa".repeat(32);
+        let stranger = "bb".repeat(32);
+        auth.lock().unwrap().authorize("fam", vec![member.clone()], vec![]);
+        for key in ["haven/emoji/index", "haven/emoji/0123456789abcdef", "haven/emoji/0123456789abcdef.img/ab12"] {
+            // A member of any circle this relay serves may read it…
+            assert!(!blob_forbidden(&auth, &member, VERB_GET, key), "member GET {key}");
+            assert!(!blob_forbidden(&auth, &member, VERB_HAS, key), "member HAS {key}");
+            // …but nobody can write, enumerate or keep-alive it remotely, and strangers get nothing.
+            assert!(blob_forbidden(&auth, &member, VERB_PUT, key), "member PUT {key}");
+            assert!(blob_forbidden(&auth, &member, VERB_TOUCH, key), "member TOUCH {key}");
+            assert!(blob_forbidden(&auth, &stranger, VERB_GET, key), "stranger GET {key}");
+            assert!(blob_forbidden(&auth, &stranger, VERB_HAS, key), "stranger HAS {key}");
+        }
+        assert!(blob_forbidden(&auth, &member, VERB_LIST, "haven/emoji/"), "no remote enumeration");
+        // A neighbouring namespace is not opened by accident.
+        assert!(blob_forbidden(&auth, &member, VERB_GET, "haven/emojis/index"));
+        assert!(blob_forbidden(&auth, &member, VERB_PUT, "haven/emoji"), "the bare prefix key is not a pack key");
     }
 
     #[test]

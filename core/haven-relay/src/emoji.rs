@@ -6,13 +6,14 @@
 //!   haven-relay emoji list   [--data DIR]                  show the pack
 //!
 //! The pack lives in the relay's own store, inside the `haven/` namespace its HTTP interface already
-//! serves to members (bearer-token gated):
+//! serves read-only to the members it serves (a request signed by a member's device key; PUT and
+//! LIST are refused — only this CLI, on the relay's own disk, ever writes the pack):
 //!
 //!   haven/emoji/index              {"packs":["<id>"]}
 //!   haven/emoji/<id>               the signed manifest (`haven_p2p::emoji::SignedPack`)
 //!   haven/emoji/<id>.img/<ref>     the image bytes, `<ref>` = the BLAKE3 hex of those bytes
 //!
-//! Images are PUBLIC to anyone holding the relay token (custom emoji are not secrets), so they are
+//! Images are visible to every member of the relay (custom emoji are not secrets), so they are
 //! not circle-sealed; clients verify the manifest signature against the pack id and each image
 //! against its ref before drawing anything. The signing key stays in `<data>/emoji_pack.key`
 //! (0600) and never leaves the machine.

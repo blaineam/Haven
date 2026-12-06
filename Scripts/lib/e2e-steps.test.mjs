@@ -272,6 +272,7 @@ test('judgeIdleExports: no exports is green; an old dump without the rings keeps
 import {
   makePng, makeGif, EMOJI_CAPS, emojiSetKeys, hasEmoji, setsAgree, inlineResolved, chipsRose,
   motionVerdict, settledToRest, gifVerdict, rejectedCleanly, relayPackServed, emojiToken, emojiName,
+  relayPackOf, relayPackAccepted, tamperHeld, imageRefused, entryGone,
 } from './e2e-steps.mjs';
 
 const sec = (e) => ({ emoji: e });
@@ -364,4 +365,33 @@ test('emoji token and name derivation match the core rule', () => {
   assert.match(emojiName('E2E_123ABC', 's'), /^[a-z0-9_-]{1,32}$/);
   assert.equal(emojiName('E2E_123ABC', 's'), '2e123abcs', 'the last 8 alphanumerics of the run marker + a kind suffix');
   assert.ok(emojiName('E2E_123ABC_LONGER_THAN_EIGHT', 'a').length <= 32);
+});
+
+test('relay pack acceptance: fetched, verified, and every named image matched its ref', () => {
+  const d = (p) => sec({ relay_packs: [p] });
+  const good = d({ id: 'p1', verified: true, rev: 2, rejected: 0, entries: [{ name: 'a', ref: 'r', image_ok: true }, { name: 'b', ref: 's', image_ok: true }] });
+  assert.equal(relayPackAccepted(good, 'p1', ['a', 'b']).ok, true);
+  assert.match(relayPackAccepted(good, 'p1', ['a', 'zz']).reason, /zz/);
+  assert.match(relayPackAccepted(good, 'other', ['a']).reason, /not fetched/);
+  assert.match(relayPackAccepted(d({ id: 'p1', verified: false, entries: [] }), 'p1', []).reason, /not verified/);
+  assert.equal(relayPackAccepted(d({ id: 'p1', verified: true, entries: [{ name: 'a', image_ok: false }] }), 'p1', ['a']).ok, false, 'a hash mismatch is not accepted');
+  assert.equal(relayPackOf(sec({}), 'p1'), undefined);
+});
+
+test('tamper held: rejection counted, last good entries and rev kept', () => {
+  const d = (rej, rev, names) => sec({ relay_packs: [{ id: 'p1', verified: true, rev, rejected: rej, entries: names.map((n) => ({ name: n, ref: `r${n}`, image_ok: true })) }] });
+  assert.equal(tamperHeld(d(0, 3, ['a']), d(1, 3, ['a']), 'p1').ok, true);
+  assert.match(tamperHeld(d(0, 3, ['a']), d(0, 3, ['a']), 'p1').reason, /not counted/);
+  assert.match(tamperHeld(d(0, 3, ['a']), d(1, 3, ['a', 'evil']), 'p1').reason, /entries changed/);
+  assert.match(tamperHeld(d(0, 3, ['a']), d(1, 4, ['a']), 'p1').reason, /rev moved/);
+  assert.match(tamperHeld(sec({}), d(1, 3, ['a']), 'p1').reason, /missing/);
+});
+
+test('image refusal and entry removal', () => {
+  const d = sec({ relay_packs: [{ id: 'p1', entries: [{ name: 'ok', image_ok: true }, { name: 'bad', image_ok: false }] }] });
+  assert.equal(imageRefused(d, 'p1', 'ok'), false);
+  assert.equal(imageRefused(d, 'p1', 'bad'), true);
+  assert.equal(imageRefused(d, 'p1', 'absent'), true, 'not shown at all is also refused');
+  assert.equal(entryGone(d, 'p1', 'ok'), false);
+  assert.equal(entryGone(d, 'p1', 'nope'), true);
 });

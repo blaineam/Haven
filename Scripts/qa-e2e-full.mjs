@@ -34,6 +34,7 @@ import {
   adbDeviceGone, qemuCrashSince, stubIdleRates, judgeIdleExports,
   makePng, makeGif, EMOJI_CAPS, emojiSetKeys, hasEmoji, setsAgree, inlineResolved, chipsRose, motionVerdict,
   settledToRest, gifVerdict, rejectedCleanly, emojiToken, emojiName,
+  relayPackAccepted, tamperHeld, imageRefused, entryGone, relayPackOf, relayPackServed,
 } from './lib/e2e-steps.mjs';
 import {
   portPlan, collisionVerdict, decodeComp, eventKeys, mailboxCircles, holdsMedia, mediaKeys, misplacedCircles, keyDiff,
@@ -2152,6 +2153,111 @@ async function main() {
       }
       return -1;
     })(), MRB.enroll);
+
+    // ── 3b. relay emoji packs, end to end on every client ──────────────────────────────────────
+    // The operator curates a pack with the real `haven-relay emoji` CLI against R_A's own data dir
+    // (a running relay serves its store from disk, so nothing is restarted). The harness first proves
+    // the SERVER side itself — the token-gated HTTP interface serves the index, the signed manifest and
+    // image bytes identical to what the operator added — then every client must fetch the pack over
+    // the relay it already uses, pass its own signature + image-hash checks, resolve `:name:` inline,
+    // refuse a tampered manifest and a tampered image, and drop an emoji the operator removed.
+    {
+      const cli = (args) => shOk(MR.bin, ['emoji', ...args, '--data', RA.dir]);
+      const devs = Object.keys(devices).filter((n) => devices[n]);
+      const nR = emojiName(MARKER, 'r'), nRA = emojiName(MARKER, 'ra'), nRX = emojiName(MARKER, 'rx');
+      const dir = join(OUT, 'relay-emoji'); mkdirSync(dir, { recursive: true });
+      const files = { [nR]: join(dir, 'r.png'), [nRA]: join(dir, 'ra.gif'), [nRX]: join(dir, 'rx.png') };
+      writeFileSync(files[nR], makePng(64, 64, [10, 150, 90]));
+      writeFileSync(files[nRA], makeGif(32, 32, [[10, 150, 90], [200, 60, 20]]));
+      writeFileSync(files[nRX], makePng(48, 48, [1, 2, 3]));
+      const initOut = cli(['init', '--name', 'QA relay pack']) || '';
+      const packId = (/pack id ([0-9a-f]{16})/.exec(initOut) || [])[1];
+      score('relay emoji: operator created a pack with `haven-relay emoji init`', !!packId, initOut.trim());
+      if (packId) {
+        const addOut = [nR, nRA].map((n) => cli(['add', n, files[n]]));
+        score('relay emoji: operator added a static and an animated emoji', addOut.every((o) => /added/.test(o || '')), addOut.join(' | '));
+        // Server side. A request signed by a member's own device key (the same `relay_probe` the
+        // isolation checks use) reads the index and manifest; the same member can neither write nor
+        // enumerate the namespace; an unsigned request gets nothing. Image bytes are compared on disk.
+        const probeAs = async (dev, method, key, body = '') => {
+          await op(dev, { op: 'relay_probe', relay: RA.node, method, key, body }, 1000);
+          let st = 0;
+          await converge(dev, (j) => j.relay_probe?.key === key && j.relay_probe?.method === method && !j.relay_probe?.pending && (st = j.relay_probe.status) !== 0, 30_000);
+          return st;
+        };
+        const readStore = (key) => { try { return readFileSync(join(RA.dir, 'store', key)); } catch { return null; } };
+        const manifest = (() => { try { return JSON.parse(readStore(`haven/emoji/${packId}`)?.toString() || 'null'); } catch { return null; } })();
+        const entries = manifest?.manifest?.entries || [];
+        const served = entries.map((e) => ({ name: e.name, image_ok: !!readStore(`haven/emoji/${packId}.img/${e.ref}`)?.equals(readFileSync(files[e.name])) }));
+        score('relay emoji: the signed manifest and byte-identical images are in the relay store',
+          !!manifest?.sig && [nR, nRA].every((n) => relayPackServed({ verified: true, entries: served }, n)), JSON.stringify(served));
+        const [stIdx, stMan, stPut, stList] = [
+          await probeAs(ios, 'GET', 'haven/emoji/index'),
+          await probeAs(ios, 'GET', `haven/emoji/${packId}`),
+          await probeAs(ios, 'PUT', `haven/emoji/qa-put-${Date.now()}`, 'x'),
+          await probeAs(ios, 'LIST', 'haven/emoji/'),
+        ];
+        score('relay emoji: a member\'s signed GET reads the index and manifest (200)', stIdx === 200 && stMan === 200, `index=${stIdx} manifest=${stMan}`);
+        score('relay emoji: a member can neither write nor enumerate the pack (403)', stPut === 403 && stList === 403, `PUT=${stPut} LIST=${stList}`);
+        let unsigned = 0;
+        try { unsigned = (await fetch(`http://127.0.0.1:${plan.ra.pub}/k/haven/emoji/index`)).status; } catch { /* stays 0 */ }
+        score('relay emoji: an unsigned request gets nothing (401/403)', unsigned === 401 || unsigned === 403, `status ${unsigned}`);
+        score('relay emoji: nothing a member PUT landed in the pack', !readStore('haven/emoji/qa-put-') && !(readdirSync(join(RA.dir, 'store/haven/emoji')).some((f) => f.startsWith('qa-put-'))));
+
+        // Every client holds R_A (A's devices via the paste flow, B via the announce); add it where missing.
+        for (const n of devs) {
+          if (n === 'ios' || n === 'stub') continue;
+          await op(devices[n], { op: 'add_relay', relay: ifaceJson(RA), circle_ids: [cS] }, 3000);
+        }
+        const refresh = () => Promise.all(devs.map((n) => op(devices[n], { op: 'relay_emoji_refresh' }, 1500)));
+        await refresh();
+        for (const n of devs) {
+          const ms = await converge(devices[n], (j) => relayPackAccepted(j, packId, [nR, nRA]).ok, BUDGET.mediaEvent);
+          perfGate('relay emoji: pack fetched, signature + image hashes verified', n, ms, budgetFor(devices[n], BUDGET.mediaEvent));
+        }
+
+        // Inline `:name:` from the relay pack resolves on every client; a relay token reacts as a chip.
+        const pre = await Promise.all(devs.map((n) => freshDump(devices[n])));
+        await op(ios, { op: 'post', circle_id: cS, body: `${MARKER}_RelayEmoji :${nR}: :${nRA}:` });
+        await convergeAll(devs, (j) => j.posts?.some((p) => p.body?.includes(`${MARKER}_RelayEmoji`)), BUDGET.text * 2, 'relay emoji: post with relay emoji arrives');
+        const post = await Promise.all(devs.map((n) => freshDump(devices[n])));
+        devs.forEach((n, i) => { const r = inlineResolved(pre[i], post[i], 2); score(`relay emoji: inline tokens resolve from the relay pack [${n}]`, r.ok, `resolved +${r.resolved}, unresolved +${r.unresolved}`); });
+        const target = post[0]?.posts?.find((p) => p.body?.includes(`${MARKER}_RelayEmoji`))?.id;
+        const tok = emojiToken(nR, entries.find((e) => e.name === nR)?.ref);
+        if (target && tok) {
+          const preC = await Promise.all(devs.map((n) => freshDump(devices[n])));
+          await op(stub, { op: 'react', target_id: target, emoji: tok });
+          await convergeAll(devs, (j) => Object.keys(j.posts?.find((x) => x.id === target)?.reactions || {}).includes(tok), BUDGET.text * 2, 'relay emoji: reaction with a relay emoji live-syncs');
+          const postC = await Promise.all(devs.map((n) => freshDump(devices[n])));
+          devs.forEach((n, i) => { const r = chipsRose(preC[i], postC[i], { custom: 1 }); score(`relay emoji: relay-emoji reaction chip renders [${n}]`, r.ok, JSON.stringify(r.got)); });
+        } else score('relay emoji: reaction target and token known', false, `${target} ${tok}`);
+
+        // A manifest changed after signing is refused by every client, which keeps the last good pack.
+        const manPath = join(RA.dir, 'store/haven/emoji', packId);
+        const goodManifest = readFileSync(manPath);
+        const tampered = JSON.parse(goodManifest.toString()); tampered.manifest.name = 'tampered'; tampered.manifest.entries.push({ ...tampered.manifest.entries[0], name: 'injected' });
+        const preT = await Promise.all(devs.map((n) => freshDump(devices[n])));
+        writeFileSync(manPath, JSON.stringify(tampered));
+        await refresh();
+        await Promise.all(devs.map((n, i) => converge(devices[n], (j) => num(relayPackOf(j, packId)?.rejected) > num(relayPackOf(preT[i], packId)?.rejected), BUDGET.mediaEvent)));
+        const postT = await Promise.all(devs.map((n) => freshDump(devices[n])));
+        devs.forEach((n, i) => { const v = tamperHeld(preT[i], postT[i], packId); score(`relay emoji: a tampered manifest is refused, last good pack kept [${n}]`, v.ok, v.reason); });
+        writeFileSync(manPath, goodManifest);   // the operator's real manifest is back
+
+        // An image that does not hash to its ref is never drawable.
+        cli(['add', nRX, files[nRX]]);
+        const mf = JSON.parse(readFileSync(manPath, 'utf8')).manifest.entries.find((e) => e.name === nRX);
+        if (mf) writeFileSync(join(RA.dir, 'store/haven/emoji', `${packId}.img`, mf.ref), makePng(48, 48, [250, 0, 250]));
+        await refresh(); await sleep(6000);
+        const postI = await Promise.all(devs.map((n) => freshDump(devices[n])));
+        devs.forEach((n, i) => score(`relay emoji: an image that fails its hash is refused [${n}]`, imageRefused(postI[i], packId, nRX), JSON.stringify(relayPackOf(postI[i], packId)?.entries?.find((e) => e.name === nRX) || null)));
+
+        // The operator removes an emoji; every client drops it.
+        cli(['rm', nRX]); cli(['rm', nRA]);
+        await refresh();
+        await convergeAll(devs, (j) => entryGone(j, packId, nRA) && entryGone(j, packId, nRX) && !entryGone(j, packId, nR), BUDGET.mediaEvent, 'relay emoji: operator removal reaches every client');
+      }
+    }
 
     // ── 4. separation: each circle's content on the relays that circle uses, nowhere else ──────
     const before = await snap(['ios', ...readersOfA]);

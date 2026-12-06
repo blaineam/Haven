@@ -168,11 +168,12 @@ Wire / core (done, `core/haven-p2p/src/emoji.rs`, FFI `add_emoji` / `remove_emoj
 ### Relay packs (client step 2 — after the circle set works)
 
 Relay side is done (`haven-relay emoji init|add|rm|list`, [`core/haven-relay/src/emoji.rs`]). A
-relay keeps, in its store (served by its existing HTTP interface, bearer-token gated, `haven/` only):
+relay keeps, in its store (served read-only to anyone the relay serves — a request signed by a member's
+device key, exactly like media; `PUT`/`LIST` are refused, see `blobstore::EMOJI_PREFIX`):
 `haven/emoji/index` → `{"packs":["<id>"]}`; `haven/emoji/<id>` → signed manifest; image bytes at
 `haven/emoji/<id>.img/<ref>` where `<ref>` is the BLAKE3 hex of the bytes (public, unsealed).
-Client: for each relay whose HTTP URL + token the app already holds for media, `GET <url>/k/haven/emoji/index`,
-then each manifest; verify with FFI `emoji_verify_relay_pack(json, id)` (signature + caps, entries
+Client: for each relay the app already uses for media, fetch `haven/emoji/index` with the SAME signed
+relay GET the media path uses (HTTP-signed or iroh blob GET — never a raw bearer token), then each manifest; verify with FFI `emoji_verify_relay_pack(json, id)` (signature + caps, entries
 carry `token`), fetch images lazily and check `emoji_image_matches(bytes, ref)` before drawing; cache
 on disk keyed by ref; re-poll the index at most every 15 min and on relay change. Pin each pack id
 the first time a relay shows it (a different pack id for that relay later is shown, not silently
@@ -200,11 +201,20 @@ Relay packs are read-only for members (operator curates); circle sets stay anyon
    - `gif_react {target_id, image_b64}` — upload a ≤ 2 MB animated image as sealed media, react `gif:<ref>`.
    - `gif_post {image_b64, body?}` — stage via the same code as keyboard paste/insert, 16 MB cap.
    - `motion {mode: "auto"|"tap"|"never"}` — sets Settings → Motion.
+   - `relay_emoji_refresh {}` — fetch every adopted relay's pack NOW (bypass the 15-minute poll).
    - Dump section `emoji` (in `qa-dump.json` / the desktop equivalent), exact shape:
      `{ "circle_set": [{"name","ref","animated","bytes"}], "inline": {"resolved": n, "unresolved": n},
         "reaction_chips": {"emoji": n, "custom": n, "gif": n},
         "motion": {"mode": "auto|tap|never", "playing": n, "resting": n, "max_playing_large": n},
-        "last_gif": {"animated": bool, "bytes": n, "attached": bool} }`
+        "last_gif": {"animated": bool, "bytes": n, "attached": bool},
+        "relay_packs": [{"relay": "<node hex>", "id": "<pack id>", "name", "rev": n,
+                         "verified": bool,       // the LATEST fetched manifest passed signature + caps
+                         "rejected": n,          // manifests refused (bad signature / wrong id) since launch
+                         "entries": [{"name","ref","animated","image_ok": bool}]}] }`
+     `relay_packs[].entries` always shows the LAST GOOD verified pack (a tampered manifest bumps
+     `rejected` and changes nothing else); `image_ok` is true only once the fetched bytes hashed to
+     `ref` (`emoji_image_matches`); an entry whose image fails is never drawn. `inline` /
+     `reaction_chips` count relay-pack emoji exactly like circle ones.
      `resolved`/`unresolved` count `:name#ref8:` tokens in rendered text of posts/comments/messages in
      the current dump scope; `playing` / `resting` count animated images currently animating vs frozen
      on the poster; `max_playing_large` is the high-water mark of simultaneously playing large GIFs.
@@ -214,9 +224,12 @@ Relay packs are read-only for members (operator curates); circle sets stay anyon
      GIF post arrives `animated: true` within the cap; oversize / bad-name adds are rejected without
      changing anyone's set; `motion tap/never` ⇒ `playing == 0`; auto ⇒ finite run then `resting`
      (never more than 1 `max_playing_large`).
-3. The relay CLI/store and verification are covered by cargo tests (`core` suite); add a Soren
-   assertion in the harness's relay step that `haven-relay emoji add` content is served over HTTP and
-   verifies, when a relay is part of the fleet.
+3. **Relay packs are proven end to end** in the `multirelay` step (section 3b of
+   `Scripts/qa-e2e-full.mjs`) against the real `haven-relay` processes: `haven-relay emoji init/add`
+   → store + member-signed GET 200 / member PUT+LIST 403 / unsigned 401 → every client fetches,
+   verifies and resolves inline + reacts → a tampered manifest is refused (last good kept) → an
+   image failing its hash is never drawn → operator removal reaches every client. Cargo covers the
+   CLI, the access rule (`relay_emoji_pack_is_read_only…`) and the verification.
 
 ## Progress
 

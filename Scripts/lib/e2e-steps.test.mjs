@@ -272,7 +272,7 @@ test('judgeIdleExports: no exports is green; an old dump without the rings keeps
 import {
   makePng, makeGif, EMOJI_CAPS, emojiSetKeys, hasEmoji, setsAgree, inlineResolved, chipsRose,
   motionVerdict, settledToRest, gifVerdict, rejectedCleanly, relayPackServed, emojiToken, emojiName,
-  relayPackOf, relayPackAccepted, tamperHeld, imageRefused, entryGone,
+  relayPackOf, relayPackAccepted, tamperHeld, imageRefused, entryGone, packNotReplicated,
 } from './e2e-steps.mjs';
 
 const sec = (e) => ({ emoji: e });
@@ -394,4 +394,24 @@ test('image refusal and entry removal', () => {
   assert.equal(imageRefused(d, 'p1', 'absent'), true, 'not shown at all is also refused');
   assert.equal(entryGone(d, 'p1', 'ok'), false);
   assert.equal(entryGone(d, 'p1', 'nope'), true);
+});
+
+test('a pack listed by several relays is judged on the operator\'s relay only', () => {
+  const row = (relay, rev, rejected, names) => ({ id: 'p1', relay, rev, rejected, verified: true, entries: names.map((n) => ({ name: n, ref: `r${n}`, image_ok: true })) });
+  const before = sec({ relay_packs: [row('aa', 3, 0, ['a', 'b']), row('bb', 3, 0, ['a', 'b'])] });
+  const after = sec({ relay_packs: [row('aa', 3, 0, ['a', 'b']), row('bb', 3, 1, ['a', 'b'])] });
+  assert.equal(tamperHeld(before, after, 'p1', 'bb').ok, true, 'bb is the tampered relay');
+  assert.equal(tamperHeld(before, after, 'p1', 'aa').ok, false, 'aa never saw a tampered manifest');
+  assert.equal(relayPackOf(after, 'p1', 'BB').relay, 'bb', 'relay ids compare case-insensitively');
+  assert.equal(relayPackAccepted(after, 'p1', ['a'], 'zz').reason, 'pack not fetched');
+  const gone = sec({ relay_packs: [row('aa', 6, 0, ['a']), row('bb', 3, 0, ['a', 'b'])] });
+  assert.equal(entryGone(gone, 'p1', 'b', 'aa'), true);
+  assert.equal(entryGone(gone, 'p1', 'b', 'bb'), false, 'a stale copy on another relay is not the operator\'s');
+});
+
+test('an operator\'s pack must not appear on other relays', () => {
+  assert.equal(packNotReplicated([['haven/media/x'], ['haven/mailbox/c/1']]).ok, true);
+  const r = packNotReplicated([['haven/emoji/index', 'haven/media/x'], []]);
+  assert.equal(r.ok, false);
+  assert.deepEqual(r.leaked, ['haven/emoji/index']);
 });

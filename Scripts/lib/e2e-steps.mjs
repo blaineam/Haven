@@ -489,22 +489,25 @@ export function emojiName(tag, kind) {
 
 const packsOf = (d) => (Array.isArray(section(d).relay_packs) ? section(d).relay_packs : []);
 
-/** The pack `id` as a client reports it (undefined if it has not fetched it). */
-export function relayPackOf(dump, id) {
-  return packsOf(dump).find((p) => p.id === id);
+/** The row for pack `id` as reported for one relay (`relay` = its node hex); with no `relay`, the first
+ *  row for the id. A client lists a pack once PER RELAY it was fetched from, so judging "the pack" by id
+ *  alone can land on another relay's copy. */
+export function relayPackOf(dump, id, relay) {
+  const want = relay ? String(relay).toLowerCase() : null;
+  return packsOf(dump).find((p) => p.id === id && (!want || String(p.relay || '').toLowerCase() === want));
 }
 
-/** The client fetched pack `id`, its manifest verified, and each named entry's image matched its ref. */
-export function relayPackAccepted(dump, id, names) {
-  const p = relayPackOf(dump, id);
+/** The client fetched pack `id` from `relay`, its manifest verified, and each named entry's image matched its ref. */
+export function relayPackAccepted(dump, id, names, relay) {
+  const p = relayPackOf(dump, id, relay);
   if (!p || p.verified !== true) return { ok: false, reason: p ? 'manifest not verified' : 'pack not fetched' };
   const missing = names.filter((n) => !(p.entries || []).some((e) => e.name === n && e.image_ok === true));
   return { ok: missing.length === 0, reason: missing.length ? `missing or unverified: ${missing.join(', ')}` : '' };
 }
 
 /** A tampered manifest was refused: the rejection counter rose and the entries still shown are the last good ones. */
-export function tamperHeld(before, after, id) {
-  const b = relayPackOf(before, id), a = relayPackOf(after, id);
+export function tamperHeld(before, after, id, relay) {
+  const b = relayPackOf(before, id, relay), a = relayPackOf(after, id, relay);
   if (!b || !a) return { ok: false, reason: 'pack missing from a dump' };
   const keys = (p) => JSON.stringify((p.entries || []).map((e) => `${e.name}:${e.ref}`).sort());
   if (num(a.rejected) <= num(b.rejected)) return { ok: false, reason: 'tampered manifest was not counted as rejected' };
@@ -514,12 +517,18 @@ export function tamperHeld(before, after, id) {
 }
 
 /** An entry whose image bytes do not hash to its ref must never be drawable. */
-export function imageRefused(dump, id, name) {
-  const e = (relayPackOf(dump, id)?.entries || []).find((x) => x.name === name);
+export function imageRefused(dump, id, name, relay) {
+  const e = (relayPackOf(dump, id, relay)?.entries || []).find((x) => x.name === name);
   return !e || e.image_ok !== true;
 }
 
 /** The entry is gone after the operator removed it. */
-export function entryGone(dump, id, name) {
-  return !(relayPackOf(dump, id)?.entries || []).some((e) => e.name === name);
+export function entryGone(dump, id, name, relay) {
+  return !(relayPackOf(dump, id, relay)?.entries || []).some((e) => e.name === name);
+}
+
+/** No key of a relay's emoji pack sits on any OTHER relay's store (an operator's pack is never mesh-replicated). */
+export function packNotReplicated(storeKeyLists) {
+  const leaked = storeKeyLists.flatMap((keys) => keys.filter((k) => k.startsWith('haven/emoji/')));
+  return { ok: leaked.length === 0, leaked };
 }

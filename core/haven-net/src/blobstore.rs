@@ -560,6 +560,12 @@ pub(crate) fn keys_to_pull_held(
         if out.len() >= MAX_SYNC_PULL {
             break;
         }
+        // A relay's emoji pack belongs to ITS operator and is never replicated: a mesh copy is only
+        // ever taken once (an existing key is not re-pulled), so it would freeze at the revision the
+        // sibling had that day and go on serving emoji the operator has since removed or replaced.
+        if key.starts_with(EMOJI_PREFIX) {
+            continue;
+        }
         match control_class(key) {
             Some(ControlClass::Live) if *age > LIVE_PULL_MAX_AGE.as_secs() => continue,
             Some(ControlClass::Announce) if !announces_wanted.contains(key.as_str()) => continue,
@@ -4295,6 +4301,25 @@ mod tests {
             keys_to_pull(&dir, &peer2, &ret, &|_| true),
             vec![("haven/media/brand_new".to_string(), 0)]
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_relays_emoji_pack_is_never_pulled_by_the_mesh() {
+        let dir = std::env::temp_dir().join(format!("haven-emoji-mesh-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let held: HashSet<String> = HashSet::new();
+        let peer: Vec<(String, u64)> = [
+            "haven/emoji/index",
+            "haven/emoji/0123456789abcdef",
+            "haven/emoji/0123456789abcdef.img/ab12",
+            "haven/media/some_ref",
+        ].iter().map(|k| (k.to_string(), 0)).collect();
+        let retention = Retention::default();
+        let got = keys_to_pull_held(&dir, &held, &peer, &retention, &|_| true);
+        let keys: Vec<&str> = got.iter().map(|(k, _)| k.as_str()).collect();
+        assert!(!keys.iter().any(|k| k.starts_with("haven/emoji/")), "emoji pack replicated: {keys:?}");
+        assert!(keys.contains(&"haven/media/some_ref"), "ordinary keys still replicate: {keys:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

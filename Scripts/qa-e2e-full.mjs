@@ -34,7 +34,7 @@ import {
   adbDeviceGone, qemuCrashSince, stubIdleRates, judgeIdleExports,
   makePng, makeGif, EMOJI_CAPS, emojiSetKeys, hasEmoji, setsAgree, inlineResolved, chipsRose, motionVerdict,
   settledToRest, gifVerdict, rejectedCleanly, emojiToken, emojiName,
-  relayPackAccepted, tamperHeld, imageRefused, entryGone, relayPackOf, relayPackServed,
+  relayPackAccepted, tamperHeld, imageRefused, entryGone, relayPackOf, relayPackServed, packNotReplicated,
 } from './lib/e2e-steps.mjs';
 import {
   portPlan, collisionVerdict, decodeComp, eventKeys, mailboxCircles, holdsMedia, mediaKeys, misplacedCircles, keyDiff,
@@ -2212,7 +2212,7 @@ async function main() {
         const refresh = () => Promise.all(devs.map((n) => op(devices[n], { op: 'relay_emoji_refresh' }, 1500)));
         await refresh();
         for (const n of devs) {
-          const ms = await converge(devices[n], (j) => relayPackAccepted(j, packId, [nR, nRA]).ok, BUDGET.mediaEvent);
+          const ms = await converge(devices[n], (j) => relayPackAccepted(j, packId, [nR, nRA], RA.node).ok, BUDGET.mediaEvent);
           perfGate('relay emoji: pack fetched, signature + image hashes verified', n, ms, budgetFor(devices[n], BUDGET.mediaEvent));
         }
 
@@ -2239,9 +2239,9 @@ async function main() {
         const preT = await Promise.all(devs.map((n) => freshDump(devices[n])));
         writeFileSync(manPath, JSON.stringify(tampered));
         await refresh();
-        await Promise.all(devs.map((n, i) => converge(devices[n], (j) => num(relayPackOf(j, packId)?.rejected) > num(relayPackOf(preT[i], packId)?.rejected), BUDGET.mediaEvent)));
+        await Promise.all(devs.map((n, i) => converge(devices[n], (j) => num(relayPackOf(j, packId, RA.node)?.rejected) > num(relayPackOf(preT[i], packId, RA.node)?.rejected), BUDGET.mediaEvent)));
         const postT = await Promise.all(devs.map((n) => freshDump(devices[n])));
-        devs.forEach((n, i) => { const v = tamperHeld(preT[i], postT[i], packId); score(`relay emoji: a tampered manifest is refused, last good pack kept [${n}]`, v.ok, v.reason); });
+        devs.forEach((n, i) => { const v = tamperHeld(preT[i], postT[i], packId, RA.node); score(`relay emoji: a tampered manifest is refused, last good pack kept [${n}]`, v.ok, v.reason); });
         writeFileSync(manPath, goodManifest);   // the operator's real manifest is back
 
         // An image that does not hash to its ref is never drawable.
@@ -2250,12 +2250,17 @@ async function main() {
         if (mf) writeFileSync(join(RA.dir, 'store/haven/emoji', `${packId}.img`, mf.ref), makePng(48, 48, [250, 0, 250]));
         await refresh(); await sleep(6000);
         const postI = await Promise.all(devs.map((n) => freshDump(devices[n])));
-        devs.forEach((n, i) => score(`relay emoji: an image that fails its hash is refused [${n}]`, imageRefused(postI[i], packId, nRX), JSON.stringify(relayPackOf(postI[i], packId)?.entries?.find((e) => e.name === nRX) || null)));
+        devs.forEach((n, i) => score(`relay emoji: an image that fails its hash is refused [${n}]`, imageRefused(postI[i], packId, nRX, RA.node), JSON.stringify(relayPackOf(postI[i], packId, RA.node)?.entries?.find((e) => e.name === nRX) || null)));
 
         // The operator removes an emoji; every client drops it.
         cli(['rm', nRX]); cli(['rm', nRA]);
         await refresh();
-        await convergeAll(devs, (j) => entryGone(j, packId, nRA) && entryGone(j, packId, nRX) && !entryGone(j, packId, nR), BUDGET.mediaEvent, 'relay emoji: operator removal reaches every client');
+        await convergeAll(devs, (j) => entryGone(j, packId, nRA, RA.node) && entryGone(j, packId, nRX, RA.node) && !entryGone(j, packId, nR, RA.node), BUDGET.mediaEvent, 'relay emoji: operator removal reaches every client');
+        // An operator's pack stays on the operator's relay: give the mesh a full pass, then look at the
+        // siblings' stores (a copy there would freeze at one revision and outlive the operator's removals).
+        await sleep(20_000);
+        const rep = packNotReplicated([mrStoreKeys(RC.store).map((k) => k.key), mrStoreKeys(RB.store).map((k) => k.key)]);
+        score('relay emoji: the pack is not replicated onto other relays', rep.ok, rep.leaked.join(', '));
       }
     }
 

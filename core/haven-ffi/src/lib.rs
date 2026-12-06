@@ -119,6 +119,20 @@ const TAG_MLS2_JOIN: u8 = 0x13; // a signed v2 join ack: "device D entered at co
 /// successor is `new_circle_id`". The signature and the successor's binding to `from_hex` are already
 /// verified; what CANNOT be verified is that `from_hex` created the legacy circle, because legacy
 /// circles never recorded an owner. Show who is claiming it and let the user choose.
+/// One custom emoji in a circle's shared set (see `haven_p2p::emoji`).
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct CircleEmojiFfi {
+    pub name: String,
+    pub content_ref: String,
+    pub animated: bool,
+    pub w: u32,
+    pub h: u32,
+    pub bytes: u64,
+    pub author: String,
+    /// The `:name#ref8:` string used as a reaction and as the inline token in message text.
+    pub token: String,
+}
+
 #[derive(uniffi::Record, Clone, Debug)]
 pub struct CircleUpgradeOffer {
     pub legacy_circle_id: String,
@@ -2455,7 +2469,8 @@ fn event_target(kind: &EventKind) -> Option<&str> {
         | EventKind::SensitiveFlag { target }
         | EventKind::Report { target, .. }
         | EventKind::Vote { target, .. } => Some(target.as_str()),
-        EventKind::Post { .. } | EventKind::Message { .. } | EventKind::Poll { .. } => None,
+        EventKind::Post { .. } | EventKind::Message { .. } | EventKind::Poll { .. }
+        | EventKind::EmojiAdd { .. } | EventKind::EmojiRemove { .. } => None,
     }
 }
 
@@ -8407,6 +8422,28 @@ impl HavenSocial {
         out.sort();
         out.dedup();
         out
+    }
+    /// Add a custom emoji (`:name:`) to this circle's shared set. `content_ref` is the sealed media
+    /// ref of the already-stored image. Anyone in the circle may add. Returns the sealed envelope.
+    pub fn add_emoji(&self, circle_id: String, name: String, content_ref: String, animated: bool, w: u32, h: u32, bytes: u64, created_at: u64) -> Result<Vec<u8>, HavenError> {
+        let probe = haven_p2p::emoji::PackEntry { name: name.clone(), content_ref: content_ref.clone(), animated, w, h, bytes };
+        if !probe.within_caps() {
+            return Err(HavenError::Invalid { msg: "emoji name or image is outside the allowed limits".into() });
+        }
+        self.author(&circle_id, created_at, EventKind::EmojiAdd { name, content_ref, animated, w, h, bytes })
+    }
+    /// Remove a custom emoji you added.
+    pub fn remove_emoji(&self, circle_id: String, name: String, created_at: u64) -> Result<Vec<u8>, HavenError> {
+        self.author(&circle_id, created_at, EventKind::EmojiRemove { name })
+    }
+    /// The circle's current custom emoji set, sorted by name.
+    pub fn circle_emoji(&self, circle_id: String) -> Vec<CircleEmojiFfi> {
+        let st = self.state.lock().unwrap();
+        let Some(c) = st.circles.iter().find(|c| c.id == circle_id) else { return vec![] };
+        haven_p2p::emoji::circle_emoji(&c.events).into_iter().map(|e| CircleEmojiFfi {
+            name: e.name, content_ref: e.content_ref, animated: e.animated, w: e.w, h: e.h,
+            bytes: e.bytes, author: e.author, token: e.token,
+        }).collect()
     }
     /// File a report against event `target` (objectionable content / abuse). The reported author's
     /// FULL node hex is resolved from the local event log and embedded in the report, then the

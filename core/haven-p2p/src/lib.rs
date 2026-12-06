@@ -28,6 +28,7 @@
 
 pub mod crypto;
 pub mod device;
+pub mod emoji;
 pub mod enroll;
 pub mod friend_invite;
 pub mod groupkey;

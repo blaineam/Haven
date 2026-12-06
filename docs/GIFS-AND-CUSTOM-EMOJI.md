@@ -1,0 +1,139 @@
+# GIFs, custom emoji, and calm animation — design (draft 2026-12-05)
+
+Status: proposal, nothing built. Goal: GIF input, GIF reactions, Slack-style custom emoji
+shared at the relay level, with **no third-party API, no per-use cost, and no new privacy
+leak**, and animation that plays briefly and then rests.
+
+## Principles
+
+1. **No GIF vendor in the path.** No Giphy/Tenor/etc. request ever leaves a device by default,
+   so there is no API key, quota, bill, or tracking of what members search for.
+2. **Everything is just sealed media.** A GIF or emoji image is an ordinary content-addressed
+   media blob (chunking, relay-HTTP/S3/iroh transport, sealing, ledger all unchanged).
+3. **Relays stay blind.** Relays keep moving opaque bytes; a relay pack is verified by
+   signature, not trusted by position.
+4. **Calm by default.** Motion is a brief, finite, user-controllable event.
+
+## 1. Where GIFs come from (zero ongoing cost)
+
+| Source | How | Cost/privacy |
+|---|---|---|
+| **System keyboard GIF search** | Composer accepts rich-content paste/insert: iOS paste of animated image data (`UIPasteboard`, `onPasteboardChange`/`PasteButton` + `UTType.gif`); Android `OnReceiveContentListener` / `commitContent` (Gboard, Samsung keyboard, etc.); macOS/desktop drag-drop and paste. This is literally "GIF keyboard input", and the keyboard vendor — the user's own choice — does the searching. | Free; Haven makes no network request; user already chose that keyboard. |
+| **My GIFs** (personal library) | Long-press any GIF in a feed/message → "Save to My GIFs". Also import from Photos/Files. Stored locally, synced between the user's own devices via the existing multi-device channel. | Free, local. |
+| **Relay / circle packs** | Operator- or member-curated GIF + emoji packs (below). | Free; hosted on infrastructure the circle already runs. |
+| *(Later, opt-in)* BYO provider | Settings → add your own key for a provider with a free tier; requests proxied via the user's relay so the provider never sees an IP. Off by default; not in v1. | User's key, user's quota. |
+
+Sent GIFs normalize on the way out: keep animated GIF/WebP/APNG as-is when ≤ 8 MB, otherwise
+re-encode to animated WebP (or a looping short H.264 on Apple/Android if larger); strip
+metadata; compute a poster frame; mark the media ref `animated`.
+
+## 2. GIF reactions
+
+`EventKind::Reaction { target, emoji: String }` already takes any string and groups by it, so
+no new event kind is required:
+
+- Unicode emoji: unchanged.
+- Custom emoji: `:name#ref8:` (name + first 8 hex of the content ref — the ref pins which
+  image is meant, so two packs with a `:party:` can't collide and a renamed emoji doesn't
+  silently change old reactions).
+- GIF reaction: `gif:<contentref>` — grouped, counted, and listed in `ReactionDetail` exactly
+  like an emoji; rendered as a small looping-then-resting sticker chip.
+
+Older clients render unknown reaction strings as their literal text, so the feature degrades
+rather than breaks (verify in the real-upgrade fixture tests). Core change is small: a
+validator for the two new shapes in `core/haven-p2p/src/social.rs` plus a length cap.
+
+## 3. Custom emoji, shared at relay level
+
+**Pack = signed manifest + media refs.**
+
+```
+haven/emoji/<pack-id>        manifest (JSON): v, name, entries[{name, ref, animated, w, h, bytes}]
+haven/media/<ref>            each image, as today (sealed, chunk-capable)
+```
+
+- The manifest is signed with the relay's existing signing key (`haven-relay-sign`); clients
+  verify against the relay key they already pinned when they joined. A relay can't be
+  impersonated, and a compromised transport can't inject emoji.
+- **Discovery:** the sealed relay announce frame (19) gains `emoji_packs: [pack-id,…]`, so
+  everyone who can use the relay learns the packs with no new endpoint and no public listing.
+- **Curation:** `haven-relay emoji add <name> <file>` / `rm` / `pack new` on the CLI, and the
+  same actions in the in-app relay host settings. Image limits: 256 KB static / 1 MB animated,
+  ≤ 256×256 px, ≤ 500 entries per relay (tunable).
+- **Circle packs (recommended alongside):** for circles with no operator-run relay, any member
+  (or admins only — a circle setting) can add emoji to a circle-sealed pack, carried as a
+  small new circle event (`EmojiPackSet`). Same entry format, same rendering. This is the
+  closest match to Slack, works fully serverless, and keeps the emoji E2E-private to the circle.
+- **Resolution order** when rendering `:name#ref8:`: circle pack → any joined relay's packs →
+  fall back to literal text if the blob isn't fetchable yet (never a broken-image box).
+- **Insertion:** `:` autocomplete in the composer, a "Custom" tab in `ReactionPicker`
+  (`apple/HavenApp/Emoji.swift` today is Unicode-only), and recents tracked in `EmojiStore`.
+
+Moderation: operator can delete an entry; deleting hides it everywhere that resolves through
+that pack. Existing `docs/MODERATION.md` report flow covers abusive images (they're media).
+
+## 4. Playback that never nags
+
+One shared policy object per platform (`AnimationPolicy`) decides, for every animated image
+(GIF, animated WebP, custom animated emoji, GIF reaction):
+
+- **Play when it scrolls into view**, **at most one large GIF playing at a time** (the most
+  visible one), emoji/reaction chips animate together because they're tiny.
+- **Finite play:** loop for *max(2 loops, 3 s)*, cap 6 s, then **freeze on the poster frame**
+  with a small ▶ badge. **Tap to replay.** It plays again each time it newly comes on screen
+  after being off screen for > ~1 s ("animate for a bit after they show each time").
+- **Settings → Motion:** *Play GIFs* — Automatically (default) / Tap to play / Never.
+  Honour system **Reduce Motion** (→ Tap to play), **Low Power Mode**, and Low Data mode
+  (don't even fetch animated frames over cellular: show the poster).
+- Implementation: Apple — ImageIO `CGImageSource` frame stepping on a `CADisplayLink`/timer
+  we own (so we can stop at a loop count; `UIImage.animatedImage` can't); Android —
+  `ImageDecoder` → `AnimatedImageDrawable.setRepeatCount` + `registerAnimationCallback`;
+  desktop/web — decode frames to a canvas/`<img>` swap with the same controller.
+- **Animated custom emoji** (animated WebP/APNG/GIF, ≤ 2 MB, ≤ 256 px) follow the same policy with
+  two refinements, since they are small and many can be on screen at once: inline in a message or
+  as a reaction chip they play together when the message scrolls in, for the same finite run, then
+  rest on their first frame (no ▶ badge at that size; tap the message's emoji to replay). In the
+  picker and in pack browsing they stay static posters and animate only under the pointer / on
+  long-press, so opening the picker never starts a hundred animations. Reduce Motion, Low Power and
+  "Never" show the static poster everywhere. The poster is the first frame, decoded once and cached.
+- Video-encoded GIFs reuse the existing inline-video path with `loop=N` and a poster.
+
+## 5. Platform parity (per owner standard)
+
+Apple (iOS/iPadOS/macOS/Catalyst), Android + Wear (reaction chips only), desktop
+(Win/Linux), web client — same event shapes and same `AnimationPolicy` semantics. Watch/CarPlay
+render the literal text of custom emoji and a static poster for GIFs.
+
+## 6. Build order
+
+1. Core: reaction string validators (`:name#ref8:`, `gif:<ref>`), `animated` media flag,
+   pack manifest type + sign/verify, relay announce field, `haven-relay emoji` CLI. Rust tests.
+2. `AnimationPolicy` + animated renderer on Apple, then Android, desktop, web.
+3. Composer: system-keyboard paste/insert → send as media; My GIFs library + save action.
+4. Custom emoji: picker tab, `:` autocomplete, inline rendering in bodies/comments, circle packs.
+5. GIF reactions UI. 6. Settings → Motion. 7. Soren suites (new features need suites) +
+   localization in the nine languages + CHANGELOG/docs.
+
+## Decisions (owner, 2026-12-05)
+
+1. **Anyone can add** circle/relay-pack emoji (no admin gate).
+2. **No starter pack.**
+3. **No API key, ever** — GIF input is the system keyboard only. Keyboards that hand over image
+   data (iOS #images, Gboard `commitContent`) are sealed as media; keyboards that paste a *link*
+   leave it a plain link and Haven never fetches it (that would contact the GIF vendor).
+4. **Size caps:** 16 MB for a GIF in a comment/reply, 2 MB for reaction-sized GIFs and animated emoji.
+
+## Progress
+
+- [x] Core `emoji.rs`: reaction grammar, caps, signed packs; feed drops malformed reactions.
+- [x] Full Unicode emoji picker on Apple, Android, desktop/web (generated data, search, variants).
+- [x] Circle emoji set (**v1 = circle-sealed, anyone adds**): `EventKind::EmojiAdd/EmojiRemove`,
+  deterministic `emoji::circle_emoji` reducer, FFI `add_emoji` / `remove_emoji` / `circle_emoji`.
+  Every platform already runs the core, so the set is identical everywhere once the UI lands.
+- [ ] Per platform (Apple, Android, desktop/web): add-emoji flow (pick image → seal as media →
+  `add_emoji`), `:` autocomplete, inline rendering in text, picker "Custom" tab, reactions as
+  `:name#ref8:` chips, `AnimationPolicy` (finite play, poster, tap to replay), Settings → Motion.
+- [ ] GIF input via system keyboard, My GIFs, GIF reactions (`gif:<ref>`).
+- [ ] Relay-level packs (signed manifest, announce field, `haven-relay emoji`) — shared across
+  every circle that uses a relay; v1 circle sets ship first.
+- [ ] Soren suites, nine-language strings, release.

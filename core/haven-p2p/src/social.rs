@@ -82,6 +82,13 @@ pub enum EventKind {
     /// A vote for one option of a poll. `target` = the poll event id; `option` = the option index.
     /// Latest vote per author wins (you can change your vote until the poll closes).
     Vote { target: String, option: u32 },
+    /// Add (or, by the same author, replace) a custom emoji in this circle's shared set — a
+    /// Slack-style `:name:`. `content_ref` is an ordinary sealed media ref for the image; anyone in
+    /// the circle may add. First claim of a `name` wins, so existing messages never change meaning.
+    /// Older clients drop the event (unknown variant) — safe to ship incrementally.
+    EmojiAdd { name: String, content_ref: String, animated: bool, w: u32, h: u32, bytes: u64 },
+    /// Remove a custom emoji *you* added (by `name`).
+    EmojiRemove { name: String },
 }
 
 /// A signed, addressable social action.
@@ -836,6 +843,10 @@ pub fn build_feed(
     // `items` directly, but comment reactions silently vanished).
     for e in &events {
         if let EventKind::Reaction { target, emoji } = &e.kind {
+            // Malformed custom-emoji / GIF reaction strings are dropped, never rendered.
+            if !crate::emoji::valid_reaction(emoji) {
+                continue;
+            }
             let bucket: Option<&mut Vec<ReactionGroup>> = if let Some(it) = items.get_mut(target) {
                 Some(&mut it.reactions)
             } else if let Some(c) = comments.get_mut(target) {
@@ -1002,7 +1013,7 @@ pub fn build_activity(
             continue;
         }
         let (kind, target_id, body, emoji) = match &e.kind {
-            EventKind::Reaction { target, emoji } if mine(target) => {
+            EventKind::Reaction { target, emoji } if mine(target) && crate::emoji::valid_reaction(emoji) => {
                 if !live_reacts.contains(&e.id.as_str()) {
                     continue;
                 }
@@ -1525,5 +1536,22 @@ mod item_key_tests {
             .unwrap()
             .to_bytes();
         assert_eq!(open_item_key_grant(&browser, &account.public(), &ordinary), None);
+    }
+
+    fn ev(author: u8, t: u64, kind: EventKind) -> Event {
+        Event::new(&[author; 32], t, kind)
+    }
+
+    #[test]
+    fn malformed_reaction_strings_are_dropped_from_the_feed() {
+        let post = ev(1, 100, EventKind::Post { body: "hi".into(), media: vec![], music: None, retention_secs: None, story: false, mute_video: false });
+        let pid = post.id.clone();
+        let good = ev(2, 200, EventKind::Reaction { target: pid.clone(), emoji: ":shipit#abcdef01:".into() });
+        let gif = ev(3, 210, EventKind::Reaction { target: pid.clone(), emoji: "gif:abc123".into() });
+        let bad = ev(4, 220, EventKind::Reaction { target: pid.clone(), emoji: ":Bad#nothex00:".into() });
+        let feed = build_feed(vec![post, good, gif, bad], 1_000, None, None);
+        let got: Vec<_> = feed.iter().flat_map(|i| i.reactions.iter().map(|r| r.emoji.clone())).collect();
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert!(!got.iter().any(|e| e.contains("Bad")));
     }
 }

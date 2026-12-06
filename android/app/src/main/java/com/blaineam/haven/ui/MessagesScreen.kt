@@ -846,13 +846,9 @@ private fun Bubble(
             confirmButton = { TextButton(onClick = { showReact = false }) { Text(stringResource(R.string.common_close), color = HavenTheme.pink) } },
             text = {
                 Column {
-                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        listOf("❤️", "😂", "👍", "🎉", "😮", "😢", "🔥").forEach { e ->
-                            Text(e, fontSize = 28.sp, modifier = Modifier.clickable {
-                                HavenNet.react(circleId, m.id, e); showReact = false
-                            })
-                        }
-                    }
+                    EmojiPickerPanel(listOf("❤️", "😂", "👍", "🎉", "😮", "😢", "🔥"), onPick = { e ->
+                        HavenNet.react(circleId, m.id, e); showReact = false
+                    })
                     // Your own message: edit (text) or delete.
                     if (mine) {
                         Spacer(Modifier.size(14.dp))

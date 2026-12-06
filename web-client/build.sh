@@ -66,7 +66,7 @@ ui="$here/../desktop/ui"
 dist="$here/dist"
 rm -rf "$dist"
 mkdir -p "$dist/pkg" "$dist/vendor" "$dist/palette-icons"
-cp "$ui/app.js" "$ui/strings.js" "$ui/styles.css" "$ui/imgworker.js" "$dist/"
+cp "$ui/app.js" "$ui/strings.js" "$ui/styles.css" "$ui/imgworker.js" "$ui/emoji-data.js" "$dist/"
 cp "$ui"/vendor/* "$dist/vendor/"
 cp "$ui"/palette-icons/* "$dist/palette-icons/"
 cp "$here/web-host.js" "$here/storage.js" "$here/sw.js" "$here/responsive.css" "$dist/"
@@ -109,7 +109,7 @@ grep -q 'name="haven-host" content="site"' "$site/index.html" || { echo "dist-si
 # keeps scripts and styles cached for a year; under fixed names a browser would go on running an
 # old build, or half of each. Only index.html (kept briefly) names the folder. What the page asks
 # for by a fixed address stays at the top: the service worker and its icon.
-moved="app.js strings.js styles.css responsive.css web-host.js storage.js imgworker.js vendor pkg"
+moved="app.js strings.js styles.css responsive.css web-host.js storage.js imgworker.js emoji-data.js vendor pkg"
 sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 id=$(cd "$site" && find $moved -type f | LC_ALL=C sort | while read -r f; do sha "$f"; done | sha | cut -c1-12)
 mkdir -p "$site/r/$id"

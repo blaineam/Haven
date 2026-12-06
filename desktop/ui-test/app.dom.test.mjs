@@ -1721,10 +1721,12 @@ test('reactions: the quick row learns the emoji you use and the picker records p
   assert.equal(app.ev('frequentEmoji(1)')[0], '👍', 'it moves to the front');
   assert.equal(JSON.parse(app.localStorage.getItem('haven-emoji-freq'))['👍'], 1);
   await click(app, card().querySelector('.quick .more'));
-  const grid = app.qa('#menu-root .menu button');
-  assert.equal(grid.length, 12);
-  await click(app, grid.find((b) => b.textContent === '🎉'));
-  assert.equal(lastCall(app, 'react').args.emoji, '🎉');
+  // The full picker opens with your most-used emoji at once (the Unicode catalog loads after).
+  assert.ok(app.q('#menu-root .emoji-search'), 'the picker has a search box');
+  const grid = app.qa('#menu-root .emoji-cell');
+  assert.deepEqual(grid.slice(0, 3).map((b) => b.textContent), ['👍', '❤️', '😂']);
+  await click(app, grid.find((b) => b.textContent === '😂'));
+  assert.equal(lastCall(app, 'react').args.emoji, '😂');
   assert.equal(app.q('#menu-root').children.length, 0, 'the picker closes after a pick');
 });
 

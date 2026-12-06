@@ -1321,3 +1321,12 @@ button.media-mark { cursor: pointer; }
 .circle-pick input[type="checkbox"] { accent-color: var(--p2); width: 16px; height: 16px; }
 .circle-pick .btn { width: 100%; margin-top: 6px; }
 .circle-pick label:has(input:disabled) { opacity: 0.5; cursor: default; }
+
+/* Full emoji picker (reaction ＋). */
+.menu.emoji-picker { width: min(340px, calc(100vw - 16px)); padding: 8px; }
+.emoji-search { width: 100%; box-sizing: border-box; margin-bottom: 6px; padding: 7px 10px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--panel2); color: var(--text); font-size: 13px; }
+.emoji-body { max-height: 280px; overflow-y: auto; }
+.emoji-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; }
+.menu .emoji-cell { font-size: 20px; padding: 4px 0; justify-content: center; }
+.emoji-variants { grid-column: 1 / -1; display: flex; gap: 2px; padding: 4px; border-radius: 10px; }

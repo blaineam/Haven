@@ -4338,22 +4338,93 @@ function frequentEmoji(n) {
   return ranked.slice(0, n);
 }
 
-const EMOJI_CHOICES = ["❤️", "👍", "😂", "🔥", "😮", "😢", "🎉", "💜", "👏", "😍", "🙌", "✨"];
-/** The full picker, anchored at the `＋` (macOS `ReactionPicker`). */
+/** The full picker, anchored at the `＋` (macOS `ReactionPicker`): your most-used first, a search
+ *  box, then every emoji Unicode defines (generated `emoji-data.js`, loaded the first time the
+ *  picker opens) minus any this system font cannot draw. Right-click an emoji with skin-tone or
+ *  gender variants to choose one. */
+const EmojiProbe = {
+  ctx: null, tofu: null, base: 0, cache: new Map(),
+  init() {
+    if (this.ctx) return;
+    const c = document.createElement("canvas"); c.width = 48; c.height = 32;
+    this.ctx = c.getContext("2d", { willReadFrequently: true });
+    this.ctx.font = "22px 'Apple Color Emoji','Segoe UI Emoji','Noto Color Emoji',sans-serif";
+    this.tofu = this.pixels("\u{10FFFF}");
+    this.base = this.ctx.measureText("\u{1F600}").width;
+  },
+  pixels(s) {
+    this.ctx.clearRect(0, 0, 48, 32); this.ctx.fillText(s, 2, 24);
+    return this.ctx.getImageData(0, 0, 48, 32).data.join(",");
+  },
+  /** True when the system font draws `s` as ONE glyph (an unsupported ZWJ sequence falls apart
+   *  into several, an unsupported scalar draws the missing-glyph box). */
+  canDraw(s) {
+    if (this.cache.has(s)) return this.cache.get(s);
+    let ok = true;
+    try {
+      this.init();
+      ok = this.ctx.measureText(s).width < this.base * 1.5 && this.pixels(s) !== this.tofu;
+    } catch (_) { ok = true; }
+    this.cache.set(s, ok); return ok;
+  },
+};
+const IS_WINDOWS = /Windows/i.test(navigator.userAgent || "");
+let emojiCatalogPromise = null;
+/** Up to Emoji 12.0 every supported OS draws it; newer entries are probed against the font. */
+function loadEmojiCatalog() {
+  emojiCatalogPromise = emojiCatalogPromise || import("./emoji-data.js").then(({ EMOJI_DATA }) =>
+    EMOJI_DATA.filter(([g]) => !(IS_WINDOWS && g === "Flags")) // Windows draws flags as letter pairs
+      .map(([name, entries]) => [name, entries.flatMap(([glyph, label, ver, ...variants]) => {
+        const newer = parseFloat(ver) > 12;
+        if (newer && !EmojiProbe.canDraw(glyph)) return [];
+        return [{ glyph, label, variants: newer ? variants.filter((v) => EmojiProbe.canDraw(v)) : variants }];
+      })]).filter(([, items]) => items.length));
+  return emojiCatalogPromise;
+}
 function emojiPicker(anchor, circleId, target) {
   const root = $("#menu-root");
-  const grid = el("div", { class: "menu glass", style: "min-width:0;padding:8px" },
-    el("div", { style: "display:grid;grid-template-columns:repeat(6,1fr);gap:4px" },
-      ...EMOJI_CHOICES.map((c) => el("button", {
-        style: "font-size:19px;padding:6px;justify-content:center",
-        onclick: async () => { closeMenu(); EmojiStore.record(c); await invoke("react", { circleId, target, emoji: c }); },
-      }, c))));
+  const pick = async (c) => { closeMenu(); EmojiStore.record(c); await invoke("react", { circleId, target, emoji: c }); };
+  const cell = (it) => {
+    const b = el("button", { class: "emoji-cell", title: it.label || it.glyph, "aria-label": it.label || it.glyph, onclick: () => pick(it.glyph) }, it.glyph);
+    if (it.variants && it.variants.length) {
+      b.addEventListener("contextmenu", (ev) => {
+        ev.preventDefault();
+        const row = el("div", { class: "emoji-variants glass" }, ...it.variants.map((v) => el("button", { class: "emoji-cell", onclick: () => pick(v) }, v)));
+        b.after(row);
+      });
+    }
+    return b;
+  };
+  const body = el("div", { class: "emoji-body" });
+  const search = el("input", { type: "search", class: "emoji-search", placeholder: t("search"), "aria-label": t("search") });
+  const grid = el("div", { class: "menu glass emoji-picker" }, search, body);
   const backdrop = el("div", { class: "menu-backdrop", onclick: closeMenu });
   root.replaceChildren(backdrop, grid);
-  const r = anchor.getBoundingClientRect();
-  const gw = grid.offsetWidth, gh = grid.offsetHeight;
-  grid.style.left = Math.max(8, Math.min(r.right - gw, window.innerWidth - gw - 8)) + "px";
-  grid.style.top = (r.top - gh - 6 > 8 ? r.top - gh - 6 : r.bottom + 6) + "px";
+  const place = () => {
+    const r = anchor.getBoundingClientRect();
+    const gw = grid.offsetWidth, gh = grid.offsetHeight;
+    grid.style.left = Math.max(8, Math.min(r.right - gw, window.innerWidth - gw - 8)) + "px";
+    grid.style.top = (r.top - gh - 6 > 8 ? r.top - gh - 6 : r.bottom + 6) + "px";
+  };
+  const section = (title, items) => [el("div", { class: "menu-head" }, title), el("div", { class: "emoji-grid" }, ...items.map(cell))];
+  const quick = frequentEmoji(16).map((glyph) => ({ glyph, label: "", variants: [] }));
+  const draw = (groups, q) => {
+    const needle = q.trim().toLowerCase();
+    body.replaceChildren(...(needle
+      ? (() => {
+          const hits = groups.flatMap(([, items]) => items).filter((i) => i.label.includes(needle) || i.glyph === needle);
+          return hits.length ? section(t("search"), hits) : [el("div", { class: "menu-head" }, "—")];
+        })()
+      : [...section(t("more_reactions"), quick), ...groups.flatMap(([name, items]) => section(name, items))]));
+  };
+  draw([], "");
+  place();
+  loadEmojiCatalog().then((groups) => {
+    draw(groups, search.value);
+    search.addEventListener("input", () => draw(groups, search.value));
+    place();
+  }).catch(() => {});
+  search.focus();
 }
 
 /** The post's `···` menu — a popover at the glyph, matching macOS `header`'s Menu (not a modal). */

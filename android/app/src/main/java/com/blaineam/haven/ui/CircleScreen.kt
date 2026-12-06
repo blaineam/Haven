@@ -2698,35 +2698,10 @@ fun PostCard(
             }
         }
         if (showPicker) {
-            var customEmoji by remember(item.id) { mutableStateOf("") }
             Spacer(Modifier.height(6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                QUICK_EMOJI.forEach { e ->
-                    Box(
-                        Modifier.clip(CircleShape).clickable {
-                            HavenNet.react(circleId, item.id, e); showPicker = false
-                        }.padding(6.dp),
-                    ) { Text(e, fontSize = 22.sp) }
-                }
-            }
-            Spacer(Modifier.height(4.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = customEmoji,
-                    onValueChange = { customEmoji = it },
-                    placeholder = { Text(stringResource(R.string.circle_any_emoji_placeholder), fontSize = 13.sp) },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = HavenTheme.pink, cursorColor = HavenTheme.pink),
-                )
-                Text(stringResource(R.string.common_add), color = if (customEmoji.isNotBlank()) HavenTheme.pink else HavenTheme.textSecondary,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(enabled = customEmoji.isNotBlank()) {
-                        HavenNet.react(circleId, item.id, customEmoji.trim()); customEmoji = ""; showPicker = false
-                    }.padding(10.dp))
-            }
+            EmojiPickerPanel(QUICK_EMOJI, onPick = { e ->
+                HavenNet.react(circleId, item.id, e); showPicker = false
+            })
         }
 
         // Comments.
@@ -2773,13 +2748,9 @@ fun PostCard(
                         }
                     }
                     if (commentPicker == c.id) {
-                        Row(Modifier.padding(top = 2.dp)) {
-                            QUICK_EMOJI.forEach { e ->
-                                Box(Modifier.clip(CircleShape).clickable {
-                                    HavenNet.react(circleId, c.id, e); commentPicker = null
-                                }.padding(5.dp)) { Text(e, fontSize = 20.sp) }
-                            }
-                        }
+                        EmojiPickerPanel(QUICK_EMOJI, onPick = { e ->
+                            HavenNet.react(circleId, c.id, e); commentPicker = null
+                        }, modifier = Modifier.padding(top = 2.dp))
                     }
                 }
             }

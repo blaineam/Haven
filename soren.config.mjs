@@ -65,7 +65,7 @@ export default {
       // By UDID, not name: 'name=iPhone 17 Pro' resolves to whichever runtime is installed first —
       // with the OS 27 beta present that was the iOS 27.0 device even under Xcode 26.6.
       // This is the iOS 26.5 iPhone 17 Pro (see `xcrun simctl list devices available`).
-      destination: 'platform=iOS Simulator,id=5994E551-3114-4CF6-84C9-51D616F49E6F',
+      destination: 'platform=iOS Simulator,id=F8089E83-E5CD-4163-9DF3-2CA6CAA1D0AD',
       // Release toolchain, explicitly: xcode-select points at the OS 27 beta on this Mac, and its
       // iOS 27 simulator classifies glass buttons as PopUpButton / drops identifiers the UI tests
       // query by, so the gate went red on the runtime the store build does not even use.
@@ -87,7 +87,7 @@ export default {
       project: 'apple/Haven.xcodeproj',
       scheme: 'Haven',
       xcodegen: true,
-      destination: 'platform=iOS Simulator,id=6AADE30D-5EDB-4F06-9DF5-342253030C7B',   // iOS 26.5 iPad Pro 13-inch (M5)
+      destination: 'platform=iOS Simulator,id=5EC4996F-B4D7-4D1B-8909-665CB6F0F4F3',   // iOS 26.5 iPad Pro 13-inch (M5)
       env: { DEVELOPER_DIR: '/Applications/Xcode.app/Contents/Developer' },
       signing: { team: '8ZVSPZYSVF' },   // real keychain identity, as for `ios`
       extraArgs: ['-parallel-testing-enabled', 'NO'],
@@ -123,7 +123,7 @@ export default {
       // Series 11 (844E45C8…) is paired with an iPhone 17 Pro Max that has no Haven installed, so
       // ~45 s after boot appconduitd processed the companion's deletion list and UNINSTALLED the
       // watch app mid-run — the 4th test then failed "application … is not running" (2026-10-07).
-      destination: 'platform=watchOS Simulator,id=923C63C2-0564-467B-A8C3-DAE21D26ACB1',
+      destination: 'platform=watchOS Simulator,id=A5C0E9C1-547F-4B2C-8065-FA8CB7FA69DC',
       env: { DEVELOPER_DIR: '/Applications/Xcode.app/Contents/Developer' },
       extraArgs: ['-parallel-testing-enabled', 'NO'],
       shutdownSimulator: true,

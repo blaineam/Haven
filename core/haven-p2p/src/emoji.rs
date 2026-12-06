@@ -527,4 +527,13 @@ mod tests {
         assert!(entry_for_image("Bad", &png(64, 64, false)).is_err());
         assert!(entry_for_image("x", b"junk").is_err());
     }
+
+    #[test]
+    fn sniffs_real_encoder_output() {
+        // Written by the QA harness's encoders and decoded by Pillow (3 frames, loops forever / 64x48 PNG).
+        let g = sniff_image(include_bytes!("../tests/fixtures/anim3.gif")).unwrap();
+        assert_eq!((g.format, g.w, g.h, g.animated), (ImageFormat::Gif, 32, 16, true));
+        let p = sniff_image(include_bytes!("../tests/fixtures/static64x48.png")).unwrap();
+        assert_eq!((p.format, p.w, p.h, p.animated), (ImageFormat::Png, 64, 48, false));
+    }
 }

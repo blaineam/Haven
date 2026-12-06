@@ -267,3 +267,101 @@ test('judgeIdleExports: no exports is green; an old dump without the rings keeps
   assert.equal(legacy.ok, false);
   assert.equal(legacy.legacy, true);
 });
+
+// ── custom emoji / GIF decisions ───────────────────────────────────────────────────────────────
+import {
+  makePng, makeGif, EMOJI_CAPS, emojiSetKeys, hasEmoji, setsAgree, inlineResolved, chipsRose,
+  motionVerdict, settledToRest, gifVerdict, rejectedCleanly, relayPackServed, emojiToken, emojiName,
+} from './e2e-steps.mjs';
+
+const sec = (e) => ({ emoji: e });
+
+test('test images are real: PNG header + dimensions, GIF with two image descriptors and a loop block', () => {
+  const p = makePng(64, 48);
+  assert.equal(p.subarray(1, 4).toString(), 'PNG');
+  assert.equal(p.readUInt32BE(16), 64);
+  assert.equal(p.readUInt32BE(20), 48);
+  assert.ok(makePng(64, 64, [1, 2, 3], 300 * 1024).length > EMOJI_CAPS.staticEmoji, 'pad pushes it over the static cap');
+  const g = makeGif(32, 16);
+  assert.equal(g.subarray(0, 6).toString(), 'GIF89a');
+  assert.equal(g.readUInt16LE(6), 32);
+  assert.equal(g.readUInt16LE(8), 16);
+  assert.ok(g.includes(Buffer.from('NETSCAPE2.0')), 'loops forever');
+  assert.equal(g.at(-1), 0x3b, 'trailer');
+  assert.ok(g.length < EMOJI_CAPS.animatedEmoji);
+});
+
+test('emoji set keys, membership and agreement', () => {
+  const a = sec({ circle_set: [{ name: 'b', ref: 'r2', animated: true }, { name: 'a', ref: 'r1', animated: false }] });
+  const b = sec({ circle_set: [{ name: 'a', ref: 'r1', animated: false }, { name: 'b', ref: 'r2', animated: true }] });
+  assert.deepEqual(emojiSetKeys(a), ['a:r1', 'b:r2']);
+  assert.ok(hasEmoji(a, 'b', true) && !hasEmoji(a, 'b', false) && !hasEmoji(a, 'zz'));
+  assert.ok(setsAgree([a, b]));
+  assert.ok(!setsAgree([a, sec({ circle_set: [{ name: 'a', ref: 'r1' }] })]), 'a missing entry is not agreement');
+  assert.ok(!setsAgree([]) && !setsAgree([null]), 'nothing to compare is not agreement');
+  assert.ok(!setsAgree([a, sec({ circle_set: [{ name: 'a', ref: 'DIFFERENT' }, { name: 'b', ref: 'r2' }] })]), 'same names, different image');
+});
+
+test('inline resolution requires resolved to rise and unresolved not to', () => {
+  const before = sec({ inline: { resolved: 1, unresolved: 0 } });
+  assert.deepEqual(inlineResolved(before, sec({ inline: { resolved: 2, unresolved: 0 } })), { ok: true, resolved: 1, unresolved: 0 });
+  assert.equal(inlineResolved(before, sec({ inline: { resolved: 2, unresolved: 1 } })).ok, false);
+  assert.equal(inlineResolved(before, before).ok, false, 'nothing rendered');
+  assert.equal(inlineResolved(undefined, sec({ inline: { resolved: 1, unresolved: 0 } })).ok, true);
+});
+
+test('reaction chips: each kind must rise by what was asked', () => {
+  const b = sec({ reaction_chips: { emoji: 1, custom: 0, gif: 0 } });
+  const a = sec({ reaction_chips: { emoji: 1, custom: 1, gif: 1 } });
+  assert.equal(chipsRose(b, a, { custom: 1, gif: 1 }).ok, true);
+  assert.equal(chipsRose(b, a, { custom: 2 }).ok, false);
+  assert.equal(chipsRose(b, a, { emoji: 1 }).ok, false);
+});
+
+test('motion verdicts: tap/never stay still, auto never plays two large GIFs, mode must match', () => {
+  const m = (o) => sec({ motion: o });
+  assert.equal(motionVerdict(m({ mode: 'tap', playing: 0, resting: 3, max_playing_large: 0 }), 'tap').ok, true);
+  assert.equal(motionVerdict(m({ mode: 'never', playing: 1 }), 'never').ok, false);
+  assert.equal(motionVerdict(m({ mode: 'auto', playing: 2, max_playing_large: 1 }), 'auto').ok, true);
+  assert.equal(motionVerdict(m({ mode: 'auto', playing: 2, max_playing_large: 2 }), 'auto').ok, false);
+  assert.match(motionVerdict(m({ mode: 'auto' }), 'tap').reason, /mode is "auto"/);
+  assert.equal(settledToRest(m({ playing: 0, resting: 2 })), true);
+  assert.equal(settledToRest(m({ playing: 1, resting: 2 })), false);
+  assert.equal(settledToRest(m({ playing: 0, resting: 0 })), false, 'never animated or never found');
+});
+
+test('GIF verdict: attached, still animated, within cap', () => {
+  const g = (o) => sec({ last_gif: o });
+  assert.equal(gifVerdict(g({ attached: true, animated: true, bytes: 5000 })).ok, true);
+  assert.equal(gifVerdict(g({ attached: true, animated: false, bytes: 5000 })).reason, 'GIF lost its animation');
+  assert.equal(gifVerdict(g({ attached: false })).ok, false);
+  assert.equal(gifVerdict(g({ attached: true, animated: true, bytes: EMOJI_CAPS.gifPost + 1 })).ok, false);
+  assert.equal(gifVerdict(g({ attached: true, animated: true, bytes: EMOJI_CAPS.gifReaction + 1 }), EMOJI_CAPS.gifReaction).ok, false);
+});
+
+test('a rejected add must report an error and change no set', () => {
+  const s1 = sec({ circle_set: [{ name: 'a', ref: 'r1' }] });
+  const s2 = sec({ circle_set: [{ name: 'a', ref: 'r1' }, { name: 'bad', ref: 'r9' }] });
+  assert.equal(rejectedCleanly([s1], [s1], { error: 'too big' }).ok, true);
+  assert.equal(rejectedCleanly([s1], [s1], {}).hasError, false);
+  assert.equal(rejectedCleanly([s1], [s2], { error: 'too big' }).sameSets, false);
+  assert.equal(rejectedCleanly([s1, s1], [s1], { error: 'x' }).ok, false);
+});
+
+test('relay pack served: manifest verified and image hash matches', () => {
+  assert.equal(relayPackServed({ verified: true, entries: [{ name: 'p', image_ok: true }] }, 'p'), true);
+  assert.equal(relayPackServed({ verified: true, entries: [{ name: 'p', image_ok: false }] }, 'p'), false);
+  assert.equal(relayPackServed({ verified: false, entries: [{ name: 'p', image_ok: true }] }, 'p'), false);
+  assert.equal(relayPackServed({ verified: true, entries: [] }, 'p'), false);
+});
+
+test('emoji token and name derivation match the core rule', () => {
+  assert.equal(emojiToken('party', 'ABCDEF0123456789'), ':party#abcdef01:');
+  assert.equal(emojiToken('party', 'zz12zzabzz'), null, 'fewer than 8 hex digits → no token');
+  assert.equal(emojiToken('party', 'zz12zzab34cdzzef56'), ':party#12ab34cd:', 'non-hex characters are skipped, as in the core');
+  assert.equal(emojiToken('Bad', 'abcdef0123'), null);
+  assert.equal(emojiToken('a', '0123456789abcdef'), ':a#01234567:');
+  assert.match(emojiName('E2E_123ABC', 's'), /^[a-z0-9_-]{1,32}$/);
+  assert.equal(emojiName('E2E_123ABC', 's'), '2e123abcs', 'the last 8 alphanumerics of the run marker + a kind suffix');
+  assert.ok(emojiName('E2E_123ABC_LONGER_THAN_EIGHT', 'a').length <= 32);
+});

@@ -32,6 +32,8 @@ import {
   longSide, remoteSlots, sharedScreen, suspendedFor, liftedFrom, missingPerfFields, persistExportAllowance,
   reactLatency, ingestedFirst, feedNotGatedOnDmWarm, nonDecreasing, recordProgress, badgeTransitions,
   adbDeviceGone, qemuCrashSince, stubIdleRates, judgeIdleExports,
+  makePng, makeGif, EMOJI_CAPS, emojiSetKeys, hasEmoji, setsAgree, inlineResolved, chipsRose, motionVerdict,
+  settledToRest, gifVerdict, rejectedCleanly, emojiToken, emojiName,
 } from './lib/e2e-steps.mjs';
 import {
   portPlan, collisionVerdict, decodeComp, eventKeys, mailboxCircles, holdsMedia, mediaKeys, misplacedCircles, keyDiff,
@@ -50,7 +52,7 @@ const RUN_NONCE = Date.now();   // per-run fixture salt — see the satellite la
 const REPORT = [];
 const PERF = [];
 const HISTORY = join(ROOT, 'build', 'e2e-history.jsonl');
-const STEPS = (process.env.E2E_STEPS || 'newfriend,profile,circle,post,story,file,music,dm,relayfirst,progress,audience,call,screenshare,callgate,react,comment,media,satellite,launch,responsive,invite_offline,relayhistory,multirelay').split(',');
+const STEPS = (process.env.E2E_STEPS || 'newfriend,profile,circle,post,story,file,music,dm,relayfirst,progress,audience,call,screenshare,callgate,react,comment,emoji,media,satellite,launch,responsive,invite_offline,relayhistory,multirelay').split(',');
 
 // Convergence budgets (ms). Generous but bounded; tune via env.
 // One active-cadence mailbox poll is ~30-45s; a budget must cover a full poll plus
@@ -3116,6 +3118,105 @@ async function main() {
           BUDGET.text * 2, 'comment live-syncs [ios→all]');
       }
     }
+  }
+
+  if (STEPS.includes('emoji')) {
+    // CUSTOM EMOJI, GIFs AND MOTION (docs/GIFS-AND-CUSTOM-EMOJI.md ▸ "Soren QA coverage"). Every leg
+    // runs the same ops through the code the UI uses; what is asserted is what each leg SAYS it holds
+    // and rendered (the dump's `emoji` section), so a broken add / rewrite / render / policy path on
+    // ANY platform is a red here. Anyone may add emoji, so a second device adds one too.
+    const aud = audienceFor(true).filter((n) => devices[n]);
+    const authorE = aud.includes('ios') ? 'ios' : aud[0];
+    const peers = aud.filter((n) => n !== authorE);
+    const second = peers.find((n) => n !== 'stub') || peers[0];
+    const tag = emojiName(MARKER, '');
+    const nStatic = `${tag}s`, nAnim = `${tag}a`, nPeer = `${tag}p`;
+    const png64 = makePng(64, 64).toString('base64');
+    const gif32 = makeGif(32, 32).toString('base64');
+    const dumpsOf = async (names) => Promise.all(names.map((n) => freshDump(devices[n])));
+    const lastOpOf = (d) => d?.last_op;
+
+    // 1. Add a static and an animated emoji from one device; every leg converges on the same set.
+    const before = await dumpsOf(aud);
+    await op(devices[authorE], { op: 'emoji_add', circle_id: cid(), name: nStatic, image_b64: png64 });
+    await op(devices[authorE], { op: 'emoji_add', circle_id: cid(), name: nAnim, image_b64: gif32 });
+    await convergeAll(aud, (j) => hasEmoji(j, nStatic, false) && hasEmoji(j, nAnim, true), BUDGET.mediaEvent, 'emoji: added set converges (static+animated)');
+    // 2. Anyone can add: a different device adds one, and all legs agree on the whole set.
+    if (second) {
+      await op(devices[second], { op: 'emoji_add', circle_id: cid(), name: nPeer, image_b64: png64 });
+      await convergeAll(aud, (j) => hasEmoji(j, nPeer, false), BUDGET.mediaEvent, 'emoji: any member can add [peer→all]');
+    }
+    const afterAdd = await dumpsOf(aud);
+    score('emoji: every leg holds the identical set (names + images)', setsAgree(afterAdd));
+    const setOnAuthor = afterAdd[aud.indexOf(authorE)];
+    const entry = (n) => (setOnAuthor?.emoji?.circle_set || []).find((e) => e.name === n);
+    const tStatic = emojiToken(nStatic, entry(nStatic)?.ref), tAnim = emojiToken(nAnim, entry(nAnim)?.ref);
+    score('emoji: the set carries usable image refs', !!tStatic && !!tAnim, `${tStatic} ${tAnim}`);
+
+    // 3. Text with :name: is rewritten on send and resolves to an inline image on every leg.
+    const preInline = await dumpsOf(aud);
+    await op(devices[authorE], { op: 'post', circle_id: cid(), body: `${MARKER}_Emoji :${nStatic}: and :${nAnim}:` });
+    await convergeAll(aud, (j) => j.posts?.some((p) => p.body?.includes(`${MARKER}_Emoji`)), BUDGET.text * 2, 'emoji: post with custom emoji arrives');
+    const postInline = await dumpsOf(aud);
+    aud.forEach((n, i) => {
+      const r = inlineResolved(preInline[i], postInline[i], 2);
+      score(`emoji: inline tokens resolve to images [${n}]`, r.ok, `resolved +${r.resolved}, unresolved +${r.unresolved}`);
+    });
+
+    // 4. Reactions: a custom-emoji token and a GIF both land as chips on every leg.
+    const emojiPost = postInline[0]?.posts?.find((p) => p.body?.includes(`${MARKER}_Emoji`));
+    if (emojiPost && tStatic) {
+      const preChips = await dumpsOf(aud);
+      await op(devices[second || authorE], { op: 'react', target_id: emojiPost.id, emoji: tStatic });
+      await op(devices[authorE], { op: 'gif_react', target_id: emojiPost.id, image_b64: gif32 });
+      await convergeAll(aud, (j) => {
+        const p = j.posts?.find((x) => x.id === emojiPost.id);
+        return p && Object.keys(p.reactions || {}).some((k) => k.startsWith(':')) && Object.keys(p.reactions || {}).some((k) => k.startsWith('gif:'));
+      }, BUDGET.text * 3, 'emoji: custom + GIF reactions live-sync');
+      const postChips = await dumpsOf(aud);
+      aud.forEach((n, i) => {
+        const r = chipsRose(preChips[i], postChips[i], { custom: 1, gif: 1 });
+        score(`emoji: custom + GIF reaction chips render [${n}]`, r.ok, JSON.stringify(r.got));
+      });
+    } else {
+      score('emoji: reaction target present', false, 'no emoji post / token');
+    }
+
+    // 5. A GIF through the keyboard-insert path keeps its animation and stays within the cap.
+    await op(devices[authorE], { op: 'gif_post', circle_id: cid(), image_b64: gif32, body: `${MARKER}_Gif` });
+    await convergeAll(aud, (j) => j.posts?.some((p) => p.body?.includes(`${MARKER}_Gif`)), BUDGET.mediaBlob, 'emoji: GIF post arrives');
+    const gv = gifVerdict(await freshDump(devices[authorE]));
+    score('emoji: GIF post keeps its animation and cap', gv.ok, gv.reason);
+
+    // 6. Rejections change nothing: over the static cap, wide, bad name.
+    for (const [label, cmd] of [
+      ['over the 256 KB static cap', { name: `${tag}big`, image_b64: makePng(64, 64, [9, 9, 9], 300 * 1024).toString('base64') }],
+      ['wider than 256 px', { name: `${tag}wide`, image_b64: makePng(512, 64).toString('base64') }],
+      ['invalid name', { name: 'Bad Name!', image_b64: png64 }],
+    ]) {
+      const b = await dumpsOf(aud);
+      await op(devices[authorE], { op: 'emoji_add', circle_id: cid(), ...cmd }, 2500);
+      const a = await dumpsOf(aud);
+      const r = rejectedCleanly(b, a, lastOpOf(a[aud.indexOf(authorE)]));
+      score(`emoji: add rejected cleanly — ${label}`, r.ok, JSON.stringify(r));
+    }
+
+    // 7. Motion: tap-to-play and never keep everything still; auto never plays two large GIFs at once
+    //    and comes to rest after its finite run.
+    for (const mode of ['tap', 'never']) {
+      await Promise.all(aud.map((n) => op(devices[n], { op: 'motion', mode }, 1500)));
+      const ds = await dumpsOf(aud);
+      aud.forEach((n, i) => { const v = motionVerdict(ds[i], mode); score(`emoji: motion ${mode} holds still [${n}]`, v.ok, v.reason); });
+    }
+    await Promise.all(aud.map((n) => op(devices[n], { op: 'motion', mode: 'auto' }, 1500)));
+    await convergeAll(aud, (j) => motionVerdict(j, 'auto').ok, 10_000, 'emoji: motion auto, one large GIF at a time');
+    await sleep(8000);   // longer than the 6 s cap on a finite run
+    const rested = await dumpsOf(aud);
+    aud.forEach((n, i) => score(`emoji: animation comes to rest after its finite run [${n}]`, num(rested[i]?.emoji?.motion?.playing) === 0, `playing=${num(rested[i]?.emoji?.motion?.playing)} resting=${num(rested[i]?.emoji?.motion?.resting)}${settledToRest(rested[i]) ? '' : ' (no animated image was on screen to rest)'}`));
+
+    // 8. Remove: the adder can; everyone's set drops it.
+    await op(devices[authorE], { op: 'emoji_remove', circle_id: cid(), name: nStatic });
+    await convergeAll(aud, (j) => !hasEmoji(j, nStatic), BUDGET.mediaEvent, 'emoji: removal syncs');
   }
 
   if (STEPS.includes('launch')) await stepLaunch();

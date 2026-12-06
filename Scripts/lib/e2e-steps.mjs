@@ -329,3 +329,154 @@ export function judgeIdleExports(before, after, { sinceMs, untilMs, slackMs = ID
   for (let i = 0; i < missing; i++) unattributed.push({ at: -1, what: '(export no longer in the ring)', cause: [] });
   return { ok: unattributed.length === 0, delta, attributed, unattributed, legacy: false };
 }
+
+// ── custom emoji / GIFs (docs/GIFS-AND-CUSTOM-EMOJI.md ▸ "Soren QA coverage") ───────────────────
+// The dump's `emoji` section is the only thing the harness trusts: it reads what each client says it
+// holds and rendered, and these functions only DECIDE over that — no I/O, unit-tested.
+
+import { deflateSync } from 'node:zlib';
+
+/** CRC-32 for PNG chunks. */
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
+  return t;
+})();
+const crc32 = (buf) => { let c = 0xffffffff; for (const b of buf) c = CRC_TABLE[(c ^ b) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+
+function pngChunk(type, data) {
+  const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+  const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+  const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(body));
+  return Buffer.concat([len, body, crc]);
+}
+
+/** A real, decodable solid-colour PNG (`rgb` = [r,g,b]). `pad` adds an ancillary chunk of that many
+ *  bytes, to build a deliberately over-cap image without changing its dimensions. */
+export function makePng(w = 64, h = 64, rgb = [220, 40, 90], pad = 0) {
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr.set([8, 2, 0, 0, 0], 8);
+  const row = Buffer.concat([Buffer.from([0]), Buffer.from(Array.from({ length: w }, () => rgb).flat())]);
+  const raw = Buffer.concat(Array.from({ length: h }, () => row));
+  const parts = [Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), pngChunk('IHDR', ihdr)];
+  if (pad > 0) parts.push(pngChunk('tEXt', Buffer.concat([Buffer.from('pad\0'), Buffer.alloc(pad, 0x61)])));
+  parts.push(pngChunk('IDAT', deflateSync(raw)), pngChunk('IEND', Buffer.alloc(0)));
+  return Buffer.concat(parts);
+}
+
+/** LZW-encode palette indices with min code size 8, clearing before the code width can grow. */
+function lzw8(indices) {
+  const out = []; let acc = 0, bits = 0;
+  const put = (code) => { acc |= code << bits; bits += 9; while (bits >= 8) { out.push(acc & 255); acc >>>= 8; bits -= 8; } };
+  put(256);
+  let n = 0;
+  for (const px of indices) { put(px); if (++n % 250 === 0) put(256); }
+  put(257);
+  if (bits > 0) out.push(acc & 255);
+  const blocks = [];
+  for (let i = 0; i < out.length; i += 255) { const c = out.slice(i, i + 255); blocks.push(c.length, ...c); }
+  return Buffer.from([...blocks, 0]);
+}
+
+/** A real, decodable animated GIF: `colors.length` solid frames of w×h looping forever, 100 ms each. */
+export function makeGif(w = 32, h = 32, colors = [[220, 40, 90], [40, 120, 220]]) {
+  const palette = Buffer.alloc(256 * 3);
+  colors.forEach((c, i) => palette.set(c, i * 3));
+  const head = Buffer.alloc(13);
+  head.write('GIF89a'); head.writeUInt16LE(w, 6); head.writeUInt16LE(h, 8); head[10] = 0xf7;
+  const parts = [head, palette, Buffer.from([0x21, 0xff, 0x0b, ...Buffer.from('NETSCAPE2.0'), 3, 1, 0, 0, 0])];
+  colors.forEach((_, i) => {
+    parts.push(Buffer.from([0x21, 0xf9, 4, 0x04, 10, 0, 0, 0]));
+    const d = Buffer.alloc(10); d[0] = 0x2c; d.writeUInt16LE(w, 5); d.writeUInt16LE(h, 7);
+    parts.push(d, Buffer.from([8]), lzw8(new Array(w * h).fill(i)));
+  });
+  parts.push(Buffer.from([0x3b]));
+  return Buffer.concat(parts);
+}
+
+/** Caps from the client contract (bytes). */
+export const EMOJI_CAPS = { staticEmoji: 256 * 1024, animatedEmoji: 2 * 1024 * 1024, gifReaction: 2 * 1024 * 1024, gifPost: 16 * 1024 * 1024 };
+
+const section = (d) => (d && typeof d.emoji === 'object' && d.emoji) || {};
+const setOf = (d) => (Array.isArray(section(d).circle_set) ? section(d).circle_set : []);
+
+/** `name:ref` keys of a dump's circle emoji set, sorted. */
+export function emojiSetKeys(dump) {
+  return setOf(dump).map((e) => `${e.name}:${e.ref}`).sort();
+}
+
+/** The dump holds every named emoji (and, when `animated` is given, with that flag). */
+export function hasEmoji(dump, name, animated) {
+  const e = setOf(dump).find((x) => x.name === name);
+  return !!e && (animated === undefined || !!e.animated === animated);
+}
+
+/** Every dump shows the SAME set (names + refs) — convergence, not just "contains". */
+export function setsAgree(dumps) {
+  const keys = dumps.filter(Boolean).map((d) => JSON.stringify(emojiSetKeys(d)));
+  return keys.length > 0 && keys.every((k) => k === keys[0]);
+}
+
+/** Inline token resolution moved the right way: `resolved` rose by at least `min`, and `unresolved`
+ *  did not rise (an unresolved token is a broken emoji on screen). */
+export function inlineResolved(before, after, min = 1) {
+  const b = section(before).inline || {}, a = section(after).inline || {};
+  const dr = num(a.resolved) - num(b.resolved), du = num(a.unresolved) - num(b.unresolved);
+  return { ok: dr >= min && du <= 0, resolved: dr, unresolved: du };
+}
+
+/** Reaction chips of each kind rose by at least the given counts. */
+export function chipsRose(before, after, want = {}) {
+  const b = section(before).reaction_chips || {}, a = section(after).reaction_chips || {};
+  const got = { emoji: delta(b, a, 'emoji'), custom: delta(b, a, 'custom'), gif: delta(b, a, 'gif') };
+  return { ok: Object.entries(want).every(([k, v]) => got[k] >= v), got };
+}
+
+/** What the motion policy must look like in a dump for a given Settings → Motion mode.
+ *  tap / never: nothing may be animating on its own. auto: never more than one large GIF at a time. */
+export function motionVerdict(dump, mode) {
+  const m = section(dump).motion || {};
+  if (m.mode !== mode) return { ok: false, reason: `mode is ${JSON.stringify(m.mode)}, expected ${mode}` };
+  if (mode !== 'auto' && num(m.playing) !== 0) return { ok: false, reason: `${num(m.playing)} animating under ${mode}` };
+  if (num(m.max_playing_large) > 1) return { ok: false, reason: `${num(m.max_playing_large)} large GIFs played at once` };
+  return { ok: true, reason: '' };
+}
+
+/** Auto mode's life cycle: it did animate at some point and then came to rest (finite play). */
+export function settledToRest(dump) {
+  const m = section(dump).motion || {};
+  return num(m.playing) === 0 && num(m.resting) >= 1;
+}
+
+/** The staged/sent GIF kept its animation, and respected the cap. */
+export function gifVerdict(dump, cap = EMOJI_CAPS.gifPost) {
+  const g = section(dump).last_gif || {};
+  if (!g.attached) return { ok: false, reason: 'no GIF attached' };
+  if (!g.animated) return { ok: false, reason: 'GIF lost its animation' };
+  if (num(g.bytes) <= 0 || num(g.bytes) > cap) return { ok: false, reason: `${num(g.bytes)} bytes vs cap ${cap}` };
+  return { ok: true, reason: '' };
+}
+
+/** A rejected op must name an error and leave every set exactly as it was. */
+export function rejectedCleanly(beforeDumps, afterDumps, lastOp) {
+  const sameSets = beforeDumps.length === afterDumps.length
+    && beforeDumps.every((b, i) => JSON.stringify(emojiSetKeys(b)) === JSON.stringify(emojiSetKeys(afterDumps[i])));
+  return { ok: !!(lastOp && lastOp.error) && sameSets, hasError: !!(lastOp && lastOp.error), sameSets };
+}
+
+/** The relay served what `haven-relay emoji add` published: manifest verifies, image hash matches. */
+export function relayPackServed(listing, name) {
+  const e = (listing?.entries || []).find((x) => x.name === name);
+  return !!e && listing.verified === true && e.image_ok === true;
+}
+
+/** The `:name#ref8:` reaction/inline token a client derives for an emoji — the same rule as
+ *  `haven_p2p::emoji::custom_reaction` (first 8 hex digits of the ref, lowercased). */
+export function emojiToken(name, ref) {
+  const hex = String(ref || '').replace(/[^0-9a-fA-F]/g, '').slice(0, 8).toLowerCase();
+  return /^[a-z0-9_-]{1,32}$/.test(name) && hex.length === 8 ? `:${name}#${hex}:` : null;
+}
+
+/** A name the harness can use for a given run: lowercase, within the name grammar. */
+export function emojiName(tag, kind) {
+  return `${String(tag).toLowerCase().replace(/[^a-z0-9]/g, '').slice(-8)}${kind}`.slice(0, 32);
+}

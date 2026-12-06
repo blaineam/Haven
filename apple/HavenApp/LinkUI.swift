@@ -403,6 +403,8 @@ struct LinkedText: View {
     let text: String
     var font: Font = .body
     var showsPreview: Bool = true
+    /// The circle whose custom emoji `:name#ref8:` tokens in this text resolve against.
+    var circleId: String? = nil
 
     var body: some View {
         let urls = LinkScanner.urls(in: text)
@@ -415,8 +417,10 @@ struct LinkedText: View {
         let shown = previewed.map { Self.stripping($0, from: text) } ?? text
         VStack(alignment: .leading, spacing: 8) {
             if !shown.isEmpty {
-                Text(Self.attributed(shown))
-                    .font(font)
+                // Custom emoji in the text draw inline (or jumbo when the text is only emoji); plain
+                // text takes the unchanged `Text(attributed)` path inside `EmojiAwareText`.
+                EmojiAwareText(text: shown, circleId: circleId ?? FeedStore.shared.activeCircleId, font: font,
+                               emojiSize: font == .caption ? 15 : 20, style: { Self.attributed($0) })
                     // Route link taps in-app: a Haven link goes straight to the post/profile, and
                     // anything else opens in the in-app browser rather than leaving Haven.
                     .environment(\.openURL, OpenURLAction { url in

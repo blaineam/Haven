@@ -245,7 +245,7 @@ struct MessagesView: View {
                 // Most RECENT message by time — `.last` alone is storage order, not chronological,
                 // so it was showing the wrong (often first) message.
                 if let last = store.messages(in: circleId).max(by: { $0.createdAt < $1.createdAt }) {
-                    Text(last.unsent ? "Message unsent" : (SecretMessages.isSecret(last.body) ? "🔒 Secret message" : last.body))
+                    Text(last.unsent ? "Message unsent" : (SecretMessages.isSecret(last.body) ? "🔒 Secret message" : EmojiToken.plain(last.body)))
                         .font(.caption)
                         .foregroundStyle(unread > 0 ? .primary : .secondary)
                         .lineLimit(1)
@@ -444,6 +444,7 @@ struct DMThreadView: View {
     @State private var attachedMedia: [String] = []
     @State private var attachedTrack: TrackRefFfi?
     @State private var showMedia = false
+    @State private var showMyGifs = false
     @State private var showSongs = false
     @State private var showAudio = false
     @State private var zoom: ZoomTarget?
@@ -683,9 +684,13 @@ struct DMThreadView: View {
         .onChange(of: store.postTick) { store.markThreadRead(circleId) }
         .onDisappear { store.markThreadRead(circleId) }
         .onDisappear { MusicPlayback.shared.stop() }   // leaving the thread silences any DM song
+        .onAppear { store.refreshEmojiSet(circleId) }   // this thread's custom emoji
         .havenFullScreenCover(item: $zoom, wide: true) { t in MediaZoomViewer(target: t) }
         .sheet(item: $reactTarget) { t in
-            ReactionPicker { e in store.reactMessage(in: circleId, t.id, e) }
+            ReactionPicker(circleId: circleId, onPick: { e in store.reactMessage(in: circleId, t.id, e) }, onPickGif: { data in
+                let cid = circleId, target = t.id
+                Task { _ = await FeedStore.shared.reactGif(circleId: cid, target: target, data: data) }
+            })
         }
         .sheet(item: $backupDetailRefs) { b in
             BackupDetailView(refs: b.refs, circleId: circleId)
@@ -765,7 +770,8 @@ struct DMThreadView: View {
         let stillRef: String? = hasFile ? ref
             : posterRef.flatMap { MediaStore.shared.hasLocalFile($0) ? $0 : nil }
         if let stillRef {
-            FeedImage(ref: stillRef, maxDimension: max(maxW, maxH) * 3, contentMode: .fill) {
+            FeedMediaImage(ref: stillRef, circleId: circleId, maxDimension: max(maxW, maxH) * 3, contentMode: .fill,
+                           allowAnimation: maxW >= 200 && !isVid) {
                 RoundedRectangle(cornerRadius: corner).fill(Color(.secondarySystemFill))
             }
                 .frame(maxWidth: maxW, maxHeight: maxH)
@@ -863,7 +869,7 @@ struct DMThreadView: View {
                     let previewed = storyRef == nil ? LinkScanner.urls(in: m.body).first : nil
                     let shown = Self.dmShownBody(m.body, storyRaw: storyRef?.raw, previewed: previewed)
                     if !shown.isEmpty {
-                        Text(shown)
+                        EmojiAwareText(text: shown, circleId: circleId, font: .body, emojiSize: 20)
                             .padding(.horizontal, 12).padding(.vertical, 8)
                             .background(m.isMe ? AnyShapeStyle(HavenTheme.brand) : AnyShapeStyle(Color(.secondarySystemBackground)),
                                         in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -878,8 +884,10 @@ struct DMThreadView: View {
                 if !m.reactions.isEmpty {
                     HStack(spacing: 4) {
                         ForEach(m.reactions, id: \.emoji) { r in
-                            Text("\(r.emoji)\(r.count > 1 ? " \(r.count)" : "")")
-                                .font(.caption2)
+                            HStack(spacing: 3) {
+                                ReactionLabel(emoji: r.emoji, circleId: circleId, font: .caption2, height: 13)
+                                if r.count > 1 { Text("\(r.count)").font(.caption2) }
+                            }
                                 .padding(.horizontal, 6).padding(.vertical, 2)
                                 .background(Color(.tertiarySystemFill), in: Capsule())
                         }
@@ -1037,9 +1045,12 @@ struct DMThreadView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .defaultScrollAnchor(.leading)
             }
+            EmojiSuggestionStrip(text: $text, circleId: circleId)
+            PasteImageChip { attachedMedia.append($0) }
             HStack(spacing: 10) {
                 Menu {
                     Button { showMedia = true } label: { Label("Photo or video", systemImage: "photo") }
+                    GifAttachMenuItems(onRef: { attachedMedia.append($0) }, showMyGifs: $showMyGifs)
                     Button { showAudio = true } label: { Label("Voice message", systemImage: "mic") }
                     Button { showSongs = true } label: { Label("Song", systemImage: "music.note") }
                     Button { secret.toggle() } label: { Label(secret ? "Secret: on" : "Send secretly", systemImage: secret ? "lock.fill" : "lock") }
@@ -1059,6 +1070,7 @@ struct DMThreadView: View {
                 #endif
                 TextField(secret ? "Secret message…" : "Message…", text: $text, axis: .vertical)
                     .accessibilityIdentifier("dmComposeField")
+                    .acceptsPastedImages { attachedMedia.append($0) }   // a GIF from the system keyboard
                     .focused($focused)
                     .textFieldStyle(.plain)   // drop macOS's default field border (was doubling with the glass)
                     .padding(.horizontal, 14).padding(.vertical, 10)
@@ -1081,6 +1093,11 @@ struct DMThreadView: View {
         // contentShape keeps the whole bar tappable without one.
         .contentShape(Rectangle())
         .sheet(isPresented: $showMedia) { MediaPicker { refs in attachedMedia.append(contentsOf: refs) }.macSheetFrame() }
+        .sheet(isPresented: $showMyGifs) {
+            MyGifsPicker { _, data in
+                Task { @MainActor in if case .success(let r) = await AnimatedAttachment.ingest(data) { attachedMedia.append(r.ref) } }
+            }.macSheetFrame()
+        }
         .sheet(isPresented: $showSongs) {
             SongPicker(onPick: { t in attachedTrack = t },
                        suggestFor: (media: attachedMedia, caption: text)).macSheetFrame()

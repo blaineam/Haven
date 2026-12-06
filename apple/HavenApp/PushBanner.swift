@@ -64,7 +64,7 @@ enum PushBanner: Sendable {
             if hasMedia { return isGroup ? "Sent the group a photo" : "Sent a photo" }
             return isGroup ? "Messaged the group" : "Sent you a message"
         case .reaction(let emoji, let isDM):
-            let e = emoji.isEmpty ? "👍" : emoji
+            let e = ReactionKind.activityText(emoji)
             return isDM ? "Reacted \(e) to your message" : "Reacted \(e) to your post"
         case .comment(let preview, let isDM, let circle):
             if let p = Self.clip(preview), !p.isEmpty {
@@ -114,7 +114,7 @@ enum PushBanner: Sendable {
     /// Optional reaction emoji for the wire field `e`.
     var emoji: String? {
         switch self {
-        case .reaction(let emoji, _): return emoji.isEmpty ? nil : emoji
+        case .reaction(let emoji, _): return emoji.isEmpty ? nil : ReactionKind.activityText(emoji)
         case .tagged(let inner, _, _): return inner.emoji
         default: return nil
         }
@@ -166,6 +166,8 @@ enum PushBanner: Sendable {
         }
         // Secret messages must never leak their plaintext into a lock-screen banner.
         if s.hasPrefix("\u{2}") { return "🔒 Secret message" }
+        // A custom emoji token (`:name#ref8:`) reads as `:name:` on a lock screen — never as wire syntax.
+        s = EmojiToken.plain(s)
         s = s.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
         if s.count > limit {
             let end = s.index(s.startIndex, offsetBy: limit)

@@ -31,12 +31,12 @@ struct ReactionDetailView: View {
                             }
                             if mine(r), let onUnreact {
                                 Button(role: .destructive) { onUnreact(r.emoji); dismiss() } label: {
-                                    Label("Remove my \(r.emoji)", systemImage: "minus.circle")
+                                    Label("Remove my \(ReactionKind.activityText(r.emoji))", systemImage: "minus.circle")
                                 }
                                 .listRowBackground(Color.clear)
                             }
                         } header: {
-                            Text("\(r.emoji)   \(r.count)").font(.title3)
+                            HStack(spacing: 8) { ReactionLabel(emoji: r.emoji, circleId: FeedStore.shared.activeCircleId, font: .title3, height: 26); Text("\(r.count)").font(.title3) }
                         }
                     }
                 }
@@ -57,7 +57,7 @@ struct ReactionDetailView: View {
         VStack(alignment: .leading, spacing: 16) {
             ForEach(reactions, id: \.emoji) { r in
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("\(r.emoji)   \(r.count)").font(.title3)
+                    HStack(spacing: 8) { ReactionLabel(emoji: r.emoji, circleId: FeedStore.shared.activeCircleId, font: .title3, height: 26); Text("\(r.count)").font(.title3) }
                     ForEach(r.authors, id: \.self) { hex in
                         HStack(spacing: 10) {
                             avatar(hex)
@@ -67,7 +67,7 @@ struct ReactionDetailView: View {
                     }
                     if mine(r), let onUnreact {
                         Button { onUnreact(r.emoji); dismiss() } label: {
-                            Label("Remove my \(r.emoji)", systemImage: "minus.circle")
+                            Label("Remove my \(ReactionKind.activityText(r.emoji))", systemImage: "minus.circle")
                         }
                         .buttonStyle(GlassPillButtonStyle(tint: .red))
                     }

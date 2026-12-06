@@ -422,6 +422,7 @@ struct PostMediaView: View {
                     if let url = shareURL(ref) {
                         ShareLink(item: url) { Label("Share…", systemImage: "square.and.arrow.up") }
                     }
+                    SaveToMyGifsButton(ref: ref)
                     keepOnDeviceButton(ref)
                 }
         }
@@ -542,7 +543,9 @@ struct PostMediaView: View {
                 // it decodes OFF the main thread and swaps into only itself, so a fast flick never hitches on
                 // a main-thread decode AND a finished decode never triggers a feed-wide refresh (the flash of
                 // already-shown media + re-rasterized blurs). Zoom uses full-res. Shows the whole image (fit).
-                FeedImage(ref: ref, maxDimension: 1200, contentMode: .fit) { mediaLoadingPlaceholder(ref) }
+                // An animated image (a GIF) animates here under the calm-playback rules; a still takes
+                // the unchanged FeedImage path inside FeedMediaImage.
+                FeedMediaImage(ref: ref, circleId: feed.activeCircleId, maxDimension: 1200, contentMode: .fit) { mediaLoadingPlaceholder(ref) }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background { pageBackdrop(ref, containerAspect: containerAspect) }
             }

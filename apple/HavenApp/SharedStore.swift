@@ -2204,6 +2204,13 @@ enum SharedStore {
         } catch { qaCount(base, "getFail"); return .failure(error) }
     }
 
+    /// One signed GET of a store key for callers outside this type (relay emoji packs). Nil on a
+    /// miss, a refusal or any failure — the caller treats all three as "not available here".
+    static func relayGet(base: String, token: String, key: String) async -> Data? {
+        if case .success(let d) = await httpGet(base, token, key) { return d }
+        return nil
+    }
+
     /// GET the closing bytes of one key. A relay that honors `Range` sends those (`partial`); an
     /// older one sends the whole body.
     private static func httpGetTail(_ base: String, _ token: String, _ key: String) async

@@ -120,7 +120,7 @@ enum CarPlayConversations {
     private static func lineText(_ m: MessagingMessage, unread: Bool, detail: SharedNotificationPrivacy.Detail) -> String {
         guard detail == .full else { return MessagingPrivacy.preview(of: m, locked: false, unread: unread, detail: detail) }
         if m.unsent { return MessagingText.unsent }
-        let text = MessagingPrivacy.truncate(m.body, limit: detailTextLimit)
+        let text = MessagingPrivacy.truncate(EmojiToken.plain(m.body), limit: detailTextLimit)
         return text.isEmpty ? m.attachmentPhrase : text
     }
 

@@ -174,7 +174,7 @@ struct ActivityView: View {
 
     private func line(_ e: ActivityStore.Entry) -> String {
         switch e.kind {
-        case "react":   return "Reacted \(e.emoji ?? "👍")"
+        case "react":   return "Reacted \(ReactionKind.activityText(e.emoji))"
         case "comment": return e.snippet.isEmpty ? "Left a comment" : "Commented: \(e.snippet)"
         case "vote":    return "Voted on your poll"
         case "story":   return "Shared a story"

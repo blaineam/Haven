@@ -98,7 +98,7 @@ final class WatchSessionManager: NSObject, WCSessionDelegate {
             WatchMessage(id: item.id,
                          author: authorName(item),
                          isMe: item.isMe,
-                         body: item.unsent ? "Message unsent" : item.body,
+                         body: item.unsent ? "Message unsent" : EmojiToken.plain(item.body),
                          timestamp: item.createdAt,
                          hasMedia: !item.media.isEmpty,
                          reactions: reactionSummary(item.reactions),
@@ -133,14 +133,14 @@ final class WatchSessionManager: NSObject, WCSessionDelegate {
     private static func preview(_ item: FeedItemFfi?) -> String {
         guard let item else { return "" }
         if item.unsent { return "Message unsent" }
-        if !item.body.isEmpty { return item.body }
+        if !item.body.isEmpty { return EmojiToken.plain(item.body) }
         if !item.media.isEmpty { return "📎 Attachment" }
         if item.music != nil { return "🎵 Song" }
         return ""
     }
 
     private static func reactionSummary(_ reactions: [ReactionFfi]) -> String {
-        reactions.map { "\($0.emoji)\($0.count)" }.joined(separator: " ")
+        reactions.map { "\(ReactionKind.activityText($0.emoji))\($0.count)" }.joined(separator: " ")
     }
 
     private static func nowMs() -> UInt64 { UInt64(Date().timeIntervalSince1970 * 1000) }

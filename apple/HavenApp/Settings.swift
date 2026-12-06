@@ -293,6 +293,7 @@ struct SettingsView: View {
                     }
                 }
                 AppearanceSection()
+                MotionSection()
                 Section {
                     Toggle("Save your posts to Photos", isOn: $settings.saveToPhotos)
                         .tint(HavenTheme.pink)

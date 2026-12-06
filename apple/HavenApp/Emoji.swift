@@ -80,15 +80,27 @@ enum EmojiDrawProbe {
     }
 }
 
-/// Reaction picker: your most-used first, search by name, then the full Unicode set. Long-press
-/// (right-click on Mac) an emoji that has skin-tone or gender variants to pick one.
+/// Reaction picker with three tabs: **Emoji** (every Unicode emoji, search, long-press variants),
+/// **Custom** (this circle's emoji + relay packs, add your own) and **GIF** (My GIFs, ≤ 2 MB each).
 struct ReactionPicker: View {
+    /// The circle being reacted in — whose custom emoji the Custom tab lists. Defaults to the active circle.
+    var circleId: String? = nil
     var onPick: (String) -> Void
+    /// A chosen GIF's bytes. Nil hides the GIF tab (callers that can't send a GIF reaction).
+    var onPickGif: ((Data) -> Void)? = nil
+
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var store = EmojiStore.shared
+    @ObservedObject private var custom = CustomEmojiStore.shared
+    @ObservedObject private var packs = RelayEmojiPacks.shared
     @State private var query = ""
+    @State private var tab: Tab = .emoji
+    @State private var showAdd = false
+
+    enum Tab: String, CaseIterable { case emoji = "Emoji", custom = "Custom", gif = "GIF" }
 
     private let cols = Array(repeating: GridItem(.flexible(), spacing: 6), count: 8)
+    private var cid: String { circleId ?? FeedStore.shared.activeCircleId }
 
     var body: some View {
         #if os(macOS)
@@ -108,15 +120,31 @@ struct ReactionPicker: View {
         #endif
     }
 
+    private var tabs: [Tab] { onPickGif == nil ? [.emoji, .custom] : Tab.allCases }
+
     private var content: some View {
         VStack(alignment: .leading, spacing: 14) {
-            TextField("Search emoji", text: $query)
-                .textFieldStyle(.roundedBorder)
-                .autocorrectionDisabled()
-                .accessibilityIdentifier("reaction.search")
-            grid
+            Picker("", selection: $tab) {
+                ForEach(tabs, id: \.self) { Text(LocalizedStringKey($0.rawValue)).tag($0) }
+            }
+            .pickerStyle(.segmented).labelsHidden()
+            .accessibilityIdentifier("reaction.tabs")
+            switch tab {
+            case .emoji:
+                TextField("Search emoji", text: $query)
+                    .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled()
+                    .accessibilityIdentifier("reaction.search")
+                grid
+            case .custom: customTab
+            case .gif: gifTab
+            }
         }
+        .task { RelayEmojiPacks.shared.refreshIfStale() }
+        .sheet(isPresented: $showAdd) { AddEmojiSheet(circleId: cid).macSheetFrame() }
     }
+
+    // MARK: Emoji
 
     private var grid: some View {
         LazyVStack(alignment: .leading, spacing: 18, pinnedViews: []) {
@@ -144,7 +172,7 @@ struct ReactionPicker: View {
 
     private func section(_ title: String, _ items: [EmojiCatalog.Item]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Text(LocalizedStringKey(title)).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             LazyVGrid(columns: cols, spacing: 8) {
                 ForEach(items) { item in
                     Button { pick(item.glyph) } label: { Text(item.glyph).font(.system(size: 30)) }
@@ -160,5 +188,71 @@ struct ReactionPicker: View {
                 }
             }
         }
+    }
+
+    // MARK: Custom
+
+    private var customTab: some View {
+        let own = custom.circleSet(cid)
+        return VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("This circle").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                LazyVGrid(columns: cols, spacing: 8) {
+                    Button { showAdd = true } label: {
+                        Image(systemName: "plus").font(.title2).frame(width: 40, height: 40)
+                            .background(Color.secondary.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(PressableStyle())
+                    .accessibilityIdentifier("reaction.addEmoji")
+                    .accessibilityLabel("Add emoji")
+                    ForEach(own, id: \.name) { e in customCell(e) }
+                }
+                if own.isEmpty {
+                    Text("Add an emoji and everyone in this circle can use it.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            ForEach(packs.packs.filter { $0.trusted && $0.verified && !$0.entries.isEmpty }) { p in
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(p.relayName.isEmpty ? p.name : "\(p.name) · \(p.relayName)")
+                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    LazyVGrid(columns: cols, spacing: 8) {
+                        ForEach(p.entries, id: \.name) { e in customCell(e) }
+                    }
+                }
+            }
+            ForEach(packs.packs.filter { !$0.trusted && $0.verified }) { p in
+                HStack {
+                    Text("New pack “\(p.name)” from \(p.relayName)").font(.caption)
+                    Spacer()
+                    Button("Trust") { packs.trust(p.packId) }.buttonStyle(.bordered).controlSize(.small)
+                }
+            }
+        }
+    }
+
+    private func customCell(_ e: EmojiSetEntry) -> some View {
+        let mine = e.packId == nil && e.author == FeedStore.shared.myAccountHex
+        return Button { pick(e.token) } label: {
+            CustomEmojiImage(source: custom.source(for: e, circleId: cid), height: 36)
+                .frame(width: 40, height: 40)
+        }
+        .buttonStyle(PressableStyle())
+        .accessibilityIdentifier("reaction.custom.\(e.name)")
+        .accessibilityLabel(":\(e.name):")
+        .contextMenu {
+            Text(":\(e.name):")
+            if mine { Button("Remove", role: .destructive) { FeedStore.shared.removeCustomEmoji(circleId: cid, name: e.name) } }
+        }
+    }
+
+    // MARK: GIF
+
+    @ViewBuilder private var gifTab: some View {
+        MyGifsPicker(limit: EmojiLimits.reactionBytes) { _, data in
+            onPickGif?(data)
+            dismiss()
+        }
+        .frame(minHeight: 280)
     }
 }

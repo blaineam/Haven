@@ -2214,8 +2214,9 @@ final class FeedStore: ObservableObject {
     /// The awaitable form: true once the message is sealed and handed to every transport (the
     /// share-sheet drain and the QA driver wait for this; the UI fires and forgets).
     @discardableResult
-    func authorMessage(to circleId: String, _ body: String, media rawMedia: [String], music: TrackRefFfi?, retentionSecs: UInt64? = nil) async -> Bool {
+    func authorMessage(to circleId: String, _ rawBody: String, media rawMedia: [String], music: TrackRefFfi?, retentionSecs: UInt64? = nil) async -> Bool {
         let media = withPreviewMarkers(withThumbMarkers(rawMedia))
+        let body = CustomEmojiStore.shared.rewrite(rawBody, circleId: circleId)   // `:name:` → `:name#ref8:` on the wire
         let ts = now()
         guard let engine else { return false }
         await awaitPendingCircleOp(circleId)   // a DM opened a moment ago must exist before we post into it
@@ -2253,9 +2254,10 @@ final class FeedStore: ObservableObject {
     /// (see the tests in `haven-p2p`'s `social.rs`). This defaulted to empty, so editing the text of
     /// a DM that had a photo or a song deleted it for both people. DMs carry attachments exactly
     /// like posts do; the empty array was only ever right for a message that had none.
-    func editMessage(in circleId: String, _ id: String, _ body: String,
+    func editMessage(in circleId: String, _ id: String, _ rawBody: String,
                      media: [String] = [], music: TrackRefFfi? = nil) {
         guard let engine else { return }
+        let body = CustomEmojiStore.shared.rewrite(rawBody, circleId: circleId)
         let ts = now()
         Task { @MainActor [weak self] in
             guard let self, let a = await self.authorEvent(engine, circleId: circleId, createdAt: nil, { s in
@@ -3803,8 +3805,8 @@ final class FeedStore: ObservableObject {
         // store call the UI's circle picker uses, then author normally. Nothing is restored —
         // the QA fleet doesn't care which circle stays selected. A missing or unknown id keeps
         // current behavior (author into whatever circle is active).
-        if ["post", "story", "file", "music_post"].contains(op) {
-            let target = str("circle_id")
+        if ["post", "story", "file", "music_post", "gif_post", "emoji_add", "emoji_remove"].contains(op) {
+            let target = str("circle_id").isEmpty ? str("circle") : str("circle_id")
             if !target.isEmpty {
                 if circles.contains(where: { $0.id == target }) {
                     setActiveCircle(target)
@@ -4052,6 +4054,51 @@ final class FeedStore: ObservableObject {
             // what happens after this point.
             HavenPerf.shared.reset()
             Self.qaReactLatency = [:]
+            qaWriteDump()
+            return
+
+        case "relay_emoji_refresh":
+            // Fetch every adopted relay's emoji packs NOW (bypassing the 15-minute poll) through the same
+            // signed relay GET the media path uses; the dump's `emoji.relay_packs` reports what verified.
+            await RelayEmojiPacks.shared.refresh()
+            try? await Task.sleep(nanoseconds: 800_000_000)   // images arrive on their own tasks
+            Self.qaLastOp = ["op": op]
+            qaWriteDump()
+            return
+
+        case "emoji_add", "emoji_remove", "gif_react", "gif_post", "motion":
+            // Custom emoji / GIF ops (docs/GIFS-AND-CUSTOM-EMOJI.md ▸ Soren QA coverage). Each rides
+            // the code the UI calls: the core's image sniffer, the caps, sealing as media, the
+            // `:name:` → token rewrite inside `postNow`. A refusal lands in the dump's `last_op.error`
+            // and changes nothing.
+            var err: String?
+            switch op {
+            case "emoji_add":
+                if let data = Data(base64Encoded: str("image_b64")) {
+                    if case .failure(let e) = await addCustomEmoji(circleId: activeCircleId, name: str("name"), imageData: data, autoFit: false) { err = e.message }
+                } else { err = "image_b64 is not base64" }
+            case "emoji_remove":
+                removeCustomEmoji(circleId: activeCircleId, name: str("name"))
+                try? await Task.sleep(nanoseconds: 400_000_000)
+            case "gif_react":
+                let target = str("target_id")
+                if let data = Data(base64Encoded: str("image_b64")), let cid = await qaFindCircleId(ofEvent: target) {
+                    if case .failure(let e) = await reactGif(circleId: cid, target: target, data: data) { err = e.message }
+                } else { err = "gif_react: target or image not found" }
+            case "gif_post":
+                if let data = Data(base64Encoded: str("image_b64")) {
+                    // Staged exactly as a keyboard paste / insert is: the same ingest, the same 16 MB cap.
+                    switch await AnimatedAttachment.ingest(data) {
+                    case .success(let r): await postNow(body, media: [r.ref])
+                    case .failure(let f): err = AnimatedAttachment.message(f)
+                    }
+                } else { err = "image_b64 is not base64" }
+            default:
+                MotionStore.shared.setMode(qa: str("mode").lowercased())
+            }
+            Self.qaLastOp = err.map { ["op": op, "error": $0] } ?? ["op": op]
+            refreshEmojiSet(activeCircleId)
+            try? await Task.sleep(nanoseconds: 300_000_000)
             qaWriteDump()
             return
 
@@ -4500,6 +4547,9 @@ final class FeedStore: ObservableObject {
                              "front_door_settled": RelayHost.shared.frontDoorSettled,
                              "fabric_rebinding": fabricRebindPending || fabricRebindInFlight],
             "relay_probe": Self.qaRelayProbe,
+            // Custom emoji / GIFs / motion (docs/GIFS-AND-CUSTOM-EMOJI.md ▸ Soren QA coverage).
+            "emoji": qaEmojiDump(snapshot),
+            "last_op": Self.qaLastOp,
             // Liveness: strictly increasing while the driver is healthy. The orchestrator watches it
             // to tell a FROZEN dump apart from a device that genuinely received nothing — they are
             // indistinguishable from the file alone, and they need opposite fixes.
@@ -4698,6 +4748,8 @@ final class FeedStore: ObservableObject {
             self.sensitiveCache.removeAll()
             self.reportsCache.removeAll()
             self.sensitiveCache[circleId] = read.sensitive
+            self.refreshEmojiSet(circleId)   // a member may have added / removed a custom emoji
+            RelayEmojiPacks.shared.refreshIfStale()
             if sensitiveChanged { SensitiveFlagsSignal.shared.bump() }
             self.reportsCache[circleId] = read.reports
             SpotlightIndex.reindexAll()       // no-op unless the user enabled Spotlight indexing
@@ -5102,10 +5154,11 @@ final class FeedStore: ObservableObject {
     /// The awaitable form of `post`: the new post's id once it is sealed and handed to every transport
     /// (nil when the engine is down or the seal failed). The QA driver dumps after it.
     @discardableResult
-    func postNow(_ body: String, media rawMedia: [String] = [], music: TrackRefFfi? = nil, retentionSecs: UInt64? = nil, story: Bool = false, muteVideo: Bool = false, circleId: String? = nil, createdAt: UInt64? = nil) async -> String? {
+    func postNow(_ rawBody: String, media rawMedia: [String] = [], music: TrackRefFfi? = nil, retentionSecs: UInt64? = nil, story: Bool = false, muteVideo: Bool = false, circleId: String? = nil, createdAt: UInt64? = nil) async -> String? {
         let media = withPreviewMarkers(withThumbMarkers(rawMedia))
         let ts = createdAt ?? now()
         let cid = circleId ?? activeCircleId
+        let body = CustomEmojiStore.shared.rewrite(rawBody, circleId: cid)   // `:name:` → `:name#ref8:` on the wire
         guard let engine else { return nil }
         await awaitPendingCircleOp(cid)
         guard let a = await authorEvent(engine, circleId: cid, createdAt: ts, { s in
@@ -5450,7 +5503,8 @@ final class FeedStore: ObservableObject {
         Task { @MainActor in await self.commentMessageNow(in: circleId, id, body, rawMedia) }
     }
     /// The awaitable form of `commentMessage` (the QA driver dumps after it).
-    func commentMessageNow(in circleId: String, _ id: String, _ body: String, _ rawMedia: [String] = []) async {
+    func commentMessageNow(in circleId: String, _ id: String, _ rawBody: String, _ rawMedia: [String] = []) async {
+        let body = CustomEmojiStore.shared.rewrite(rawBody, circleId: circleId)   // `:name:` → `:name#ref8:` on the wire
         // Same media treatment as post/sendMessage: markers so previews/thumbs exist, and
         // enqueueAuthoredMedia so the BLOB reaches the relay — a photo/voice reply used to be
         // announced while its bytes were never queued for backup anywhere.
@@ -5477,8 +5531,9 @@ final class FeedStore: ObservableObject {
     }
     /// Edit the post `id` that lives in `circleId`. When it was part of a multi-circle post (`PostGroups`) the
     /// same edit is authored into every sibling circle against that circle's own copy — automatically.
-    func edit(_ id: String, _ body: String, media rawMedia: [String] = [], music: TrackRefFfi? = nil, muteVideo: Bool = false, circleId: String? = nil) {
+    func edit(_ id: String, _ rawBody: String, media rawMedia: [String] = [], music: TrackRefFfi? = nil, muteVideo: Bool = false, circleId: String? = nil) {
         let cid = circleId ?? activeCircleId   // comment edits omit it: a comment id is never in a group
+        let body = CustomEmojiStore.shared.rewrite(rawBody, circleId: cid)
         let media = withPreviewMarkers(withThumbMarkers(rawMedia))
         let before = Set(items.first(where: { $0.id == id })?.media ?? [])   // pre-edit media, for "was a video added?"
         guard let engine else { return }
@@ -11796,3 +11851,158 @@ struct IssuedEnrollGrant {
         return asking == deviceHex.lowercased() ? grant : nil
     }
 }
+
+// MARK: - Custom emoji, GIF reactions (docs/GIFS-AND-CUSTOM-EMOJI.md)
+
+extension FeedStore {
+    /// Why an add / GIF reaction was refused, in words a person can read.
+    struct EmojiAddError: Error, Equatable { let message: String }
+
+    /// The last GIF the app staged or reacted with — `last_gif` in the QA dump.
+    static var qaLastGif: [String: Any] = [:]
+    /// The last emoji/GIF QA op and its error — `last_op` in the QA dump.
+    static var qaLastOp: [String: Any] = [:]
+
+    static func emojiEntry(_ e: CircleEmojiFfi) -> EmojiSetEntry {
+        EmojiSetEntry(name: e.name, ref: e.contentRef, animated: e.animated, width: Int(e.w), height: Int(e.h),
+                      bytes: Int(e.bytes), author: e.author, token: e.token)
+    }
+
+    /// Reload one circle's custom emoji set from the engine's reducer into `CustomEmojiStore`.
+    func refreshEmojiSet(_ circleId: String) {
+        guard let engine else { return }
+        Task { @MainActor [weak self] in
+            let set = await engine.run(readOnly: true) { s in s.circleEmoji(circleId: circleId) }
+            guard let self, self.engine === engine else { return }
+            CustomEmojiStore.shared.setCircle(circleId, set.map(Self.emojiEntry))
+        }
+    }
+
+    /// Add a custom emoji to a circle from the add sheet: the picked image is already within the caps
+    /// (`EmojiImagePrep`); the core's sniffer and cap checks run again here regardless.
+    func addCustomEmoji(circleId: String, name: String, prepared p: EmojiImagePrep.Prepared) async -> Result<Void, EmojiAddError> {
+        guard let engine else { return .failure(.init(message: String(localized: "Haven isn't ready yet."))) }
+        guard EmojiName.isValid(name) else { return .failure(.init(message: String(localized: "Use lowercase letters, numbers, - or _ (up to 32)."))) }
+        guard !CustomEmojiStore.shared.circleSet(circleId).contains(where: { $0.name == name }) else {
+            return .failure(.init(message: String(localized: "That name is already used in this circle.")))
+        }
+        // The core decides what the bytes are — never the file name or a type the picker reported.
+        guard let info = emojiSniffImage(bytes: p.data) else { return .failure(.init(message: String(localized: "Couldn't read that image."))) }
+        let cap = info.animated ? EmojiLimits.emojiAnimatedBytes : EmojiLimits.emojiStaticBytes
+        guard p.data.count <= cap, Int(max(info.w, info.h)) <= EmojiLimits.emojiMaxEdge else {
+            return .failure(.init(message: String(localized: "That image is too big. Emoji can be up to 256 px, 256 KB (2 MB if animated).")))
+        }
+        guard let ref = await MediaStore.shared.addAnimatedImage(data: p.data) else {
+            return .failure(.init(message: String(localized: "Couldn't store that image.")))
+        }
+        let ts = now()
+        guard let a = await authorEvent(engine, circleId: circleId, createdAt: nil, { s in
+            try s.addEmoji(circleId: circleId, name: name, contentRef: ref, animated: info.animated,
+                           w: info.w, h: info.h, bytes: UInt64(p.data.count), createdAt: ts)
+        }), self.engine === engine else {
+            return .failure(.init(message: String(localized: "Couldn't add that emoji.")))
+        }
+        enqueueAuthoredMedia([ref], circleId: circleId, engine: engine)   // upload before broadcast
+        broadcastEvent(circleId, a, silent: true)
+        refreshEmojiSet(circleId)
+        return .success(())
+    }
+
+    /// The raw-bytes entry (QA driver, drag-and-drop): `autoFit` runs the same resize the add sheet
+    /// does; without it, anything over the caps is refused as it arrived.
+    func addCustomEmoji(circleId: String, name: String, imageData: Data, autoFit: Bool) async -> Result<Void, EmojiAddError> {
+        if autoFit {
+            switch await Task.detached(priority: .userInitiated, operation: { EmojiImagePrep.prepare(imageData) }).value {
+            case .success(let p): return await addCustomEmoji(circleId: circleId, name: name, prepared: p)
+            case .failure: return .failure(.init(message: String(localized: "That image is too big or unreadable.")))
+            }
+        }
+        guard let info = emojiSniffImage(bytes: imageData) else { return .failure(.init(message: String(localized: "Couldn't read that image."))) }
+        return await addCustomEmoji(circleId: circleId, name: name,
+                                    prepared: .init(data: imageData, animated: info.animated, width: Int(info.w), height: Int(info.h)))
+    }
+
+    /// Remove a custom emoji you added.
+    func removeCustomEmoji(circleId: String, name: String) {
+        guard let engine else { return }
+        let ts = now()
+        Task { @MainActor [weak self] in
+            guard let self, let a = await self.authorEvent(engine, circleId: circleId, createdAt: nil, { s in
+                try s.removeEmoji(circleId: circleId, name: name, createdAt: ts)
+            }), self.engine === engine else { return }
+            self.broadcastEvent(circleId, a, silent: true)
+            self.refreshEmojiSet(circleId)
+        }
+    }
+
+    /// React with a GIF: the (≤ 2 MB, animated) image is stored as ordinary sealed media, queued for
+    /// the circle's relay BEFORE the reaction goes out, and the reaction is `gif:<ref>`.
+    func reactGif(circleId: String, target: String, data: Data) async -> Result<Void, EmojiAddError> {
+        guard let engine else { return .failure(.init(message: String(localized: "Haven isn't ready yet."))) }
+        guard let info = emojiSniffImage(bytes: data), info.animated else {
+            return .failure(.init(message: String(localized: "That isn't an animated image.")))
+        }
+        guard data.count <= EmojiLimits.reactionBytes else {
+            Self.qaLastGif = ["animated": true, "bytes": data.count, "attached": false]
+            return .failure(.init(message: String(localized: "That GIF is too big for a reaction. The limit is 2 MB.")))
+        }
+        guard let ref = await MediaStore.shared.addAnimatedImage(data: data), let reaction = ReactionKind.gifReaction(forRef: ref) else {
+            return .failure(.init(message: String(localized: "Couldn't store that GIF.")))
+        }
+        enqueueAuthoredMedia([ref], circleId: circleId, engine: engine)
+        Self.qaLastGif = ["animated": true, "bytes": data.count, "attached": true]
+        await reactMessageNow(in: circleId, target, reaction)
+        return .success(())
+    }
+}
+
+#if DEBUG
+extension FeedStore {
+    /// The dump's `emoji` section — exact shape in docs/GIFS-AND-CUSTOM-EMOJI.md ▸ Soren QA coverage.
+    private func qaEmojiDump(_ snapshot: [QaCircleSnapshot]) -> [String: Any] {
+        let store = CustomEmojiStore.shared
+        var resolved = 0, unresolved = 0
+        var chips = (emoji: 0, custom: 0, gif: 0)
+        func count(body: String, circleId: String) {
+            for seg in EmojiToken.segments(body) {
+                if case .emoji(let n, let r) = seg {
+                    if store.resolve(name: n, ref8: r, circleId: circleId) != nil { resolved += 1 } else { unresolved += 1 }
+                }
+            }
+        }
+        func count(reactions: [ReactionFfi]) {
+            for r in reactions {
+                switch ReactionKind.parse(r.emoji) {
+                case .custom?: chips.custom += 1
+                case .gif?: chips.gif += 1
+                default: chips.emoji += 1
+                }
+            }
+        }
+        for snap in snapshot {
+            for item in snap.items where !item.unsent {
+                count(body: item.body, circleId: snap.circle.id)
+                count(reactions: item.reactions)
+                for c in item.comments {
+                    count(body: c.body, circleId: snap.circle.id)
+                    count(reactions: c.reactions)
+                }
+            }
+        }
+        let m = AnimationCoordinator.shared.qaCounts
+        let last = Self.qaLastGif
+        return [
+            "circle_set": store.circleSet(activeCircleId).map {
+                ["name": $0.name, "ref": $0.ref, "animated": $0.animated, "bytes": $0.bytes] as [String: Any]
+            },
+            "inline": ["resolved": resolved, "unresolved": unresolved],
+            "relay_packs": RelayEmojiPacks.shared.qaDump(),
+            "reaction_chips": ["emoji": chips.emoji, "custom": chips.custom, "gif": chips.gif],
+            "motion": ["mode": MotionStore.shared.qaName, "playing": m.playing, "resting": m.resting,
+                       "max_playing_large": m.maxPlayingLarge] as [String: Any],
+            "last_gif": ["animated": (last["animated"] as? Bool) ?? false, "bytes": (last["bytes"] as? Int) ?? 0,
+                         "attached": (last["attached"] as? Bool) ?? false] as [String: Any],
+        ]
+    }
+}
+#endif

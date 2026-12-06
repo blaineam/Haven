@@ -296,6 +296,7 @@ struct FeedView: View {
     @State private var showFilesImporter = false   // pick media from the Files app (iOS/iPadOS)
     @State private var showFilePicker = false      // macOS file browser (NSOpenPanel)
     @State private var showMediaPicker = false
+    @State private var showMyGifs = false
     @State private var showAudioRecorder = false
     @State private var showCamera = false
     @State private var showSongPicker = false
@@ -616,6 +617,11 @@ struct FeedView: View {
                 FilePicker { refs in attachedMedia.append(contentsOf: refs) }.macSheetFrame()
             }
             #endif
+            .sheet(isPresented: $showMyGifs) {
+                MyGifsPicker { _, data in
+                    Task { @MainActor in if case .success(let r) = await AnimatedAttachment.ingest(data) { attachedMedia.append(r.ref) } }
+                }.macSheetFrame()
+            }
             .sheet(isPresented: $showLocationPicker) {
                 LocationPicker { ref in attachedMedia.append(ref) }.macSheetClose()
             }
@@ -787,6 +793,8 @@ struct FeedView: View {
                 // Delivery light: tap the yellow/red pill to dive into live sync detail (sent/received/waiting).
                 HStack { Spacer(); SyncStatusBadge(circleId: store.activeCircleId) }
                 MediaProcessingCard()   // spinner while a video encodes — see MediaProcessing
+                EmojiSuggestionStrip(text: $compose, circleId: store.activeCircleId)
+                PasteImageChip { attachedMedia.append($0) }
                 if !attachedMedia.isEmpty || pendingMedia > 0 || attachedTrack != nil || composeRetention != nil { attachmentTray }
                 // Opt-in location tag — only when a photo/video with GPS is attached. Default off.
                 if MediaStore.shared.anyLocated(attachedMedia) {
@@ -813,6 +821,7 @@ struct FeedView: View {
                             #endif
                         } label: { Label("Files…", systemImage: "folder") }
                         Button { showCamera = true } label: { Label("Camera", systemImage: "camera") }
+                        GifAttachMenuItems(onRef: { attachedMedia.append($0) }, showMyGifs: $showMyGifs)
                         Button { showSongPicker = true } label: { Label("Add a song", systemImage: "music.note") }
                         Button { showLocationPicker = true } label: { Label("Pin a location", systemImage: "mappin.and.ellipse") }
                         Divider()
@@ -841,6 +850,7 @@ struct FeedView: View {
                     // to one person. The placeholder names the circle; the labeled Post pill does the rest.
                     TextField(ComposerAudience.postPlaceholder(store.activeCircleTitle), text: $compose, axis: .vertical)
                         .accessibilityIdentifier("composeField")
+                        .acceptsPastedImages { attachedMedia.append($0) }   // a GIF from the system keyboard
                         .focused($composeFocused)
                         .textFieldStyle(.plain)   // drop the macOS system focus ring/border — matches iOS
                         .padding(.horizontal, 14).padding(.vertical, 10)
@@ -919,6 +929,14 @@ struct FeedView: View {
                         guard !bundle.isEmpty else { return }
                         attachedMedia.append(contentsOf: bundle.mediaRefs)
                     }
+                }
+            } else if p.hasItemConformingToTypeIdentifier(UTType.gif.identifier) || p.hasItemConformingToTypeIdentifier(UTType.webP.identifier) {
+                // An animated image dropped in keeps its frames: ingest the ORIGINAL bytes, never a flattened bitmap.
+                handled = true
+                let type = p.hasItemConformingToTypeIdentifier(UTType.gif.identifier) ? UTType.gif : UTType.webP
+                _ = p.loadDataRepresentation(forTypeIdentifier: type.identifier) { data, _ in
+                    guard let data else { return }
+                    Task { @MainActor in if case .success(let r) = await AnimatedAttachment.ingest(data) { attachedMedia.append(r.ref) } }
                 }
             } else if p.canLoadObject(ofClass: PlatformImage.self) {
                 handled = true
@@ -1292,6 +1310,8 @@ struct PostReactionsRow: View {
     let reactions: [ReactionFfi]
     let onReact: (String) -> Void
     let onUnreact: (String) -> Void
+    /// A GIF chosen in the picker's GIF tab (nil → no GIF tab).
+    var onReactGif: ((Data) -> Void)? = nil
     @State private var showPicker = false
     @State private var showDetail = false
 
@@ -1304,7 +1324,7 @@ struct PostReactionsRow: View {
             ForEach(visible, id: \.emoji) { r in
                 // Tap a chip to toggle your own reaction; press-and-hold to see who reacted.
                 HStack(spacing: 3) {
-                    Text(r.emoji).font(.caption)
+                    ReactionLabel(emoji: r.emoji, circleId: FeedStore.shared.activeCircleId)
                     Text("\(r.count)").font(.caption2.weight(.semibold).monospacedDigit())
                         // PINK COUNT ON A PINK CAPSULE IS INVISIBLE.
                         //
@@ -1347,7 +1367,7 @@ struct PostReactionsRow: View {
             .accessibilityLabel("Add reaction")
         }
         .animation(HavenTheme.bouncy, value: reactions.count)
-        .sheet(isPresented: $showPicker) { ReactionPicker { e in onReact(e) } }
+        .sheet(isPresented: $showPicker) { ReactionPicker(onPick: { e in onReact(e) }, onPickGif: onReactGif) }
         .sheet(isPresented: $showDetail) {
             ReactionDetailView(reactions: reactions, onUnreact: { e in onUnreact(e) })
         }
@@ -1370,10 +1390,13 @@ struct PostCommentField: View {
     @State private var pendingMedia = 0   // picked, still being prepared off-main (placeholder chips)
     @State private var showMediaPicker = false
     @State private var showAudioRecorder = false
+    @State private var showMyGifs = false
     @FocusState private var focused: Bool
 
     var body: some View {
         VStack(spacing: 6) {
+            EmojiSuggestionStrip(text: $text, circleId: FeedStore.shared.activeCircleId)
+            PasteImageChip { media.append($0) }
             if !media.isEmpty || pendingMedia > 0 {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
@@ -1386,6 +1409,7 @@ struct PostCommentField: View {
                 Menu {
                     Button { showMediaPicker = true } label: { Label("Photo or Video", systemImage: "photo") }
                     Button { showAudioRecorder = true } label: { Label("Audio reply", systemImage: "mic") }
+                    GifAttachMenuItems(onRef: { media.append($0) }, showMyGifs: $showMyGifs)
                 } label: { Image(systemName: "paperclip").foregroundStyle(.secondary) }
                 .menuIndicator(.hidden)   // no macOS disclosure chevron next to the paperclip
                 #if os(macOS)
@@ -1395,6 +1419,7 @@ struct PostCommentField: View {
                 TextField(ComposerAudience.replyPlaceholder(FeedStore.shared.activeCircleTitle),
                           text: $text, axis: .vertical)
                     .accessibilityIdentifier("replyField")
+                    .acceptsPastedImages { media.append($0) }   // a GIF from the system keyboard
                     .lineLimit(1...5)
                     .textFieldStyle(.plain)   // drop the macOS system focus ring — matches iOS
                     .font(.caption).padding(.horizontal, 12).padding(.vertical, 8)
@@ -1419,6 +1444,11 @@ struct PostCommentField: View {
                         onSettled: { n in pendingMedia = max(0, pendingMedia - n) }).macSheetFrame()
         }
         .sheet(isPresented: $showAudioRecorder) { AudioRecorderView { ref in media.append(ref) }.macSheetFrame() }
+        .sheet(isPresented: $showMyGifs) {
+            MyGifsPicker { _, data in
+                Task { @MainActor in if case .success(let r) = await AnimatedAttachment.ingest(data) { media.append(r.ref) } }
+            }.macSheetFrame()
+        }
     }
 
     private func attachChip(_ ref: String) -> some View {
@@ -1715,7 +1745,10 @@ struct PostCommentsList: View {
                 .macSheetFrame()
         }
         .sheet(item: $commentReactTarget) { t in
-            ReactionPicker { e in FeedStore.shared.react(t.id, e) }
+            ReactionPicker(onPick: { e in FeedStore.shared.react(t.id, e) }, onPickGif: { data in
+                let cid = FeedStore.shared.activeCircleId, target = t.id
+                Task { _ = await FeedStore.shared.reactGif(circleId: cid, target: target, data: data) }
+            })
         }
     }
 
@@ -1778,8 +1811,11 @@ struct PostCommentsList: View {
         let hidden = max(0, c.reactions.count - visible.count)
         HStack(spacing: 4) {
             ForEach(visible, id: \.emoji) { r in
-                Text("\(r.emoji)\(r.count > 1 ? " \(r.count)" : "")")
-                    .font(.caption2).padding(.horizontal, 6).padding(.vertical, 2)
+                HStack(spacing: 3) {
+                    ReactionLabel(emoji: r.emoji, circleId: FeedStore.shared.activeCircleId, font: .caption2, height: 13)
+                    if r.count > 1 { Text("\(r.count)").font(.caption2) }
+                }
+                    .padding(.horizontal, 6).padding(.vertical, 2)
                     .background(r.mine ? AnyShapeStyle(HavenTheme.brandHorizontal.opacity(0.22)) : AnyShapeStyle(Color(.tertiarySystemFill)), in: Capsule())
                     .overlay(Capsule().strokeBorder(r.mine ? HavenTheme.pink.opacity(0.5) : .clear))
                     .contentShape(Capsule())
@@ -1831,7 +1867,9 @@ struct PostCommentsList: View {
                             thumb(img).overlay(Image(systemName: "play.circle.fill").foregroundStyle(.white).font(.title3))
                         }
                     case .image:
-                        if let img = m.image { thumb(img) }
+                        if let img = m.image {
+                            CommentImageTile(ref: ref, image: img, circleId: FeedStore.shared.activeCircleId) { thumb(img) }
+                        }
                     case .file:
                         Image(systemName: "doc.zipper")
                             .frame(width: 56, height: 56)
@@ -2498,7 +2536,11 @@ struct PostCard: View {
     }
 
     private var reactionsRow: some View {
-        PostReactionsRow(reactions: item.reactions, onReact: onReact, onUnreact: onUnreact)
+        PostReactionsRow(reactions: item.reactions, onReact: onReact, onUnreact: onUnreact,
+                         onReactGif: { data in
+                             let cid = FeedStore.shared.activeCircleId, target = item.id
+                             Task { _ = await FeedStore.shared.reactGif(circleId: cid, target: target, data: data) }
+                         })
     }
 
 

@@ -867,6 +867,20 @@ final class MediaStore: ObservableObject {
         return p.ref
     }
 
+    // MARK: - Animated images (GIF / animated WebP / APNG)
+
+    /// Store an animated image's ORIGINAL bytes as a normal `img_` media ref — no re-encode, no
+    /// companions: a JPEG pass would flatten it to its first frame. The same blob is sealed, backed
+    /// up and fetched like any photo, so every other platform just sees an image whose bytes happen
+    /// to be animated. Hashing + the write run off the main actor. Nil when the bytes are empty.
+    func addAnimatedImage(data: Data) async -> String? {
+        guard !data.isEmpty else { return nil }
+        let ref = await Task.detached(priority: .userInitiated) { Self.contentRef(.image, data) }.value
+        if has(ref) { return ref }
+        guard await storeAsync(ref, data) else { return nil }
+        return ref
+    }
+
     // MARK: - Thumb companions (compose-time tiny previews — see MediaVariants `thumb:`)
 
     private static let thumbCompanionKey = "haven.media.thumbCompanions"

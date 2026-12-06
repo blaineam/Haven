@@ -9,3 +9,5 @@
 # Compile-time-only annotation types the test libraries reference (errorprone / javax.lang.model).
 -dontwarn javax.lang.model.**
 -dontwarn com.google.errorprone.annotations.**
+# androidx.test.core ViewCapture references this Kotlin-only adapter; the test APK never calls it (R8 generated this rule).
+-dontwarn androidx.concurrent.futures.SuspendToFutureAdapter

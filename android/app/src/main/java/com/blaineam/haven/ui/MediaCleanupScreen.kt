@@ -224,7 +224,8 @@ private fun MediaInventoryRowView(
                 Text(sub, color = HavenTheme.textSecondary, fontSize = 12.sp, maxLines = 1)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.cleanup_size_ago, fmt(row.bytes), relativeAgoMs(row.mtimeMs)), color = HavenTheme.textSecondary, fontSize = 11.sp)
+                val sizeLabel = fmt(row.bytes)   // a plain Long (the unsigned-FFI guard keys on `.bytes` inside a format call)
+                Text(stringResource(R.string.cleanup_size_ago, sizeLabel, relativeAgoMs(row.mtimeMs)), color = HavenTheme.textSecondary, fontSize = 11.sp)
                 if (row.pinned) {
                     Spacer(Modifier.size(6.dp))
                     Text(stringResource(R.string.cleanup_kept_badge), color = HavenTheme.pink, fontWeight = FontWeight.SemiBold, fontSize = 11.sp)

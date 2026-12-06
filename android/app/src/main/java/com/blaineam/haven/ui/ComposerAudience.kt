@@ -76,15 +76,25 @@ fun AudienceComposerBar(
     /** Long-press on Post (the multi-circle checklist). Null = no long-press behavior. A plain tap is
      *  always [onPost] — no picker or confirmation on the normal path. */
     onPostLongClick: (() -> Unit)? = null,
+    /** The circle being posted to — turns on `:` emoji suggestions. Null = no suggestions (tests). */
+    circleId: String? = null,
+    /** An image a system keyboard inserted or the user pasted (GIF search etc.). Null = not accepted. */
+    onImage: ((ByteArray) -> Unit)? = null,
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
+        androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
+        if (circleId != null) EmojiSuggestionStrip(circleId, draft) { onDraftChange(it) }
         OutlinedTextField(
             value = draft, onValueChange = onDraftChange,
             placeholder = { Text(postPlaceholder(circleName)) },
-            modifier = Modifier.weight(1f).testTag("composeField"), shape = RoundedCornerShape(22.dp), maxLines = 4,
+            modifier = Modifier.fillMaxWidth().testTag("composeField")
+                .let { m -> if (onImage != null) m.keyboardImageReceiver(context, onImage) else m },
+            shape = RoundedCornerShape(22.dp), maxLines = 4,
             colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = HavenTheme.pink, cursorColor = HavenTheme.pink),
         )
+        }
         Spacer(Modifier.size(8.dp))
         // Labeled "Post", not a bare paper plane: the plane is what a private message's send
         // looks like, and this goes to the whole circle. White-on-brand-gradient (the gradient follows the palette; the white text never flips with light/dark).

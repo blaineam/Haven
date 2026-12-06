@@ -912,4 +912,35 @@ Tout ce que vous publiez est chiffré de bout en bout pour votre cercle.</string
     <string name="edit_post_video_muted">Vidéo en sourdine</string>
     <string name="edit_post_video_sound">Lire le son de la vidéo</string>
     <string name="identity_recovery_erasing">Effacement…</string>
+
+    <!-- Custom emoji, GIFs and calm animation -->
+    <string name="emoji_tab_emoji">Emoji</string>
+    <string name="emoji_tab_custom">Perso</string>
+    <string name="emoji_tab_gif">GIF</string>
+    <string name="emoji_this_circle">Ce cercle</string>
+    <string name="emoji_relay_pack">De %1$s</string>
+    <string name="emoji_add_cell">Ajouter un emoji</string>
+    <string name="emoji_name_title">Nommez votre emoji</string>
+    <string name="emoji_name_help">Minuscules, chiffres, - et _. Tapez :nom: pour l\'utiliser.</string>
+    <string name="emoji_err_bad_name">Utilisez 1 à 32 minuscules, chiffres, - ou _</string>
+    <string name="emoji_err_taken">Ce nom est déjà utilisé dans ce cercle</string>
+    <string name="emoji_err_big">Image trop grande (fixe 256 Ko, animée 2 Mo, jusqu\'à 256 px)</string>
+    <string name="emoji_err_not_image">Haven ne peut pas utiliser ce fichier comme image</string>
+    <string name="emoji_err_failed">Impossible d\'ajouter cet emoji</string>
+    <string name="emoji_remove_title">Retirer :%1$s: ?</string>
+    <string name="emoji_remove_body">Il disparaît pour tout le monde dans ce cercle.</string>
+    <string name="gif_add">Ajouter un GIF</string>
+    <string name="gif_empty">Pas encore de GIF. Appuyez longuement sur un GIF dans une publication et choisissez Enregistrer dans Mes GIF, ou ajoutez-en un depuis vos fichiers.</string>
+    <string name="gif_save">Enregistrer dans Mes GIF</string>
+    <string name="gif_saved">Enregistré dans Mes GIF</string>
+    <string name="gif_err_big">Les GIF peuvent faire jusqu\'à 16 Mo</string>
+    <string name="gif_err_not_animated">Ce n\'est pas une image animée</string>
+    <string name="gif_err_reaction_big">Les GIF de réaction peuvent faire jusqu\'à 2 Mo</string>
+    <string name="gif_play_cd">Lire l\'animation</string>
+    <string name="settings_motion_title">Animations</string>
+    <string name="settings_motion_play">Lire les GIF</string>
+    <string name="motion_auto">Automatiquement</string>
+    <string name="motion_tap">Toucher pour lire</string>
+    <string name="motion_never">Jamais</string>
+    <string name="motion_footer">Les animations jouent quelques secondes puis se figent. « Réduire les animations », l\'économie de batterie et l\'économiseur de données passent toujours Automatiquement sur Toucher pour lire.</string>
 </resources>

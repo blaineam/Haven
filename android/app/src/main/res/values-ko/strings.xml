@@ -911,4 +911,35 @@
     <string name="edit_post_video_muted">동영상 음소거됨</string>
     <string name="edit_post_video_sound">동영상 소리 재생</string>
     <string name="identity_recovery_erasing">지우는 중…</string>
+
+    <!-- Custom emoji, GIFs and calm animation -->
+    <string name="emoji_tab_emoji">이모지</string>
+    <string name="emoji_tab_custom">커스텀</string>
+    <string name="emoji_tab_gif">GIF</string>
+    <string name="emoji_this_circle">이 서클</string>
+    <string name="emoji_relay_pack">%1$s 제공</string>
+    <string name="emoji_add_cell">이모지 추가</string>
+    <string name="emoji_name_title">이모지 이름 짓기</string>
+    <string name="emoji_name_help">소문자, 숫자, - 및 _ 사용 가능. :이름: 으로 입력해 사용하세요.</string>
+    <string name="emoji_err_bad_name">소문자, 숫자, -, _ 를 1~32자로 입력하세요</string>
+    <string name="emoji_err_taken">이 서클에서 이미 사용 중인 이름입니다</string>
+    <string name="emoji_err_big">이미지가 너무 큽니다 (정지 256KB, 애니메이션 2MB, 최대 256px)</string>
+    <string name="emoji_err_not_image">이 파일은 이미지로 사용할 수 없습니다</string>
+    <string name="emoji_err_failed">이모지를 추가할 수 없습니다</string>
+    <string name="emoji_remove_title">:%1$s: 을(를) 삭제할까요?</string>
+    <string name="emoji_remove_body">이 서클의 모든 사람에게서 사라집니다.</string>
+    <string name="gif_add">GIF 추가</string>
+    <string name="gif_empty">아직 GIF가 없습니다. 게시물의 GIF를 길게 눌러 ‘내 GIF에 저장’을 선택하거나 파일에서 추가하세요.</string>
+    <string name="gif_save">내 GIF에 저장</string>
+    <string name="gif_saved">내 GIF에 저장됨</string>
+    <string name="gif_err_big">GIF는 최대 16MB까지 가능합니다</string>
+    <string name="gif_err_not_animated">애니메이션 이미지가 아닙니다</string>
+    <string name="gif_err_reaction_big">리액션 GIF는 최대 2MB까지 가능합니다</string>
+    <string name="gif_play_cd">애니메이션 재생</string>
+    <string name="settings_motion_title">모션</string>
+    <string name="settings_motion_play">GIF 재생</string>
+    <string name="motion_auto">자동</string>
+    <string name="motion_tap">탭하여 재생</string>
+    <string name="motion_never">안 함</string>
+    <string name="motion_footer">애니메이션은 몇 초 재생된 뒤 멈춥니다. 동작 줄이기, 절전 모드, 데이터 절약 모드가 켜져 있으면 자동은 항상 탭하여 재생으로 바뀝니다.</string>
 </resources>

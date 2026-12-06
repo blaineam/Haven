@@ -509,6 +509,9 @@ object HavenNet : InboundListener {
             }
         }
         LocalMedia.init(appContext)
+        RelayEmojiPacks.init(appContext)
+        MotionPrefs.init(appContext)
+        MyGifs.init(appContext)
         // Posts still waiting for their video: the engine is told BEFORE anything can export, so no
         // sync or backfill hands one to a friend. The list is not part of the engine's own state.
         HeldPostStore.init(appContext)
@@ -2333,7 +2336,7 @@ object HavenNet : InboundListener {
         val ts = nowMs()
         // retentionSecs != null → a disappearing message (auto-expires in the feed reducer, iOS parity).
         val env = runCatching {
-            social.post(circleId, body, withThumbs, music, retentionSecs, false, false, ts)
+            social.post(circleId, CircleEmojiStore.rewrite(circleId, body), withThumbs, music, retentionSecs, false, false, ts)
         }.getOrNull() ?: return
         // The engine derives event ids internally (BLAKE3 at author time) — read back the id of the
         // message just created so the sealed banner's `p` deep-link opens THIS thread entry (Apple
@@ -4144,7 +4147,7 @@ object HavenNet : InboundListener {
         val ts = createdAt ?: nowMs()
         val env = runCatching {
             // retentionSecs != null → a disappearing post (auto-expires in the feed reducer, iOS parity).
-            social.post(circleId, body, withThumbs, music, retentionSecs, false, false, ts)
+            social.post(circleId, CircleEmojiStore.rewrite(circleId, body), withThumbs, music, retentionSecs, false, false, ts)
         }.getOrNull() ?: return null
         // Read back the engine-derived id of the post just authored so the sealed banner carries `p`
         // (exact tap route on the recipient — Apple FeedStore.post parity). Best-effort: null keeps
@@ -4269,7 +4272,7 @@ object HavenNet : InboundListener {
         if (body.isBlank() && media.isEmpty() && music == null) return
         val withThumbs = withPreviewMarkers(withThumbMarkers(media))
         val env = runCatching {
-            social.post(circleId, body, withThumbs, music, null, story, false, createdAt)
+            social.post(circleId, CircleEmojiStore.rewrite(circleId, body), withThumbs, music, null, story, false, createdAt)
         }.getOrNull() ?: return
         enqueueAuthoredMedia(circleId, withThumbs)   // upload before broadcast
         afterAuthor(circleId, env, banner = null, bulk = true)   // null banner → silent wake
@@ -4401,11 +4404,40 @@ object HavenNet : InboundListener {
         afterAuthor(circleId, env)   // retracting carries no news — silent wake only
     }
 
+    /** Add a custom emoji to the circle's shared set. [ref] is the already-stored sealed image; the
+     *  image is queued for upload BEFORE the event goes out (receivers then find it). False = the
+     *  engine refused it (bad name, over caps, unknown circle). */
+    fun addEmoji(circleId: String, name: String, ref: String, animated: Boolean, w: Int, h: Int, bytes: Long): Boolean {
+        val env = runCatching {
+            social.addEmoji(circleId, name, ref, animated, w.toUInt(), h.toUInt(), bytes.toULong(), nowMs())
+        }.getOrNull() ?: return false
+        authoredMediaQueued(circleId, listOf(ref))
+        enqueueBackup(circleId, ref, priority = true)
+        afterAuthor(circleId, env)
+        CircleEmojiStore.invalidate(circleId)
+        return true
+    }
+
+    /** Remove a custom emoji you added. */
+    fun removeEmoji(circleId: String, name: String): Boolean {
+        val env = runCatching { social.removeEmoji(circleId, name, nowMs()) }.getOrNull() ?: return false
+        afterAuthor(circleId, env)
+        CircleEmojiStore.invalidate(circleId)
+        return true
+    }
+
+    /** React with a GIF: the (already stored, sealed) image goes to the relay first, then `gif:<ref>`. */
+    fun reactGif(circleId: String, postId: String, ref: String) {
+        authoredMediaQueued(circleId, listOf(ref))
+        enqueueBackup(circleId, ref, priority = true)
+        react(circleId, postId, "gif:$ref")
+    }
+
     fun comment(circleId: String, postId: String, body: String, media: List<String> = emptyList()) {
         // A media-only reply (a photo or a voice note with no text) is valid — iOS allows it too.
         if (body.isBlank() && media.isEmpty()) return
         if (authorOffMain { comment(circleId, postId, body, media) }) return
-        val env = runCatching { social.comment(circleId, postId, body, media, nowMs()) }.getOrNull() ?: return
+        val env = runCatching { social.comment(circleId, postId, CircleEmojiStore.rewrite(circleId, body), media, nowMs()) }.getOrNull() ?: return
         authoredMediaQueued(circleId, media)
         media.forEach { enqueueBackup(circleId, it, priority = true) }   // before the broadcast; a fresh reply's media beats backfill
         afterAuthor(circleId, env, PushBanner.forComment(body, circleId, circleName(circleId), postId))
@@ -4455,7 +4487,7 @@ object HavenNet : InboundListener {
             sealMediaForCircles((listOf(circleId) + siblings.map { it.circleId }).distinct(), media)
         }.onFailure { Log.w(TAG, "multi-circle edit seal failed", it) }
         val env = runCatching {
-            social.edit(circleId, postId, body, media, music, muteVideo, nowMs())
+            social.edit(circleId, postId, CircleEmojiStore.rewrite(circleId, body), media, music, muteVideo, nowMs())
         }.getOrNull() ?: return
         afterAuthor(circleId, env)
         editSiblings(circleId, postId, body) { EditCarry.Attachments(media, music, muteVideo) }
@@ -4470,7 +4502,7 @@ object HavenNet : InboundListener {
         // the user retypes, versus the attachments being gone from everyone's device.
         val keep = EditCarry.forEvent(feed, postId) ?: return
         val env = runCatching {
-            social.edit(circleId, postId, body, keep.media, keep.music, keep.muteVideo, nowMs())
+            social.edit(circleId, postId, CircleEmojiStore.rewrite(circleId, body), keep.media, keep.music, keep.muteVideo, nowMs())
         }.getOrNull() ?: return
         afterAuthor(circleId, env)
         // Text-only edit of a multi-circle post: each sibling keeps ITS OWN attachments.
@@ -8204,6 +8236,17 @@ object HavenNet : InboundListener {
                 if (!backfill) item.comments.forEach { cm ->
                     cm.media.forEach { consider(it, cm.authorShort, cm.isMe, cm.createdAt) }
                 }
+                // GIF reactions (`gif:<ref>`) are sealed media that no post's media list names.
+                for (r in item.reactions) EmojiTokens.gifRefOf(r.emoji)?.let { consider(it) }
+                for (cm in item.comments) for (r in cm.reactions)
+                    EmojiTokens.gifRefOf(r.emoji)?.let { consider(it, cm.authorShort, cm.isMe, cm.createdAt) }
+            }
+            // The circle's custom emoji images ride the same sweep (a member added them; nothing else
+            // names those refs). Small by contract, so they always count as fresh.
+            for (e in CircleEmojiStore.entries(c.id)) {
+                val ref = e.contentRef
+                if (LocalMedia.isSynthetic(ref) || LocalMedia.has(ref) || EvictedMediaStore.contains(ref)) continue
+                missing[ref] = c.id to true
             }
         }
         // "Media waiting" = the persistent wanted-set (iOS parity), minus what has been given up on
@@ -8396,6 +8439,12 @@ object HavenNet : InboundListener {
      * HTTP interface at all, so callers go straight to the path that works. iOS
      * `RelayMailboxStore.httpInterface` parity.
      */
+    /** Active HTTP-capable relays as (node hex, usable base URLs, token) — relay emoji packs read these. */
+    internal fun relayHttpTargets(): List<Triple<String, List<String>, String>> =
+        relayEntries.values.filter { it.active && !it.isS3 }
+            .map { Triple(it.hex, httpUrlsFor(it), it.httpToken) }
+            .filter { it.second.isNotEmpty() }
+
     private fun httpUrlsFor(e: RelayEntry): List<String> =
         // haven_no_net: the whole relay HTTP lane hangs off this lookup — hello put/fetch, mailbox
         // LIST/GET, announce, self-sync slots, media. Refusing here retires all of it through the

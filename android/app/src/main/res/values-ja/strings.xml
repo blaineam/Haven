@@ -911,4 +911,35 @@
     <string name="edit_post_video_muted">動画はミュート中</string>
     <string name="edit_post_video_sound">動画の音声を再生</string>
     <string name="identity_recovery_erasing">消去しています…</string>
+
+    <!-- Custom emoji, GIFs and calm animation -->
+    <string name="emoji_tab_emoji">絵文字</string>
+    <string name="emoji_tab_custom">カスタム</string>
+    <string name="emoji_tab_gif">GIF</string>
+    <string name="emoji_this_circle">このサークル</string>
+    <string name="emoji_relay_pack">%1$s から</string>
+    <string name="emoji_add_cell">絵文字を追加</string>
+    <string name="emoji_name_title">絵文字に名前を付ける</string>
+    <string name="emoji_name_help">小文字・数字・- と _ が使えます。:名前: と入力して使います。</string>
+    <string name="emoji_err_bad_name">小文字・数字・- ・_ を1〜32文字で入力してください</string>
+    <string name="emoji_err_taken">この名前はこのサークルで既に使われています</string>
+    <string name="emoji_err_big">画像が大きすぎます（静止画 256 KB、アニメ 2 MB、256 px まで）</string>
+    <string name="emoji_err_not_image">このファイルは画像として使えません</string>
+    <string name="emoji_err_failed">絵文字を追加できませんでした</string>
+    <string name="emoji_remove_title">:%1$s: を削除しますか？</string>
+    <string name="emoji_remove_body">このサークルの全員から見えなくなります。</string>
+    <string name="gif_add">GIF を追加</string>
+    <string name="gif_empty">GIF はまだありません。投稿の GIF を長押しして「マイ GIF に保存」を選ぶか、ファイルから追加してください。</string>
+    <string name="gif_save">マイ GIF に保存</string>
+    <string name="gif_saved">マイ GIF に保存しました</string>
+    <string name="gif_err_big">GIF は 16 MB までです</string>
+    <string name="gif_err_not_animated">アニメーション画像ではありません</string>
+    <string name="gif_err_reaction_big">リアクション GIF は 2 MB までです</string>
+    <string name="gif_play_cd">アニメーションを再生</string>
+    <string name="settings_motion_title">モーション</string>
+    <string name="settings_motion_play">GIF を再生</string>
+    <string name="motion_auto">自動</string>
+    <string name="motion_tap">タップで再生</string>
+    <string name="motion_never">しない</string>
+    <string name="motion_footer">アニメーションは数秒再生されてから停止します。視差効果の軽減、バッテリーセーバー、データセーバーが有効なときは、自動は常にタップで再生になります。</string>
 </resources>

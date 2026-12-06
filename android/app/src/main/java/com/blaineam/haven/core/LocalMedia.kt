@@ -182,6 +182,7 @@ object LocalMedia {
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
             recordPixelSize(ref, bounds.outWidth, bounds.outHeight)
         }
+        if (!isVideo) runCatching { AnimatedRefs.note(ref, bytes) }   // a GIF picked/pasted here animates in the feed
         // Mint the tiny thumb companion (~256px, ≤32KB) for photos worth one: recipients render it
         // blurred behind the loading placeholder long before the full bytes land. The pairing marker
         // (`thumb:<ref>:<thumbRef>`) joins the SIGNED media list at post time — see
@@ -580,6 +581,7 @@ object LocalMedia {
             return videoPoster(circleId, ref, maxDim = longest)?.let(::toHardware)
         }
         val bytes = load(circleId, ref) ?: return null   // size-guarded
+        if (!AnimatedRefs.isAnimated(ref) && !AnimatedRefs.knownStatic(ref)) runCatching { AnimatedRefs.note(ref, bytes) }
         return runCatching {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
@@ -1825,6 +1827,12 @@ fun loadAndDownscale(
 ): ByteArray? {
     val raw = runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
         ?: return null.also { android.util.Log.w("LocalMedia", "openInputStream null for $uri") }
+    // A GIF / animated WebP / APNG goes through UNTOUCHED (re-encoding would flatten it to one JPEG
+    // frame); over the 16 MB cap it is refused rather than silently stripped of its motion.
+    if (AnimatedRefs.detect(raw)) {
+        return if (raw.size <= EmojiCaps.GIF_COMMENT_BYTES) raw
+        else null.also { android.util.Log.w("LocalMedia", "animated image over 16 MB refused (${raw.size}B)") }
+    }
     return downscaleJpeg(raw, maxDim, quality)
 }
 
@@ -1838,6 +1846,7 @@ fun loadAndDownscale(
  * probe's "already at target" verdict trustworthy on the second pass.
  */
 fun downscaleJpeg(raw: ByteArray, maxDim: Int, quality: Int): ByteArray? = runCatching {
+    if (AnimatedRefs.detect(raw)) return@runCatching raw   // never flatten motion (re-optimize included)
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
     val longest = max(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)

@@ -911,4 +911,35 @@
     <string name="edit_post_video_muted">视频已静音</string>
     <string name="edit_post_video_sound">播放视频声音</string>
     <string name="identity_recovery_erasing">正在清除…</string>
+
+    <!-- Custom emoji, GIFs and calm animation -->
+    <string name="emoji_tab_emoji">表情</string>
+    <string name="emoji_tab_custom">自定义</string>
+    <string name="emoji_tab_gif">GIF</string>
+    <string name="emoji_this_circle">此圈子</string>
+    <string name="emoji_relay_pack">来自 %1$s</string>
+    <string name="emoji_add_cell">添加表情</string>
+    <string name="emoji_name_title">为表情命名</string>
+    <string name="emoji_name_help">小写字母、数字、- 和 _。输入 :名称: 即可使用。</string>
+    <string name="emoji_err_bad_name">请使用 1–32 个小写字母、数字、- 或 _</string>
+    <string name="emoji_err_taken">此圈子中已有该名称</string>
+    <string name="emoji_err_big">图片过大（静态 256 KB，动画 2 MB，最大 256 像素）</string>
+    <string name="emoji_err_not_image">Haven 无法将该文件用作图片</string>
+    <string name="emoji_err_failed">无法添加该表情</string>
+    <string name="emoji_remove_title">移除 :%1$s:？</string>
+    <string name="emoji_remove_body">该圈子中的所有人都将看不到它。</string>
+    <string name="gif_add">添加 GIF</string>
+    <string name="gif_empty">还没有 GIF。长按帖子中的 GIF 并选择“存入我的 GIF”，或从文件中添加。</string>
+    <string name="gif_save">存入我的 GIF</string>
+    <string name="gif_saved">已存入我的 GIF</string>
+    <string name="gif_err_big">GIF 最大 16 MB</string>
+    <string name="gif_err_not_animated">这不是动画图片</string>
+    <string name="gif_err_reaction_big">回应 GIF 最大 2 MB</string>
+    <string name="gif_play_cd">播放动画</string>
+    <string name="settings_motion_title">动态效果</string>
+    <string name="settings_motion_play">播放 GIF</string>
+    <string name="motion_auto">自动</string>
+    <string name="motion_tap">点按播放</string>
+    <string name="motion_never">从不</string>
+    <string name="motion_footer">动画会播放几秒后停止。开启“减少动态效果”、省电模式或流量节省模式时，“自动”会始终变为“点按播放”。</string>
 </resources>

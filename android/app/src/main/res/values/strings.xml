@@ -952,4 +952,35 @@
     <string name="identity_recovery_erase_confirm">Erase and start over</string>
     <string name="identity_recovery_erase_failed">Couldn\'t erase the identity, so nothing was restarted. Close and reopen Haven, then try again.</string>
     <string name="identity_recovery_erasing">Erasing…</string>
+
+    <!-- Custom emoji, GIFs and calm animation -->
+    <string name="emoji_tab_emoji">Emoji</string>
+    <string name="emoji_tab_custom">Custom</string>
+    <string name="emoji_tab_gif">GIF</string>
+    <string name="emoji_this_circle">This circle</string>
+    <string name="emoji_relay_pack">From %1$s</string>
+    <string name="emoji_add_cell">Add emoji</string>
+    <string name="emoji_name_title">Name your emoji</string>
+    <string name="emoji_name_help">Lowercase letters, numbers, - and _. Type :name: to use it.</string>
+    <string name="emoji_err_bad_name">Use 1–32 lowercase letters, numbers, - or _</string>
+    <string name="emoji_err_taken">That name is already used in this circle</string>
+    <string name="emoji_err_big">That image is too big (stills 256 KB, animated 2 MB, up to 256 px)</string>
+    <string name="emoji_err_not_image">Haven can\'t use that file as an image</string>
+    <string name="emoji_err_failed">Couldn\'t add that emoji</string>
+    <string name="emoji_remove_title">Remove :%1$s:?</string>
+    <string name="emoji_remove_body">It disappears for everyone in this circle.</string>
+    <string name="gif_add">Add GIF</string>
+    <string name="gif_empty">No GIFs yet. Long-press a GIF in a post and choose Save to My GIFs, or add one from your files.</string>
+    <string name="gif_save">Save to My GIFs</string>
+    <string name="gif_saved">Saved to My GIFs</string>
+    <string name="gif_err_big">GIFs can be up to 16 MB</string>
+    <string name="gif_err_not_animated">That isn\'t an animated image</string>
+    <string name="gif_err_reaction_big">Reaction GIFs can be up to 2 MB</string>
+    <string name="gif_play_cd">Play animation</string>
+    <string name="settings_motion_title">Motion</string>
+    <string name="settings_motion_play">Play GIFs</string>
+    <string name="motion_auto">Automatically</string>
+    <string name="motion_tap">Tap to play</string>
+    <string name="motion_never">Never</string>
+    <string name="motion_footer">Animations play for a few seconds, then rest. Reduce Motion, Battery Saver and Data Saver always switch Automatically to Tap to play.</string>
 </resources>

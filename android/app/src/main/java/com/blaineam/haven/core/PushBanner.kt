@@ -96,7 +96,7 @@ object PushBanner {
 
     fun forReaction(emoji: String, circleId: String, postId: String? = null): Copy {
         val isDm = circleId.startsWith("dm:")
-        val e = emoji.ifEmpty { "👍" }
+        val e = EmojiTokens.displayText(emoji.ifEmpty { "👍" })   // custom → :name:, GIF → 🖼 GIF
         return tag(
             Copy(
                 "react",

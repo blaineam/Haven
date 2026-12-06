@@ -911,4 +911,35 @@
     <string name="edit_post_video_muted">Video stummgeschaltet</string>
     <string name="edit_post_video_sound">Videoton abspielen</string>
     <string name="identity_recovery_erasing">Wird gelöscht …</string>
+
+    <!-- Custom emoji, GIFs and calm animation -->
+    <string name="emoji_tab_emoji">Emoji</string>
+    <string name="emoji_tab_custom">Eigene</string>
+    <string name="emoji_tab_gif">GIF</string>
+    <string name="emoji_this_circle">Dieser Kreis</string>
+    <string name="emoji_relay_pack">Von %1$s</string>
+    <string name="emoji_add_cell">Emoji hinzufügen</string>
+    <string name="emoji_name_title">Emoji benennen</string>
+    <string name="emoji_name_help">Kleinbuchstaben, Ziffern, - und _. Mit :name: verwenden.</string>
+    <string name="emoji_err_bad_name">1–32 Kleinbuchstaben, Ziffern, - oder _ verwenden</string>
+    <string name="emoji_err_taken">Dieser Name wird in diesem Kreis bereits verwendet</string>
+    <string name="emoji_err_big">Das Bild ist zu groß (Standbild 256 KB, animiert 2 MB, bis 256 px)</string>
+    <string name="emoji_err_not_image">Haven kann diese Datei nicht als Bild verwenden</string>
+    <string name="emoji_err_failed">Emoji konnte nicht hinzugefügt werden</string>
+    <string name="emoji_remove_title">:%1$s: entfernen?</string>
+    <string name="emoji_remove_body">Es verschwindet für alle in diesem Kreis.</string>
+    <string name="gif_add">GIF hinzufügen</string>
+    <string name="gif_empty">Noch keine GIFs. Halte ein GIF in einem Beitrag gedrückt und wähle „In Meine GIFs sichern“, oder füge eines aus deinen Dateien hinzu.</string>
+    <string name="gif_save">In Meine GIFs sichern</string>
+    <string name="gif_saved">In Meine GIFs gesichert</string>
+    <string name="gif_err_big">GIFs dürfen bis zu 16 MB groß sein</string>
+    <string name="gif_err_not_animated">Das ist kein animiertes Bild</string>
+    <string name="gif_err_reaction_big">Reaktions-GIFs dürfen bis zu 2 MB groß sein</string>
+    <string name="gif_play_cd">Animation abspielen</string>
+    <string name="settings_motion_title">Bewegung</string>
+    <string name="settings_motion_play">GIFs abspielen</string>
+    <string name="motion_auto">Automatisch</string>
+    <string name="motion_tap">Zum Abspielen tippen</string>
+    <string name="motion_never">Nie</string>
+    <string name="motion_footer">Animationen laufen einige Sekunden und ruhen dann. „Bewegung reduzieren“, Energiesparmodus und Datensparmodus schalten Automatisch immer auf „Zum Abspielen tippen“.</string>
 </resources>

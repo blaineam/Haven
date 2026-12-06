@@ -626,13 +626,19 @@ fun DmThread(circleId: String, partner: Contact, onBack: () -> Unit) {
                         modifier = Modifier.padding(end = 2.dp))
                 }
                 Spacer(Modifier.size(4.dp))
-                OutlinedTextField(
-                    value = draft, onValueChange = { draft = it },
-                    placeholder = { Text(if (secretMode) stringResource(R.string.msg_secret_placeholder) else stringResource(R.string.msg_message_placeholder)) },
-                    modifier = Modifier.weight(1f), shape = RoundedCornerShape(22.dp), maxLines = 4,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = HavenTheme.pink, cursorColor = HavenTheme.pink),
-                )
+                val stageDmImage = rememberImageStager(circleId) { pendingMedia = pendingMedia + it }
+                val dmContext = androidx.compose.ui.platform.LocalContext.current
+                androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
+                    EmojiSuggestionStrip(circleId, draft) { draft = it }
+                    OutlinedTextField(
+                        value = draft, onValueChange = { draft = it },
+                        placeholder = { Text(if (secretMode) stringResource(R.string.msg_secret_placeholder) else stringResource(R.string.msg_message_placeholder)) },
+                        modifier = Modifier.fillMaxWidth().keyboardImageReceiver(dmContext, stageDmImage),
+                        shape = RoundedCornerShape(22.dp), maxLines = 4,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = HavenTheme.pink, cursorColor = HavenTheme.pink),
+                    )
+                }
                 Spacer(Modifier.size(8.dp))
                 val canSend = draft.isNotBlank() || pendingMedia.isNotEmpty() || pendingMusic != null
                 Box(
@@ -794,7 +800,7 @@ private fun Bubble(
                             .trim()
                     } else text
                     if (shown.isNotBlank()) {
-                        LinkedText(shown, color = bubbleContent, fontSize = 15.sp)
+                        LinkedText(shown, color = bubbleContent, fontSize = 15.sp, circleId = circleId)
                     }
                     // Card already shown above when storyTarget is set (includes explicit links).
                 }
@@ -817,7 +823,7 @@ private fun Bubble(
                                 else HavenNet.react(circleId, m.id, r.emoji)
                             }
                             .padding(horizontal = 8.dp, vertical = 3.dp),
-                    ) { Text("${r.emoji} ${r.count}", fontSize = 12.sp, color = HavenTheme.textPrimary) }
+                    ) { ReactionLabel(circleId, r.emoji, r.count, 12.sp, HavenTheme.textPrimary) }
                 }
             }
         }
@@ -848,6 +854,8 @@ private fun Bubble(
                 Column {
                     EmojiPickerPanel(listOf("❤️", "😂", "👍", "🎉", "😮", "😢", "🔥"), onPick = { e ->
                         HavenNet.react(circleId, m.id, e); showReact = false
+                    }, circleId = circleId, onGif = { bytes ->
+                        com.blaineam.haven.core.EmojiLibrary.reactWithGif(circleId, m.id, bytes); showReact = false
                     })
                     // Your own message: edit (text) or delete.
                     if (mine) {

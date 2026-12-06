@@ -176,6 +176,8 @@ fun SettingsScreen(onBack: () -> Unit) {
 
             if (section == "appearance") {
                 AppearanceSection()
+                Spacer(Modifier.height(12.dp))
+                MotionSettingsCard()
             }
 
             // ── Feedback & Support (MillerKit parity: guided email templates + rate/other apps) ──

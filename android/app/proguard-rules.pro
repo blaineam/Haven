@@ -111,6 +111,12 @@
 -keepnames class com.blaineam.haven.core.AssistantLaunch
 -keepnames class com.blaineam.haven.core.HeldPostStore
 -keepnames class com.blaineam.haven.core.IdentityGate
+-keepnames class com.blaineam.haven.core.AnimationHost
+-keepnames class com.blaineam.haven.core.MotionPrefs
+-keepnames class com.blaineam.haven.core.MyGifs
+-keepnames class com.blaineam.haven.core.RelayEmojiPacks
+-keepnames class com.blaineam.haven.core.EmojiLibrary
+-keepnames class com.blaineam.haven.core.EmojiImages
 
 # WorkManager stores the worker's CLASS NAME in its database. SyncWorker is enqueued as unique
 # periodic work with ExistingPeriodicWorkPolicy.KEEP, so the row written by an unobfuscated

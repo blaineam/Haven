@@ -21,6 +21,8 @@ object ComposeStateHolders {
         "MediaLimits", "QaDriver", "RelayNudge", "PinnedMediaStore", "ScheduledStore", "ShareInbox",
         "InviteInbox", "PostLinkInbox", "StoryLinkInbox", "CircleLinkInbox", "RelayHistoryResync", "MultiCircleHint",
         "AssistantLaunch", "HeldPostStore", "IdentityGate",
+        // Custom emoji / GIFs / calm animation: each holds Compose state read by the feed.
+        "AnimationHost", "MotionPrefs", "MyGifs", "RelayEmojiPacks", "EmojiLibrary", "EmojiImages",
     )
 
     /** Run each holder's initializer on the calling (main) thread; already-initialized ones are free. */

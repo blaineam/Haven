@@ -9,14 +9,22 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.TextUnit
+import com.blaineam.haven.core.CircleEmojiStore
 import com.blaineam.haven.core.DeepLink
+import com.blaineam.haven.core.EmojiTokens
+import com.blaineam.haven.core.HavenNet
+import com.blaineam.haven.core.RelayEmojiPacks
 import com.blaineam.haven.core.PostLinkInbox
 
 /**
@@ -89,27 +97,57 @@ fun openExternal(context: Context, url: String) {
 /**
  * Renders body text with tappable links (http/https) that open in the in-app browser — parity with
  * iOS link rendering. Plain text otherwise. YouTube and any other URLs are just links.
+ *
+ * With a [circleId], `:name#ref8:` custom-emoji tokens draw as inline images (animated ones play a
+ * few seconds, then rest — see AnimationHost); a token the circle cannot resolve yet shows as
+ * `:name:`. A body that is only 1–3 emoji renders "jumbo".
  */
 @Composable
-fun LinkedText(text: String, color: Color, fontSize: TextUnit, modifier: Modifier = Modifier) {
+fun LinkedText(text: String, color: Color, fontSize: TextUnit, modifier: Modifier = Modifier, circleId: String? = null) {
     val context = LocalContext.current
-    if (!URL_REGEX.containsMatchIn(text)) {
+    val cid = circleId
+    val circle = cid ?: ""
+    val hasEmoji = cid != null && EmojiTokens.hasTokens(text)
+    if (!hasEmoji && !URL_REGEX.containsMatchIn(text)) {
         Text(text, color = color, fontSize = fontSize, modifier = modifier)
         return
     }
+    // Re-resolve when the feed or a relay pack changes (a token's image may arrive after the text).
+    HavenNet.feedVersion.value
+    RelayEmojiPacks.version.intValue
+    val jumbo = hasEmoji && EmojiTokens.isJumbo(text)
+    val glyphSize = if (jumbo) fontSize * 2.4f else fontSize * 1.35f
+    val inline = HashMap<String, InlineTextContent>()
     val annotated = buildAnnotatedString {
-        var last = 0
-        for (m in URL_REGEX.findAll(text)) {
-            if (m.range.first > last) append(text.substring(last, m.range.first))
-            withLink(
-                LinkAnnotation.Url(
-                    m.value,
-                    TextLinkStyles(SpanStyle(color = HavenTheme.pink, textDecoration = TextDecoration.Underline)),
-                ) { openInApp(context, m.value) },
-            ) { append(m.value) }
-            last = m.range.last + 1
+        fun appendLinked(chunk: String) {
+            var last = 0
+            for (m in URL_REGEX.findAll(chunk)) {
+                if (m.range.first > last) append(chunk.substring(last, m.range.first))
+                withLink(
+                    LinkAnnotation.Url(
+                        m.value,
+                        TextLinkStyles(SpanStyle(color = HavenTheme.pink, textDecoration = TextDecoration.Underline)),
+                    ) { openInApp(context, m.value) },
+                ) { append(m.value) }
+                last = m.range.last + 1
+            }
+            if (last < chunk.length) append(chunk.substring(last))
         }
-        if (last < text.length) append(text.substring(last))
+        if (!hasEmoji) appendLinked(text)
+        else for (seg in EmojiTokens.segments(text)) when (seg) {
+            is EmojiTokens.Seg.Text -> appendLinked(seg.text)
+            is EmojiTokens.Seg.Emoji -> {
+                val entry = CircleEmojiStore.resolve(circle, seg.name, seg.ref8)
+                if (entry == null) append(":${seg.name}:")
+                else {
+                    val id = "e${inline.size}"
+                    inline[id] = InlineTextContent(
+                        Placeholder(glyphSize, glyphSize, PlaceholderVerticalAlign.TextCenter),
+                    ) { CustomEmojiGlyph(circle, entry, with(androidx.compose.ui.platform.LocalDensity.current) { glyphSize.toDp() }) }
+                    appendInlineContent(id, ":${seg.name}:")
+                }
+            }
+        }
     }
-    Text(annotated, color = color, fontSize = fontSize, modifier = modifier)
+    Text(annotated, color = color, fontSize = fontSize, modifier = modifier, inlineContent = inline)
 }

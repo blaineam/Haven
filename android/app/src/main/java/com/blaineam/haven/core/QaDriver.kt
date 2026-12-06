@@ -185,7 +185,7 @@ object QaDriver {
     private val MUTATING_OPS = setOf(
         "post", "story", "dm", "react", "comment", "profile",
         "circle_create", "circle_invite", "file", "music_post", "mark_read", "wire_relay", "add_relay",
-        "connect_link",
+        "connect_link", "emoji_add", "emoji_remove", "gif_react", "gif_post",
     )
 
     /** The last `relay_link` op's link (dump `relay_link`). */
@@ -315,6 +315,28 @@ object QaDriver {
                 val cid = circleOf(target) ?: run { Log.w(TAG, "qa react: no circle holds ${target.take(12)}"); return }
                 HavenNet.react(cid, target, cmd.optString("emoji").ifEmpty { "❤️" })
             }
+            // Custom emoji / GIF ops — the SAME EmojiLibrary entry points the UI and the keyboard
+            // paste handler use (sniff → caps → seal → add_emoji). A rejection lands in the dump's
+            // `emoji.last_op.error`, never as a silent no-op.
+            "emoji_add" -> {
+                val bytes = b64(cmd) ?: run { Log.w(TAG, "qa emoji_add: no image_b64"); return }
+                EmojiLibrary.addEmoji(circle, cmd.optString("name"), bytes)
+            }
+            "emoji_remove" -> EmojiLibrary.removeEmoji(circle, cmd.optString("name"))
+            "gif_react" -> {
+                val target = cmd.optString("target_id")
+                val cid = circleOf(target) ?: run { Log.w(TAG, "qa gif_react: no circle holds ${target.take(12)}"); return }
+                val bytes = b64(cmd) ?: run { Log.w(TAG, "qa gif_react: no image_b64"); return }
+                EmojiLibrary.reactWithGif(cid, target, bytes)
+            }
+            "gif_post" -> {
+                val bytes = b64(cmd) ?: run { Log.w(TAG, "qa gif_post: no image_b64"); return }
+                val r = EmojiLibrary.stageForAttachment(circle, bytes)
+                if (r is Ingest.Ok) HavenNet.post(circle, body, listOf(r.ref))
+            }
+            "motion" -> MotionPrefs.set(MotionSetting.fromKey(cmd.optString("mode").lowercase()))
+            // Fetch every adopted relay's emoji packs NOW (bypasses the 15-minute poll).
+            "relay_emoji_refresh" -> RelayEmojiPacks.refreshIfStale(force = true)
             "comment" -> {
                 val target = cmd.optString("target_id")
                 val cid = circleOf(target) ?: run { Log.w(TAG, "qa comment: no circle holds ${target.take(12)}"); return }
@@ -567,6 +589,7 @@ object QaDriver {
             .put("remote_camera_off", JSONArray(runCatching { CallManager.remoteCameraOff.toList() }.getOrDefault(emptyList())))
             .put("peers", JSONObject(runCatching { CallManager.qaPeerIce }.getOrDefault(emptyMap()) as Map<*, *>)))
         o.put("circles", circles)
+        o.put("emoji", runCatching { emojiSection(all) }.getOrElse { JSONObject().put("error", it.toString()) })
         // Relay-first media counters + the heavy-work gate (e2e `relayfirst` / `callgate`).
         val relayFirst = QaStats.relayFirst(ownPosts)
         o.put("relay_first", relayFirst)
@@ -622,6 +645,35 @@ object QaDriver {
             Log.w(TAG, "qa-dump write failed (${dest.name}, attempt $attempt): $e", e)
         }
         if (err != null) throw err
+    }
+
+    /** `image_b64` of an op as bytes (the harness ships fixtures inline). */
+    private fun b64(cmd: JSONObject): ByteArray? =
+        cmd.optString("image_b64").takeIf { it.isNotEmpty() }
+            ?.let { runCatching { android.util.Base64.decode(it, android.util.Base64.DEFAULT) }.getOrNull() }
+
+    /** Dump section `emoji`: set, inline-token resolution, reaction chips, motion state, last GIF. */
+    private fun emojiSection(circles: List<uniffi.haven_ffi.CircleInfoFfi>): JSONObject {
+        val set = ArrayList<CircleEmojiEntry>()
+        val texts = ArrayList<Pair<String, String>>()
+        val reactions = ArrayList<String>()
+        for (c in circles) {
+            set += CircleEmojiStore.entries(c.id)
+            val items = runCatching {
+                if (c.id.startsWith("dm:")) HavenNet.messages(c.id)
+                else HavenNet.engine.feed(c.id, nowMs(), CircleSettings.retentionSecs(c.id))
+            }.getOrDefault(emptyList())
+            for (item in items) {
+                if (item.unsent) continue
+                texts += c.id to item.body
+                reactions += item.reactions.map { it.emoji }
+                for (cm in item.comments) { if (cm.unsent) continue; texts += c.id to cm.body; reactions += cm.reactions.map { it.emoji } }
+            }
+        }
+        return EmojiDump.section(set, texts, reactions,
+            resolves = { cid, name, ref8 -> CircleEmojiStore.resolve(cid, name, ref8) != null },
+            motion = AnimationHost.qaSnapshot(), lastGif = EmojiLibrary.lastGif, lastOp = EmojiLibrary.lastOp,
+            relayPacks = RelayEmojiPacks.qaSnapshot())
     }
 
     private fun postRow(item: uniffi.haven_ffi.FeedItemFfi, circleId: String): JSONObject {

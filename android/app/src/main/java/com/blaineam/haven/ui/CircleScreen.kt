@@ -481,6 +481,8 @@ fun CircleScreen(onAddFriend: () -> Unit) {
             // AudienceComposerBar. Post goes straight out; nothing asks.
             AudienceComposerBar(
                 circleName = audienceName,
+                circleId = active,
+                onImage = rememberImageStager(active) { pendingMedia.add(it) },
                 draft = draft, onDraftChange = { draft = it },
                 canPost = draft.isNotBlank() || pendingMedia.isNotEmpty() || pendingMusic != null,
                 onPost = { postNow() },
@@ -1156,6 +1158,11 @@ private fun MediaBitmapContent(circleId: String, ref: String, bmp: ImageBitmap?,
                 }
                 Image(bmp, contentDescription = stringResource(R.string.circle_photo_label),
                       modifier = modifier.graphicsLayer { this.alpha = alpha },
+                // A GIF / animated WebP / APNG: the poster above is its first frame; this layer plays
+                // it for a few seconds when it is on screen, then rests (shared AnimationHost policy).
+                if (com.blaineam.haven.core.AnimatedRefs.isAnimated(ref)) {
+                    AnimatedMediaOverlay(circleId, ref, contentScale, Modifier.matchParentSize())
+                }
                       contentScale = contentScale)
             }
             LaunchedEffect(ref) { shown = true }
@@ -1330,7 +1337,12 @@ private fun MissingMediaPlaceholder(circleId: String, ref: String, isVideo: Bool
 /** A small media thumbnail (image or a video tile with a play glyph), tappable to open. */
 @Composable
 private fun MediaThumb(circleId: String, ref: String, modifier: Modifier, onOpen: () -> Unit) {
-    Box(modifier.clip(RoundedCornerShape(12.dp)).clickable { onOpen() }) {
+    var gifMenu by remember(ref) { mutableStateOf(false) }
+    Box(modifier.clip(RoundedCornerShape(12.dp)).combinedClickable(
+        onClick = { onOpen() },
+        onLongClick = { if (com.blaineam.haven.core.AnimatedRefs.isAnimated(ref)) gifMenu = true },
+    )) {
+        GifSaveMenu(circleId, ref, gifMenu) { gifMenu = false }
         // Honors a flag federated by a member whose platform has an analyzer (iOS parity).
         SensitiveGuard(circleId, ref, cornerRadius = 12) { _ ->
             Box(Modifier.fillMaxSize()) {
@@ -1524,16 +1536,21 @@ private fun MediaPage(circleId: String, ref: String, containerAspect: Float?, pl
         aspect == null -> isVideo
         else -> kotlin.math.abs(aspect - containerAspect) > 0.02f
     }
+    var gifMenu by remember(ref) { mutableStateOf(false) }
     // clip() keeps the fill copy from bleeding onto the neighbouring page.
     Box(
-        Modifier.fillMaxSize().reportBox(pageBox).clip(RoundedCornerShape(16.dp)).clickable {
-            // Super data saver / not-yet-fetched video: tap play means pull the bytes, then open
-            // the viewer so it actually plays. Without this, a poster still was a dead end.
-            if (isVideo && !hasBytes) {
-                com.blaineam.haven.core.HavenNet.downloadEvicted(ref)
-            }
-            onOpen()
-        },
+        Modifier.fillMaxSize().reportBox(pageBox).clip(RoundedCornerShape(16.dp)).combinedClickable(
+            onClick = {
+                // Super data saver / not-yet-fetched video: tap play means pull the bytes, then open
+                // the viewer so it actually plays. Without this, a poster still was a dead end.
+                if (isVideo && !hasBytes) {
+                    com.blaineam.haven.core.HavenNet.downloadEvicted(ref)
+                }
+                onOpen()
+            },
+            onLongClick = { if (com.blaineam.haven.core.AnimatedRefs.isAnimated(ref)) gifMenu = true },
+        ),
+        GifSaveMenu(circleId, ref, gifMenu) { gifMenu = false }
     ) {
       // Honors a flag federated by a member whose platform has an analyzer (iOS parity). A covered
       // video must NOT autoplay: a blur hides the picture but not the sound.
@@ -2410,7 +2427,7 @@ fun PostCard(
     whoReacted?.let { r ->
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { whoReacted = null }, containerColor = HavenTheme.card,
-            title = { Text("${r.emoji}  ${r.count}", color = HavenTheme.textPrimary) },
+            title = { ReactionLabel(circleId, r.emoji, r.count, 20.sp, HavenTheme.textPrimary) },
             text = {
                 Column {
                     r.authors.forEach { a ->
@@ -2606,7 +2623,7 @@ fun PostCard(
             // swamp the sentence around it. Only the FIRST url: a second link gets no card of its
             // own, so stripping it would lose it. A post that was only a link becomes just its card.
             val shown = remember(item.body) { bodyWithoutPreviewedUrl(item.body) }
-            if (shown.isNotBlank()) LinkedText(shown, color = HavenTheme.textPrimary, fontSize = 15.sp)
+            if (shown.isNotBlank()) LinkedText(shown, color = HavenTheme.textPrimary, fontSize = 15.sp, circleId = circleId)
             LinkPreviewCard(item.body, Modifier.padding(top = if (shown.isNotBlank()) 10.dp else 0.dp))
         }
 
@@ -2674,8 +2691,8 @@ fun PostCard(
                         )
                         .padding(horizontal = 10.dp, vertical = 5.dp),
                 ) {
-                    Text("${r.emoji} ${r.count}", fontSize = 13.sp,
-                        color = if (mine) HavenTheme.pink else HavenTheme.textPrimary)
+                    ReactionLabel(circleId, r.emoji, r.count, 13.sp,
+                        if (mine) HavenTheme.pink else HavenTheme.textPrimary)
                 }
             }
             Spacer(Modifier.weight(1f))
@@ -2700,6 +2717,8 @@ fun PostCard(
         if (showPicker) {
             Spacer(Modifier.height(6.dp))
             EmojiPickerPanel(QUICK_EMOJI, onPick = { e ->
+            }, circleId = circleId, onGif = { bytes ->
+                com.blaineam.haven.core.EmojiLibrary.reactWithGif(circleId, item.id, bytes); showPicker = false
                 HavenNet.react(circleId, item.id, e); showPicker = false
             })
         }
@@ -2722,7 +2741,7 @@ fun PostCard(
                         onLongClick = { commentPicker = if (commentPicker == c.id) null else c.id })) {
                         Text(if (c.isMe) stringResource(R.string.circle_you_colon) else stringResource(R.string.circle_author_colon_format, HavenNet.displayName(c.authorShort)),
                             color = HavenTheme.pink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        Text(c.body, color = HavenTheme.textPrimary, fontSize = 13.sp)
+                        LinkedText(c.body, color = HavenTheme.textPrimary, fontSize = 13.sp, circleId = circleId)
                     }
                     // A reply's own attachments (iOS `commentMediaRow`): voice notes play inline, a
                     // photo/video opens the full-screen viewer.
@@ -2742,7 +2761,7 @@ fun PostCard(
                                     .clickable {
                                         if (r.mine) HavenNet.unreact(circleId, c.id, r.emoji) else HavenNet.react(circleId, c.id, r.emoji)
                                     }.padding(horizontal = 8.dp, vertical = 3.dp)) {
-                                    Text("${r.emoji} ${r.count}", fontSize = 12.sp, color = HavenTheme.textPrimary)
+                                    ReactionLabel(circleId, r.emoji, r.count, 12.sp, HavenTheme.textPrimary)
                                 }
                             }
                         }
@@ -2750,7 +2769,9 @@ fun PostCard(
                     if (commentPicker == c.id) {
                         EmojiPickerPanel(QUICK_EMOJI, onPick = { e ->
                             HavenNet.react(circleId, c.id, e); commentPicker = null
-                        }, modifier = Modifier.padding(top = 2.dp))
+                        }, modifier = Modifier.padding(top = 2.dp), circleId = circleId, onGif = { bytes ->
+                            com.blaineam.haven.core.EmojiLibrary.reactWithGif(circleId, c.id, bytes); commentPicker = null
+                        })
                     }
                 }
             }
@@ -2816,13 +2837,18 @@ fun PostCard(
             // Replies are read by the whole circle, not just the author — the placeholder says so.
             // Names the circle when it fits; a long name falls back to the plain "Reply to everyone…".
             val replyAudience = remember(circleId) { HavenNet.circleName(circleId) }
-            OutlinedTextField(
-                value = commentDraft, onValueChange = { commentDraft = it },
-                placeholder = { Text(replyPlaceholder(replyAudience), fontSize = 13.sp, maxLines = 1) },
-                modifier = Modifier.weight(1f), shape = RoundedCornerShape(18.dp), maxLines = 5,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = HavenTheme.pink, cursorColor = HavenTheme.pink),
-            )
+            val stageCommentImage = rememberImageStager(circleId) { commentMedia.add(it) }
+            Column(Modifier.weight(1f)) {
+                EmojiSuggestionStrip(circleId, commentDraft) { commentDraft = it }
+                OutlinedTextField(
+                    value = commentDraft, onValueChange = { commentDraft = it },
+                    placeholder = { Text(replyPlaceholder(replyAudience), fontSize = 13.sp, maxLines = 1) },
+                    modifier = Modifier.fillMaxWidth().keyboardImageReceiver(context, stageCommentImage),
+                    shape = RoundedCornerShape(18.dp), maxLines = 5,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = HavenTheme.pink, cursorColor = HavenTheme.pink),
+                )
+            }
             Spacer(Modifier.size(6.dp))
             // A media-only reply is valid, so an attachment alone arms Send.
             val canSend = commentDraft.isNotBlank() || commentMedia.isNotEmpty()

@@ -911,4 +911,35 @@
     <string name="edit_post_video_muted">Video senza audio</string>
     <string name="edit_post_video_sound">Riproduci l\'audio del video</string>
     <string name="identity_recovery_erasing">Cancellazione…</string>
+
+    <!-- Custom emoji, GIFs and calm animation -->
+    <string name="emoji_tab_emoji">Emoji</string>
+    <string name="emoji_tab_custom">Personalizzate</string>
+    <string name="emoji_tab_gif">GIF</string>
+    <string name="emoji_this_circle">Questo cerchio</string>
+    <string name="emoji_relay_pack">Da %1$s</string>
+    <string name="emoji_add_cell">Aggiungi emoji</string>
+    <string name="emoji_name_title">Dai un nome all\'emoji</string>
+    <string name="emoji_name_help">Minuscole, numeri, - e _. Scrivi :nome: per usarla.</string>
+    <string name="emoji_err_bad_name">Usa da 1 a 32 minuscole, numeri, - o _</string>
+    <string name="emoji_err_taken">Questo nome è già usato in questo cerchio</string>
+    <string name="emoji_err_big">Immagine troppo grande (fissa 256 KB, animata 2 MB, fino a 256 px)</string>
+    <string name="emoji_err_not_image">Haven non può usare questo file come immagine</string>
+    <string name="emoji_err_failed">Impossibile aggiungere l\'emoji</string>
+    <string name="emoji_remove_title">Rimuovere :%1$s:?</string>
+    <string name="emoji_remove_body">Sparirà per tutti in questo cerchio.</string>
+    <string name="gif_add">Aggiungi GIF</string>
+    <string name="gif_empty">Ancora nessuna GIF. Tieni premuta una GIF in un post e scegli Salva in Le mie GIF, oppure aggiungine una dai tuoi file.</string>
+    <string name="gif_save">Salva in Le mie GIF</string>
+    <string name="gif_saved">Salvata in Le mie GIF</string>
+    <string name="gif_err_big">Le GIF possono arrivare a 16 MB</string>
+    <string name="gif_err_not_animated">Non è un\'immagine animata</string>
+    <string name="gif_err_reaction_big">Le GIF di reazione possono arrivare a 2 MB</string>
+    <string name="gif_play_cd">Riproduci animazione</string>
+    <string name="settings_motion_title">Movimento</string>
+    <string name="settings_motion_play">Riproduci GIF</string>
+    <string name="motion_auto">Automaticamente</string>
+    <string name="motion_tap">Tocca per riprodurre</string>
+    <string name="motion_never">Mai</string>
+    <string name="motion_footer">Le animazioni durano qualche secondo, poi si fermano. Riduci movimento, Risparmio batteria e Risparmio dati portano sempre Automaticamente su Tocca per riprodurre.</string>
 </resources>

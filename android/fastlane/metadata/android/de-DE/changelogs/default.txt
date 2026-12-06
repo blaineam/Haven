@@ -1,4 +1,4 @@
-2.2.9 — Deine Android-Identität liegt jetzt in einem stabileren Schloss.
-• Bestehende Installationen wechseln automatisch und behalten dieselbe Identität. Lässt sie sich einmal nicht öffnen, zeigt Haven einen Wiederherstellungsbildschirm, statt eine neue anzulegen.
-• Anrufe nutzen jetzt das integrierte Anrufsystem von Android.
-• 82 Beschriftungen sind jetzt übersetzt.
+2.3.0 — Alle Emoji, eigene Emoji und GIFs.
+• Reagiere mit jedem Emoji, das es gibt – mit Suche und Hautfarben.
+• Füge einem Kreis eigene Emoji hinzu, auch animierte, und nutze sie in Beiträgen, Antworten, Nachrichten und Reaktionen. Alle im Kreis können welche hinzufügen.
+• Füge ein GIF von deiner Tastatur ein oder speichere Favoriten zur Wiederverwendung. GIFs spielen kurz und ruhen dann. Tippe zum erneuten Abspielen oder lege unter Einstellungen › Bewegung fest, wie stark sie sich bewegen.

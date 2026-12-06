@@ -1,4 +1,5 @@
-2.2.9 — Your Android identity now lives in a sturdier lock.
-• Existing installs move over automatically and keep the same identity. If it ever cannot be opened, Haven shows a recovery screen instead of starting a new one.
-• Calls now use Android’s built-in call system.
-• 82 labels are now translated.
+2.3.0 — Every emoji, your own emoji, and GIFs.
+• React with every emoji there is, with search and skin tones.
+• Add your own emoji to a circle, even animated ones, and use them in posts, replies, messages and reactions. Anyone in the circle can add them.
+• Paste a GIF from your keyboard or save favorites to reuse. GIFs play for a moment, then rest. Tap to replay, or choose how much they move in Settings › Motion.
+• Anyone who runs a relay can share an emoji set with everyone who uses it.

@@ -1,4 +1,4 @@
-2.2.9 — Tu identidad en Android ahora vive bajo una cerradura más sólida.
-• Las instalaciones existentes se pasan solas y conservan la misma identidad. Si alguna vez no se puede abrir, Haven muestra una pantalla de recuperación en lugar de crear una nueva.
-• Las llamadas usan ahora el sistema de llamadas integrado de Android.
-• Se han traducido 82 textos.
+2.3.0 — Todos los emojis, tus propios emojis y GIF.
+• Reacciona con cualquier emoji que exista, con búsqueda y tonos de piel.
+• Añade tus propios emojis a un círculo, también animados, y úsalos en publicaciones, respuestas, mensajes y reacciones. Cualquier persona del círculo puede añadirlos.
+• Pega un GIF desde tu teclado o guarda tus favoritos para reutilizarlos. Los GIF se mueven un momento y luego se detienen. Toca para repetirlos o elige cuánto se mueven en Ajustes › Movimiento.

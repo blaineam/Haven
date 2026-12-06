@@ -35,18 +35,25 @@ privado,criptografado,família,amigos,mensagens,seguro,offline,chamadas,sem anú
 Novo no 2.0: seu relay faz o trabalho pesado com fotos e vídeos para o celular não esquentar, e você sempre vê quem uma publicação alcança. Continua grátis.
 
 ## whats_new
-2.2.8 — Atualizações nos bastidores mantêm o Haven seguro e em dia.
-• Atualizamos os componentes de criptografia, rede e mídia em que o Haven se baseia, com as correções de segurança mais recentes.
-• Sua identidade, suas chaves e seus círculos continuam iguais, e você não precisa refazer nada.
+2.3.0 — Todos os emojis, seus próprios emojis e GIFs.
+• Reaja com qualquer emoji, com busca e tons de pele.
+• Adicione seus próprios emojis a um círculo, inclusive animados, e use-os em publicações, respostas, mensagens e reações. Qualquer pessoa do círculo pode adicionar.
+• Cole um GIF do teclado ou salve favoritos para reutilizar. Os GIFs se movem por um instante e depois ficam parados. Toque para repetir ou escolha o quanto se movem em Ajustes › Movimento.
+• Quem opera um relay pode compartilhar um conjunto de emojis com todos que o usam.
 
 ## whats_new_macos
-2.2.8 — Atualizações nos bastidores mantêm o Haven seguro e em dia.
-• Atualizamos os componentes de criptografia, rede e mídia em que o Haven se baseia, com as correções de segurança mais recentes.
-• Sua identidade, suas chaves e seus círculos continuam iguais, e você não precisa refazer nada.
+2.3.0 — Todos os emojis, seus próprios emojis e GIFs.
+• Reaja com qualquer emoji, com busca e tons de pele.
+• Adicione seus próprios emojis a um círculo, inclusive animados, e use-os em publicações, respostas, mensagens e reações. Qualquer pessoa do círculo pode adicionar.
+• Cole um GIF do teclado ou salve favoritos para reutilizar. Os GIFs se movem por um instante e depois ficam parados. Toque para repetir ou escolha o quanto se movem em Ajustes › Movimento.
+• Quem opera um relay pode compartilhar um conjunto de emojis com todos que o usam.
 
 ## whats_new_windows
-2.2.9 — Uma pequena atualização de manutenção para manter o Haven em dia.
-• Sua identidade, suas chaves e seus círculos continuam iguais, e você não precisa refazer nada.
+2.3.0 — Todos os emojis, seus próprios emojis e GIFs.
+• Reaja com qualquer emoji, com busca e tons de pele.
+• Adicione seus próprios emojis a um círculo, inclusive animados, e use-os em publicações, respostas, mensagens e reações. Qualquer pessoa do círculo pode adicionar.
+• Cole um GIF do teclado ou salve favoritos para reutilizar. Os GIFs se movem por um instante e depois ficam parados. Toque para repetir ou escolha o quanto se movem em Ajustes › Movimento.
+• Quem opera um relay pode compartilhar um conjunto de emojis com todos que o usam.
 
 ## marketing_url
 https://wemiller.com/apps/haven/

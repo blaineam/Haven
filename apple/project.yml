@@ -638,12 +638,12 @@ targets:
       - path: HavenApp/SwitchFlipStores.swift
       # Share Extension attachment classification + staged names.
       - path: HavenShareExtension/ShareExtractionRules.swift
-      - path: HavenLogicTests
-    settings:
       # Custom emoji / GIF reaction grammar, ':' autocomplete, animated-image sniffing, and the calm
       # animation policy + playback state machine (Foundation only), plus the ImageIO frame decoder.
       - path: HavenApp/EmojiGrammar.swift
       - path: HavenApp/AnimatedImage.swift
+      - path: HavenLogicTests
+    settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.blaineam.kith.logictests
         GENERATE_INFOPLIST_FILE: YES
@@ -668,10 +668,10 @@ targets:
       # CarPlay list construction (CarPlay + UIKit only) and the row model it renders.
       - path: HavenApp/CarPlayTemplates.swift
       - path: HavenApp/CarPlayConversations.swift
-      - path: HavenApp/CarPlayAvatar.swift
-      - path: HavenApp/CarPlayAvatarRenderer.swift
       # CarPlay detail text shows a custom emoji as `:name:` (EmojiToken.plain).
       - path: HavenApp/EmojiGrammar.swift
+      - path: HavenApp/CarPlayAvatar.swift
+      - path: HavenApp/CarPlayAvatarRenderer.swift
       - path: HavenApp/CarPlayDriveMode.swift
       - path: HavenApp/CarPlayNavigator.swift
       - path: HavenApp/CarPlayVoice.swift

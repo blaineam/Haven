@@ -481,9 +481,9 @@ fun CircleScreen(onAddFriend: () -> Unit) {
             // AudienceComposerBar. Post goes straight out; nothing asks.
             AudienceComposerBar(
                 circleName = audienceName,
+                draft = draft, onDraftChange = { draft = it },
                 circleId = active,
                 onImage = rememberImageStager(active) { pendingMedia.add(it) },
-                draft = draft, onDraftChange = { draft = it },
                 canPost = draft.isNotBlank() || pendingMedia.isNotEmpty() || pendingMusic != null,
                 onPost = { postNow() },
                 // Only offered when there is somewhere else to post; a single-circle user gets exactly
@@ -1158,12 +1158,12 @@ private fun MediaBitmapContent(circleId: String, ref: String, bmp: ImageBitmap?,
                 }
                 Image(bmp, contentDescription = stringResource(R.string.circle_photo_label),
                       modifier = modifier.graphicsLayer { this.alpha = alpha },
+                      contentScale = contentScale)
                 // A GIF / animated WebP / APNG: the poster above is its first frame; this layer plays
                 // it for a few seconds when it is on screen, then rests (shared AnimationHost policy).
                 if (com.blaineam.haven.core.AnimatedRefs.isAnimated(ref)) {
                     AnimatedMediaOverlay(circleId, ref, contentScale, Modifier.matchParentSize())
                 }
-                      contentScale = contentScale)
             }
             LaunchedEffect(ref) { shown = true }
         }
@@ -1536,8 +1536,8 @@ private fun MediaPage(circleId: String, ref: String, containerAspect: Float?, pl
         aspect == null -> isVideo
         else -> kotlin.math.abs(aspect - containerAspect) > 0.02f
     }
-    var gifMenu by remember(ref) { mutableStateOf(false) }
     // clip() keeps the fill copy from bleeding onto the neighbouring page.
+    var gifMenu by remember(ref) { mutableStateOf(false) }
     Box(
         Modifier.fillMaxSize().reportBox(pageBox).clip(RoundedCornerShape(16.dp)).combinedClickable(
             onClick = {
@@ -1550,8 +1550,8 @@ private fun MediaPage(circleId: String, ref: String, containerAspect: Float?, pl
             },
             onLongClick = { if (com.blaineam.haven.core.AnimatedRefs.isAnimated(ref)) gifMenu = true },
         ),
-        GifSaveMenu(circleId, ref, gifMenu) { gifMenu = false }
     ) {
+        GifSaveMenu(circleId, ref, gifMenu) { gifMenu = false }
       // Honors a flag federated by a member whose platform has an analyzer (iOS parity). A covered
       // video must NOT autoplay: a blur hides the picture but not the sound.
       SensitiveGuard(circleId, ref, cornerRadius = 16) { covered ->
@@ -2717,9 +2717,9 @@ fun PostCard(
         if (showPicker) {
             Spacer(Modifier.height(6.dp))
             EmojiPickerPanel(QUICK_EMOJI, onPick = { e ->
+                HavenNet.react(circleId, item.id, e); showPicker = false
             }, circleId = circleId, onGif = { bytes ->
                 com.blaineam.haven.core.EmojiLibrary.reactWithGif(circleId, item.id, bytes); showPicker = false
-                HavenNet.react(circleId, item.id, e); showPicker = false
             })
         }
 

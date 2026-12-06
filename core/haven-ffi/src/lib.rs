@@ -265,6 +265,65 @@ pub fn init_logging(dir: String) {
 /// is first learned mid-session. WebRTC ICE still follows app-side fabric prefs
 /// (Apple `HavenFabric` / Android `haven.fabric`).
 #[cfg(not(target_arch = "wasm32"))]
+/// What an image's header says (see `haven_p2p::emoji::sniff_image`). `format` is `png|gif|webp|jpeg`.
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct EmojiImageInfoFfi {
+    pub format: String,
+    pub w: u32,
+    pub h: u32,
+    pub animated: bool,
+}
+
+/// Read dimensions + animation from the first bytes of a PNG / GIF / WebP / JPEG. `None` = not a
+/// supported image (reject it; never guess). Shared so every platform agrees on what "animated" is.
+#[uniffi::export]
+pub fn emoji_sniff_image(bytes: Vec<u8>) -> Option<EmojiImageInfoFfi> {
+    use haven_p2p::emoji::{sniff_image, ImageFormat};
+    sniff_image(&bytes).map(|i| EmojiImageInfoFfi {
+        format: match i.format { ImageFormat::Png => "png", ImageFormat::Gif => "gif", ImageFormat::Webp => "webp", ImageFormat::Jpeg => "jpeg" }.into(),
+        w: i.w, h: i.h, animated: i.animated,
+    })
+}
+
+/// Is `s` a well-formed reaction string (unicode, `:name#ref8:` or `gif:<ref>`)?
+#[uniffi::export]
+pub fn emoji_reaction_valid(s: String) -> bool {
+    haven_p2p::emoji::valid_reaction(&s)
+}
+
+/// A relay's emoji pack after signature + size-cap verification.
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct RelayEmojiPackFfi {
+    pub name: String,
+    pub rev: u64,
+    pub entries: Vec<CircleEmojiFfi>,
+}
+
+/// Verify a pack manifest fetched from a relay (`haven/emoji/<id>`) against the pack id learned from
+/// the relay's `haven/emoji/index`. Entries over the caps are dropped. Each entry's `token` is the
+/// `:name#ref8:` string; `author` is the pack id. Images must be checked with [`emoji_image_matches`].
+#[uniffi::export]
+pub fn emoji_verify_relay_pack(json: Vec<u8>, expected_id: String) -> Result<RelayEmojiPackFfi, HavenError> {
+    let sp: haven_p2p::emoji::SignedPack = serde_json::from_slice(&json)
+        .map_err(|_| HavenError::Invalid { msg: "malformed emoji pack".into() })?;
+    let m = haven_p2p::emoji::verify_pack(&expected_id, &sp)
+        .map_err(|e| HavenError::Invalid { msg: e.to_string() })?;
+    Ok(RelayEmojiPackFfi {
+        name: m.name, rev: m.rev,
+        entries: m.entries.into_iter().filter_map(|e| {
+            let token = haven_p2p::emoji::custom_reaction(&e.name, &e.content_ref)?;
+            Some(CircleEmojiFfi { name: e.name, content_ref: e.content_ref, animated: e.animated, w: e.w, h: e.h, bytes: e.bytes, author: expected_id.clone(), token })
+        }).collect(),
+    })
+}
+
+/// Does `bytes` hash to the content ref a relay pack entry names? (Relay pack images are public and
+/// unsealed, so this is how a client knows what the relay served is what the signed manifest says.)
+#[uniffi::export]
+pub fn emoji_image_matches(bytes: Vec<u8>, content_ref: String) -> bool {
+    haven_p2p::emoji::image_matches_ref(&bytes, &content_ref)
+}
+
 #[uniffi::export]
 pub fn apply_derp_urls(urls: Vec<String>) {
     haven_net::apply_derp_urls(urls);

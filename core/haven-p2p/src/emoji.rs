@@ -229,6 +229,141 @@ pub fn circle_emoji(events: &[crate::social::Event]) -> Vec<CircleEmoji> {
     set
 }
 
+
+// ── image sniffing ────────────────────────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageFormat {
+    Png,
+    Gif,
+    Webp,
+    Jpeg,
+}
+
+/// What the header of an image says — enough to enforce the size caps and to know whether it moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImageInfo {
+    pub format: ImageFormat,
+    pub w: u32,
+    pub h: u32,
+    /// More than one frame (animated GIF / APNG / animated WebP).
+    pub animated: bool,
+}
+
+fn u16le(b: &[u8], i: usize) -> Option<u32> {
+    Some(u16::from_le_bytes([*b.get(i)?, *b.get(i + 1)?]) as u32)
+}
+fn u24le(b: &[u8], i: usize) -> Option<u32> {
+    Some(*b.get(i)? as u32 | (*b.get(i + 1)? as u32) << 8 | (*b.get(i + 2)? as u32) << 16)
+}
+fn u32be(b: &[u8], i: usize) -> Option<u32> {
+    Some(u32::from_be_bytes([*b.get(i)?, *b.get(i + 1)?, *b.get(i + 2)?, *b.get(i + 3)?]))
+}
+
+/// Read dimensions and animation from the first bytes of a PNG, GIF, WebP or JPEG. `None` for
+/// anything else (or a truncated header) — callers must reject, never guess.
+pub fn sniff_image(b: &[u8]) -> Option<ImageInfo> {
+    if b.starts_with(b"\x89PNG\r\n\x1a\n") {
+        let (w, h) = (u32be(b, 16)?, u32be(b, 20)?);
+        // An APNG has an `acTL` chunk before the first `IDAT`.
+        let mut i = 8;
+        let mut animated = false;
+        while i + 8 <= b.len() {
+            let len = u32be(b, i)? as usize;
+            match b.get(i + 4..i + 8)? {
+                b"acTL" => { animated = true; break; }
+                b"IDAT" => break,
+                _ => {}
+            }
+            i = i.checked_add(12)?.checked_add(len)?;
+        }
+        return Some(ImageInfo { format: ImageFormat::Png, w, h, animated });
+    }
+    if b.starts_with(b"GIF87a") || b.starts_with(b"GIF89a") {
+        let (w, h) = (u16le(b, 6)?, u16le(b, 8)?);
+        // Count image descriptors by walking the blocks; two frames = animated.
+        let flags = *b.get(10)?;
+        let mut i = 13usize;
+        if flags & 0x80 != 0 { i += 3 * (1usize << ((flags & 7) + 1)); }
+        let mut frames = 0;
+        while i < b.len() && frames < 2 {
+            match b[i] {
+                0x21 => { // extension: label, then sub-blocks
+                    i += 2;
+                    while i < b.len() && b[i] != 0 { i += b[i] as usize + 1; }
+                    i += 1;
+                }
+                0x2C => {
+                    frames += 1;
+                    let lf = *b.get(i + 9)?;
+                    i += 10;
+                    if lf & 0x80 != 0 { i += 3 * (1usize << ((lf & 7) + 1)); }
+                    i += 1; // LZW min code size
+                    while i < b.len() && b[i] != 0 { i += b[i] as usize + 1; }
+                    i += 1;
+                }
+                _ => break, // trailer or garbage
+            }
+        }
+        return Some(ImageInfo { format: ImageFormat::Gif, w, h, animated: frames >= 2 });
+    }
+    if b.len() >= 16 && &b[0..4] == b"RIFF" && &b[8..12] == b"WEBP" {
+        match &b[12..16] {
+            b"VP8X" => {
+                let animated = b.get(20)? & 0x02 != 0;
+                return Some(ImageInfo { format: ImageFormat::Webp, w: u24le(b, 24)? + 1, h: u24le(b, 27)? + 1, animated });
+            }
+            b"VP8L" => {
+                let v = u32::from_le_bytes([*b.get(21)?, *b.get(22)?, *b.get(23)?, *b.get(24)?]);
+                return Some(ImageInfo { format: ImageFormat::Webp, w: (v & 0x3FFF) + 1, h: ((v >> 14) & 0x3FFF) + 1, animated: false });
+            }
+            b"VP8 " => {
+                return Some(ImageInfo { format: ImageFormat::Webp, w: u16le(b, 26)? & 0x3FFF, h: u16le(b, 28)? & 0x3FFF, animated: false });
+            }
+            _ => return None,
+        }
+    }
+    if b.starts_with(&[0xFF, 0xD8]) {
+        let mut i = 2;
+        while i + 9 < b.len() {
+            if b[i] != 0xFF { i += 1; continue; }
+            let m = b[i + 1];
+            if (0xC0..=0xCF).contains(&m) && !matches!(m, 0xC4 | 0xC8 | 0xCC) {
+                let h = u32::from_be_bytes([0, 0, b[i + 5], b[i + 6]]);
+                let w = u32::from_be_bytes([0, 0, b[i + 7], b[i + 8]]);
+                return Some(ImageInfo { format: ImageFormat::Jpeg, w, h, animated: false });
+            }
+            if m == 0xD8 || (0xD0..=0xD7).contains(&m) || m == 0x01 { i += 2; continue; }
+            i += 2 + u16::from_be_bytes([b[i + 2], b[i + 3]]) as usize;
+        }
+    }
+    None
+}
+
+/// The content ref of a pack image: the full BLAKE3 hex of its bytes, so a client can verify what a
+/// relay served before showing it (images in a relay pack are public, not circle-sealed).
+pub fn image_ref(bytes: &[u8]) -> String {
+    hex(blake3::hash(bytes).as_bytes())
+}
+
+/// Build a verified pack entry from an image file's bytes (the operator CLI and tests use this).
+pub fn entry_for_image(name: &str, bytes: &[u8]) -> Result<PackEntry, &'static str> {
+    if !valid_name(name) {
+        return Err("name must be 1-32 characters of a-z, 0-9, _ or -");
+    }
+    let info = sniff_image(bytes).ok_or("not a PNG, GIF, WebP or JPEG image")?;
+    let e = PackEntry { name: name.into(), content_ref: image_ref(bytes), animated: info.animated, w: info.w, h: info.h, bytes: bytes.len() as u64 };
+    if !e.within_caps() {
+        return Err(if info.animated { "animated emoji must be at most 256x256 px and 2 MB" } else { "emoji must be at most 256x256 px and 256 KB" });
+    }
+    Ok(e)
+}
+
+/// Does `bytes` hash to the ref a pack entry names?
+pub fn image_matches_ref(bytes: &[u8], content_ref: &str) -> bool {
+    image_ref(bytes) == content_ref
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -339,5 +474,57 @@ mod tests {
         let set = circle_emoji(&[bad_name, big, anim]);
         assert_eq!(set.len(), 1);
         assert!(set[0].animated && set[0].name == "wave");
+    }
+
+    fn png(w: u32, h: u32, apng: bool) -> Vec<u8> {
+        let mut v = b"\x89PNG\r\n\x1a\n".to_vec();
+        v.extend([0, 0, 0, 13]); v.extend(b"IHDR"); v.extend(w.to_be_bytes()); v.extend(h.to_be_bytes()); v.extend([8, 6, 0, 0, 0, 0, 0, 0, 0]);
+        if apng { v.extend([0, 0, 0, 8]); v.extend(b"acTL"); v.extend([0; 8]); v.extend([0; 4]); }
+        v.extend([0, 0, 0, 0]); v.extend(b"IDAT"); v.extend([0; 4]);
+        v
+    }
+
+    #[test]
+    fn sniffs_png_and_apng() {
+        let i = sniff_image(&png(64, 32, false)).unwrap();
+        assert_eq!((i.format, i.w, i.h, i.animated), (ImageFormat::Png, 64, 32, false));
+        assert!(sniff_image(&png(64, 32, true)).unwrap().animated);
+    }
+
+    #[test]
+    fn sniffs_gif_frames() {
+        // 4x3, no global palette, one or two 1x1 image descriptors.
+        let mut g = b"GIF89a".to_vec();
+        g.extend([4, 0, 3, 0, 0, 0, 0]);
+        let frame = [0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 1, 0, 0];
+        g.extend(frame);
+        assert!(!sniff_image(&g).unwrap().animated);
+        g.extend(frame);
+        g.push(0x3B);
+        let i = sniff_image(&g).unwrap();
+        assert_eq!((i.w, i.h, i.animated), (4, 3, true));
+    }
+
+    #[test]
+    fn sniffs_webp_vp8x_animation_flag() {
+        let mut w = b"RIFF".to_vec();
+        w.extend([0; 4]); w.extend(b"WEBPVP8X"); w.extend([10, 0, 0, 0]);
+        w.extend([0x02, 0, 0, 0]);            // flags: animation
+        w.extend([127, 0, 0, 63, 0, 0]);      // canvas 128 x 64
+        let i = sniff_image(&w).unwrap();
+        assert_eq!((i.format, i.w, i.h, i.animated), (ImageFormat::Webp, 128, 64, true));
+        assert!(sniff_image(b"not an image at all").is_none());
+        assert!(sniff_image(&png(1, 1, false)[..10]).is_none(), "truncated header");
+    }
+
+    #[test]
+    fn entry_for_image_enforces_caps_and_hashes() {
+        let ok = entry_for_image("blob", &png(64, 64, false)).unwrap();
+        assert_eq!(ok.content_ref.len(), 64);
+        assert!(image_matches_ref(&png(64, 64, false), &ok.content_ref));
+        assert!(!image_matches_ref(&png(65, 64, false), &ok.content_ref));
+        assert!(entry_for_image("blob", &png(512, 64, false)).is_err());
+        assert!(entry_for_image("Bad", &png(64, 64, false)).is_err());
+        assert!(entry_for_image("x", b"junk").is_err());
     }
 }

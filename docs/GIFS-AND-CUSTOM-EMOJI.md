@@ -165,6 +165,23 @@ Wire / core (done, `core/haven-p2p/src/emoji.rs`, FFI `add_emoji` / `remove_emoj
   localization CI gate). Tests: unit tests for pure logic (token rewrite/parse, name validation,
   animation policy state machine, animated-image sniffing) on every platform + a Soren suite entry.
 
+### Relay packs (client step 2 — after the circle set works)
+
+Relay side is done (`haven-relay emoji init|add|rm|list`, [`core/haven-relay/src/emoji.rs`]). A
+relay keeps, in its store (served by its existing HTTP interface, bearer-token gated, `haven/` only):
+`haven/emoji/index` → `{"packs":["<id>"]}`; `haven/emoji/<id>` → signed manifest; image bytes at
+`haven/emoji/<id>.img/<ref>` where `<ref>` is the BLAKE3 hex of the bytes (public, unsealed).
+Client: for each relay whose HTTP URL + token the app already holds for media, `GET <url>/k/haven/emoji/index`,
+then each manifest; verify with FFI `emoji_verify_relay_pack(json, id)` (signature + caps, entries
+carry `token`), fetch images lazily and check `emoji_image_matches(bytes, ref)` before drawing; cache
+on disk keyed by ref; re-poll the index at most every 15 min and on relay change. Pin each pack id
+the first time a relay shows it (a different pack id for that relay later is shown, not silently
+trusted). The Custom tab shows "This circle" and one section per relay pack; `:name:` autocomplete
+and token resolution search circle set first, then relay packs. Reaction/inline tokens are the same
+`:name#ref8:` strings (ref8 = first 8 hex of the BLAKE3 ref, which `custom_reaction` produces). Other
+FFI helpers now available: `emoji_sniff_image(bytes)` (format/size/animated), `emoji_reaction_valid(s)`.
+Relay packs are read-only for members (operator curates); circle sets stay anyone-adds.
+
 ## Progress
 
 - [x] Core `emoji.rs`: reaction grammar, caps, signed packs; feed drops malformed reactions.
@@ -176,6 +193,6 @@ Wire / core (done, `core/haven-p2p/src/emoji.rs`, FFI `add_emoji` / `remove_emoj
   `add_emoji`), `:` autocomplete, inline rendering in text, picker "Custom" tab, reactions as
   `:name#ref8:` chips, `AnimationPolicy` (finite play, poster, tap to replay), Settings → Motion.
 - [ ] GIF input via system keyboard, My GIFs, GIF reactions (`gif:<ref>`).
-- [ ] Relay-level packs (signed manifest, announce field, `haven-relay emoji`) — shared across
-  every circle that uses a relay; v1 circle sets ship first.
+- [x] Relay side of relay-level packs: signed manifest + public images in the relay store,
+  `haven-relay emoji`, FFI verification helpers. [ ] Client consumption on each platform.
 - [ ] Soren suites, nine-language strings, release.

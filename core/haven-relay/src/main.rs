@@ -20,10 +20,12 @@
 //!   haven-relay id [--data DIR]      # print this relay's node id (for the app's storage config)
 //!   haven-relay update [--check|--now|--status] [--channel stable|rc]   # signed self-update
 //!   haven-relay health [--data DIR]  # exit 0 if the running relay's last self-check passed
+//!   haven-relay emoji init|add NAME FILE|rm NAME|list [--data DIR]  # the relay's shared custom emoji
 
 mod config;
 mod derp;
 mod diskguard;
+mod emoji;
 mod health;
 mod link;
 mod qr;
@@ -45,6 +47,7 @@ fn main() -> Result<()> {
         Some("id") => print_id(&args[2..]),
         Some("update") => update::cli(&args[2..]),
         Some("health") => health::cli(&args[2..]),
+        Some("emoji") => emoji::cli(&args[2..]),
         Some("service") => match args.get(2).map(String::as_str) {
             // Pass through any `run` flags (esp. `--data <custom storage path>`) so the auto-start
             // command matches how the operator runs it.
@@ -92,6 +95,7 @@ fn print_help() {
          haven-relay version                      print the relay version (are you up to date?)\n  \
          haven-relay update [--check|--now]       check for / install a signed update now\n  \
          haven-relay health                       exit 0 if the running relay is healthy\n  \
+         haven-relay emoji init|add|rm|list       the custom emoji every member of this relay can use\n  \
          haven-relay service install              auto-start on login/reboot (systemd/launchd/Task)\n  \
          haven-relay service uninstall            remove the auto-start\n  \
          haven-relay make-link --circle <tag> --member <hex> …   (operator helper)\n\n\

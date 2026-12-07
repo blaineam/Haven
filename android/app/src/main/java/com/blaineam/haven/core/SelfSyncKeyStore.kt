@@ -27,7 +27,8 @@ import uniffi.haven_ffi.selfSyncKeyShouldRotate
 object SelfSyncKeyStore {
     private const val PREFS = "haven.selfsynckey"
     private const val KEY_EPOCH = "epoch"
-    private const val KEY_KEY = "key"
+    private const val KEY_KEY = "key"            // legacy: the rotated key in plaintext (read + migrated)
+    private const val KEY_SEALED = "key.sealed"  // the rotated key sealed under a Keystore key
     private const val KEY_PENDING = "pendingGrants"
 
     private lateinit var appContext: Context
@@ -46,12 +47,23 @@ object SelfSyncKeyStore {
 
     private val prefs get() = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
+    /** Seals the rotated key at rest. Keystore-backed in production; swapped for a software cipher in tests. */
+    @Volatile internal var cipherFactory: (android.content.SharedPreferences) -> ValueCipher = { p ->
+        AndroidKeystoreCipher(
+            allowCreate = { !p.contains(KEY_SEALED) },
+            aesAlias = "haven.selfsync.aes.v1",
+            macAlias = "haven.selfsync.mac.v1",
+        )
+    }
+    private val slot: SealedPrefSlot get() = SealedPrefSlot(prefs, KEY_KEY, KEY_SEALED, cipherFactory(prefs))
+
     fun currentEpoch(): ULong = if (initialized) prefs.getLong(KEY_EPOCH, 0L).toULong() else 0u
 
     fun currentKey(): ByteArray? = if (!initialized) null else
-        prefs.getString(KEY_KEY, null)
-            ?.let { runCatching { android.util.Base64.decode(it, android.util.Base64.NO_WRAP) }.getOrNull() }
-            ?.takeIf { it.size == 32 }
+        slot.read()?.takeIf { it.size == 32 }
+
+    /** Move a plaintext key left by an older build under the Keystore seal (verified; plaintext kept on failure). */
+    fun migrateAtRest() { if (initialized) runCatching { slot.migrate() } }
 
     /** The rotation gate — retire switch ON **and** the account leaf retired (fleet fully capable). */
     private fun gate(social: HavenSocial?): Boolean {
@@ -83,7 +95,7 @@ object SelfSyncKeyStore {
             if (devHex.length != 64) continue
             runCatching { sealSelfSyncKeyEpochGrant(accountSeed, b, newEpoch, newKey) }.getOrNull()?.let { grants[devHex] = it }
         }
-        save(newEpoch, newKey)
+        if (!save(newEpoch, newKey)) return false
         savePending(grants)
         return true
     }
@@ -102,8 +114,7 @@ object SelfSyncKeyStore {
             if (g.key.size == 32 && g.epoch > bestEpoch) { bestEpoch = g.epoch; bestKey = g.key }
         }
         val k = bestKey ?: return false
-        save(bestEpoch, k)
-        return true
+        return save(bestEpoch, k)
     }
 
     /** The sealed grants the primary still needs to publish, keyed by recipient device hex (empty once
@@ -121,11 +132,11 @@ object SelfSyncKeyStore {
 
     fun clearPendingGrants() { if (initialized) prefs.edit().remove(KEY_PENDING).apply() }
 
-    private fun save(epoch: ULong, key: ByteArray) {
-        prefs.edit()
-            .putLong(KEY_EPOCH, epoch.toLong())
-            .putString(KEY_KEY, android.util.Base64.encodeToString(key, android.util.Base64.NO_WRAP))
-            .apply()
+    private fun save(epoch: ULong, key: ByteArray): Boolean {
+        // Key first, then the epoch that names it: a reader never sees a new epoch with the old key.
+        if (runCatching { slot.write(key) }.isFailure) return false   // nothing half-written: epoch and key move together
+        prefs.edit().putLong(KEY_EPOCH, epoch.toLong()).commit()
+        return true
     }
 
     private fun savePending(grants: Map<String, ByteArray>) {

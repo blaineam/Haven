@@ -1,0 +1,209 @@
+package com.blaineam.haven.core
+
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import java.io.File
+import java.security.KeyStore
+import java.security.SecureRandom
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+
+/**
+ * At-rest sealing for the engine state file (circles, keys, message history).
+ *
+ * The state used to sit in `filesDir` as plaintext — private to the app, but readable by anything that
+ * could copy the app's files (a rooted phone, a forensic image, a backup bug). It is now AES-256-GCM
+ * sealed with a random 32-byte DATA key, and that data key is stored only WRAPPED by a non-exportable
+ * Android Keystore key ([KeystoreKeyWrapper]) — the same posture as the identity store ([KeystorePrefs]).
+ *
+ * Never-lose-data rules, all enforced here and covered by `SealedStateTest`:
+ *  * legacy plaintext is READ, migrated with write-temp → fsync → read-back-and-open → rename, and only
+ *    then deleted; any failure leaves the plaintext exactly as it was;
+ *  * a data key is minted only when there is neither a wrapped key nor any sealed state — never over
+ *    existing sealed data (that would make it unreadable for good);
+ *  * if the Keystore cannot unwrap the key, sealed state is reported UNREADABLE and every write is
+ *    refused for the rest of the process, so an empty engine can never overwrite the real state;
+ *  * with no Keystore at all and no sealed state yet, it keeps working on the legacy plaintext file
+ *    (today's behaviour) rather than failing.
+ *
+ * The format is byte-for-byte the core's state box (`haven_p2p::statebox`, FFI `seal_state` /
+ * `open_state`): `HSS1` ‖ 12-byte nonce ‖ AES-256-GCM ciphertext ‖ 16-byte tag, associated data
+ * `haven-engine-state-at-rest-v1`. It is implemented here in javax.crypto so the app does not need a
+ * rebuilt native library for it, and a later switch to the FFI functions needs no migration.
+ */
+object SealedState {
+    private val MAGIC = "HSS1".toByteArray(Charsets.US_ASCII)
+    private val AAD = "haven-engine-state-at-rest-v1".toByteArray(Charsets.US_ASCII)
+    private const val IV_BYTES = 12
+    private const val TAG_BYTES = 16
+    const val KEY_BYTES = 32
+
+    fun isSealed(b: ByteArray): Boolean =
+        b.size >= MAGIC.size + IV_BYTES + TAG_BYTES && MAGIC.indices.all { b[it] == MAGIC[it] }
+
+    fun seal(key: ByteArray, plain: ByteArray): ByteArray {
+        val iv = ByteArray(IV_BYTES).also { SecureRandom().nextBytes(it) }
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG_BYTES * 8, iv))
+        c.updateAAD(AAD)
+        return MAGIC + iv + c.doFinal(plain)
+    }
+
+    /** Open a sealed blob. THROWS when it is not sealed, was sealed under another key, or was altered. */
+    fun open(key: ByteArray, sealed: ByteArray): ByteArray {
+        require(isSealed(sealed)) { "not a sealed state blob" }
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG_BYTES * 8, sealed, MAGIC.size, IV_BYTES))
+        c.updateAAD(AAD)
+        val off = MAGIC.size + IV_BYTES
+        return c.doFinal(sealed, off, sealed.size - off)
+    }
+}
+
+/** Wraps the data key. Production: [KeystoreKeyWrapper]; tests use a software stand-in. */
+internal interface KeyWrapper {
+    fun wrap(key: ByteArray): ByteArray
+    /** THROWS when the wrapping key is missing or the blob does not open — never "absent". */
+    fun unwrap(wrapped: ByteArray): ByteArray
+}
+
+/** AES-GCM wrapping under a non-exportable Android Keystore key, created only when [allowCreate]. */
+internal class KeystoreKeyWrapper(
+    private val allowCreate: () -> Boolean,
+    private val alias: String = ALIAS,
+) : KeyWrapper {
+    private fun key(): SecretKey = synchronized(lock) {
+        val ks = KeyStore.getInstance(AndroidKeystoreCipher.PROVIDER).apply { load(null) }
+        provisionKey(ks.getKey(alias, null) as? SecretKey, allowCreate(), "state wrap key $alias") {
+            val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, AndroidKeystoreCipher.PROVIDER)
+            gen.init(
+                KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .build(),
+            )
+            gen.generateKey()
+        }
+    }
+
+    override fun wrap(key: ByteArray): ByteArray {
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.ENCRYPT_MODE, key())
+        c.updateAAD(AAD)
+        return c.iv + c.doFinal(key)
+    }
+
+    override fun unwrap(wrapped: ByteArray): ByteArray {
+        require(wrapped.size > 12) { "wrapped key too short" }
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, wrapped, 0, 12))
+        c.updateAAD(AAD)
+        return c.doFinal(wrapped, 12, wrapped.size - 12)
+    }
+
+    companion object {
+        const val ALIAS = "haven.state.wrap.v1"
+        private val AAD = "haven.state.key".toByteArray(Charsets.UTF_8)
+        private val lock = Any()
+    }
+}
+
+/**
+ * The device's state data key: unwrapped from [file], or minted (and stored wrapped) when nothing exists
+ * yet. Null means UNAVAILABLE — the Keystore refused, or a key would have to be minted over sealed data.
+ */
+internal class StateKey(
+    private val file: File,
+    private val wrapper: KeyWrapper,
+    /** True when any sealed state exists that a NEW key could not open. */
+    private val sealedDataExists: () -> Boolean,
+) {
+    @Volatile private var cached: ByteArray? = null
+
+    @Synchronized fun get(): ByteArray? {
+        cached?.let { return it }
+        if (file.exists()) {
+            val k = runCatching { wrapper.unwrap(file.readBytes()) }.getOrNull()?.takeIf { it.size == SealedState.KEY_BYTES }
+            cached = k
+            return k
+        }
+        if (sealedDataExists()) return null   // never mint over data a new key could not open
+        val fresh = ByteArray(SealedState.KEY_BYTES).also { SecureRandom().nextBytes(it) }
+        val wrapped = runCatching { wrapper.wrap(fresh) }.getOrNull() ?: return null
+        val ok = runCatching {
+            StateFiles.writeAtomicVerified(file, wrapped) { tmp ->
+                wrapper.unwrap(tmp.readBytes()).contentEquals(fresh)
+            }
+        }.isSuccess
+        if (!ok) return null
+        cached = fresh
+        return fresh
+    }
+}
+
+/**
+ * One state file, sealed at [sealedFile], with [legacyFile] the plaintext it replaces.
+ */
+internal class SealedStateFile(
+    val sealedFile: File,
+    val legacyFile: File,
+    private val key: StateKey,
+) {
+    sealed interface Load {
+        data object Absent : Load
+        /** [bytes] are the plaintext state; [fromLegacy] when they came from the unsealed file. */
+        class Loaded(val bytes: ByteArray, val fromLegacy: Boolean) : Load
+        /** Sealed state exists but could not be opened. Writes are refused from here on. */
+        data object Unreadable : Load
+    }
+
+    /** Set once a sealed file failed to open: from then on nothing may be written over it. */
+    @Volatile var writesBlocked = false
+        private set
+
+    fun load(): Load {
+        if (sealedFile.exists()) {
+            val k = key.get()
+            val opened = if (k == null) null else runCatching { SealedState.open(k, sealedFile.readBytes()) }.getOrNull()
+            if (opened != null) return Load.Loaded(opened, fromLegacy = false)
+            writesBlocked = true
+            return Load.Unreadable
+        }
+        if (legacyFile.exists()) return Load.Loaded(legacyFile.readBytes(), fromLegacy = true)
+        return Load.Absent
+    }
+
+    /**
+     * Persist [produce]'s snapshot. Sealed when a key is available; the legacy plaintext file is then
+     * removed, but only after the sealed copy was read back and opened to the same bytes. Without a key
+     * (no Keystore) and with no sealed file yet, falls back to the plaintext file. THROWS when the write is
+     * refused or fails, so callers that need durability (history resync) can tell.
+     */
+    fun save(produce: () -> ByteArray) {
+        if (writesBlocked) throw IllegalStateException("sealed state is unreadable; refusing to overwrite it")
+        val k = key.get()
+        if (k == null) {
+            if (sealedFile.exists()) throw IllegalStateException("state key unavailable; refusing to overwrite sealed state")
+            StateFiles.writeAtomicFrom(legacyFile, produce)
+            return
+        }
+        val migrating = legacyFile.exists()
+        var plain: ByteArray? = null
+        StateFiles.writeAtomicVerifiedFrom(sealedFile, {
+            produce().also { plain = it }.let { SealedState.seal(k, it) }
+        }) { tmp ->
+            // Every write that is about to retire the plaintext proves the sealed copy opens first.
+            !migrating || SealedState.open(k, tmp.readBytes()).contentEquals(plain)
+        }
+        if (migrating) runCatching { legacyFile.delete() }
+    }
+
+    fun delete() {
+        runCatching { sealedFile.delete() }
+        runCatching { legacyFile.delete() }
+    }
+}

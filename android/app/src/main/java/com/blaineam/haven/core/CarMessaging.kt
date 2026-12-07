@@ -24,7 +24,6 @@ package com.blaineam.haven.core
 object CarMessaging {
     const val ACTION_REPLY = "com.blaineam.haven.CAR_REPLY"
     const val ACTION_MARK_READ = "com.blaineam.haven.CAR_MARK_READ"
-    const val EXTRA_CIRCLE_ID = "haven.car.circle"
     /** RemoteInput result key for the spoken / typed reply. */
     const val KEY_REPLY_TEXT = "haven.car.reply_text"
 
@@ -107,6 +106,22 @@ object CarMessaging {
     fun actionData(action: String, circleId: String): String {
         val kind = when (action) { ACTION_REPLY -> "reply"; ACTION_MARK_READ -> "markread"; else -> "other" }
         return "haven-car://$kind/" + java.net.URLEncoder.encode(circleId, "UTF-8")
+    }
+
+    /**
+     * The conversation a car action is for, read back from the Intent DATA [actionData] wrote — never
+     * from an extra. The reply PendingIntent has to be mutable (the system adds the typed text to it),
+     * and a mutable PendingIntent's extras can be filled in by whoever fires it; the data it was created
+     * with cannot be replaced. Null unless [data] is exactly the shape [actionData] makes for [action].
+     */
+    fun circleIdFromData(action: String?, data: String?): String? {
+        if (action == null || data == null) return null
+        val prefix = actionData(action, "")
+        if (!data.startsWith(prefix)) return null
+        val encoded = data.substring(prefix.length)
+        if (encoded.isEmpty() || encoded.contains('/')) return null
+        val id = runCatching { java.net.URLDecoder.decode(encoded, "UTF-8") }.getOrNull() ?: return null
+        return id.takeIf { it.isNotBlank() && actionData(action, it) == data }
     }
 
     /** One stable notification per conversation, so a new message updates it instead of stacking. */

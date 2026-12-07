@@ -709,6 +709,7 @@ O que já tentei:
     <string name="root_activity">Atividade</string>
     <string name="root_return_to_call">Voltar para a chamada</string>
     <string name="root_call_tab_label">Chamada</string>
+    <string name="assistant_call_confirm_title">Ligar para %1$s?</string>
     <string name="qr_point_at_qr">Aponte para o QR do Haven do seu amigo</string>
     <string name="camera_status_tap_hold">Toque para foto · segure para vídeo</string>
     <string name="camera_status_capturing">Capturando…</string>

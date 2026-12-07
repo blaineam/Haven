@@ -88,7 +88,7 @@ object ReassemblyStore {
         if (records.size > MAX_RECORDS) {
             records.values.sortedBy { it.updated }.take(records.size - MAX_RECORDS).forEach { doomed ->
                 records.remove(doomed.ref)
-                runCatching { LocalMedia.partFile(doomed.part).delete() }
+                runCatching { LocalMedia.partFile(doomed.part)?.delete() }
             }
         }
         if (force || now - lastSaveAt > SAVE_INTERVAL_MS) persist(now)
@@ -114,9 +114,9 @@ object ReassemblyStore {
         val alive = ArrayList<Record>()
         for (r in records.values.toList()) {
             val f = LocalMedia.partFile(r.part)
-            val exists = f.isFile
+            val exists = f?.isFile == true
             if (!exists || r.updated < cutoff) {
-                if (exists) runCatching { f.delete() }
+                if (exists) runCatching { f?.delete() }
                 records.remove(r.ref)
                 changed = true
                 continue

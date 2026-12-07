@@ -8,13 +8,15 @@ package com.blaineam.haven.core
  *
  * Assistant's `actions.intent.CREATE_CALL` capability (res/xml/shortcuts.xml) launches
  * [MainActivity] with an explicit intent carrying the spoken participant ([EXTRA_NAME]) and the call
- * format ([EXTRA_FORMAT]). Unlike a message, a call can start from the intent — that is the whole
- * point of a voice command in a car — so the safety comes from WHO launched it instead:
+ * format ([EXTRA_FORMAT]). An explicit intent to an exported activity can be fired by any app on the
+ * phone, and the activity's referrer is something the sender can set, so neither the intent nor the
+ * referrer is evidence of who asked:
  *
- *  * an explicit intent to an exported activity can be fired by any app on the phone, so the call is
- *    dialed immediately only when the launch is [trusted] (the Google app / Assistant, per the
- *    launching package — [isTrustedReferrer]); anything else (adb, another app, unknown) opens the
- *    conversation where the user taps Call themselves;
+ *  * the call starts straight away only when the SYSTEM vouches for the launcher — the package
+ *    Android reports via `Activity.getLaunchedFromPackage` (API 34+, and only when that launcher
+ *    chose to share its identity) is the Google app / Assistant ([isTrustedLauncher]);
+ *  * every other launch resolves to [Plan.Confirm]: a one-tap "Call <name>?" prompt, so nothing is
+ *    ever dialed without the person on the phone agreeing to it;
  *  * only a 1:1 contact is ever dialed — never a group thread, a locked or a blocked conversation
  *    (the candidate list excludes them, exactly as for messages);
  *  * only when no call is active (a second call would be refused anyway; the live call is shown);
@@ -40,9 +42,9 @@ object AssistantCallRoute {
      * on most phones, Gemini's voice entry), the standalone Assistant app, and the Gemini app. Google is
      * replacing Assistant with Gemini on Android (shutdown from 2026-09-04, per Google's announcement as
      * reported in the press); which package Gemini's App Action fulfilment is launched from is NOT documented
-     * by Google, so the Gemini app's package is included defensively and MainActivity logs every assistant
-     * launch's referrer (tag `HavenAssistant`) so an unexpected package is visible in `adb logcat`. A package
-     * name can only be held by one installed app, so a look-alike cannot claim a trusted entry.
+     * by Google, so the Gemini app's package is included defensively. Matched only against the package the
+     * system itself reports as the launcher; a package name can only be held by one installed app, so a
+     * look-alike cannot claim a trusted entry.
      */
     val TRUSTED_PACKAGES: Set<String> = setOf(
         "com.google.android.googlequicksearchbox",
@@ -54,8 +56,11 @@ object AssistantCallRoute {
     data class Candidate(val circleId: String, val hex: String, val names: List<String>)
 
     sealed interface Plan {
-        /** Dial [hex] now (the in-app call UI, with Hang up, appears). Only ever for a trusted launch. */
+        /** Dial [hex] now (the in-app call UI, with Hang up, appears). Only ever for a system-vouched launch. */
         data class Dial(val hex: String, val circleId: String) : Plan
+
+        /** One person resolved; ask "Call <name>?" and dial only on the person's tap. */
+        data class Confirm(val hex: String, val circleId: String) : Plan
 
         /** One person resolved but the call must NOT start from this intent — open their thread so the user taps Call. */
         data class Open(val circleId: String) : Plan
@@ -82,20 +87,18 @@ object AssistantCallRoute {
         }
         if (isVideo(format)) return Plan.Open(hit.circleId)
         if (callActive) return Plan.Busy
-        return if (trusted) Plan.Dial(hit.hex, hit.circleId) else Plan.Open(hit.circleId)
+        return if (trusted) Plan.Dial(hit.hex, hit.circleId) else Plan.Confirm(hit.hex, hit.circleId)
     }
 
     /** Anything that says video is not auto-dialed; blank / "Audio" / unknown formats are an audio call. */
     fun isVideo(format: String?): Boolean = format?.trim()?.lowercase()?.contains("video") == true
 
     /**
-     * Is [referrer] (the `android-app://<package>` URI of whoever launched the activity) the Google app
-     * or the Assistant? Only the scheme and package are read — never a path, never an intent extra the
-     * caller could have written. A null / malformed referrer is untrusted.
+     * Is [launchedFromPackage] — the launcher package as reported by the SYSTEM
+     * (`Activity.getLaunchedFromPackage`, API 34+), never the referrer or an intent extra — the Google
+     * app or the Assistant? Null (older Android, or a launcher that did not share its identity) is
+     * untrusted, which only means the person confirms with one tap.
      */
-    fun isTrustedReferrer(referrer: String?): Boolean {
-        val uri = runCatching { java.net.URI(referrer ?: return false) }.getOrNull() ?: return false
-        if (uri.scheme != "android-app") return false
-        return uri.host in TRUSTED_PACKAGES
-    }
+    fun isTrustedLauncher(launchedFromPackage: String?): Boolean =
+        launchedFromPackage != null && launchedFromPackage in TRUSTED_PACKAGES
 }

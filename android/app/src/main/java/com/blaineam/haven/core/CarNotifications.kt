@@ -115,8 +115,7 @@ object CarNotifications {
         // distinct — PendingIntents ignore extras — so FLAG_UPDATE_CURRENT can never retarget one
         // conversation's still-posted reply at another. The request code stays distinct too.
         val i = Intent(action).setClass(context, CarActionReceiver::class.java)
-            .setData(Uri.parse(CarMessaging.actionData(action, circleId)))
-            .putExtra(CarMessaging.EXTRA_CIRCLE_ID, circleId)
+            .setData(Uri.parse(CarMessaging.actionData(action, circleId)))   // the receiver reads the id from here
         val code = id xor (if (mutable) 0x1 else 0x2)
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or
             if (mutable) { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0 }

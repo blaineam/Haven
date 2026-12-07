@@ -11,6 +11,10 @@ object AssistantLaunch {
     /** Bumped when a voice command could not pick one recipient — RootScreen opens the Messages tab. */
     val showMessages = mutableIntStateOf(0)
 
+    /** A voice call waiting for the person's "Call <name>?" tap — RootScreen shows the prompt. */
+    data class PendingCall(val hex: String, val circleId: String, val name: String)
+    val pendingCall = androidx.compose.runtime.mutableStateOf<PendingCall?>(null)
+
     /** Everyone Haven may message by voice: contacts (1:1) and group DM threads, never a locked circle. */
     fun candidates(): List<AssistantRoute.Candidate> {
         val me = HavenNet.nodeIdHex
@@ -72,6 +76,10 @@ object AssistantLaunch {
      */
     fun applyCall(context: Context, plan: AssistantCallRoute.Plan) {
         when (plan) {
+            is AssistantCallRoute.Plan.Confirm -> {
+                val name = HavenNet.contacts.firstOrNull { it.idHex.equals(plan.hex, true) }?.name.orEmpty().ifBlank { "Friend" }
+                pendingCall.value = PendingCall(plan.hex, plan.circleId, name)
+            }
             is AssistantCallRoute.Plan.Dial -> {
                 val granted = androidx.core.content.ContextCompat.checkSelfPermission(
                     context, android.Manifest.permission.RECORD_AUDIO,
@@ -87,5 +95,13 @@ object AssistantLaunch {
             is AssistantCallRoute.Plan.Pick -> showMessages.intValue++
             AssistantCallRoute.Plan.Busy -> CallManager.minimized.value = false
         }
+    }
+
+    /** The person tapped Call on the confirmation prompt: dial exactly as a vouched launch would. */
+    fun confirmPendingCall(context: Context) {
+        val p = pendingCall.value ?: return
+        pendingCall.value = null
+        if (CallManager.callInProgress) { CallManager.minimized.value = false; return }
+        applyCall(context, AssistantCallRoute.Plan.Dial(p.hex, p.circleId))
     }
 }

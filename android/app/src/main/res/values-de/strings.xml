@@ -674,6 +674,7 @@
     <string name="root_activity">Aktivität</string>
     <string name="root_return_to_call">Zurück zum Anruf</string>
     <string name="root_call_tab_label">Anruf</string>
+    <string name="assistant_call_confirm_title">%1$s anrufen?</string>
     <string name="qr_point_at_qr">Richte die Kamera auf den Haven-QR-Code deiner Freundin oder deines Freundes</string>
     <string name="camera_status_tap_hold">Tippen für Foto · halten für Video</string>
     <string name="camera_status_capturing">Aufnahme läuft…</string>

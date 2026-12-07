@@ -78,6 +78,7 @@ object FileAttachments {
         sweep(dir)
         // Ref-scoped subdirectory: two attachments can legitimately hold files with the SAME name,
         // and a flat dir would have the second silently overwrite the first while it was open.
+        if (!MediaRefSafety.isSafe(ref)) return@runCatching null
         val slot = File(dir, LocalMedia.bareId(ref).take(16)).apply { mkdirs() }
         val name = singleEntryName(blob)
         val out: File
@@ -115,7 +116,8 @@ object FileAttachments {
         }
         // Zip entry names are attacker-controlled: a `../` in one is the classic Zip Slip, and this
         // one is written to disk. Keep the basename only, so the write can never leave the slot.
-        name?.substringAfterLast('/')?.substringAfterLast('\\')?.takeIf { it.isNotBlank() }
+        name?.substringAfterLast('/')?.substringAfterLast('\\')
+            ?.takeIf { it.isNotBlank() && MediaRefSafety.isSafeFileName(it) }
     }.getOrNull()
 
     private fun mimeOf(name: String): String {

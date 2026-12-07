@@ -134,3 +134,13 @@
 # androidx.room.Room.getGeneratedImplementation) and OverwritingInputMerger when work is enqueued.
 -keep class * extends androidx.room.RoomDatabase { <init>(); }
 -keep class * extends androidx.work.InputMerger { <init>(); }
+
+# Release builds carry no verbose/debug/info logging. Those lines exist for development and QA
+# (debug builds keep them); in a shipped app logcat is readable by anyone with adb on an unlocked
+# phone, and diagnostic lines name relays, peers and media. Warnings and errors stay, and are kept
+# to truncated identifiers in the source.
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+}

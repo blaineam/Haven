@@ -718,6 +718,7 @@
     <string name="root_activity">Activity</string>
     <string name="root_return_to_call">Return to call</string>
     <string name="root_call_tab_label">Call</string>
+    <string name="assistant_call_confirm_title">Call %1$s?</string>
     <string name="qr_point_at_qr">Point at your friend\'s Haven QR</string>
 
     <!-- ── Camera, Music, Media, You, Activity ── -->

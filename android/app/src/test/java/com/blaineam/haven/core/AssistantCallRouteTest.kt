@@ -63,8 +63,10 @@ class AssistantCallRouteTest {
     }
 
     // ---- the safety rules ----
-    @Test fun anUntrustedLaunchNeverDialsItOpensTheConversation() {
-        assertEquals(AssistantCallRoute.Plan.Open(tracyM.circleId), plan("Tracy", trusted = false))
+    @Test fun anUnvouchedLaunchNeverDialsItAsksFirst() {
+        assertEquals(AssistantCallRoute.Plan.Confirm(tracyM.hex, tracyM.circleId), plan("Tracy", trusted = false))
+        assertEquals(AssistantCallRoute.Plan.Open(tracyM.circleId), plan("Tracy", format = "Video", trusted = false))
+        assertEquals(AssistantCallRoute.Plan.Busy, plan("Tracy", trusted = false, busy = true))
     }
 
     @Test fun aVideoRequestIsNeverAutoDialedEvenFromAssistant() {
@@ -94,24 +96,19 @@ class AssistantCallRouteTest {
     }
 
     // ---- who launched it ----
-    @Test fun theGoogleAppAndAssistantAreTrusted() {
-        assertTrue(AssistantCallRoute.isTrustedReferrer("android-app://com.google.android.googlequicksearchbox"))
-        assertTrue(AssistantCallRoute.isTrustedReferrer("android-app://com.google.android.apps.googleassistant"))
-        assertTrue("the Gemini app", AssistantCallRoute.isTrustedReferrer("android-app://com.google.android.apps.bard"))
-        assertFalse("a look-alike of the Gemini package", AssistantCallRoute.isTrustedReferrer("android-app://com.google.android.apps.bard.evil"))
-        assertFalse("a prefix of the Gemini package", AssistantCallRoute.isTrustedReferrer("android-app://com.google.android.apps"))
-        assertTrue(AssistantCallRoute.isTrustedReferrer("android-app://com.google.android.googlequicksearchbox/https/www.google.com"))
+    @Test fun onlyASystemReportedGoogleLauncherIsTrusted() {
+        assertTrue(AssistantCallRoute.isTrustedLauncher("com.google.android.googlequicksearchbox"))
+        assertTrue(AssistantCallRoute.isTrustedLauncher("com.google.android.apps.googleassistant"))
+        assertTrue("the Gemini app", AssistantCallRoute.isTrustedLauncher("com.google.android.apps.bard"))
     }
 
     @Test fun everyoneElseIsNot() {
-        for (r in listOf(
-            null, "", "   ", "not a uri",
-            "android-app://com.android.shell",
-            "android-app://com.evil.app",
-            "android-app://com.google.android.googlequicksearchbox.evil",
-            "https://com.google.android.googlequicksearchbox",
-            "android-app:///com.google.android.googlequicksearchbox",
-            "http://www.google.com/?android-app://com.google.android.googlequicksearchbox",
-        )) assertFalse("referrer $r must be untrusted", AssistantCallRoute.isTrustedReferrer(r))
+        for (p in listOf(
+            null, "", "   ", "com.android.shell", "com.evil.app",
+            "com.google.android.googlequicksearchbox.evil", "com.google.android.apps.bard.evil",
+            "com.google.android.apps",
+            // A referrer-shaped string is not a package: the referrer is sender-controlled and never consulted.
+            "android-app://com.google.android.googlequicksearchbox",
+        )) assertFalse("launcher $p must be untrusted", AssistantCallRoute.isTrustedLauncher(p))
     }
 }

@@ -11,7 +11,6 @@ import org.junit.Before
 import org.junit.Test
 import uniffi.haven_ffi.CircleInfoFfi
 import uniffi.haven_ffi.OpenedCircleBlobFfi
-import java.io.File
 
 /**
  * The store-and-forward receive side: a mailbox poll over the relay's signed-HTTP lane, routing each
@@ -33,7 +32,6 @@ class HavenNetMailboxPollTest {
     private fun put(circle: String, body: ByteArray): String =
         HavenKeys.mailboxKey(circle, body).also { env.relay.store[it] = body }
     private fun gets() = env.relay.hits.filter { it.method == "GET" && it.path.startsWith("/k/") }.map { java.net.URLDecoder.decode(it.path.removePrefix("/k/"), "UTF-8") }
-    private val stateFile get() = File(env.ctx.filesDir, "haven_social_state_${env.me}.bin")
 
     // ---- content ----------------------------------------------------------------------------------
 
@@ -46,7 +44,7 @@ class HavenNetMailboxPollTest {
         assertEquals("default", env.social.received[0].first)
         assertArrayEquals(body, env.social.received[0].second)
         assertTrue("seen only after the ingest landed", env.seen().contains(key))
-        assertArrayEquals("the engine state is saved after an ingest, before the key is trusted", byteArrayOf(7, 7, 7), stateFile.readBytes())
+        assertArrayEquals("the engine state is saved after an ingest, before the key is trusted", byteArrayOf(7, 7, 7), HavenNet.savedStateForTest())
     }
 
     @Test fun a_seen_key_is_not_fetched_again() {
@@ -64,7 +62,7 @@ class HavenNetMailboxPollTest {
         val key = put("default", "dup".toByteArray())
         poll()
         assertTrue("re-fetching the same bytes forever is the failure this prevents", env.seen().contains(key))
-        assertArrayEquals("an envelope buffered in pending_epoch must survive process death", byteArrayOf(9), stateFile.readBytes())
+        assertArrayEquals("an envelope buffered in pending_epoch must survive process death", byteArrayOf(9), HavenNet.savedStateForTest())
     }
 
     @Test fun a_broken_engine_does_not_stop_the_sweep() {

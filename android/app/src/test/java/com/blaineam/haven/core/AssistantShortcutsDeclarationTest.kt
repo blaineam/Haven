@@ -121,12 +121,14 @@ class AssistantShortcutsDeclarationTest {
         }
     }
 
-    @Test fun `MainActivity reads the call action keys and checks the referrer before dialing`() {
+    @Test fun `MainActivity reads the call action keys and trusts only the system-reported launcher`() {
         val src = File(main, "java/com/blaineam/haven/MainActivity.kt").readText()
         assertTrue(src.contains("AssistantCallRoute.ACTION"))
         assertTrue(src.contains("AssistantCallRoute.EXTRA_NAME"))
         assertTrue(src.contains("AssistantCallRoute.EXTRA_FORMAT"))
-        assertTrue("the trust decision must come from the launch referrer", src.contains("AssistantCallRoute.isTrustedReferrer(referrer"))
+        assertTrue("the trust decision must come from the system-reported launcher",
+            src.contains("AssistantCallRoute.isTrustedLauncher(launchedFrom)") && src.contains("launchedFromPackage"))
+        assertFalse("the sender-controlled referrer must never decide a call", src.contains("isTrustedReferrer"))
     }
 
     @Test fun `only one to one shortcuts are bound for calling`() {

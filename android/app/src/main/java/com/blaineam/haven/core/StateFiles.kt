@@ -26,13 +26,28 @@ object StateFiles {
     fun writeAtomic(target: File, bytes: ByteArray) = writeAtomicFrom(target) { bytes }
 
     /** Snapshot with [produce] and write it, both under the write lock. */
-    fun writeAtomicFrom(target: File, produce: () -> ByteArray) {
+    fun writeAtomicFrom(target: File, produce: () -> ByteArray) = writeAtomicVerifiedFrom(target, produce) { true }
+
+    /** [writeAtomic] that renames into place only when [verify] accepts the fsynced temp file. */
+    fun writeAtomicVerified(target: File, bytes: ByteArray, verify: (File) -> Boolean) =
+        writeAtomicVerifiedFrom(target, { bytes }, verify)
+
+    /**
+     * Temp file → fsync → [verify] (read it back) → rename. A temp that fails verification (or throws)
+     * is deleted and the target is left exactly as it was.
+     */
+    fun writeAtomicVerifiedFrom(target: File, produce: () -> ByteArray, verify: (File) -> Boolean) {
         synchronized(lock) {
             val bytes = produce()
             val tmp = File(target.parentFile, target.name + ".tmp-write")
             FileOutputStream(tmp).use { out ->
                 out.write(bytes)
                 out.fd.sync()
+            }
+            val ok = runCatching { verify(tmp) }.getOrDefault(false)
+            if (!ok) {
+                tmp.delete()
+                throw java.io.IOException("verification of ${tmp.name} failed; ${target.name} left unchanged")
             }
             if (!tmp.renameTo(target)) {
                 tmp.delete()

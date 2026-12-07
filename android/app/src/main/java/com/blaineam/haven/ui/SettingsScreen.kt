@@ -1170,8 +1170,7 @@ private fun AddRelayForm(context: android.content.Context, onDone: () -> Unit) {
                 color = if (linkCopied) Color(0xFF34D399) else HavenTheme.pink, fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
                 modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
                     HavenNet.relayLink()?.let {
-                        (context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
-                            .setPrimaryClip(android.content.ClipData.newPlainText("haven relay link", it))
+                        com.blaineam.haven.core.SensitiveClip.copy(context, "haven relay link", it)
                         linkCopied = true
                     }
                 }.padding(vertical = 6.dp))

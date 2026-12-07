@@ -66,6 +66,7 @@ object MediaWantedStore {
     }
 
     @Synchronized fun add(ref: String, manualAsk: Boolean = false) {
+        if (!MediaRefSafety.isSafe(ref)) return
         if (manualAsk && manual.add(ref)) {
             while (manual.size > 500) manual.remove(manual.first())
             persist()

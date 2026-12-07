@@ -470,8 +470,27 @@ object HavenNet : InboundListener {
 
     // Keyed by node id so a NEW identity never inherits a previous identity's events (the social
     // store isn't tied to the seed otherwise — that let an old friendship's posts leak in).
+    // The keyed state file is SEALED at rest (see SealedState): `.sealed` is the copy of record, `.bin`
+    // the plaintext it replaces, read once and migrated.
     private val stateFile: File get() = File(appContext.filesDir, "haven_social_state_${core.nodeIdHex}.bin")
+    private val sealedStateFile: File get() = File(appContext.filesDir, "haven_social_state_${core.nodeIdHex}.sealed")
     private val legacyStateFile: File get() = File(appContext.filesDir, "haven_social_state.bin")
+    @Volatile private var stateStoreFor: Pair<String, SealedStateFile>? = null
+    /** The sealed store for THIS identity's state (rebuilt if the identity or the files dir changes). */
+    private val stateStore: SealedStateFile get() {
+        val id = sealedStateFile.path
+        stateStoreFor?.let { (forId, store) -> if (forId == id) return store }
+        val files = appContext.filesDir
+        val key = StateKey(
+            File(files, STATE_KEY_FILE),
+            KeystoreKeyWrapper(allowCreate = { !File(files, STATE_KEY_FILE).exists() }),
+            sealedDataExists = { files.listFiles()?.any { it.name.startsWith("haven_social_state_") && it.name.endsWith(".sealed") } == true },
+        )
+        return SealedStateFile(sealedStateFile, stateFile, key).also { stateStoreFor = id to it }
+    }
+    private const val STATE_KEY_FILE = "haven_state_key.wrapped"
+    /** The engine state as last saved (opened from the sealed copy of record), for tests. */
+    internal fun savedStateForTest(): ByteArray? = (stateStore.load() as? SealedStateFile.Load.Loaded)?.bytes
     private val prefs get() = appContext.getSharedPreferences("haven.contacts", Context.MODE_PRIVATE)
 
     @Volatile private var ready = false
@@ -533,6 +552,7 @@ object HavenNet : InboundListener {
         DeviceRosterManager.init(appContext)
         SelfSyncCoordinator.init(appContext)
         SelfSyncKeyStore.init(appContext)   // 1.0.7 self-sync key rotation state (docs/SWITCH-FLIP-1.0.7.md §6)
+        SelfSyncKeyStore.migrateAtRest()    // a rotated key left in plaintext by an older build → Keystore-sealed
         DmPins.init(appContext)
         DmRead.init(appContext)
         PinnedMediaStore.init(appContext)   // device-pin retention exemption (storage management)
@@ -1759,7 +1779,8 @@ object HavenNet : InboundListener {
         HavenKeys.mediaFrameBody(nodeIdHex, ref, circleId, postId)
 
     /** (from, ref, circleId, postId) — null if the frame is malformed. */
-    private fun parseMediaFrame(body: ByteArray): HavenKeys.MediaFrame? = HavenKeys.parseMediaFrame(body)
+    private fun parseMediaFrame(body: ByteArray): HavenKeys.MediaFrame? =
+        HavenKeys.parseMediaFrame(body)?.takeIf { MediaRefSafety.isSafe(it.ref) }
 
 
     /**
@@ -1771,6 +1792,7 @@ object HavenNet : InboundListener {
      */
     fun requestMediaWhenAvailable(ref: String, circleId: String, postId: String, authorShort: String,
                                   manual: Boolean = false) {
+        if (!MediaRefSafety.isSafe(ref)) return
         val authorHex = idHexFor(authorShort)
         if (authorHex == null) {
             // MINE, AND THIS DEVICE HAS NO COPY. `idHexFor` cannot resolve me — I am not my own
@@ -2099,7 +2121,7 @@ object HavenNet : InboundListener {
         if (expected != null) {
             // We scanned them first — auto-accept iff the bundle hash matches what the QR promised.
             if (expected.isNotEmpty() && expected != actualVerify) {
-                Log.w(TAG, "verify mismatch for $idHex — dropping (possible MITM)")
+                Log.w(TAG, "verify mismatch for ${idHex.take(8)} — dropping (possible MITM)")
                 return HelloOutcome(true, "verify-mismatch")   // deliberate drop — the QR promise is firm
             }
             acceptContact(hello.circleId, hello.bundle, idHex, name, actualVerify, helloBack = true)
@@ -7144,7 +7166,7 @@ object HavenNet : InboundListener {
     /** Save the engine NOW; the resync commits a batch's keys only once this returns true. */
     internal fun historySave(): Boolean {
         val startedAtMs = System.currentTimeMillis()
-        return runCatching { StateFiles.writeAtomicFrom(stateFile) { social.exportState() } }
+        return runCatching { stateStore.save { social.exportState() } }
             .onSuccess { QaPerf.notePersistExport(startedAtMs) }
             .onFailure { Log.e(TAG, "relay history: persist failed", it) }
             .isSuccess
@@ -8077,6 +8099,7 @@ object HavenNet : InboundListener {
     }
 
     fun downloadEvicted(ref: String) {
+        if (!MediaRefSafety.isSafe(ref)) return
         EvictedMediaStore.clear(ref)
         unavailableMedia.remove(ref)
         // A tap retry restarts every lane from the top: the fresh-lane schedule, the session
@@ -9811,6 +9834,7 @@ object HavenNet : InboundListener {
         }
 
     internal suspend fun fetchMediaFromRelay(circleId: String, ref: String): Boolean {
+        if (!MediaRefSafety.isSafe(ref)) return false
         val key = mediaKey(ref)   // "haven/media/<ref>" — matches the iOS S3 upload key
         val relays = mediaRelaysFor(circleId)   // S3/HTTP first (default), iroh blob = fast-path
         val mineId = runCatching { node?.nodeIdHex() ?: social.myNodeHex() }.getOrNull()?.take(12)
@@ -10090,7 +10114,7 @@ object HavenNet : InboundListener {
         val requester = String(body.copyOfRange(0, 64), Charsets.UTF_8)
         if (requester.length != 64) return
         val ref = String(body.copyOfRange(64, body.size), Charsets.UTF_8)
-        if (ref.isEmpty() || !LocalMedia.has(ref)) return
+        if (!MediaRefSafety.isSafe(ref) || !LocalMedia.has(ref)) return
         relayFirstServe(ref, requester, resume = null, viaNearby = viaNearby)
     }
 
@@ -10373,7 +10397,7 @@ object HavenNet : InboundListener {
         val frame = ChunkFrame.decode(body) ?: return
         val ref = frame.ref; val index = frame.index; val total = frame.total; val sealed = frame.sealed
         // Bound every peer-controlled field before it indexes a file offset or sizes an allocation.
-        if (ref.isEmpty() || total <= 0 || total > MediaResume.MAX_CHUNKS) return
+        if (!MediaRefSafety.isSafe(ref) || total <= 0 || total > MediaResume.MAX_CHUNKS) return
         if (index < 0 || index >= total) return
         if (LocalMedia.has(ref)) return
         // Own-device chunks are symmetric (account-key) sealed; friend chunks are KEM. Try the cheap
@@ -10389,7 +10413,7 @@ object HavenNet : InboundListener {
                 // serving different bytes — the old partial's indices point at a different file, so
                 // start clean rather than interleaving two files into one.
                 existing?.let { runCatching { it.part.delete() } }
-                val fresh = IncomingMedia(LocalMedia.newPlainPart(ref), total)
+                val fresh = IncomingMedia(LocalMedia.newPlainPart(ref) ?: return, total)
                 incomingMedia[ref] = fresh
                 // Registered the moment it starts, so even a transfer interrupted seconds in has a
                 // durable home to resume into (and the orphan sweep knows to spare its part file).
@@ -10449,7 +10473,7 @@ object HavenNet : InboundListener {
      */
     private fun handleMediaResumeRequest(body: ByteArray, viaNearby: Boolean) {
         val req = MediaResume.decode(body) ?: return
-        if (!LocalMedia.has(req.ref)) return
+        if (!MediaRefSafety.isSafe(req.ref) || !LocalMedia.has(req.ref)) return
         // Same relay-first / heavy-I/O / link gates as a first request; the bitmap is honoured in
         // streamServe.
         relayFirstServe(req.ref, req.requesterHex, resume = req, viaNearby = viaNearby)
@@ -10511,6 +10535,7 @@ object HavenNet : InboundListener {
     private fun restoreReassemblies() {
         for (r in runCatching { ReassemblyStore.restore() }.getOrDefault(emptyList())) {
             val part = LocalMedia.partFile(r.part)
+            if (part == null || !MediaRefSafety.isSafe(r.ref)) { ReassemblyStore.clear(r.ref); continue }
             // Adopted while we were away (relay restore, a sibling device) — drop the scratch.
             if (LocalMedia.has(r.ref)) {
                 runCatching { part.delete() }
@@ -10591,7 +10616,7 @@ object HavenNet : InboundListener {
 
     private fun persist() {
         val startedAtMs = System.currentTimeMillis()
-        runCatching { StateFiles.writeAtomicFrom(stateFile) { social.exportState() } }
+        runCatching { stateStore.save { social.exportState() } }
             .onSuccess { QaPerf.notePersistExport(startedAtMs) }   // the QA dump's perf.persistExportCount
             .onFailure { Log.e(TAG, "persist failed", it) }
     }
@@ -10599,15 +10624,28 @@ object HavenNet : InboundListener {
     private fun restoreState() {
         // Migrate the old shared (un-keyed) state into THIS identity's keyed file once, then delete
         // the shared file so no future identity can pick it up.
-        if (!stateFile.exists() && legacyStateFile.exists()) {
+        val store = stateStore
+        if (!stateFile.exists() && !sealedStateFile.exists() && legacyStateFile.exists()) {
             runCatching { social.importState(legacyStateFile.readBytes()) }
-            runCatching { StateFiles.writeAtomic(stateFile, social.exportState()) }
-            runCatching { legacyStateFile.delete() }
+            runCatching { store.save { social.exportState() } }
+                .onSuccess { runCatching { legacyStateFile.delete() } }
             return
         }
-        if (stateFile.exists()) {
-            runCatching { social.importState(stateFile.readBytes()) }
-                .onFailure { Log.e(TAG, "restore failed", it) }
+        when (val loaded = store.load()) {
+            is SealedStateFile.Load.Loaded -> {
+                val imported = runCatching { social.importState(loaded.bytes) }
+                    .onFailure { Log.e(TAG, "restore failed", it) }
+                // First launch on a sealing build: write the sealed copy now (verified, then the plaintext
+                // goes) instead of waiting for the next change to persist.
+                if (imported.isSuccess && loaded.fromLegacy) {
+                    runCatching { store.save { social.exportState() } }
+                        .onFailure { Log.w(TAG, "state sealing deferred; plaintext kept") }
+                }
+            }
+            SealedStateFile.Load.Unreadable ->
+                // Never overwrite: every later persist is refused for this process (see SealedStateFile).
+                Log.e(TAG, "sealed state could not be opened; leaving it untouched")
+            SealedStateFile.Load.Absent -> Unit
         }
     }
 
@@ -11035,6 +11073,7 @@ object HavenNet : InboundListener {
         prefs.edit().clear().apply()
         runCatching { appContext.getSharedPreferences("haven.notified", Context.MODE_PRIVATE).edit().clear().apply() }
         runCatching { stateFile.delete() }
+        runCatching { sealedStateFile.delete() }
         runCatching { legacyStateFile.delete() }
         feedVersion.value++
     }

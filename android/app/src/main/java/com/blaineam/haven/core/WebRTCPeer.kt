@@ -189,13 +189,13 @@ class WebRTCPeer(
                     override fun onSetFailure(error: String?) {
                         isMakingOffer = false
                         renegotiationPending = true
-                        Log.w(TAG, "$peerHex local offer set fail: $error")
+                        Log.w(TAG, "${peerHex.take(8)} local offer set fail: $error")
                     }
                 }, sdp)
             }
             override fun onCreateFailure(error: String?) {
                 isMakingOffer = false
-                Log.w(TAG, "$peerHex offer create fail: $error")
+                Log.w(TAG, "${peerHex.take(8)} offer create fail: $error")
             }
         }, mediaConstraints())
     }
@@ -274,7 +274,7 @@ class WebRTCPeer(
         pc.setRemoteDescription(object : SimpleSdp() {
             override fun onSetSuccess() { remoteSet = true; flushCandidates(); renegotiateIfPending() }
             override fun onSetFailure(error: String?) {
-                Log.w(TAG, "$peerHex answer set fail: $error")
+                Log.w(TAG, "${peerHex.take(8)} answer set fail: $error")
             }
         }, SessionDescription(SessionDescription.Type.ANSWER, sdp))
     }

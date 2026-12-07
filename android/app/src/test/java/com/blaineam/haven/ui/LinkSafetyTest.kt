@@ -80,7 +80,11 @@ class LinkSafetyTest {
         assertNull(LinkSafety.vetSyntax("ftp://example.com/x"))
         assertNull(LinkSafety.vetSyntax("not a url"))
         assertEquals("example.com", LinkSafety.vetSyntax("https://example.com/x")?.host)
-        assertEquals("example.com", LinkSafety.vetSyntax("http://example.com")?.host)
+        assertNull("plain http is never fetched", LinkSafety.vetSyntax("http://example.com"))
+        assertNull(LinkSafety.vetSyntax("jar:https://example.com/x.jar!/a"))
+        assertTrue(LinkSafety.isHttpsUrl("https://audio-ssl.itunes.apple.com/x.m4a"))
+        for (bad in listOf(null, "", "http://a.example/x.m4a", "/data/data/x/files/a.m4a", "file:///sdcard/a.m4a",
+                           "content://x/y", "rtsp://a/b")) assertFalse(bad.toString(), LinkSafety.isHttpsUrl(bad))
     }
 
     @Test fun `read cap stops at the ceiling rather than truncating afterwards`() {

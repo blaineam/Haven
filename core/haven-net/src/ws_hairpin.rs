@@ -26,8 +26,9 @@
 //! [`PAIR_TIMEOUT`]; second completes the pair. Drop unpaired slots on timeout.
 //!
 //! Auth is deliberately light: knowing the session id (from sealed call signaling) is the
-//! gate — same trust model as learning a DERP URL via frame 19. Optional `token` field may
-//! match the relay `http_token` when configured.
+//! gate — same trust model as learning a DERP URL via frame 19. Shipped clients send no token,
+//! so none is required; instead every resource is bounded: the join's size and arrival time, the
+//! number of waiting and active pairs, each frame's size, and each pair's duration and volume.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -43,6 +44,20 @@ use tokio::time::timeout;
 
 /// How long the first peer waits for its remote before giving up.
 pub const PAIR_TIMEOUT: Duration = Duration::from_secs(90);
+/// How long a client may take to send its join message after the upgrade.
+const JOIN_TIMEOUT: Duration = Duration::from_secs(15);
+/// Largest join message (a small JSON object of ids).
+const MAX_JOIN_BYTES: u64 = 4 * 1024;
+/// Most peers parked waiting for their partner at once.
+const MAX_WAITING: usize = 512;
+/// Most paired hairpins piping at once.
+const MAX_ACTIVE_PAIRS: usize = 256;
+/// Largest single frame relayed after pairing (an encoded media frame is far smaller).
+const MAX_MEDIA_FRAME: u64 = 4 * 1024 * 1024;
+/// Longest one paired hairpin may run (far longer than any real call).
+const MAX_PAIR_DURATION: Duration = Duration::from_secs(24 * 3600);
+/// Most bytes one paired hairpin may carry in each direction (many hours of HD video fit).
+const MAX_PAIR_BYTES: u64 = 32 * 1024 * 1024 * 1024;
 
 /// WebSocket magic GUID (RFC 6455).
 const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
@@ -59,6 +74,17 @@ struct Waiting {
 #[derive(Default)]
 pub struct HairpinHub {
     inner: Mutex<HashMap<String, Waiting>>,
+    /// Paired hairpins currently piping (see [`MAX_ACTIVE_PAIRS`]).
+    active: std::sync::atomic::AtomicUsize,
+}
+
+/// One paired hairpin's claim on [`MAX_ACTIVE_PAIRS`]; released on drop.
+struct ActivePair<'a>(&'a std::sync::atomic::AtomicUsize);
+
+impl Drop for ActivePair<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    }
 }
 
 impl HairpinHub {
@@ -102,8 +128,11 @@ pub async fn handle_hairpin(
     let key = sec_websocket_key(head).ok_or_else(|| anyhow!("missing Sec-WebSocket-Key"))?;
     complete_websocket_handshake(&mut client, &key).await?;
 
-    // First text frame = join message.
-    let join = match read_ws_text(&mut client).await {
+    // First text frame = join message: small, and promptly.
+    let join = match timeout(JOIN_TIMEOUT, read_ws_text(&mut client))
+        .await
+        .unwrap_or_else(|_| Err(anyhow!("join timed out")))
+    {
         Ok(t) => t,
         Err(e) => {
             let _ = send_ws_text(&mut client, &format!(r#"{{"ok":false,"err":"join read: {e}"}}"#)).await;
@@ -159,7 +188,14 @@ pub async fn handle_hairpin(
             }
             return Ok(());
         }
-        // First peer — park and wait for remote.
+        // First peer — park and wait for remote (bounded: a flood of joins that never pair must
+        // not grow the table without limit).
+        if map.len() >= MAX_WAITING {
+            drop(map);
+            let _ = send_ws_text(&mut client, r#"{"ok":false,"err":"busy"}"#).await;
+            let _ = send_ws_close(&mut client).await;
+            bail!("too many waiting");
+        }
         let (tx, rx) = oneshot::channel();
         map.insert(
             key.clone(),
@@ -187,8 +223,20 @@ pub async fn handle_hairpin(
         }
     };
 
+    if hub.active.fetch_add(1, std::sync::atomic::Ordering::AcqRel) >= MAX_ACTIVE_PAIRS {
+        hub.active.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+        let mut partner = partner;
+        for s in [&mut client, &mut partner] {
+            let _ = send_ws_text(s, r#"{"ok":false,"err":"busy"}"#).await;
+            let _ = send_ws_close(s).await;
+        }
+        bail!("too many active hairpins");
+    }
+    let _active = ActivePair(&hub.active);
     let _ = send_ws_text(&mut client, r#"{"ok":true,"paired":true}"#).await;
-    bipipe_ws(client, partner).await
+    // A paired hairpin is bounded in time and bytes: it exists to carry one call's media, not to be
+    // a general-purpose pipe for anyone who can pair two sockets.
+    timeout(MAX_PAIR_DURATION, bipipe_ws(client, partner)).await.unwrap_or(Ok(()))
 }
 
 // ── WebSocket framing ────────────────────────────────────────────────────────
@@ -255,10 +303,14 @@ async fn write_http(client: &mut TcpStream, status: u16, reason: &str, body: &[u
 }
 
 /// Read one complete WebSocket message (text). Handles continuation, rejects binary for join.
+/// Bounded to [`MAX_JOIN_BYTES`] across all its frames.
 async fn read_ws_text(stream: &mut TcpStream) -> Result<String> {
     let mut assembled = Vec::new();
     loop {
-        let (opcode, payload, fin) = read_ws_frame(stream).await?;
+        let (opcode, payload, fin) = read_ws_frame(stream, MAX_JOIN_BYTES).await?;
+        if assembled.len() + payload.len() > MAX_JOIN_BYTES as usize {
+            bail!("join message too large");
+        }
         match opcode {
             0x1 => {
                 // text
@@ -313,7 +365,7 @@ async fn send_ws_frame(stream: &mut TcpStream, opcode: u8, payload: &[u8]) -> Re
     Ok(())
 }
 
-async fn read_ws_frame(stream: &mut TcpStream) -> Result<(u8, Vec<u8>, bool)> {
+async fn read_ws_frame(stream: &mut TcpStream, max: u64) -> Result<(u8, Vec<u8>, bool)> {
     let mut b0 = [0u8; 2];
     stream.read_exact(&mut b0).await?;
     let fin = b0[0] & 0x80 != 0;
@@ -329,7 +381,7 @@ async fn read_ws_frame(stream: &mut TcpStream) -> Result<(u8, Vec<u8>, bool)> {
         stream.read_exact(&mut ext).await?;
         len = u64::from_be_bytes(ext);
     }
-    if len > 16 * 1024 * 1024 {
+    if len > max {
         bail!("ws frame too large ({len})");
     }
     let mut mask = [0u8; 4];
@@ -388,8 +440,15 @@ where
     W: AsyncWriteExt + Unpin,
     W2: AsyncWriteExt + Unpin,
 {
+    let mut carried = 0u64;
     loop {
+        // Volume bound: no single direction may carry more than many hours of one call's media.
+        // (No idle timeout: a muted participant with the camera off may legitimately send nothing.)
         let (opcode, payload, _fin) = read_ws_frame_rw(reader).await?;
+        carried = carried.saturating_add(payload.len() as u64);
+        if carried > MAX_PAIR_BYTES {
+            bail!("hairpin byte cap reached");
+        }
         match opcode {
             0x8 => {
                 let mut w = fwd.lock().await;
@@ -428,7 +487,7 @@ async fn read_ws_frame_rw<R: AsyncReadExt + Unpin>(stream: &mut R) -> Result<(u8
         stream.read_exact(&mut ext).await?;
         len = u64::from_be_bytes(ext);
     }
-    if len > 16 * 1024 * 1024 {
+    if len > MAX_MEDIA_FRAME {
         bail!("ws frame too large ({len})");
     }
     let mut mask = [0u8; 4];
@@ -511,6 +570,35 @@ mod tests {
         // RFC 6455 example: key dGhlIHNhbXBsZSBub25jZQ== → accept s3pPLMBiTxaQ9kYGzzhZRbK+xOo=
         let a = accept_key("dGhlIHNhbXBsZSBub25jZQ==");
         assert_eq!(a, "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
+    }
+
+    async fn tcp_pair() -> (TcpStream, TcpStream) {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let a = TcpStream::connect(l.local_addr().unwrap()).await.unwrap();
+        let (b, _) = l.accept().await.unwrap();
+        (a, b)
+    }
+
+    /// The join is a few hundred bytes; a frame header claiming more is refused before any
+    /// payload is read or allocated.
+    #[tokio::test]
+    async fn oversized_join_is_refused_unread() {
+        let (mut client, mut server) = tcp_pair().await;
+        let mut hdr = vec![0x81u8, 127];
+        hdr.extend_from_slice(&(1u64 << 40).to_be_bytes());
+        client.write_all(&hdr).await.unwrap();
+        let err = read_ws_text(&mut server).await.unwrap_err();
+        assert!(err.to_string().contains("too large"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn small_join_is_read() {
+        let (mut client, mut server) = tcp_pair().await;
+        let body = br#"{"v":1,"session":"s","peer":"a","remote":"b"}"#;
+        let mut frame = vec![0x81u8, body.len() as u8];
+        frame.extend_from_slice(body);
+        client.write_all(&frame).await.unwrap();
+        assert_eq!(read_ws_text(&mut server).await.unwrap().as_bytes(), body);
     }
 
     #[test]

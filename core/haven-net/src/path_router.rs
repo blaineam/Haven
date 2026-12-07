@@ -166,7 +166,6 @@ impl PathRouter {
             media_backend: media,
             derp_backend: derp,
             http_token,
-            local_addr,
             hairpin: Arc::new(HairpinHub::new()),
             web_app,
         });
@@ -181,6 +180,11 @@ impl PathRouter {
                 let Ok((client, _)) = listener.accept().await else {
                     break;
                 };
+                if conns.len() >= MAX_PROXY_CONNS {
+                    // Over the cap: refuse by closing (clients and the tunnel retry).
+                    drop(client);
+                    continue;
+                }
                 let state = Arc::clone(&state);
                 conns.spawn(async move {
                     if let Err(_e) = handle_client(client, &state).await {
@@ -214,42 +218,44 @@ struct ProxyState {
     media_backend: String,
     derp_backend: String,
     http_token: String,
-    local_addr: SocketAddr,
     hairpin: Arc<HairpinHub>,
     web_app: Option<Arc<crate::webbundle::WebBundle>>,
 }
 
 impl ProxyState {
+    /// The public route table. It says WHICH routes this front door serves, never where they lead:
+    /// the internal bind and backend addresses are the host's business, not the internet's.
     fn status_json(&self) -> String {
-        let media = if self.media_backend.is_empty() {
-            "null".into()
-        } else {
-            format!("\"{}\"", self.media_backend)
-        };
-        let fabric = if self.derp_backend.is_empty() {
-            "null".into()
-        } else {
-            format!("\"{}\"", self.derp_backend)
-        };
+        let media = if self.media_backend.is_empty() { "null" } else { "\"up\"" };
+        let fabric = if self.derp_backend.is_empty() { "null" } else { "\"up\"" };
         // Web access: off, or the digest of the exact build this relay serves under /app/.
         let web = match &self.web_app {
             Some(b) => format!(r#"{{"path":"/app/","files":{},"digest":"{}"}}"#, b.len(), b.digest()),
             None => "null".into(),
         };
         format!(
-            r#"{{"service":"haven-path-proxy","bind":"{}","routes":[{{"kind":"media","paths":["/k/*","/l/*","/n/*","/t/*"],"backend":{media}}},{{"kind":"fabric","paths":["/relay","/relay/*","/derp","/derp/*","/ping","/ping/*"],"backend":{fabric},"note":"iroh DERP — live frames + call signaling"}},{{"kind":"hairpin","paths":["/webrtc","/webrtc/hairpin"],"backend":"local","note":"WebSocket call-media bipipe — works over free Cloudflare tunnels"}},{{"kind":"status","paths":["/","/_haven","/_haven/*"],"backend":"local"}}],"web":{web}}}"#,
-            self.local_addr
+            r#"{{"service":"haven-path-proxy","routes":[{{"kind":"media","paths":["/k/*","/l/*","/n/*","/t/*"],"backend":{media}}},{{"kind":"fabric","paths":["/relay","/relay/*","/derp","/derp/*","/ping","/ping/*"],"backend":{fabric},"note":"iroh DERP — live frames + call signaling"}},{{"kind":"hairpin","paths":["/webrtc","/webrtc/hairpin"],"backend":"local","note":"WebSocket call-media bipipe — works over free Cloudflare tunnels"}},{{"kind":"status","paths":["/","/_haven","/_haven/*"],"backend":"local"}}],"web":{web}}}"#
         )
     }
 }
 
+/// Most simultaneous connections the path proxy serves (proxied requests, DERP streams and call
+/// hairpins together); more are closed on accept.
+const MAX_PROXY_CONNS: usize = 2048;
+/// How long a client may take to send a complete request head.
+const PROXY_HEAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 async fn handle_client(mut client: TcpStream, state: &ProxyState) -> Result<()> {
-    // Read request head (up to \r\n\r\n). Cap to avoid unbounded memory.
+    // Read request head (up to \r\n\r\n). Cap to avoid unbounded memory, and bound the time: a
+    // connection that never finishes its head no longer holds a slot forever.
     const MAX_HEAD: usize = 64 * 1024;
     let mut head = Vec::with_capacity(1024);
     let mut buf = [0u8; 1024];
+    let deadline = tokio::time::Instant::now() + PROXY_HEAD_TIMEOUT;
     loop {
-        let n = client.read(&mut buf).await?;
+        let n = tokio::time::timeout_at(deadline, client.read(&mut buf))
+            .await
+            .map_err(|_| anyhow!("request head timed out"))??;
         if n == 0 {
             return Ok(());
         }
@@ -411,7 +417,7 @@ async fn serve_status(client: &mut TcpStream, head: &[u8], state: &ProxyState) -
                     200,
                     "ok",
                     "text/html; charset=utf-8",
-                    crate::statuspage::front_door_page(&json, &state.local_addr.to_string()),
+                    crate::statuspage::front_door_page(&json),
                 )
             } else {
                 (200, "ok", "application/json; charset=utf-8", json)

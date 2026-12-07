@@ -93,9 +93,10 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 
 use crate::blobstore::{
-    blob_forbidden, listing_retain, local_get, local_list, local_put, local_touch, note_media_read, put_allowed, record_devroster, safe_path,
-    verify_devroster_put, DevrosterPut, RelayAuth, DEVROSTER_PREFIX, VERB_GET, VERB_HAS, VERB_LIST,
-    VERB_PUT, VERB_TOUCH,
+    blob_forbidden, body_budget, body_permits, devroster_room, discovery_room, invite_room, listing_retain, local_list,
+    local_put, local_touch, max_put_len, note_media_read, plock, put_allowed, record_devroster, safe_path,
+    verify_devroster_put, DevrosterPut, RelayAuth, DEVROSTER_PREFIX, VERB_GET, VERB_HAS, VERB_LIST, VERB_PUT,
+    VERB_TOUCH,
 };
 
 /// Hard cap on a single blob — matches the iroh blob path (256 MiB).
@@ -201,20 +202,40 @@ fn verify_header(
     if nonce.len() != 32 || unhex(nonce).is_none() || digest.len() != 64 || unhex(digest).is_none() {
         return None;
     }
+    // The node id is NOT part of the signed transcript, so it must have exactly one spelling: hex
+    // parses either case, and an upper-case copy of a captured header used to be a "new" signer to
+    // the nonce cache below — a replay inside the skew window. Every signer emits lowercase.
+    if !is_lower_hex64(node) {
+        return None;
+    }
 
-    let vk = VerifyingKey::from_bytes(&unhex(node)?.try_into().ok()?).ok()?;
+    let node_bytes: [u8; 32] = unhex(node)?.try_into().ok()?;
+    let vk = VerifyingKey::from_bytes(&node_bytes).ok()?;
     let sig = Signature::from_slice(&unhex(sig)?).ok()?;
     vk.verify(&transcript(token, method, key, ts, nonce, digest), &sig).ok()?;
 
     // Signature is good — burn the nonce so this exact request can't be replayed inside the
-    // skew window. Recorded per-signer, so one node can't invalidate another's nonces.
-    let mut seen = nonces.lock().unwrap();
+    // skew window. Recorded per signer, keyed on the PARSED key (re-encoded), so no spelling of the
+    // same key can dodge it and one node can't invalidate another's nonces. (The nonce itself is
+    // covered by the signature, so its spelling is already fixed.)
+    let mut seen = crate::blobstore::plock(nonces);
     seen.retain(|_, t| now.saturating_sub(*t) <= SKEW);
-    if seen.insert(format!("{node}.{nonce}"), ts).is_some() {
+    if seen.len() >= MAX_NONCES {
+        return None; // fail closed under a flood rather than grow without bound
+    }
+    if seen.insert(format!("{}.{nonce}", hex(&node_bytes)), ts).is_some() {
         return None;
     }
-    Some((node.to_string(), digest.to_string()))
+    Some((hex(&node_bytes), digest.to_string()))
 }
+
+/// Exactly 64 lowercase hex digits.
+fn is_lower_hex64(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// Most nonces remembered at once (one per signed request inside the skew window).
+const MAX_NONCES: usize = 200_000;
 
 /// Map an HTTP route onto the iroh path's verb, so both transports ask
 /// [`blob_forbidden`] the same question.
@@ -273,10 +294,8 @@ pub async fn serve(root: PathBuf, bind: &str, token: String, auth: Arc<Mutex<Rel
     let root = Arc::new(root);
     // Replay window, shared across connections (a nonce burnt on one socket must be burnt on all).
     let nonces: Arc<Mutex<HashMap<String, u64>>> = Arc::new(Mutex::new(HashMap::new()));
-    // Bounded memory: request bodies are buffered whole (they're signed as a unit), so cap the
-    // bytes in flight across ALL connections — a burst of large uploads queues instead of
-    // allocating without limit.
-    let budget = Arc::new(tokio::sync::Semaphore::new(BODY_BUDGET_MIB as usize));
+    // Open connections per remote address (see `MAX_CONNS_PER_IP`).
+    let per_ip: Arc<Mutex<HashMap<std::net::IpAddr, usize>>> = Arc::new(Mutex::new(HashMap::new()));
     let handle = tokio::spawn(async move {
         // Connections are children of THIS task (a JoinSet it owns), so stopping the interface
         // stops them too. With a bare `tokio::spawn` per connection, every keep-alive connection a
@@ -285,17 +304,21 @@ pub async fn serve(root: PathBuf, bind: &str, token: String, auth: Arc<Mutex<Rel
         let mut conns = tokio::task::JoinSet::new();
         loop {
             while conns.try_join_next().is_some() {}
-            let Ok((stream, _)) = listener.accept().await else { continue };
+            let Ok((stream, remote)) = listener.accept().await else { continue };
             if conns.len() >= MAX_CONNS {
                 // Over the connection cap: refuse by closing (clients retry with backoff).
                 drop(stream);
                 continue;
             }
-            let (root, token, auth, nonces, budget) =
-                (root.clone(), token.clone(), auth.clone(), nonces.clone(), budget.clone());
+            let Some(slot) = IpSlot::take(&per_ip, remote.ip()) else {
+                drop(stream); // one address holding too many connections
+                continue;
+            };
+            let (root, token, auth, nonces) = (root.clone(), token.clone(), auth.clone(), nonces.clone());
             conns.spawn(async move {
+                let _slot = slot;
                 // Serial requests per connection (keep-alive); any parse error drops it.
-                let _ = handle_conn(stream, &root, &token, &auth, &nonces, &budget).await;
+                let _ = handle_conn(stream, &root, &token, &auth, &nonces).await;
             });
         }
     });
@@ -377,17 +400,52 @@ fn overlapping_listener(_bound: SocketAddr) -> Option<SocketAddr> {
     None
 }
 
+/// One connection's claim on its remote address's share of [`MAX_CONNS_PER_IP`]; released on drop.
+struct IpSlot {
+    map: Arc<Mutex<HashMap<std::net::IpAddr, usize>>>,
+    ip: std::net::IpAddr,
+}
+
+impl IpSlot {
+    /// Claim a slot for `ip`, or None when it already holds its share. Loopback is exempt: behind a
+    /// tunnel or reverse proxy every connection arrives from 127.0.0.1, and the global cap still
+    /// applies to it.
+    fn take(map: &Arc<Mutex<HashMap<std::net::IpAddr, usize>>>, ip: std::net::IpAddr) -> Option<Self> {
+        let mut m = plock(map);
+        let n = m.entry(ip).or_insert(0);
+        if *n >= MAX_CONNS_PER_IP && !ip.is_loopback() {
+            return None;
+        }
+        *n += 1;
+        Some(Self { map: map.clone(), ip })
+    }
+}
+
+impl Drop for IpSlot {
+    fn drop(&mut self) {
+        let mut m = plock(&self.map);
+        if let Some(n) = m.get_mut(&self.ip) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                m.remove(&self.ip);
+            }
+        }
+    }
+}
+
 async fn handle_conn(
     stream: TcpStream,
     root: &PathBuf,
     token: &str,
     auth: &Arc<Mutex<RelayAuth>>,
     nonces: &Mutex<HashMap<String, u64>>,
-    budget: &tokio::sync::Semaphore,
 ) -> Result<()> {
     let (r, mut w) = stream.into_split();
     let mut r = BufReader::new(r);
     loop {
+        // An idle keep-alive connection is closed after IDLE_TIMEOUT; a head that has started must
+        // finish within HEAD_TIMEOUT. A peer that opens connections and never finishes a request no
+        // longer holds a slot forever.
         let (method, path, headers) = match read_head(&mut r).await {
             Ok(Some(h)) => h,
             Ok(None) => return Ok(()), // clean close between requests
@@ -443,8 +501,8 @@ async fn handle_conn(
             }
             return Ok(());
         }
-        let cap = match route {
-            Route::Put(_) => MAX_BLOB,
+        let cap = match &route {
+            Route::Put(k) => MAX_BLOB.min(max_put_len(k)),
             _ => MAX_TOUCH_BODY,
         };
         if clen > cap {
@@ -488,12 +546,12 @@ async fn handle_conn(
 
         // Now that we know the sender is a member, take the body — and hold them to the digest
         // they signed, so the authorized head and the stored bytes are one indivisible request.
-        let _mem = budget
+        let _mem = body_budget()
             .acquire_many(body_permits(clen))
             .await
             .map_err(|_| anyhow!("http interface shutting down"))?;
         let mut body = vec![0u8; clen as usize];
-        r.read_exact(&mut body).await?;
+        read_body(&mut r, &mut body).await?;
         if body_digest(&body) != digest {
             respond(&mut w, 400, "body mismatch", keep_alive, b"").await?;
             if !keep_alive { return Ok(()); }
@@ -501,17 +559,30 @@ async fn handle_conn(
         }
 
         match route {
-            Route::Get(_) => match local_get(root, &key).inspect(|_| {
-                if let Ok(path) = safe_path(root, &key) {
-                    note_media_read(&path, &key);
+            Route::Get(_) => {
+                // Streamed from disk, never read whole into memory: a 256 MiB blob costs a small
+                // copy buffer per reader instead of 256 MiB each.
+                let file = match safe_path(root, &key) {
+                    Ok(path) => match tokio::fs::File::open(&path).await {
+                        Ok(f) => match f.metadata().await {
+                            Ok(m) if m.is_file() => {
+                                note_media_read(&path, &key);
+                                Some((f, m.len()))
+                            }
+                            _ => None,
+                        },
+                        Err(_) => None,
+                    },
+                    Err(_) => None,
+                };
+                match file {
+                    Some((f, len)) => {
+                        let from = header(&headers, "range").and_then(|v| suffix_range(v, len as usize));
+                        stream_respond(&mut w, keep_alive, f, len, from.map(|f| f as u64)).await?
+                    }
+                    None => respond(&mut w, 404, "not found", keep_alive, b"").await?,
                 }
-            }) {
-                Some(body) => match header(&headers, "range").and_then(|v| suffix_range(&v, body.len())) {
-                    Some(from) => range_respond(&mut w, keep_alive, from, &body).await?,
-                    None => respond(&mut w, 200, "OK", keep_alive, &body).await?,
-                },
-                None => respond(&mut w, 404, "not found", keep_alive, b"").await?,
-            },
+            }
             Route::Head(_) => {
                 // A HAS hit refreshes the entry's liveness stamp (mailbox GC) — local_touch
                 // returns the keys it did NOT find, so an empty result is a hit. Also avoids
@@ -533,7 +604,11 @@ async fn handle_conn(
                 // node id. `verify_discovery_put` binds the record to the key and refuses a lower
                 // `seq` than we already hold.
                 if let Some(node) = crate::discovery::discovery_node(&key).map(str::to_string) {
+                    let known = plock(auth).is_known(&peer);
                     match crate::discovery::verify_discovery_put(root, &node, &body) {
+                        Some(_) if !discovery_room(root, &key, known) => {
+                            respond(&mut w, 507, "insufficient storage", keep_alive, b"").await?
+                        }
                         Some(_) => match local_put(root, &key, &body) {
                             Ok(()) => respond(&mut w, 200, "OK", keep_alive, b"OK").await?,
                             Err(_) => respond(&mut w, 500, "write failed", keep_alive, b"").await?,
@@ -547,16 +622,23 @@ async fn handle_conn(
                         .duration_since(std::time::UNIX_EPOCH)
                         .map(|d| d.as_secs())
                         .unwrap_or(0);
-                    if crate::blobstore::verify_invite_put(&key, &body, now) {
+                    if !crate::blobstore::verify_invite_put(&key, &body, now) {
+                        respond(&mut w, 403, "forbidden", keep_alive, b"").await?;
+                    } else if !invite_room(root, &key) {
+                        respond(&mut w, 507, "insufficient storage", keep_alive, b"").await?;
+                    } else {
                         match local_put(root, &key, &body) {
                             Ok(()) => respond(&mut w, 200, "OK", keep_alive, b"OK").await?,
                             Err(_) => respond(&mut w, 500, "write failed", keep_alive, b"").await?,
                         }
-                    } else {
-                        respond(&mut w, 403, "forbidden", keep_alive, b"").await?;
                     }
                 } else if let Some(acct) = key.strip_prefix(DEVROSTER_PREFIX) {
                     match verify_devroster_put(root, acct, &body) {
+                        DevrosterPut::Store { account, devices, .. } | DevrosterPut::AuthOnly { account, devices }
+                            if !devroster_room(auth, &account, &devices) =>
+                        {
+                            respond(&mut w, 507, "insufficient storage", keep_alive, b"").await?
+                        }
                         DevrosterPut::Store { account, devices, revoked } => {
                             match local_put(root, &key, &body) {
                                 Ok(()) => {
@@ -575,10 +657,6 @@ async fn handle_conn(
                             // newer roster revokes were already filtered out. 200 OK — the PUT was
                             // legitimate; the relay just had a newer blob to keep.
                             if !devices.is_empty() {
-                                eprintln!(
-                                    "[haven relay] devroster PUT lost version race but {} signed device ids added to auth union",
-                                    devices.len()
-                                );
                                 record_devroster(root, auth, &account, &devices, &[]);
                             }
                             respond(&mut w, 200, "OK", keep_alive, b"OK").await?;
@@ -603,7 +681,7 @@ async fn handle_conn(
                     // Same per-circle view as the iroh LIST: a sibling's broad listing carries only
                     // the circles it replicates (see `RelayAuth::listing_visible`).
                     {
-                        let a = auth2.lock().unwrap();
+                        let a = plock(&auth2);
                         listing_retain(&root2, &a, &peer2, &mut keys, |k| k.as_str());
                     }
                     keys.sort();
@@ -629,7 +707,7 @@ async fn handle_conn(
                 let (digest, answer) = tokio::task::spawn_blocking(move || {
                     let mut keys = local_list(&root2, &key2);
                     {
-                        let a = auth2.lock().unwrap();
+                        let a = plock(&auth2);
                         listing_retain(&root2, &a, &peer2, &mut keys, |k| k.as_str());
                     }
                     keys.sort();
@@ -737,10 +815,26 @@ async fn read_head<R: tokio::io::AsyncRead + Unpin>(
 ) -> Result<Option<(String, String, Vec<(String, String)>)>> {
     let mut head = Vec::new();
     let mut byte = [0u8; 1];
+    // The first byte may take up to IDLE_TIMEOUT (a keep-alive connection waiting for its next
+    // request); once a head has started, all of it must arrive within HEAD_TIMEOUT.
+    let mut deadline: Option<tokio::time::Instant> = None;
     loop {
-        match r.read(&mut byte).await {
+        let wait = match deadline {
+            None => IDLE_TIMEOUT,
+            Some(d) => d.saturating_duration_since(tokio::time::Instant::now()),
+        };
+        let read = match tokio::time::timeout(wait, r.read(&mut byte)).await {
+            Ok(res) => res,
+            Err(_) => return if head.is_empty() { Ok(None) } else { bail!("head timed out") },
+        };
+        match read {
             Ok(0) => return if head.is_empty() { Ok(None) } else { bail!("eof mid-head") },
-            Ok(_) => head.push(byte[0]),
+            Ok(_) => {
+                head.push(byte[0]);
+                if deadline.is_none() {
+                    deadline = Some(tokio::time::Instant::now() + HEAD_TIMEOUT);
+                }
+            }
             Err(e) => return if head.is_empty() { Ok(None) } else { Err(e.into()) },
         }
         if head.ends_with(b"\r\n\r\n") {
@@ -776,7 +870,9 @@ async fn discard<R: tokio::io::AsyncRead + Unpin>(r: &mut BufReader<R>, mut n: u
     let mut buf = [0u8; 8192];
     while n > 0 {
         let take = buf.len().min(n as usize);
-        let got = r.read(&mut buf[..take]).await?;
+        let got = tokio::time::timeout(BODY_STALL, r.read(&mut buf[..take]))
+            .await
+            .map_err(|_| anyhow!("body stalled"))??;
         if got == 0 {
             break;
         }
@@ -785,15 +881,33 @@ async fn discard<R: tokio::io::AsyncRead + Unpin>(r: &mut BufReader<R>, mut n: u
     Ok(())
 }
 
+/// Fill `buf` from the request body. Each read must make progress within [`BODY_STALL`]: a large
+/// upload over a slow link may take as long as it needs, but a peer that stops sending is dropped
+/// (and its share of the body budget released) instead of holding it forever.
+async fn read_body<R: tokio::io::AsyncRead + Unpin>(r: &mut BufReader<R>, buf: &mut [u8]) -> Result<()> {
+    let mut filled = 0usize;
+    while filled < buf.len() {
+        let got = tokio::time::timeout(BODY_STALL, r.read(&mut buf[filled..]))
+            .await
+            .map_err(|_| anyhow!("body stalled"))??;
+        if got == 0 {
+            bail!("eof mid-body");
+        }
+        filled += got;
+    }
+    Ok(())
+}
+
 /// Most simultaneous connections the HTTP interface serves; more are closed on accept.
 const MAX_CONNS: usize = 1024;
-/// Request-body bytes buffered at once across all connections, in MiB (4 × a max-size blob).
-const BODY_BUDGET_MIB: u32 = 1024;
-
-/// Semaphore permits (1 MiB each, at least one) a body of `len` bytes holds while buffered.
-fn body_permits(len: u64) -> u32 {
-    (len.div_ceil(1 << 20)).clamp(1, BODY_BUDGET_MIB as u64) as u32
-}
+/// Most simultaneous connections from one remote address (loopback exempt — see [`IpSlot`]).
+const MAX_CONNS_PER_IP: usize = 64;
+/// How long an idle keep-alive connection waits for its next request.
+const IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+/// How long a request head may take once its first byte has arrived.
+const HEAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+/// Longest a request body (or a response write) may go without progress.
+const BODY_STALL: std::time::Duration = std::time::Duration::from_secs(60);
 
 async fn respond<W: tokio::io::AsyncWrite + Unpin>(w: &mut W, code: u16, reason: &str, keep_alive: bool, body: &[u8]) -> Result<()> {
     let conn = if keep_alive { "keep-alive" } else { "close" };
@@ -815,17 +929,53 @@ fn suffix_range(value: &str, len: usize) -> Option<usize> {
     (n > 0 && n < len).then(|| len - n)
 }
 
-async fn range_respond<W: tokio::io::AsyncWrite + Unpin>(w: &mut W, keep_alive: bool, from: usize, whole: &[u8]) -> Result<()> {
+/// Answer a GET from an open file, streaming it: the whole body, or (`from`) its tail as a 206.
+/// Each write must make progress within [`BODY_STALL`], so a reader that stops reading cannot pin
+/// the file and the connection forever.
+async fn stream_respond<W: tokio::io::AsyncWrite + Unpin>(
+    w: &mut W,
+    keep_alive: bool,
+    mut file: tokio::fs::File,
+    len: u64,
+    from: Option<u64>,
+) -> Result<()> {
+    use tokio::io::AsyncSeekExt;
     let conn = if keep_alive { "keep-alive" } else { "close" };
-    let body = &whole[from..];
-    let head = format!(
-        "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {from}-{}/{}\r\nContent-Type: application/octet-stream\r\n{CORS_ANSWER}Connection: {conn}\r\n\r\n",
-        body.len(),
-        whole.len() - 1,
-        whole.len()
-    );
+    let (head, start) = match from {
+        Some(from) if from < len => (
+            format!(
+                "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {from}-{}/{len}\r\nContent-Type: application/octet-stream\r\n{CORS_ANSWER}Connection: {conn}\r\n\r\n",
+                len - from,
+                len - 1
+            ),
+            from,
+        ),
+        _ => (
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {len}\r\nContent-Type: application/octet-stream\r\n{CORS_ANSWER}Connection: {conn}\r\n\r\n"
+            ),
+            0,
+        ),
+    };
+    if start > 0 {
+        file.seek(std::io::SeekFrom::Start(start)).await?;
+    }
     w.write_all(head.as_bytes()).await?;
-    w.write_all(body).await?;
+    // Exactly the advertised length, even if the file grew or shrank (a concurrent rename) since
+    // it was opened: an open handle keeps reading the bytes it opened.
+    let mut left = len - start;
+    let mut buf = vec![0u8; 64 * 1024];
+    while left > 0 {
+        let want = buf.len().min(left as usize);
+        let got = file.read(&mut buf[..want]).await?;
+        if got == 0 {
+            bail!("blob shrank mid-read");
+        }
+        tokio::time::timeout(BODY_STALL, w.write_all(&buf[..got]))
+            .await
+            .map_err(|_| anyhow!("reader stalled"))??;
+        left -= got as u64;
+    }
     w.flush().await?;
     Ok(())
 }
@@ -864,7 +1014,8 @@ fn percent_decode(s: &str) -> String {
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() {
+        // `%` plus TWO more bytes must exist: `i + 3 <= len` (a trailing `%xx` decodes too).
+        if b[i] == b'%' && i + 3 <= b.len() {
             let hi = (b[i + 1] as char).to_digit(16);
             let lo = (b[i + 2] as char).to_digit(16);
             if let (Some(h), Some(l)) = (hi, lo) {
@@ -888,6 +1039,28 @@ mod tests {
         assert_eq!(percent_decode("haven/media/a%20b"), "haven/media/a b");
         assert_eq!(percent_decode("plain"), "plain");
         assert_eq!(percent_decode("%2e%2e/etc"), "../etc");
+        // A trailing escape decodes; a truncated one stays literal.
+        assert_eq!(percent_decode("haven/media/x%41"), "haven/media/xA");
+        assert_eq!(percent_decode("%41"), "A");
+        assert_eq!(percent_decode("x%4"), "x%4");
+        assert_eq!(percent_decode("x%"), "x%");
+    }
+
+    /// The node id is outside the signed transcript, so it has exactly one accepted spelling and
+    /// the nonce cache is keyed on the parsed key: an upper-cased copy of a valid header is refused
+    /// outright, and the original replays as a replay.
+    #[test]
+    fn node_id_has_one_spelling_and_nonces_key_on_the_parsed_key() {
+        let secret = [7u8; 32];
+        let nonces: Mutex<HashMap<String, u64>> = Mutex::new(HashMap::new());
+        let h = auth_header(&secret, "tok", "GET", "haven/mailbox/fam/x", b"");
+        let rest = h.strip_prefix("Haven ").unwrap();
+        let (node, tail) = rest.split_once('.').unwrap();
+        let upper = format!("Haven {}.{tail}", node.to_uppercase());
+        assert!(verify_header(&upper, "tok", "GET", "haven/mailbox/fam/x", &nonces).is_none());
+        let (who, _) = verify_header(&h, "tok", "GET", "haven/mailbox/fam/x", &nonces).expect("valid");
+        assert_eq!(who, node);
+        assert!(verify_header(&h, "tok", "GET", "haven/mailbox/fam/x", &nonces).is_none(), "replay");
     }
 
     /// Two relays on one host must never both come up on the same port. Darwin lets a

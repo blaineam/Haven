@@ -176,9 +176,10 @@ start_bucket() {
   if [ "$BUCKET_MODE" = docker ]; then
     command -v docker >/dev/null 2>&1 || { echo "✗ Docker not found. Re-run with --native."; exit 1; }
     docker rm -f haven-bridge >/dev/null 2>&1 || true
-    docker run -d --name haven-bridge --restart unless-stopped \
+    RCLONE_AUTH_KEY="$AKEY,$SKEY" docker run -d --name haven-bridge --restart unless-stopped \
+      --log-driver none -e RCLONE_AUTH_KEY \
       -p "$PORT:8333" -v "$DATADIR/data:/data" \
-      rclone/rclone serve s3 /data --addr :8333 --auth-key "$AKEY,$SKEY" >/dev/null
+      rclone/rclone serve s3 /data --addr :8333 >/dev/null
     echo "✓ rclone serve s3 running in Docker (container: haven-bridge, auto-restarts)."
   else
     BIN="$DATADIR/rclone"
@@ -196,9 +197,11 @@ start_bucket() {
       rm -f "$DATADIR/rclone.zip"; chmod +x "$BIN"
     fi
     RCLONE="$(command -v rclone || echo "$BIN")"
-    nohup "$RCLONE" serve s3 "$DATADIR/data" --addr ":$PORT" --auth-key "$AKEY,$SKEY" \
-      >"$DATADIR/rclone.log" 2>&1 &
-    echo "✓ rclone serve s3 running natively (pid $!, log: $DATADIR/rclone.log)."
+    # Credentials in the environment (rclone reads RCLONE_AUTH_KEY), not on the command line;
+    # output discarded (no log file).
+    RCLONE_AUTH_KEY="$AKEY,$SKEY" nohup "$RCLONE" serve s3 "$DATADIR/data" --addr ":$PORT" \
+      >/dev/null 2>&1 &
+    echo "✓ rclone serve s3 running natively (pid $!)."
   fi
 
   LANIP="$(ipconfig getifaddr en0 2>/dev/null || hostname -I 2>/dev/null | awk '{print $1}' || echo 127.0.0.1)"

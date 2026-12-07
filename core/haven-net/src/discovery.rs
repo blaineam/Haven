@@ -81,6 +81,11 @@ pub const MAX_RECORD: usize = 4 * 1024;
 /// How long a freshly published record stays valid. Short enough that a seized relay cannot pin a
 /// peer to a dead address for long; long enough that a phone that sleeps overnight still resolves.
 pub const DEFAULT_TTL_SECS: u64 = 60 * 60;
+/// Furthest in the future a stored record may claim to stay valid: one publish lifetime plus an hour
+/// of clock skew. A relay stores records from nodes it has never heard of, so a record that claimed
+/// to live for years would be free, permanent storage; this bound is what lets the hourly sweep
+/// (`blobstore::sweep_expiring`) reclaim every record soon after its publisher stops refreshing it.
+pub const MAX_RECORD_LIFETIME_SECS: u64 = DEFAULT_TTL_SECS + 60 * 60;
 
 fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
@@ -278,7 +283,7 @@ impl AddrRecord {
 /// its disk); the signature makes that harmless.
 pub fn verify_discovery_put(root: &Path, node_hex: &str, body: &[u8]) -> Option<AddrRecord> {
     let rec = AddrRecord::verify(node_hex, body)?;
-    if rec.is_expired() {
+    if rec.is_expired() || rec.expires > now().saturating_add(MAX_RECORD_LIFETIME_SECS) {
         return None;
     }
     if let Ok(path) = crate::blobstore::safe_path(root, &format!("{DISCOVERY_PREFIX}{node_hex}")) {
@@ -571,6 +576,19 @@ mod tests {
             AddrRecord::relay_addr("https://x.example/"),
             "relay:https://x.example"
         );
+    }
+
+    /// A record may not declare a lifetime far past what clients publish, so one PUT cannot pin
+    /// a shelf slot for years.
+    #[test]
+    fn refuses_a_far_future_expiry() {
+        let root = std::env::temp_dir().join(format!("haven-disc-exp-{}", std::process::id()));
+        let (sec, pubk) = key(4);
+        let ok = AddrRecord::new(pubk, 1, vec!["ip:1.2.3.4:9".into()]);
+        assert!(verify_discovery_put(&root, &hex(&pubk), &ok.sign(&sec).unwrap()).is_some());
+        let mut long = AddrRecord::new(pubk, 2, vec!["ip:1.2.3.4:9".into()]);
+        long.expires = now() + 365 * 24 * 3600;
+        assert!(verify_discovery_put(&root, &hex(&pubk), &long.sign(&sec).unwrap()).is_none());
     }
 
     #[test]

@@ -37,6 +37,33 @@ use anyhow::{anyhow, bail, Context, Result};
 /// Bump this string only; never hand-sign the binary after an update.
 pub const CLOUDFLARED_VERSION: &str = "2026.10.4";
 
+/// SHA-256 of each official release asset of [`CLOUDFLARED_VERSION`], as GitHub publishes it for
+/// the release. A download that does not match is discarded, never run. Bumping the version means
+/// updating these too: `gh api repos/cloudflare/cloudflared/releases/tags/<v> --jq
+/// '.assets[] | "\(.name) \(.digest)"'`.
+pub const CLOUDFLARED_SHA256: &[(&str, &str)] = &[
+    ("cloudflared-darwin-amd64.tgz", "f11fbef4207d715892331917dafd437f032cf4b7137ed64dea3008338c1c613d"),
+    ("cloudflared-darwin-arm64.tgz", "68b6bc4080ac1330234db2a9002d07f98b000537a1bd531a687b660d4160fa7f"),
+    ("cloudflared-linux-amd64", "ae5e8add7884b0531d66bbca4570d1de491ff6da51e4ebe7eb160cdf241d9e42"),
+    ("cloudflared-linux-arm64", "2b7203b4fb0ba28a0c1e12f8855ce2c25f76d266a8d5edafac5540b6812acff6"),
+    ("cloudflared-linux-arm", "f29b44e97ec18dd2971dfdd9bad0c6d460aaa78223b91b186219f02135c08d8c"),
+    ("cloudflared-windows-amd64.exe", "411b16d40c8d872243efeb52c550053d00af0a8a97fbb32e730fb8aba429eaa8"),
+    ("cloudflared-windows-386.exe", "6d38146a071184959adde89c299e87132d89777ee5318dcb066e6fac861ec63c"),
+];
+
+/// Does the file at `path` hash to the pinned digest for `asset`? Unknown asset → false.
+fn asset_matches_pin(asset: &str, path: &Path) -> Result<bool> {
+    use sha2::{Digest, Sha256};
+    let Some((_, want)) = CLOUDFLARED_SHA256.iter().find(|(a, _)| *a == asset) else {
+        return Ok(false);
+    };
+    let bytes = std::fs::read(path).with_context(|| format!("open {}", path.display()))?;
+    let mut h = Sha256::new();
+    h.update(&bytes);
+    let got: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    Ok(got == *want)
+}
+
 /// How to run the bundled `cloudflared` connector.
 #[derive(Clone, Debug)]
 pub enum TunnelSpec {
@@ -92,38 +119,14 @@ impl QuickTunnel {
     /// `cloudflared` must already exist at `bin`. Use [`ensure_cloudflared`] first.
     /// Sweeps orphan Haven tunnels first so a prior toggle cannot leave dual free origins.
     ///
-    /// Logs: if `HAVEN_CLOUDFLARED_LOG` is set, or `~/.local/share/haven/logs` /
-    /// `%APPDATA%/Haven/logs` is writable, writes `cloudflared-main.log` via `--logfile`
-    /// (and still scrapes stdout/stderr for the trycloudflare URL).
+    /// No log file: cloudflared's output is read from a pipe only to find the trycloudflare URL,
+    /// then discarded in memory. A relay keeps no record of its traffic, its helper included.
     pub fn start(cloudflared: &Path, local_http: &str) -> Result<Self> {
         if !cloudflared.is_file() {
             bail!("cloudflared not found at {}", cloudflared.display());
         }
         kill_orphan_cloudflareds(&[]);
-        let log_path = cloudflared_log_path("cloudflared-main.log");
         let mut args: Vec<String> = Vec::new();
-        if let Some(ref p) = log_path {
-            args.extend([
-                "--logfile".into(),
-                p.display().to_string(),
-                "--loglevel".into(),
-                "info".into(),
-            ]);
-            let _ = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(p)
-                .and_then(|mut f| {
-                    use std::io::Write;
-                    writeln!(
-                        f,
-                        "── haven spawn quick {} → {} ──",
-                        chrono_like_now(),
-                        local_http
-                    )
-                });
-            log_info(&format!("cloudflared log → {}", p.display()));
-        }
         args.extend([
             "tunnel".into(),
             "--url".into(),
@@ -149,15 +152,6 @@ impl QuickTunnel {
             "cloudflared did not print a trycloudflare.com URL within 45s",
         )?;
 
-        if let Some(ref p) = log_path {
-            let _ = std::fs::OpenOptions::new().create(true).append(true).open(p).and_then(
-                |mut f| {
-                    use std::io::Write;
-                    writeln!(f, "── ready public_url={public_url} ──")
-                },
-            );
-        }
-
         Ok(Self {
             child,
             public_url,
@@ -179,39 +173,18 @@ impl QuickTunnel {
         }
         let public_url = normalize_public_url(public_url)?;
         kill_orphan_cloudflareds(&[]);
-        let log_path = cloudflared_log_path("cloudflared-main.log");
-        let mut args: Vec<String> = Vec::new();
-        if let Some(ref p) = log_path {
-            args.extend([
-                "--logfile".into(),
-                p.display().to_string(),
-                "--loglevel".into(),
-                "info".into(),
-            ]);
-            let _ = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(p)
-                .and_then(|mut f| {
-                    use std::io::Write;
-                    writeln!(
-                        f,
-                        "── haven spawn named {} domain={public_url} ──",
-                        chrono_like_now()
-                    )
-                });
-        }
-        args.extend([
+        // The token goes in the environment (`TUNNEL_TOKEN`, which `tunnel run` reads), not on the
+        // command line, where any local user can read it from the process list.
+        let args: Vec<String> = vec![
             "tunnel".into(),
             "--no-autoupdate".into(),
             "--protocol".into(),
             "http2".into(),
             "run".into(),
-            "--token".into(),
-            token.to_string(),
-        ]);
+        ];
         let mut child = Command::new(cloudflared)
             .args(&args)
+            .env("TUNNEL_TOKEN", token)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -441,8 +414,8 @@ where
             // Read to END OF FILE, not to the first match. Returning at the match dropped this
             // end of the pipe while the helper was still running, and its next log line killed it
             // (a write to a closed pipe is SIGPIPE on macOS and Linux): the tunnel was reported up
-            // and was gone seconds later. After the match the lines are read and discarded — the
-            // helper's own `--logfile` is the record — and the thread ends when the helper does.
+            // and was gone seconds later. After the match the lines are read and discarded (no
+            // record is kept anywhere), and the thread ends when the helper does.
             let mut tx = Some(tx);
             for line in BufReader::new(reader).split(b'\n').flatten() {
                 let Some(sender) = tx.as_ref() else { continue };
@@ -483,63 +456,6 @@ where
     }
 }
 
-/// Preferred directory for cloudflared logs (env override, then platform data dir).
-pub fn cloudflared_logs_dir() -> Option<PathBuf> {
-    if let Ok(p) = std::env::var("HAVEN_CLOUDFLARED_LOG_DIR") {
-        let pb = PathBuf::from(p);
-        let _ = std::fs::create_dir_all(&pb);
-        return Some(pb);
-    }
-    // Desktop / CLI: ~/.local/share/haven/logs or %APPDATA%/Haven/logs
-    #[cfg(target_os = "macos")]
-    {
-        if let Ok(home) = std::env::var("HOME") {
-            let pb = PathBuf::from(home)
-                .join("Library/Application Support/Haven/logs");
-            let _ = std::fs::create_dir_all(&pb);
-            return Some(pb);
-        }
-    }
-    #[cfg(target_os = "windows")]
-    {
-        if let Ok(appdata) = std::env::var("APPDATA") {
-            let pb = PathBuf::from(appdata).join("Haven").join("logs");
-            let _ = std::fs::create_dir_all(&pb);
-            return Some(pb);
-        }
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        if let Ok(home) = std::env::var("HOME") {
-            let pb = PathBuf::from(home).join(".local/share/haven/logs");
-            let _ = std::fs::create_dir_all(&pb);
-            return Some(pb);
-        }
-    }
-    None
-}
-
-fn cloudflared_log_path(name: &str) -> Option<PathBuf> {
-    if let Ok(p) = std::env::var("HAVEN_CLOUDFLARED_LOG") {
-        return Some(PathBuf::from(p));
-    }
-    cloudflared_logs_dir().map(|d| d.join(name))
-}
-
-fn chrono_like_now() -> String {
-    // Avoid chrono dep — local timestamp via SystemTime is enough for log markers.
-    use std::time::{SystemTime, UNIX_EPOCH};
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    format!("unix:{secs}")
-}
-
-fn log_info(msg: &str) {
-    // haven-net has no log crate dependency; eprintln is fine for desktop/CLI.
-    eprintln!("[haven cloudflared] {msg}");
-}
 
 /// Kill leftover Haven `cloudflared` processes (toggle off/on, crashed host, dual free tunnels).
 ///
@@ -758,6 +674,13 @@ fn download_cloudflared(dest: &Path) -> Result<()> {
     eprintln!("▸ downloading cloudflared {CLOUDFLARED_VERSION}…");
     eprintln!("  {url}");
     download_file(&url, &tmp)?;
+    if !asset_matches_pin(asset, &tmp).unwrap_or(false) {
+        let _ = std::fs::remove_file(&tmp);
+        bail!(
+            "downloaded cloudflared {CLOUDFLARED_VERSION} ({asset}) does not match its pinned SHA-256 — \
+             discarded; install cloudflared manually or retry later"
+        );
+    }
 
     if is_tgz {
         // Extract cloudflared from the tarball into dest.
@@ -872,6 +795,22 @@ pub fn executable_dir() -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every asset `download_asset` can pick has a pin, and a file that is not the asset fails it.
+    #[test]
+    fn downloads_are_pinned() {
+        if let Ok((asset, _)) = download_asset() {
+            assert!(CLOUDFLARED_SHA256.iter().any(|(a, _)| *a == asset), "{asset} has no pin");
+        }
+        for (_, h) in CLOUDFLARED_SHA256 {
+            assert!(h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
+        }
+        let p = std::env::temp_dir().join(format!("cf-pin-{}", std::process::id()));
+        std::fs::write(&p, b"not cloudflared").unwrap();
+        assert!(!asset_matches_pin("cloudflared-linux-amd64", &p).unwrap());
+        assert!(!asset_matches_pin("no-such-asset", &p).unwrap());
+        let _ = std::fs::remove_file(&p);
+    }
 
     /// cloudflared keeps logging for as long as it runs. Its output must be read for just as long:
     /// once the address was found the reader used to stop and drop its end of the pipe, and the

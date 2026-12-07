@@ -1703,6 +1703,7 @@ name = "haven-net"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "async-trait",
  "blake3",
  "data-encoding",
  "ed25519-dalek",
@@ -1716,6 +1717,7 @@ dependencies = [
  "rustls",
  "serde_json",
  "sha1 0.10.7",
+ "sha2",
  "tokio",
  "tracing-subscriber",
  "turn",
@@ -1752,6 +1754,7 @@ name = "haven-relay"
 version = "1.1.4"
 dependencies = [
  "anyhow",
+ "blake3",
  "data-encoding",
  "ed25519-dalek",
  "haven-net",

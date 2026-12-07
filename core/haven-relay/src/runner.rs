@@ -47,9 +47,9 @@ pub async fn run(cfg: Config, probation: bool) -> Result<bool> {
     };
 
     println!("▸ Haven relay starting (no logs are written).");
+    // No circle ids or member counts: stdout of a service is a journal somewhere, and which
+    // circles a relay serves (and how big they are) is exactly what it promises not to record.
     println!("  circles    : {}", link_grants.len());
-    for g in &link_grants { println!("    · {} ({} members)", g.circle, g.members.len()); }
-    println!("  members    : {} unique", all_members.len());
     println!("  data dir   : {}", cfg.data_dir.display());
     println!("  relay node : {my_hex}");
 
@@ -140,12 +140,7 @@ pub async fn run(cfg: Config, probation: bool) -> Result<bool> {
             // circles exactly once and answered `ERR forbidden` on every circle created afterwards —
             // including every `dm:`, which meant DMs had no store-and-forward at all.
             let learned = node.relay_learned_grants();
-            if !learned.is_empty() {
-                println!("  learned {} additional circle(s) from paired members:", learned.len());
-                for (c, m) in &learned {
-                    println!("    · {} ({} members)", c, m.len());
-                }
-            }
+
             println!(
                 "  serving {} circle(s): {} from the link + {} learned. Members may teach this relay \
                  new circles at any time — no re-pasting.",
@@ -519,10 +514,7 @@ pub async fn run(cfg: Config, probation: bool) -> Result<bool> {
                             );
                             if !turn_public.is_empty() {
                                 println!("  turn urls   : {}", turn_public.join(", "));
-                                println!(
-                                    "  turn auth   : user={} (password in turn_token / interface.json)",
-                                    turn_user
-                                );
+                                println!("  turn auth   : credentials in interface.json");
                             } else {
                                 println!(
                                     "  turn local only — set --turn-url or open UDP {} to peers",
@@ -611,13 +603,13 @@ pub async fn run(cfg: Config, probation: bool) -> Result<bool> {
                 }
                 let path = cfg.data_dir.join("interface.json");
                 if let Ok(bytes) = serde_json::to_vec_pretty(&interface) {
-                    let _ = std::fs::write(&path, bytes);
+                    write_private(&path, &bytes);
                 }
-                if let Ok(line) = serde_json::to_string(&interface) {
-                    println!("\n  ── paste this into Haven (Storage → Connect external relay) ──");
-                    println!("  {line}");
-                    println!("  (also written to {})", path.display());
-                }
+                // The interface carries the HTTP token and the TURN password, so it is written to
+                // the (private) data dir only — never printed, since stdout of a service ends up in
+                // a journal or a container log.
+                println!("\n  ── to connect Haven by interface (Storage → Connect external relay) ──");
+                println!("  paste the contents of {}", path.display());
                 // ALSO publish the interface into the relay's own blob store under the reserved
                 // key, generation-stamped. A client that can still dial us over iroh fetches this
                 // to learn the CURRENT front door (free quick-tunnel URLs rotate on every restart,
@@ -850,9 +842,10 @@ fn start_rclone(cfg: &Config, addr: SocketAddr) -> Result<RcloneChild> {
         }
     };
 
-    // Stable per-relay S3 creds (the tunnel is the real auth; these just satisfy rclone).
-    let key = format!("haven{}", &hex32(&cfg.seed)[..18]);
-    let secret = hex32(&cfg.seed)[18..50].to_string();
+    // Stable per-relay S3 creds (the tunnel is the real auth; these just satisfy rclone). Derived
+    // one-way from the seed under their own label — never a slice of the seed itself — and handed
+    // over in the environment, not on the command line every local user can read.
+    let (key, secret) = rclone_credentials(&cfg.seed);
 
     let mut cmd = Command::new(&bin);
     cmd.arg("serve")
@@ -860,8 +853,7 @@ fn start_rclone(cfg: &Config, addr: SocketAddr) -> Result<RcloneChild> {
         .arg(&source)
         .arg("--addr")
         .arg(addr.to_string()) // loopback only
-        .arg("--auth-key")
-        .arg(format!("{key},{secret}"))
+        .env("RCLONE_AUTH_KEY", format!("{key},{secret}"))
         // Hardened / quiet: no request log, no transaction log.
         .arg("--log-level")
         .arg("ERROR")
@@ -873,6 +865,40 @@ fn start_rclone(cfg: &Config, addr: SocketAddr) -> Result<RcloneChild> {
 
     let child = cmd.spawn().map_err(|e| anyhow!("spawn rclone ({bin}): {e}"))?;
     Ok(RcloneChild(child))
+}
+
+/// rclone's S3 access key and secret for this relay: a keyed derivation of the seed with a domain
+/// label, so neither reveals anything about the seed (the relay's identity).
+fn rclone_credentials(seed: &[u8; 32]) -> (String, String) {
+    let k = blake3::derive_key("haven-relay 2026 rclone s3 auth-key v1", seed);
+    let h = hex32(&k);
+    (format!("haven{}", &h[..18]), h[18..50].to_string())
+}
+
+/// Write `bytes` to `path` readable by the owner only (it holds credentials), atomically.
+fn write_private(path: &std::path::Path, bytes: &[u8]) {
+    let tmp = path.with_extension("tmp");
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let ok = opts.open(&tmp).and_then(|mut f| {
+        use std::io::Write;
+        f.write_all(bytes)?;
+        f.sync_all()
+    });
+    if ok.is_ok() && std::fs::rename(&tmp, path).is_ok() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+        }
+    } else {
+        let _ = std::fs::remove_file(&tmp);
+    }
 }
 
 fn hex32(b: &[u8]) -> String {
@@ -971,6 +997,34 @@ where
             }
         }
     })
+}
+
+#[cfg(test)]
+mod credential_tests {
+    use super::{hex32, rclone_credentials, write_private};
+
+    /// The rclone credentials are stable per relay and share no substring with the seed's hex.
+    #[test]
+    fn rclone_credentials_are_derived_not_sliced() {
+        let seed = [0x5au8; 32];
+        let (k, s) = rclone_credentials(&seed);
+        assert_eq!((k.clone(), s.clone()), rclone_credentials(&seed));
+        let seed_hex = hex32(&seed);
+        assert!(!seed_hex.contains(&k["haven".len()..]));
+        assert!(!seed_hex.contains(&s));
+        assert_ne!(rclone_credentials(&[0x5bu8; 32]), (k, s));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn interface_file_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let p = std::env::temp_dir().join(format!("haven-iface-{}.json", std::process::id()));
+        write_private(&p, b"{}");
+        assert_eq!(std::fs::read(&p).unwrap(), b"{}");
+        assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+        let _ = std::fs::remove_file(&p);
+    }
 }
 
 #[cfg(test)]

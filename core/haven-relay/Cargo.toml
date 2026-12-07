@@ -55,6 +55,8 @@ haven-net = { path = "../haven-net" }
 haven-p2p = { path = "../haven-p2p" }
 anyhow = "1"
 sha2 = "0.11"
+# Domain-separated derivation of auxiliary credentials from the relay seed.
+blake3 = "1"
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

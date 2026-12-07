@@ -11,9 +11,9 @@ const CSS: &str = "\
  .ok{color:#15803d;font-weight:600}";
 
 /// The path-proxy front door: what a human sees opening a circle relay's public origin in a
-/// browser. `status_json` is the proxy's route table (rendered verbatim in a `<pre>`), `bind`
-/// its local listen address.
-pub fn front_door_page(status_json: &str, bind: &str) -> String {
+/// browser. `status_json` is the proxy's route table (rendered verbatim in a `<pre>`). The page
+/// never names the host's internal listen address.
+pub fn front_door_page(status_json: &str) -> String {
     // Escape for HTML text node (json is our own ASCII).
     let escaped = status_json.replace('&', "&amp;").replace('<', "&lt;");
     format!(
@@ -27,7 +27,7 @@ pub fn front_door_page(status_json: &str, bind: &str) -> String {
 <p class="ok">Front door is up.</p>
 <p>This URL is the <strong>public HTTPS origin</strong> for a circle relay (media + iroh fabric + call hairpin).
 It is not a website — Haven clients use signed API paths. Opening it in a browser only checks that the tunnel reaches this host.</p>
-<p>Local bind: <code>{bind}</code></p>
+
 <ul>
  <li><code>/k/*</code> <code>/l/*</code> <code>/n/*</code> <code>/t/*</code> — sealed media mailbox</li>
  <li><code>/relay</code> <code>/derp</code> <code>/ping</code> — iroh DERP fabric</li>
@@ -64,9 +64,9 @@ mod tests {
 
     #[test]
     fn pages_share_one_style_block() {
-        let front = front_door_page(r#"{"service":"haven-path-proxy"}"#, "127.0.0.1:8675");
+        let front = front_door_page(r#"{"service":"haven-path-proxy"}"#);
         assert!(front.contains("Front door is up"));
-        assert!(front.contains("127.0.0.1:8675"));
+        assert!(!front.contains("Local bind"), "a public page never shows the host's internal binds");
         assert!(front.contains(CSS));
         let media = media_root_page();
         assert!(media.contains("media port"));
@@ -75,7 +75,7 @@ mod tests {
 
     #[test]
     fn front_door_escapes_json_for_html() {
-        let f = front_door_page("<script>&", "b");
+        let f = front_door_page("<script>&");
         assert!(f.contains("&lt;script>&amp;"));
         assert!(!f.contains("<script>"));
     }

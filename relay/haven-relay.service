@@ -5,7 +5,8 @@
 #   loginctl enable-linger "$USER"          # keep it running after you log out
 #   systemctl --user daemon-reload
 #   systemctl --user enable --now haven-relay
-#   systemctl --user status haven-relay     # check it / read the node id from the log
+#   systemctl --user status haven-relay     # check it is running
+#   haven-relay id                          # print the relay node id
 #
 # First-time only, attach to your circle once (saves the link), then start the service:
 #   haven-relay run --link <code>           # Ctrl-C after it says "saved"
@@ -26,6 +27,9 @@ ExecStart=%h/.local/bin/haven-relay run
 # ALWAYS (not on-failure): a self-update restart exits with code 75 and must come back.
 Restart=always
 RestartSec=5
+# No logs: the relay keeps no record of what it does, so its output goes nowhere.
+StandardOutput=null
+StandardError=null
 
 [Install]
 WantedBy=default.target

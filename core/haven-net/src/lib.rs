@@ -56,6 +56,9 @@ pub use turn::{
 
 const ALPN: &[u8] = b"haven/social/0";
 const MAX_PAYLOAD: usize = 256 * 1024 * 1024;
+/// Routing-header room on top of [`relay::MAX_RELAY_PAYLOAD`] for a pure forwarder's read cap:
+/// up to 32 destinations of 32 bytes plus fixed fields, rounded up generously.
+const RELAY_HEADER_ALLOWANCE: usize = 64 * 1024;
 
 /// Called for each inbound payload (sealed envelope / protocol frame bytes).
 /// Inbound frame callback: `(sender_node_id, payload)`. The sender id is the AUTHENTICATED iroh
@@ -186,6 +189,10 @@ pub struct Node {
     /// Keeping the client alive lets the connection live long enough to hole-punch, which is the entire
     /// point of the NAT traversal this project is built on — no public endpoint, no port-forward.
     blob_clients: Arc<tokio::sync::Mutex<HashMap<EndpointId, Arc<crate::blobstore::BlobClient>>>>,
+    /// Largest social-ALPN message this node reads off one stream. A member reads up to
+    /// [`MAX_PAYLOAD`]; a pure forwarding relay lowers it to what it would ever forward, so a
+    /// stranger can no longer make it buffer hundreds of MiB per stream.
+    max_inbound: Arc<std::sync::atomic::AtomicUsize>,
     // This node's key — also the in-process relay's identity (one shared node). Held so the
     // endpoint and the relay provably share one identity; read by neither today.
     #[allow(dead_code)]
@@ -230,8 +237,11 @@ impl Node {
         let c = conns.clone();
         let h = handler.clone();
         let r = relay.clone();
-        tokio::spawn(async move { accept_loop(ep, c, h, r).await });
+        let max_inbound = Arc::new(std::sync::atomic::AtomicUsize::new(MAX_PAYLOAD));
+        let mi = max_inbound.clone();
+        tokio::spawn(async move { accept_loop(ep, c, h, r, mi).await });
         Ok(Self {
+            max_inbound,
             endpoint,
             conns,
             handler,
@@ -600,8 +610,11 @@ impl Node {
         // between sibling relays forever.
         // Only the mailboxes of circles this relay serves: a sibling (especially an older one that
         // still lists everything) must not turn our store into a mirror of ITS other circles.
+        // A sibling this relay's own configuration named replicates everything the mesh carries; one
+        // a member taught only its circles' mailboxes and media (see `blobstore::pull_allowed`).
+        let trusted = lock(&auth).is_operator_sibling(peer_node_hex);
         let serves = move |c: &str| lock(&auth).serves_circle(c);
-        let pulled = blobstore::pull_missing_from_peer(&root, &client, &retention, &serves).await;
+        let pulled = blobstore::pull_missing_from_peer(&root, &client, &retention, &serves, trusted).await;
         // Deliberately NOT closed. An application close abandons whatever path iroh had just
         // established, so the next tick starts cold on the relay path again and the connection never
         // lives long enough to go direct. `conn()` re-dials by itself if it genuinely dropped.
@@ -737,7 +750,8 @@ impl Node {
                 let h = self.handler.clone();
                 let g = self.dial_gate.clone();
                 let cc = conn.clone();
-                tokio::spawn(async move { read_loop(cc, c, h, Some(g)).await });
+                let mi = self.max_inbound.clone();
+                tokio::spawn(async move { read_loop(cc, c, h, Some(g), mi).await });
                 Ok(conn)
             }
             Err(e) => {
@@ -893,6 +907,7 @@ impl RelayNode {
         secret: [u8; 32],
         on_frame: Option<InboundHandler>,
     ) -> Result<Arc<Self>> {
+        let pure_forwarder = on_frame.is_none();
         // Late-bound self-reference so the inbound handler can forward via the node.
         let holder: Arc<Mutex<Option<Arc<RelayNode>>>> = Arc::new(Mutex::new(None));
         let seen: Arc<Mutex<relay::SeenSet>> = Arc::new(Mutex::new(relay::SeenSet::default()));
@@ -909,6 +924,14 @@ impl RelayNode {
         });
 
         let node = Arc::new(Node::spawn(secret, handler).await?);
+        if pure_forwarder {
+            // A pure forwarder never delivers locally, so nothing larger than a forwardable frame
+            // (payload cap + routing header) is worth reading at all.
+            node.max_inbound.store(
+                relay::MAX_RELAY_PAYLOAD + RELAY_HEADER_ALLOWANCE,
+                std::sync::atomic::Ordering::Relaxed,
+            );
+        }
         let me_hex = node.node_id_hex();
         let relay = Arc::new(RelayNode { node, me_hex, seen, fwd_members: Arc::new(Mutex::new(Default::default())) });
         *lock(&holder) = Some(relay.clone());
@@ -941,8 +964,8 @@ impl RelayNode {
     }
 
     /// Restrict forwarding to this circle's members (audit F10). Until this is called the relay
-    /// forwards for anyone — which is only safe for a relay nobody else knows the node id of, so
-    /// every shipped host calls it. Idempotent; call again to replace the set.
+    /// forwards only frames injected locally through [`RelayNode::forward`]: an empty member list
+    /// means "no one", never "anyone". Idempotent; call again to replace the set.
     pub fn authorize_forwarding(&self, members: Vec<String>) {
         *lock(&self.fwd_members) = members.into_iter().collect();
     }
@@ -953,15 +976,24 @@ impl RelayNode {
     /// pointed at third parties (audit F10). Either end must belong to us: we forward what a
     /// member sends, and we forward toward a member. A locally-injected frame (`from` all-zeros,
     /// i.e. our own `forward()`) is ours by definition.
-    fn may_forward(&self, from: [u8; 32], frame: &relay::RoutingFrame) -> bool {
+    ///
+    /// Returns which destinations may receive the frame: all of them when the sender is a member
+    /// (or the frame is local), only member destinations when it is not — so a stranger who lists
+    /// one member next to arbitrary third parties reaches the member alone. Empty = drop.
+    fn forward_targets(&self, from: [u8; 32], frame: &relay::RoutingFrame) -> Vec<[u8; 32]> {
+        if from == [0u8; 32] {
+            return frame.dest.clone();
+        }
         let members = lock(&self.fwd_members);
-        if members.is_empty() {
-            return true; // unconfigured forwarder — no membership to check against
+        if members.contains(&relay::RoutingFrame::dest_hex(&from)) {
+            return frame.dest.clone();
         }
-        if from == [0u8; 32] || members.contains(&relay::RoutingFrame::dest_hex(&from)) {
-            return true;
-        }
-        frame.dest.iter().any(|d| members.contains(&relay::RoutingFrame::dest_hex(d)))
+        frame
+            .dest
+            .iter()
+            .filter(|d| members.contains(&relay::RoutingFrame::dest_hex(d)))
+            .copied()
+            .collect()
     }
 
     async fn handle_inbound(&self, from: [u8; 32], bytes: Vec<u8>, deliver: Option<InboundHandler>) {
@@ -1004,7 +1036,8 @@ impl RelayNode {
         }
         // Amplification gates (audit F10). Local delivery above already happened — these bound only
         // what we re-send on someone else's behalf.
-        if !self.may_forward(from, &frame) {
+        let targets = self.forward_targets(from, &frame);
+        if targets.is_empty() {
             return;
         }
         if frame.payload.len() > relay::MAX_RELAY_PAYLOAD {
@@ -1015,7 +1048,7 @@ impl RelayNode {
         // Forward the SAME opaque payload to every other destination. We re-wrap with a
         // fresh single-dest frame per hop, preserving the original msg_id so downstream
         // relays dedup the whole multicast as one message.
-        for d in &frame.dest {
+        for d in &targets {
             let dh = relay::RoutingFrame::dest_hex(d);
             if dh == self.me_hex {
                 continue;
@@ -1048,11 +1081,13 @@ async fn accept_loop(
     conns: Conns,
     handler: InboundHandler,
     relay: Arc<Mutex<Option<RelayCfg>>>,
+    max_inbound: Arc<std::sync::atomic::AtomicUsize>,
 ) {
     while let Some(incoming) = endpoint.accept().await {
         let conns = conns.clone();
         let handler = handler.clone();
         let relay = relay.clone();
+        let max_inbound = max_inbound.clone();
         tokio::spawn(async move {
             let Ok(connecting) = incoming.accept() else { return };
             let Ok(conn) = connecting.await else { return };
@@ -1099,7 +1134,7 @@ async fn accept_loop(
             // (they may be unreachable for us to dial directly). No dial gate: backoff applies
             // to OUR outbound dials, not to who may dial us.
             lock(&conns).insert(conn.remote_id(), conn.clone());
-            read_loop(conn, conns, handler, None).await;
+            read_loop(conn, conns, handler, None, max_inbound).await;
         });
     }
 }
@@ -1115,6 +1150,7 @@ async fn read_loop(
     conns: Conns,
     handler: InboundHandler,
     dial_gate: Option<Arc<Mutex<HashMap<EndpointId, DialGate>>>>,
+    max_inbound: Arc<std::sync::atomic::AtomicUsize>,
 ) {
     // The connection's remote endpoint id — the sender's AUTHENTICATED device transport id.
     // Surfacing it lets the app learn a dialable id for a contact from any frame they deliver
@@ -1126,8 +1162,9 @@ async fn read_loop(
         match conn.accept_uni().await {
             Ok(mut recv) => {
                 let handler = handler.clone();
+                let cap = max_inbound.load(std::sync::atomic::Ordering::Relaxed);
                 tokio::spawn(async move {
-                    if let Ok(payload) = recv.read_to_end(MAX_PAYLOAD).await {
+                    if let Ok(payload) = recv.read_to_end(cap).await {
                         // The handler crosses into a foreign (Swift) callback — a panic
                         // there would abort the whole app, so contain it.
                         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

@@ -280,6 +280,33 @@ test('/notify is rate limited per source IP (60/min) and the limit answers unifo
   } finally { apns.restore(); }
 });
 
+test('/notify is also capped per destination, across many sources', async () => {
+  const env = fakeEnv();
+  const id = identity();
+  await register(env, id, TOKEN_A);
+  const apns = stubApns(200);
+  try {
+    for (let i = 0; i < 120; i++) await worker.fetch(post('/notify', { nodeId: id.nodeId, ciphertext: 'AAAA' }), env);
+    assert.equal(apns.calls.length, 120);
+    const res = await worker.fetch(post('/notify', { nodeId: id.nodeId, ciphertext: 'AAAA' }), env);
+    assert.equal(res.status, 200, 'the cap answers uniformly');
+    assert.equal(apns.calls.length, 120, 'one destination cannot be flooded from many addresses');
+  } finally { apns.restore(); }
+});
+
+test('/call is capped per destination', async () => {
+  const env = fakeEnv();
+  const id = identity();
+  await register(env, id, TOKEN_A, {}, '/register-voip');
+  const apns = stubApns(200);
+  try {
+    for (let i = 0; i < 12; i++) await worker.fetch(post('/call', { nodeId: id.nodeId, ciphertext: 'c2VhbGVk' }), env);
+    assert.equal(apns.calls.length, 12);
+    await worker.fetch(post('/call', { nodeId: id.nodeId, ciphertext: 'c2VhbGVk' }), env);
+    assert.equal(apns.calls.length, 12);
+  } finally { apns.restore(); }
+});
+
 // ── /call ────────────────────────────────────────────────────────────────────────────────────────
 
 test('/call rings VoIP tokens with a short expiry and the .voip topic', async () => {

@@ -10,9 +10,32 @@ set -eu
 
 export PATH="/usr/local/bin:${PATH:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}"
 HAVEN_RELAY_DIR="${HAVEN_RELAY_DIR:-/data}"
-export HAVEN_CLOUDFLARED_LOG_DIR="${HAVEN_CLOUDFLARED_LOG_DIR:-$HAVEN_RELAY_DIR/logs}"
-mkdir -p "$HAVEN_CLOUDFLARED_LOG_DIR" 2>/dev/null || true
-CF_LOG="$HAVEN_CLOUDFLARED_LOG_DIR/cloudflared-quick.log"
+
+# ── Drop root ────────────────────────────────────────────────────────────────
+# Started as root only to make the data dir the `haven` user's, then re-run as that user. A data
+# dir that cannot be handed over (some NAS shares refuse chown) keeps the old behaviour — root —
+# with a notice, rather than a relay that cannot start.
+if [ "$(id -u)" = 0 ] && [ "${HAVEN_RELAY_RUN_AS_ROOT:-0}" != "1" ] && id haven >/dev/null 2>&1 \
+  && command -v su-exec >/dev/null 2>&1; then
+  mkdir -p "$HAVEN_RELAY_DIR" 2>/dev/null || true
+  if [ "$(stat -c %u "$HAVEN_RELAY_DIR" 2>/dev/null || echo 0)" != "$(id -u haven)" ]; then
+    echo "▸ handing $HAVEN_RELAY_DIR to the unprivileged 'haven' user (one-time; large stores take a moment)…"
+    chown -R haven:haven "$HAVEN_RELAY_DIR" 2>/dev/null || true
+  fi
+  if su-exec haven sh -c 'p="$1/.haven-write-test"; : >"$p" && rm -f "$p"' sh "$HAVEN_RELAY_DIR" 2>/dev/null; then
+    HOME="$HAVEN_RELAY_DIR"
+    export HOME
+    exec su-exec haven "$0" "$@"
+  fi
+  echo "⚠ $HAVEN_RELAY_DIR is not writable by the 'haven' user — running as root."
+  echo "  (make the data dir owned by uid $(id -u haven), or set HAVEN_RELAY_RUN_AS_ROOT=1 to silence this.)"
+fi
+
+# No logs, cloudflared's included: its output is never written to disk. For the free quick tunnel
+# the output runs through a pipe that is read only for the public hostname (kept in memory-backed
+# /tmp, nothing else), then drained and discarded for as long as cloudflared runs.
+CF_URL_FILE="${TMPDIR:-/tmp}/haven-cf-url"
+rm -f "$CF_URL_FILE"
 
 # ── Public media URL / cloudflared front door ────────────────────────────────
 # DEFAULT: free trycloudflare via bundled cloudflared (hostname changes on restart).
@@ -48,9 +71,9 @@ fi
 if [ -n "${HAVEN_RELAY_TUNNEL_TOKEN:-}" ] && [ "${HAVEN_RELAY_NO_TUNNEL:-0}" != "1" ]; then
   if command -v cloudflared >/dev/null 2>&1; then
     echo "▸ starting named Cloudflare tunnel (install token)…"
-    : >"$CF_LOG"
-    cloudflared tunnel --no-autoupdate run --token "$HAVEN_RELAY_TUNNEL_TOKEN" \
-      >>"$CF_LOG" 2>&1 &
+    # Token in the environment (cloudflared reads TUNNEL_TOKEN), not on the command line.
+    TUNNEL_TOKEN="$HAVEN_RELAY_TUNNEL_TOKEN" cloudflared tunnel --no-autoupdate --loglevel fatal run \
+      >/dev/null 2>&1 &
     CF_PID=$!
     sleep 2
   fi
@@ -62,7 +85,6 @@ if [ -z "${HAVEN_RELAY_HTTP_URL:-}" ] \
   && [ "${HAVEN_RELAY_NO_TUNNEL:-0}" != "1" ] \
   && command -v cloudflared >/dev/null 2>&1; then
   echo "▸ starting free Cloudflare Quick Tunnel → http://127.0.0.1:8675 (path proxy) …"
-  : >"$CF_LOG"
   # Point at the PATH PROXY (8675), not the media server (8674).
   #
   # A quick tunnel gives exactly one hostname, which is why this used to expose media alone — but
@@ -71,20 +93,31 @@ if [ -z "${HAVEN_RELAY_HTTP_URL:-}" ] \
   # 8674 published media and NOTHING else, so every client saw /webrtc/hairpin 404 and had no
   # reachable fabric — the call fallback path could never work on any platform, and it looked like a
   # client bug on whichever platform happened to be under test.
-  cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8675 \
-    >>"$CF_LOG" 2>&1 &
+  CF_FIFO="${TMPDIR:-/tmp}/haven-cf-pipe"
+  rm -f "$CF_FIFO"
+  mkfifo "$CF_FIFO"
+  # Reader: remember the first trycloudflare hostname, discard everything else. It keeps reading
+  # until cloudflared exits, so cloudflared never writes into a closed pipe.
+  (
+    while IFS= read -r line; do
+      if [ ! -s "$CF_URL_FILE" ]; then
+        u=$(printf '%s\n' "$line" | grep -oE 'https://[a-zA-Z0-9.-]+\.trycloudflare\.com' | head -1 || true)
+        [ -n "$u" ] && printf '%s\n' "$u" >"$CF_URL_FILE"
+      fi
+    done <"$CF_FIFO"
+  ) &
+  cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8675 >"$CF_FIFO" 2>&1 &
   CF_PID=$!
   # Scrape https://….trycloudflare.com (up to ~45s)
   i=0
   PUBLIC=""
   while [ $i -lt 45 ]; do
     if ! kill -0 "$CF_PID" 2>/dev/null; then
-      echo "⚠ cloudflared exited early — see $CF_LOG"
-      tail -20 "$CF_LOG" 2>/dev/null || true
+      echo "⚠ cloudflared exited early (check network access to Cloudflare)"
       CF_PID=""
       break
     fi
-    PUBLIC=$(grep -oE 'https://[a-zA-Z0-9.-]+\.trycloudflare\.com' "$CF_LOG" 2>/dev/null | head -1 || true)
+    PUBLIC=$(head -1 "$CF_URL_FILE" 2>/dev/null || true)
     if [ -n "$PUBLIC" ]; then
       echo "✓ free tunnel ready: $PUBLIC"
       echo "  (hostname is ephemeral — changes when this container restarts; apps re-learn via frame 19)"
@@ -96,18 +129,15 @@ if [ -z "${HAVEN_RELAY_HTTP_URL:-}" ] \
     sleep 1
   done
   if [ -z "${HAVEN_RELAY_HTTP_URL:-}" ] && [ -n "$CF_PID" ]; then
-    echo "⚠ timed out waiting for trycloudflare URL — see $CF_LOG"
-    tail -30 "$CF_LOG" 2>/dev/null || true
+    echo "⚠ timed out waiting for a trycloudflare URL"
   fi
 fi
 
 if [ -n "${HAVEN_RELAY_HTTP_URL:-}" ]; then
   set -- --http-url "$HAVEN_RELAY_HTTP_URL" "$@"
 fi
-# If binary supports --tunnel-token and we have one, pass through (1.1.4+).
-if [ -n "${HAVEN_RELAY_TUNNEL_TOKEN:-}" ]; then
-  set -- --tunnel-token "$HAVEN_RELAY_TUNNEL_TOKEN" "$@" 2>/dev/null || true
-fi
+# HAVEN_RELAY_TUNNEL_TOKEN stays in the environment, where the relay reads it — it is no longer
+# passed as --tunnel-token, which put the token in the process list.
 if [ "${HAVEN_RELAY_NO_TUNNEL:-0}" = "1" ]; then
   set -- --no-tunnel "$@" 2>/dev/null || true
 fi

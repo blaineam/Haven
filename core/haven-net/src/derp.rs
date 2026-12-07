@@ -17,10 +17,71 @@
 //! origin fronts media + DERP (`/relay` → here). Prefer a stable hostname for production.
 //! Sibling-hostname mode still supports a dedicated DERP front door without the path router.
 
+use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::num::NonZeroU32;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{anyhow, Context, Result};
-use iroh_relay::server::{RelayConfig as IrohRelayConfig, Server, ServerConfig};
+use iroh_relay::server::{
+    Access, AccessControl, ClientRateLimit, ClientRequest, ConnectionId, RelayConfig as IrohRelayConfig,
+    Server, ServerConfig,
+};
+
+/// Most DERP client connections held at once, and per endpoint id. A circle's devices need a few
+/// each; the caps only bound what one key-minting stranger can hold open.
+pub const MAX_DERP_CONNS: usize = 2048;
+pub const MAX_DERP_CONNS_PER_ENDPOINT: usize = 8;
+/// Per-connection inbound rate (bytes/s) and burst. Messaging and fallback traffic fit easily;
+/// bulk media rides the HTTP transport, not DERP.
+pub const DERP_CLIENT_BYTES_PER_SEC: u32 = 8 * 1024 * 1024;
+pub const DERP_CLIENT_BURST_BYTES: u32 = 16 * 1024 * 1024;
+
+/// Admission for the embedded DERP: anyone who reaches the front door may connect (membership is
+/// not checked here — see the module notes), but within connection caps.
+#[derive(Debug, Default)]
+struct ConnCaps {
+    /// (total connections, connections per endpoint id)
+    held: Mutex<(usize, HashMap<iroh::EndpointId, usize>)>,
+}
+
+impl ConnCaps {
+    fn admit(&self, id: iroh::EndpointId) -> bool {
+        let mut g = self.held.lock().unwrap_or_else(|p| p.into_inner());
+        let per = g.1.get(&id).copied().unwrap_or(0);
+        if g.0 >= MAX_DERP_CONNS || per >= MAX_DERP_CONNS_PER_ENDPOINT {
+            return false;
+        }
+        g.0 += 1;
+        g.1.insert(id, per + 1);
+        true
+    }
+
+    fn release(&self, id: iroh::EndpointId) {
+        let mut g = self.held.lock().unwrap_or_else(|p| p.into_inner());
+        g.0 = g.0.saturating_sub(1);
+        if let Some(n) = g.1.get_mut(&id) {
+            *n -= 1;
+            if *n == 0 {
+                g.1.remove(&id);
+            }
+        }
+    }
+}
+
+impl AccessControl for ConnCaps {
+    async fn on_connect(&self, request: &ClientRequest) -> Access {
+        if self.admit(request.endpoint_id()) {
+            Access::Allow
+        } else {
+            Access::Deny { reason: Some("busy".into()) }
+        }
+    }
+
+    fn on_disconnect(&self, endpoint_id: iroh::EndpointId, _connection_id: ConnectionId) {
+        self.release(endpoint_id);
+    }
+}
 
 /// Default local bind for the embedded DERP HTTP listener.
 pub const DEFAULT_DERP_BIND: &str = "127.0.0.1:3340";
@@ -73,11 +134,17 @@ impl DerpServer {
             .parse()
             .with_context(|| format!("invalid derp bind {}", cfg.bind))?;
 
-        // Plain HTTP; cloudflared / nginx supplies TLS. Access = allow all peers that can
-        // reach the front door (circle membership is enforced by who learns the URL via
-        // sealed announce — same trust model as n0 public relays, federated per circle).
+        // Plain HTTP; cloudflared / nginx supplies TLS. Access = any peer that can reach the front
+        // door (circle membership is enforced by who learns the URL via sealed announce — same
+        // trust model as n0 public relays, federated per circle), bounded by connection caps and
+        // a per-connection inbound rate so one stranger cannot monopolise the relay.
+        let mut relay = IrohRelayConfig::new(bind);
+        relay.access = Arc::new(ConnCaps::default());
+        let mut rate = ClientRateLimit::new(NonZeroU32::new(DERP_CLIENT_BYTES_PER_SEC).expect("nonzero"));
+        rate.max_burst_bytes = NonZeroU32::new(DERP_CLIENT_BURST_BYTES);
+        relay.limits.client_rx = Some(rate);
         let mut config = ServerConfig::default();
-        config.relay = Some(IrohRelayConfig::new(bind));
+        config.relay = Some(relay);
         config.quic = None;
         let server = Server::spawn(config)
             .await
@@ -96,5 +163,24 @@ impl DerpServer {
     /// Local TCP port the DERP HTTP listener bound.
     pub fn local_port(&self) -> u16 {
         self.local_addr.port()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn derp_connection_caps_hold_and_release() {
+        let caps = ConnCaps::default();
+        let a = iroh::SecretKey::from_bytes(&[1u8; 32]).public();
+        let b = iroh::SecretKey::from_bytes(&[2u8; 32]).public();
+        for _ in 0..MAX_DERP_CONNS_PER_ENDPOINT {
+            assert!(caps.admit(a));
+        }
+        assert!(!caps.admit(a), "per-endpoint cap");
+        assert!(caps.admit(b), "another endpoint is unaffected");
+        caps.release(a);
+        assert!(caps.admit(a), "a closed connection frees its slot");
     }
 }

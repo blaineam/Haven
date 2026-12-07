@@ -102,7 +102,8 @@ fn linux_install(exe: &std::path::Path, extra: &[String], linked: bool) -> Resul
         std::fs::create_dir_all(&unit_dir)?;
         let unit = format!(
             "[Unit]\nDescription=Haven relay (always-on circle mailbox, ciphertext only)\nAfter=network-online.target\nWants=network-online.target\n\n\
-             [Service]\nType=simple\nExecStart={}\nRestart=always\nRestartSec=5\n\n\
+             [Service]\nType=simple\nExecStart={}\nRestart=always\nRestartSec=5\n\
+             StandardOutput=null\nStandardError=null\n\n\
              [Install]\nWantedBy=default.target\n",
             run_cmdline(exe, extra)
         );
@@ -188,7 +189,8 @@ fn macos_install(exe: &std::path::Path, extra: &[String], linked: bool) -> Resul
     let agents = home()?.join("Library/LaunchAgents");
     std::fs::create_dir_all(&agents)?;
     let plist_path = agents.join(format!("{LABEL}.plist"));
-    let logs = home()?.join("Library/Logs/haven-relay.log");
+    // No log file: a relay keeps no record of what it does, so its output goes nowhere.
+    let logs = std::path::Path::new("/dev/null");
     // ProgramArguments: exe, "run", then each passthrough flag as its own <string> (no quoting).
     let mut prog = format!("<string>{}</string><string>run</string>", exe.display());
     for a in extra {
@@ -215,7 +217,6 @@ fn macos_install(exe: &std::path::Path, extra: &[String], linked: bool) -> Resul
         run(Command::new("launchctl").arg("load").arg("-w").arg(&plist_path))?;
     }
     println!("✓ Installed launchd agent '{LABEL}' — starts at login and restarts if it exits.");
-    println!("  logs:  {}", logs.display());
     Ok(())
 }
 

@@ -11,7 +11,13 @@
 #   5. Give the app the relay's NODE ID (so your circle adopts it):
 #          docker compose exec haven-relay haven-relay id
 #      then paste that 64-hex id back on the same "Connect an external relay" screen
-#      (or Relays ▸ Add relay ▸ Haven relay). `docker compose logs -f` shows it too.
+#      (or Relays ▸ Add relay ▸ Haven relay).
+#
+# No logs: Docker's log driver is off for this service (`logging: driver: none`), so nothing the
+# relay or cloudflared prints is kept on the host. Ask the relay directly instead:
+#      docker compose exec haven-relay haven-relay id        # node id
+#      docker compose exec haven-relay haven-relay link      # the saved link + QR
+#      docker compose exec haven-relay cat /data/interface.json
 #
 # The link is saved in the `haven-relay-data` volume, so it survives restarts and updates —
 # keep that volume to stay the SAME relay for your circle. The relay only ever moves
@@ -36,6 +42,20 @@ services:
     # The entrypoint already supervises the relay (restarts, self-updates, rollback); this covers
     # the container itself — reboots of the NAS, Docker daemon restarts.
     restart: unless-stopped
+    logging:
+      driver: none
+    # Least privilege: the entrypoint needs only enough to hand /data to the unprivileged `haven`
+    # user and switch to it (CHOWN/FOWNER/DAC_OVERRIDE/SETUID/SETGID); nothing may gain more.
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - FOWNER
+      - DAC_OVERRIDE
+      - SETUID
+      - SETGID
+    security_opt:
+      - no-new-privileges:true
     # Same check as the image's HEALTHCHECK, spelled out so it's visible (and tweakable) here.
     healthcheck:
       test: ["CMD", "haven-relay", "health"]
@@ -115,9 +135,12 @@ services:
     # use it (host networking publishes directly). Linux/most NAS only — not Docker Desktop.
     # network_mode: host
     ports:
-      - "8674:8674"          # TCP — plain-HTTP media interface
-      - "8675:8675"          # TCP — path proxy (media + DERP on one origin when fabric on)
-      - "3340:3340"          # TCP — iroh DERP (Haven fabric; proxy TLS terminates in front)
+      - "8674:8674"          # TCP — plain-HTTP media interface (LAN members reach it directly)
+      # The path proxy is meant to sit behind the tunnel / your TLS proxy, which runs in this
+      # container or on this host — so it is published on loopback only. Change to "8675:8675"
+      # only if a proxy on ANOTHER machine must reach it.
+      - "127.0.0.1:8675:8675"  # TCP — path proxy (media + DERP on one origin when fabric on)
+      - "3340:3340"          # TCP — iroh DERP (Haven fabric; LAN members may use it directly)
       - "3478:3478/udp"      # UDP — circle TURN (WebRTC ICE; not fronted by trycloudflare)
     volumes:
       - haven-relay-data:/data   # identity + sealed-blob mailbox — keep to stay the same relay

@@ -306,7 +306,11 @@ impl Config {
             Some(arg_value(args, "--http").unwrap_or_else(|| DEFAULT_HTTP_BIND.to_string()))
         };
         let http_url = arg_value(args, "--http-url");
-        let tunnel_token = arg_value(args, "--tunnel-token");
+        // The token may come from the environment instead of the command line, where every local
+        // user could read it in the process list (the container entrypoint passes it this way).
+        let tunnel_token = arg_value(args, "--tunnel-token")
+            .or_else(|| process_env("HAVEN_RELAY_TUNNEL_TOKEN"))
+            .filter(|t| !t.trim().is_empty());
         // Auto quick-tunnel: ON by default when no explicit public URL. `--no-tunnel` disables;
         // `--tunnel` forces on even if a stale config said otherwise. Named tunnel (url+token)
         // does not need auto_quick.

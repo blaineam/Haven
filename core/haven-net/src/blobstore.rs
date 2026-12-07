@@ -141,6 +141,56 @@ pub fn under_disk_pressure(root: &Path) -> bool {
     put_limits().lock().unwrap_or_else(|e| e.into_inner()).contains_key(root)
 }
 
+/// Lock that tolerates poisoning: one request task that panicked while holding the auth map must
+/// not turn every later request on the relay into a panic too.
+pub(crate) fn plock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+// ── Request-body memory budget ─────────────────────────────────────────────────────────────────
+//
+// A PUT body is buffered whole (it is written atomically, and on HTTP it is checked against the
+// digest the caller signed). One process-wide budget, shared by BOTH transports, bounds the bytes
+// buffered at once: a burst of large uploads queues instead of allocating without limit. Before,
+// only the HTTP interface had a budget and the iroh path allocated up to 256 MiB per stream.
+
+/// Request-body bytes buffered at once across all connections and both transports, in MiB.
+pub(crate) const BODY_BUDGET_MIB: u32 = 1024;
+
+/// The process-wide body budget (1 MiB per permit).
+pub(crate) fn body_budget() -> &'static tokio::sync::Semaphore {
+    static B: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
+    B.get_or_init(|| tokio::sync::Semaphore::new(BODY_BUDGET_MIB as usize))
+}
+
+/// Semaphore permits (1 MiB each, at least one) a body of `len` bytes holds while buffered.
+pub(crate) fn body_permits(len: u64) -> u32 {
+    len.div_ceil(1 << 20).clamp(1, BODY_BUDGET_MIB as u64) as u32
+}
+
+/// The largest body a PUT to `key` may carry, decided from the key alone so an oversized body is
+/// refused BEFORE it is read or allocated. Self-describing namespaces have small, known shapes;
+/// everything else keeps the general blob cap.
+pub(crate) fn max_put_len(key: &str) -> u64 {
+    if key.starts_with(INVITE_PREFIX) {
+        return MAX_INVITE_BLOB as u64;
+    }
+    if crate::discovery::discovery_node(key).is_some() {
+        return crate::discovery::MAX_RECORD as u64;
+    }
+    if key.starts_with(DEVROSTER_PREFIX) {
+        return MAX_DEVROSTER_BLOB;
+    }
+    if media_scope_marker(key).is_some() {
+        return 1024;
+    }
+    MAX_BLOB
+}
+
+/// Largest device-roster blob a relay stores: a hybrid account bundle plus a signed device list.
+/// Real rosters are a few KB; the cap only has to stop a roster from being a free large blob.
+const MAX_DEVROSTER_BLOB: u64 = 256 * 1024;
+
 /// Bound how long ANY single blob-client op may block. Without this a relay that accepts the QUIC
 /// connection but then never replies hangs the `await` forever — so the caller's serial fan-out
 /// stalls on that one relay and never records a failure (so backoff never engages). One dead/hung
@@ -262,7 +312,7 @@ pub(crate) fn listing_retain<T>(root: &Path, a: &RelayAuth, peer: &str, items: &
     let mut scopes: HashMap<String, Vec<String>> = HashMap::new();
     items.retain(|it| {
         let k = key(it);
-        if !a.listing_visible(peer, k) {
+        if !a.listing_visible(peer, k) || !namespace_listable(a, peer, k) {
             return false;
         }
         if media_scope_marker(k).is_some() {
@@ -409,6 +459,8 @@ pub struct GcStats {
     pub control_deleted: usize,
     /// Bytes those control-plane deletions freed.
     pub control_bytes_freed: u64,
+    /// Expired invite blobs and discovery records deleted ([`sweep_expiring`]).
+    pub expiring_deleted: usize,
 }
 
 /// Human-readable byte count for operator output ("1.5 GB", "512 MB", "980 B").
@@ -792,6 +844,14 @@ pub struct RelayAuth {
     /// Siblings named by the operator (`--peer`, a host's own plan) carry no teacher and are
     /// never dropped this way.
     sibling_teachers: HashMap<String, HashMap<String, HashSet<String>>>,
+    /// Sibling relays named by this relay's OWN configuration — the operator's `--peer` list, or an
+    /// in-app host's plan for its circles (`authorize(.., relays)`). Only these replicate the
+    /// namespaces that name no circle (self-sync slots, invites, discovery records, device rosters).
+    /// A sibling a MEMBER taught (`VERB_ENROLL_RELAYS`) replicates exactly the mailboxes and media of
+    /// the circles it was taught for, nothing more: any member may create a circle and name a node
+    /// of their own as its relay, so a taught sibling must never be worth more than the circle it
+    /// came with.
+    operator_relays: HashSet<String>,
 }
 
 /// What a relay needs to call a mailbox entry dead: its GC's idle TTL, and the first-enable grace
@@ -818,6 +878,7 @@ impl RelayAuth {
         let members: HashSet<String> = members.into_iter().map(|m| m.to_lowercase()).collect();
         self.members.insert(circle_id.to_string(), members);
         for r in relays {
+            self.operator_relays.insert(r.to_lowercase());
             self.add_sibling(&r, circle_id);
         }
         // A roster that still names someone the creator removed (the operator's link, re-applied
@@ -922,6 +983,23 @@ impl RelayAuth {
         self.relays.contains_key(&peer.to_lowercase())
     }
 
+    /// Is `peer` a sibling the relay's own configuration named (see `operator_relays`)?
+    pub(crate) fn is_operator_sibling(&self, peer: &str) -> bool {
+        let p = peer.to_lowercase();
+        self.relays.contains_key(&p) && self.operator_relays.contains(&p)
+    }
+
+    /// Is `peer` a DM participant of `circle` (`dm:<a>-<b>…`) — one of its accounts, or a device an
+    /// account-signed roster stored here names for one?
+    fn is_dm_participant(&self, circle: &str, peer: &str) -> bool {
+        let Some(rest) = circle.strip_prefix("dm:") else { return false };
+        let p = peer.to_lowercase();
+        rest.split('-').any(|acct| {
+            let acct = acct.to_lowercase();
+            acct == p || self.account_devices.get(&acct).is_some_and(|d| d.contains(&p))
+        })
+    }
+
     /// Is `peer` a sibling relay for THIS circle?
     pub(crate) fn is_sibling_for(&self, peer: &str, circle: &str) -> bool {
         self.relays.get(&peer.to_lowercase()).map(|c| c.contains(circle)).unwrap_or(false)
@@ -945,7 +1023,15 @@ impl RelayAuth {
     /// to anyone this relay serves)?
     pub(crate) fn circle_visible(&self, peer: &str, circle: &str) -> bool {
         if circle.starts_with("dm:") {
-            return self.is_known(peer) || self.is_sibling_for(peer, circle);
+            if self.is_sibling_for(peer, circle) {
+                return true;
+            }
+            // A taught sibling may enumerate broadly; being one must not widen a member's view of
+            // other people's DM mailboxes beyond the ones they take part in.
+            if self.is_sibling(peer) && !self.is_operator_sibling(peer) {
+                return self.is_dm_participant(circle, peer);
+            }
+            return self.is_known(peer);
         }
         self.is_member_of(circle, peer) || self.is_sibling_for(peer, circle)
     }
@@ -1429,6 +1515,15 @@ pub fn gc_sweep_with(root: &Path, retention: &Retention, grace: std::time::Durat
     // a slow disk leak on a long-lived relay. Same 1h age as the mailbox sweep uses.
     stats.parts_deleted = sweep_stale_parts(root, 3600);
 
+    // --- self-describing open lanes: invites and discovery records age out on their own clock --
+    // Both are written by callers the relay does not serve yet, so nothing else would ever remove
+    // them. No first-enable grace: each blob carries (or is capped to) its own expiry.
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    stats.expiring_deleted = sweep_expiring(root, now_secs);
+
     // --- operator-chosen media retention (opt-in; absent limits = never touch media) --
     if !retention.media_limited() {
         return stats;
@@ -1839,12 +1934,12 @@ impl BlobServer {
     /// everyone", which is how a stranger read a circle's blobs). Every host calls it: the daemon
     /// from the pasted link, the apps from each circle's roster.
     pub fn authorize(&self, circle_id: &str, members: Vec<String>, relays: Vec<String>) {
-        self.auth.lock().unwrap().authorize(circle_id, members, relays);
+        plock(&self.auth).authorize(circle_id, members, relays);
     }
 
     /// Forget a circle's authorization (e.g., we stopped serving it / left it).
     pub fn deauthorize(&self, circle_id: &str) {
-        self.auth.lock().unwrap().deauthorize(circle_id);
+        plock(&self.auth).deauthorize(circle_id);
     }
 
     /// Mesh anti-entropy: pull every sealed blob a PEER relay holds (under Haven's prefix)
@@ -1870,8 +1965,8 @@ impl BlobServer {
         // A standalone BlobServer has no operator retention knobs — default policy (media
         // unlimited), exactly today's behavior. The configurable host is Node::relay_sync_from.
         let auth = self.auth.clone();
-        let serves = move |c: &str| auth.lock().unwrap().serves_circle(c);
-        let pulled = pull_missing_from_peer(&self.root, &client, &Retention::default(), &serves).await;
+        let serves = move |c: &str| plock(&auth).serves_circle(c);
+        let pulled = pull_missing_from_peer(&self.root, &client, &Retention::default(), &serves, true).await;
         let _ = client.close().await;
         Ok(pulled)
     }
@@ -1906,7 +2001,7 @@ impl BlobServer {
                 // ownership and circle-membership authorization (audit F3/transport-F4). Equals the
                 // peer's Haven node hex (same key).
                 let peer = hex(conn.remote_id().as_bytes());
-                auth.lock().unwrap().note_contact(&peer);
+                plock(&auth).note_contact(&peer);
                 loop {
                     match conn.accept_bi().await {
                         Ok((send, recv)) => {
@@ -2013,11 +2108,28 @@ pub(crate) fn mesh_pass_selection(mut want: Vec<(String, u64)>) -> Vec<(String, 
         .collect()
 }
 
+/// May a mesh pass store `key` it pulled from a sibling? A relay's own documents (its interface,
+/// its emoji pack) are never taken from anyone. From a sibling a MEMBER taught (`trusted` false) only
+/// mailbox and media keys are taken — the same scope that sibling is served (see `sibling_may`), so
+/// a node a member controls can neither plant self-sync slots, invites, rosters or discovery records
+/// on this relay nor learn any.
+pub(crate) fn pull_allowed(key: &str, trusted: bool) -> bool {
+    if key == RELAY_INTERFACE_KEY
+        || key.starts_with("haven/relay/")
+        || key.starts_with(EMOJI_PREFIX)
+        || key.starts_with(ENROLL_PREFIX)
+    {
+        return false;
+    }
+    trusted || key.starts_with(MAILBOX_PREFIX) || key.starts_with(MEDIA_PREFIX)
+}
+
 pub(crate) async fn pull_missing_from_peer(
     root: &Path,
     client: &BlobClient,
     retention: &Retention,
     serves_circle: &(dyn Fn(&str) -> bool + Sync),
+    trusted: bool,
 ) -> usize {
     // Disk guard: replicating a sibling's store is exactly the write a nearly-full disk can't take.
     // The sibling still holds everything; the next tick after space frees up catches up.
@@ -2050,7 +2162,8 @@ pub(crate) async fn pull_missing_from_peer(
         };
         held
     };
-    let want = keys_to_pull_held(root, &held, &peer_keys, retention, serves_circle);
+    let mut want = keys_to_pull_held(root, &held, &peer_keys, retention, serves_circle);
+    want.retain(|(k, _)| pull_allowed(k, trusted));
     let peer_scopes = peer_media_scopes(&peer_keys);
     let mut pulled = 0usize;
     for (key, age) in mesh_pass_selection(want) {
@@ -2185,7 +2298,6 @@ pub(crate) fn invite_list_account(key: &str) -> Option<&str> {
 /// the key path, kind matching the key shape, unexpired, ≤ 16 KB. Everything a blind store CAN
 /// check — the MAC needs the ticket secret, which the relay must never hold.
 pub(crate) fn verify_invite_put(key: &str, body: &[u8], now_secs: u64) -> bool {
-    const MAX_INVITE_BLOB: usize = 16 * 1024;
     const HDR: usize = 4 + 1 + 1 + 32 + 32 + 8 + 4;
     let Some((acct, token, grant)) = invite_key(key) else {
         return false;
@@ -2209,6 +2321,106 @@ pub(crate) fn verify_invite_put(key: &str, body: &[u8], now_secs: u64) -> bool {
         return false;
     }
     hex32_eq(&body[6..38], acct) && hex32_eq(&body[38..70], token)
+}
+
+/// Largest invite blob (drop or grant) a relay accepts.
+const MAX_INVITE_BLOB: usize = 16 * 1024;
+
+/// How long a relay keeps an invite blob after it was written, whatever expiry the blob declares.
+/// An invite drop or grant is a hand-off the other side collects on its next poll; the apps let a
+/// LINK live for longer (up to "never"), so a long declared expiry is not refused at write time —
+/// the relay simply does not hold any one blob longer than this. Matches the mailbox TTL.
+pub const INVITE_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 3600);
+/// Most invite blobs one account's prefix may hold at once (a household issues a handful).
+const MAX_INVITES_PER_ACCOUNT: usize = 64;
+/// Most invite blobs the whole relay holds at once. Invite PUTs need no membership (the acceptor is
+/// by definition unknown here), so this is what keeps the lane from being unbounded free storage.
+const MAX_INVITES_TOTAL: usize = 4096;
+
+/// The declared expiry of a stored invite blob (see [`verify_invite_put`] for the layout).
+fn invite_expiry(body: &[u8]) -> Option<u64> {
+    let b: [u8; 8] = body.get(70..78)?.try_into().ok()?;
+    Some(u64::from_le_bytes(b))
+}
+
+/// Room for one more invite blob at `key`? A re-PUT of a key already held always fits (the apps
+/// retry); a new one must fit under the per-account and whole-relay caps.
+pub(crate) fn invite_room(root: &Path, key: &str) -> bool {
+    let Some((acct, _, _)) = invite_key(key) else { return false };
+    if safe_path(root, key).map(|p| p.is_file()).unwrap_or(false) {
+        return true;
+    }
+    let count = |dir: &Path| -> usize {
+        let mut n = 0usize;
+        walk_keys(root, dir, &mut |_, _| n += 1);
+        n
+    };
+    let per_acct = safe_path(root, &format!("{INVITE_PREFIX}{acct}")).map(|d| count(&d)).unwrap_or(0);
+    if per_acct >= MAX_INVITES_PER_ACCOUNT {
+        return false;
+    }
+    let total = safe_path(root, INVITE_PREFIX).map(|d| count(&d)).unwrap_or(0);
+    total < MAX_INVITES_TOTAL
+}
+
+/// Most discovery records a relay holds for publishers it does not serve. A record is a few hundred
+/// bytes and any freshly minted key may publish one, so the shelf needs a ceiling; members of a
+/// circle this relay serves may always publish past it.
+const MAX_DISCOVERY_RECORDS: usize = 8192;
+
+/// Room for a discovery record at `key`? Always for a record already held (a refresh) and for a
+/// node this relay serves; otherwise only while the shelf is under [`MAX_DISCOVERY_RECORDS`].
+pub(crate) fn discovery_room(root: &Path, key: &str, publisher_known: bool) -> bool {
+    if publisher_known || safe_path(root, key).map(|p| p.is_file()).unwrap_or(false) {
+        return true;
+    }
+    let mut n = 0usize;
+    if let Ok(dir) = safe_path(root, crate::discovery::DISCOVERY_PREFIX) {
+        walk_keys(root, &dir, &mut |_, _| n += 1);
+    }
+    n < MAX_DISCOVERY_RECORDS
+}
+
+/// Delete invite blobs past their declared expiry or older than [`INVITE_MAX_AGE`], and discovery
+/// records past their expiry (plus an hour, so a late re-publish can still be checked against the
+/// one it replaces). Returns how many were removed. Runs from the hourly GC tick.
+pub(crate) fn sweep_expiring(root: &Path, now_secs: u64) -> usize {
+    let mut n = 0usize;
+    let mut remove = |paths: Vec<PathBuf>| {
+        for p in paths {
+            if std::fs::remove_file(&p).is_ok() {
+                crate::dircache::note_mtime_changed(&p);
+                n += 1;
+            }
+        }
+    };
+    if let Ok(dir) = safe_path(root, INVITE_PREFIX) {
+        let mut doomed = Vec::new();
+        walk_keys(root, &dir, &mut |_, path| {
+            let old = idle_age_secs(&path) >= INVITE_MAX_AGE.as_secs();
+            let expired =
+                std::fs::read(&path).ok().and_then(|b| invite_expiry(&b)).map(|e| e <= now_secs).unwrap_or(true);
+            if old || expired {
+                doomed.push(path);
+            }
+        });
+        remove(doomed);
+        prune_empty_dirs(&dir);
+    }
+    if let Ok(dir) = safe_path(root, crate::discovery::DISCOVERY_PREFIX) {
+        let mut doomed = Vec::new();
+        walk_keys(root, &dir, &mut |key, path| {
+            let keep = crate::discovery::discovery_node(&key)
+                .and_then(|node| crate::discovery::AddrRecord::verify(node, &std::fs::read(&path).ok()?))
+                .map(|r| r.expires.saturating_add(3600) > now_secs)
+                .unwrap_or(false);
+            if !keep {
+                doomed.push(path);
+            }
+        });
+        remove(doomed);
+    }
+    n
 }
 
 /// 32 raw bytes vs 64 lowercase hex, no allocation.
@@ -2380,7 +2592,7 @@ pub(crate) fn rehydrate_device_rosters(root: &Path, auth: &Arc<Mutex<RelayAuth>>
                 let acct = e.file_name().to_string_lossy().to_string();
                 if let Ok(body) = std::fs::read(e.path()) {
                     if let Some((account, devices, revoked)) = verify_devroster(&acct, &body) {
-                        auth.lock().unwrap().authorize_devices(&account, &devices);
+                        plock(&auth).authorize_devices(&account, &devices);
                         revoked_by_acct
                             .insert(account.to_lowercase(), revoked.into_iter().collect());
                     }
@@ -2395,7 +2607,7 @@ pub(crate) fn rehydrate_device_rosters(root: &Path, auth: &Arc<Mutex<RelayAuth>>
             .filter(|d| revoked.map_or(true, |r| !r.contains(&d.to_lowercase())))
             .collect();
         if !live.is_empty() {
-            auth.lock().unwrap().authorize_devices(&account, &live);
+            plock(&auth).authorize_devices(&account, &live);
         }
     }
 }
@@ -2457,7 +2669,7 @@ pub(crate) fn load_devroster_devices(root: &Path) -> Vec<(String, Vec<String>)> 
 /// and concurrent verified PUTs for different accounts can't lose each other's entry the way two
 /// interleaved file merges could. Atomic temp+rename, same as [`save_learned_grant`].
 pub(crate) fn save_devroster_devices(root: &Path, auth: &Arc<Mutex<RelayAuth>>) {
-    let unions = auth.lock().unwrap().device_unions();
+    let unions = plock(&auth).device_unions();
     let doc = serde_json::json!({
         "v": 1,
         "accounts": unions
@@ -2481,6 +2693,24 @@ pub(crate) fn save_devroster_devices(root: &Path, auth: &Arc<Mutex<RelayAuth>>) 
 /// BOTH transports (iroh + HTTP), so neither can drift: same expansion, same prune, same file.
 /// Only ever call this with `verify_devroster_put` output, never with raw wire input — the file
 /// must never contain a device id no account signature vouched for.
+/// Most accounts whose device rosters a relay records. A roster PUT is open to anyone holding an
+/// account key (that is how a device the relay has never seen becomes known), and keys are free to
+/// mint, so the account map needs a ceiling. Accounts already recorded, and accounts a circle this
+/// relay serves names, are always accepted.
+const MAX_ROSTER_ACCOUNTS: usize = 4096;
+/// Most device ids recorded for one account (a person's phones, tablets and computers).
+const MAX_DEVICES_PER_ACCOUNT: usize = 256;
+
+/// May a verified roster for `account` naming `devices` be recorded (and stored)?
+pub(crate) fn devroster_room(auth: &Arc<Mutex<RelayAuth>>, account: &str, devices: &[String]) -> bool {
+    if devices.len() > MAX_DEVICES_PER_ACCOUNT {
+        return false;
+    }
+    let a = plock(auth);
+    let acct = account.to_lowercase();
+    a.account_devices.contains_key(&acct) || a.is_known(&acct) || a.account_devices.len() < MAX_ROSTER_ACCOUNTS
+}
+
 pub(crate) fn record_devroster(
     root: &Path,
     auth: &Arc<Mutex<RelayAuth>>,
@@ -2489,7 +2719,7 @@ pub(crate) fn record_devroster(
     revoked: &[String],
 ) {
     {
-        let mut a = auth.lock().unwrap();
+        let mut a = plock(&auth);
         a.authorize_devices(account, devices);
         a.revoke_devices(account, revoked);
     }
@@ -2759,7 +2989,7 @@ pub(crate) fn rehydrate_learned_grants(root: &Path, auth: &Arc<Mutex<RelayAuth>>
     if grants.is_empty() && siblings.is_empty() && revocations.is_empty() {
         return;
     }
-    let mut a = auth.lock().unwrap();
+    let mut a = plock(&auth);
     for (circle, members) in grants {
         a.merge_members(&circle, &members);
     }
@@ -2794,17 +3024,13 @@ pub(crate) fn rehydrate_learned_grants(root: &Path, auth: &Arc<Mutex<RelayAuth>>
 /// Every branch is an explicit allow; the fallthrough is DENY (audit F4 — the old `None => false`
 /// meant an unrecognized key, and every key outside `haven/mailbox/`, was public).
 pub(crate) fn blob_forbidden(auth: &Arc<Mutex<RelayAuth>>, peer: &str, verb: u8, key: &str) -> bool {
-    let a = auth.lock().unwrap();
-    if a.is_sibling(peer) {
-        // Sibling relay → may replicate (mesh anti-entropy): broad listings (filtered per circle
-        // by `listing_visible`), the namespaces that name no circle, and the mailboxes of the
-        // circles it is a sibling FOR. A mailbox of any other circle is judged exactly as for
-        // anyone else below — which for a relay is "no".
-        match key_circle(key) {
-            Some(c) if !a.is_sibling_for(peer, c) => {}
-            _ => return false,
-        }
+    let a = plock(&auth);
+    if a.is_sibling(peer) && sibling_may(&a, peer, verb, key) {
+        return false;
     }
+    // Anything a sibling's role does not cover is judged exactly as for anyone else below: a
+    // sibling that is also a member (an in-app host's relay id is its owner's device id) keeps
+    // precisely its member rights, and a pure relay gets nothing more.
     // A device roster is self-authenticating: `verify_devroster` refuses any blob whose signature
     // doesn't bind it to the account named in the key, so an unauthenticated write can inject
     // nothing. It must stay open — publishing the roster is how a device that the headless relay
@@ -2918,6 +3144,72 @@ pub(crate) fn blob_forbidden(auth: &Arc<Mutex<RelayAuth>>, peer: &str, verb: u8,
     true // unrecognized key under haven/ → deny
 }
 
+/// What a sibling relay's ROLE lets it do with `key` (on top of whatever it may do as a member).
+///
+/// The mesh is pull-only: a sibling lists (LIST/AGES) and fetches (GET/HAS). Writes, TOUCH and the
+/// teaching verbs are never part of replication, so no sibling gets them from its role.
+///
+/// * A sibling the relay's own configuration named (see `RelayAuth::operator_relays`) replicates
+///   the namespaces that name no circle — except the relay's own interface document, its emoji
+///   pack and the ENROLL control keys, which are never replicated — plus the mailboxes of the
+///   circles it is a sibling for.
+/// * A sibling a member TAUGHT replicates only mailbox and media keys of the circles it was taught
+///   for, and may list only the namespace roots those live under. Self-sync slots, invites,
+///   discovery records and device rosters stay behind their own rules.
+fn sibling_may(a: &RelayAuth, peer: &str, verb: u8, key: &str) -> bool {
+    if !matches!(verb, VERB_LIST | VERB_AGES | VERB_GET | VERB_HAS) {
+        return false;
+    }
+    if let Some(c) = key_circle(key) {
+        return a.is_sibling_for(peer, c);
+    }
+    if key == RELAY_INTERFACE_KEY
+        || key.starts_with("haven/relay/")
+        || key.starts_with(EMOJI_PREFIX)
+        || key.starts_with(ENROLL_PREFIX)
+    {
+        return false;
+    }
+    if a.is_operator_sibling(peer) {
+        return true;
+    }
+    match verb {
+        // Listings are filtered per key afterwards (`listing_retain`), so a broad root is safe to
+        // answer: only what the sibling may fetch comes back.
+        VERB_LIST | VERB_AGES => matches!(
+            key,
+            "haven" | "haven/" | "haven/mailbox" | "haven/mailbox/" | "haven/media" | "haven/media/"
+        ),
+        _ => key.starts_with(MEDIA_PREFIX),
+    }
+}
+
+/// May `peer` see the circle-less `key` in a listing? Mirrors what it could fetch: a taught sibling
+/// (or a member asking narrowly) never sees another account's self-sync slots or invites, nor the
+/// discovery shelf, the device-roster index, or the relay's own documents.
+fn namespace_listable(a: &RelayAuth, peer: &str, key: &str) -> bool {
+    if key_circle(key).is_some() || key.starts_with(MEDIA_PREFIX) {
+        return true; // judged per circle / per scope in `listing_retain`
+    }
+    if key == RELAY_INTERFACE_KEY || key.starts_with("haven/relay/") || key.starts_with(EMOJI_PREFIX) {
+        return false;
+    }
+    if let Some(acct) = self_sync_account(key) {
+        if a.is_self_sync_owner(acct, peer) {
+            return true;
+        }
+    }
+    if let Some((acct, _, _)) = invite_key(key) {
+        if a.is_self_sync_owner(acct, peer) {
+            return true;
+        }
+    }
+    if key.starts_with(DEVROSTER_PREFIX) && !a.is_sibling(peer) {
+        return true; // a member's narrow roster LIST (the gate already confined it)
+    }
+    a.is_operator_sibling(peer)
+}
+
 /// The relay operator's shared custom-emoji pack (see `haven_p2p::emoji`, `haven-relay emoji`).
 pub const EMOJI_PREFIX: &str = "haven/emoji/";
 
@@ -2963,7 +3255,7 @@ pub(crate) async fn handle_request(
     // belongs to no one and is refused, so a new namespace can't arrive pre-authorized (audit F4).
     let allowed = if let Some(rest) = key.strip_prefix("self/") {
         let acct = rest.split('/').next().unwrap_or("");
-        !acct.is_empty() && auth.lock().unwrap().is_self_sync_owner(acct, &peer)
+        !acct.is_empty() && plock(&auth).is_self_sync_owner(acct, &peer)
     } else if key == SYNC_PREFIX || key.starts_with("haven/") {
         // Circle-membership authorization: only a circle's members (or a sibling relay) may touch
         // its keys (audit F2/F4). `peer` here is the QUIC-verified endpoint id.
@@ -2980,7 +3272,8 @@ pub(crate) async fn handle_request(
     match verb {
         VERB_PUT => {
             let blen = recv.read_u64().await.ah()?;
-            if blen > MAX_BLOB {
+            // Per-namespace cap, from the key alone: refused before a byte of body is read.
+            if blen > max_put_len(&key) {
                 let _ = send.write_all(b"ERR too big").await;
                 let _ = send.finish();
                 return Ok(());
@@ -3000,7 +3293,13 @@ pub(crate) async fn handle_request(
                 }
             };
             // Read the (opaque) body fully, then write atomically via a temp file +
-            // rename so a concurrent GET never sees a half-written blob.
+            // rename so a concurrent GET never sees a half-written blob. The buffer is taken from
+            // the process-wide body budget first, so many large uploads at once queue rather than
+            // exhaust memory.
+            let _mem = body_budget()
+                .acquire_many(body_permits(blen))
+                .await
+                .map_err(|_| anyhow!("relay shutting down"))?;
             let mut body = vec![0u8; blen as usize];
             recv.read_exact(&mut body).await.ah()?;
 
@@ -3011,6 +3310,13 @@ pub(crate) async fn handle_request(
             // devices forward to expand membership after the write.
             let roster = if let Some(acct) = key.strip_prefix(DEVROSTER_PREFIX) {
                 match verify_devroster_put(&root, acct, &body) {
+                    DevrosterPut::Store { account, devices, .. } | DevrosterPut::AuthOnly { account, devices }
+                        if !devroster_room(&auth, &account, &devices) =>
+                    {
+                        let _ = send.write_all(b"ERR insufficient storage").await;
+                        let _ = send.finish();
+                        return Ok(());
+                    }
                     DevrosterPut::Store { account, devices, revoked } => {
                         Some((account, devices, revoked))
                     }
@@ -3024,10 +3330,6 @@ pub(crate) async fn handle_request(
                         // filtered out. Report OK — the PUT was legitimate; the relay simply had a
                         // newer blob to keep.
                         if !devices.is_empty() {
-                            eprintln!(
-                                "[haven relay] devroster PUT lost version race but {} signed device ids added to auth union",
-                                devices.len()
-                            );
                             record_devroster(&root, &auth, &account, &devices, &[]);
                         }
                         let _ = send.write_all(b"OK").await;
@@ -3053,6 +3355,12 @@ pub(crate) async fn handle_request(
                     let _ = send.finish();
                     return Ok(());
                 }
+                let known = plock(&auth).is_known(&peer);
+                if !discovery_room(&root, &key, known) {
+                    let _ = send.write_all(b"ERR insufficient storage").await;
+                    let _ = send.finish();
+                    return Ok(());
+                }
             }
 
             // Invite blobs are un-gated the same way (the token path is the capability) and carry
@@ -3067,7 +3375,13 @@ pub(crate) async fn handle_request(
                     let _ = send.finish();
                     return Ok(());
                 }
+                if !invite_room(&root, &key) {
+                    let _ = send.write_all(b"ERR insufficient storage").await;
+                    let _ = send.finish();
+                    return Ok(());
+                }
             }
+
 
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent).ok();
@@ -3184,7 +3498,7 @@ pub(crate) async fn handle_request(
                     collect_keys(&root, &base, &mut keys);
                 }
                 {
-                    let a = auth.lock().unwrap();
+                    let a = plock(&auth);
                     listing_retain(&root, &a, &peer, &mut keys, |k| k.as_str());
                 }
                 keys.sort();
@@ -3203,7 +3517,7 @@ pub(crate) async fn handle_request(
                 let mut pairs =
                     if safe_path(&root, &key).is_ok() { local_list_ages(&root, &key) } else { Vec::new() };
                 {
-                    let a = auth.lock().unwrap();
+                    let a = plock(&auth);
                     listing_retain(&root, &a, &peer, &mut pairs, |(k, _)| k.as_str());
                 }
                 pairs.sort();
@@ -3237,7 +3551,7 @@ pub(crate) async fn handle_request(
             // request, so an old relay simply keeps its current set.
             if members.first().map(|m| m == ENROLL_REPLACE_MARKER).unwrap_or(false) {
                 members.remove(0);
-                let replaced = auth.lock().unwrap().replace_members(&circle, &peer, &members);
+                let replaced = plock(&auth).replace_members(&circle, &peer, &members);
                 match replaced {
                     Some((set, revoked)) => {
                         save_learned_grant_with(&root, &circle, &set, Some(&revoked));
@@ -3253,7 +3567,7 @@ pub(crate) async fn handle_request(
             // `learn` holds the authorization rule and returns the circle's resulting member set
             // only when it accepted. Persist EXACTLY what it accepted — never the raw request —
             // so the file can only ever contain grants that passed the gate.
-            let learned = auth.lock().unwrap().learn(&circle, &peer, &members);
+            let learned = plock(&auth).learn(&circle, &peer, &members);
             match learned {
                 Some(set) => {
                     save_learned_grant(&root, &circle, &set);
@@ -3288,13 +3602,13 @@ pub(crate) async fn handle_request(
             // arbitrary hosts and make us dial them on a timer.
             let ok = !circle.is_empty()
                 && !relays.is_empty()
-                && auth.lock().unwrap().is_member_of(&circle, &peer);
+                && plock(&auth).is_member_of(&circle, &peer);
             if ok {
                 save_learned_siblings(&root, Some(&circle), &relays);
                 save_sibling_teacher(&root, &circle, &relays, &peer);
                 // Records the siblings (and who vouched for them), lifts their dial cooldown and —
                 // for a sibling new to this circle — pulls from it NOW (the mesh loop wakes).
-                auth.lock().unwrap().teach_siblings(&circle, &relays, &peer);
+                plock(&auth).teach_siblings(&circle, &relays, &peer);
                 let _ = send.write_all(b"OK").await;
             } else {
                 let _ = send.write_all(b"ERR forbidden").await;
@@ -4501,9 +4815,86 @@ mod tests {
         // The namespace ROOT is never enumerable by a non-relay — only mesh siblings (F3).
         assert!(blob_forbidden(&auth, &acct, VERB_LIST, "haven/self"));
         assert!(blob_forbidden(&auth, &acct, VERB_LIST, "haven/self/"));
-        let sibling = "ee".repeat(32);
+        // A sibling the operator configured replicates it; one a member merely TAUGHT does not.
+        let operator_sibling = "ee".repeat(32);
+        auth.lock().unwrap().authorize("fam", vec![acct.clone()], vec![operator_sibling.clone()]);
+        assert!(!blob_forbidden(&auth, &operator_sibling, VERB_LIST, "haven/self/"), "operator mesh replicates");
+        let taught = "ff".repeat(32);
+        auth.lock().unwrap().add_sibling(&taught, "fam");
+        assert!(blob_forbidden(&auth, &taught, VERB_LIST, "haven/self/"));
+        assert!(blob_forbidden(&auth, &taught, VERB_GET, &key), "a taught sibling reads no one's self-sync");
+    }
+
+    /// A sibling relay a member taught (ENROLL_RELAYS) is a replication peer for that circle's
+    /// mail and media — not a superuser. It reads no self-sync slot, invite or roster, may not
+    /// write the relay's interface, and the relay never takes its own documents from any sibling.
+    #[test]
+    fn taught_sibling_is_scoped_to_mailbox_and_media() {
+        let auth: Arc<Mutex<RelayAuth>> = Arc::new(Mutex::new(RelayAuth::default()));
+        let member = "aa".repeat(32);
+        let other = "cc".repeat(32);
+        let sibling = "dd".repeat(32);
+        auth.lock().unwrap().authorize("fam", vec![member.clone()], vec![]);
         auth.lock().unwrap().add_sibling(&sibling, "fam");
-        assert!(!blob_forbidden(&auth, &sibling, VERB_LIST, "haven/self/"), "mesh anti-entropy still replicates");
+
+        let self_key = format!("haven/self/{other}/state/x");
+        assert!(blob_forbidden(&auth, &sibling, VERB_GET, &self_key));
+        assert!(blob_forbidden(&auth, &sibling, VERB_PUT, RELAY_INTERFACE_KEY));
+        assert!(blob_forbidden(&auth, &sibling, VERB_PUT, "haven/relay/__interface__"));
+        assert!(blob_forbidden(&auth, &sibling, VERB_LIST, INVITE_PREFIX));
+        assert!(blob_forbidden(&auth, &sibling, VERB_LIST, DEVROSTER_PREFIX));
+        // Its replication lane still works.
+        assert!(!blob_forbidden(&auth, &sibling, VERB_LIST, "haven/mailbox/fam/"));
+        assert!(!blob_forbidden(&auth, &sibling, VERB_GET, "haven/mailbox/fam/x"));
+
+        // Even an operator-configured sibling may not write the interface.
+        let op = "ee".repeat(32);
+        auth.lock().unwrap().authorize("fam", vec![member], vec![op.clone()]);
+        assert!(blob_forbidden(&auth, &op, VERB_PUT, RELAY_INTERFACE_KEY));
+
+        // Pull side: never the relay's own documents; untrusted peers give only mail and media.
+        assert!(!pull_allowed(RELAY_INTERFACE_KEY, true));
+        assert!(!pull_allowed("haven/emoji/index", true));
+        assert!(!pull_allowed(&self_key, false));
+        assert!(!pull_allowed(&format!("{INVITE_PREFIX}{other}/{other}"), false));
+        assert!(pull_allowed("haven/mailbox/fam/x", false));
+        assert!(pull_allowed(&self_key, true));
+    }
+
+    /// Invite blobs: per-account cap, re-PUT of a held key always fits, and the sweep drops
+    /// expired ones.
+    #[test]
+    fn invite_caps_and_expiry_sweep() {
+        let dir = std::env::temp_dir().join(format!("haven-invite-cap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let acct = "ab".repeat(32);
+        let key = |i: usize| format!("{INVITE_PREFIX}{acct}/{:064x}", i);
+        for i in 0..MAX_INVITES_PER_ACCOUNT {
+            assert!(invite_room(&dir, &key(i)));
+            let p = safe_path(&dir, &key(i)).unwrap();
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            // expires field at 70..78: half already expired, half far future.
+            let mut body = vec![0u8; 120];
+            let exp: u64 = if i % 2 == 0 { 1 } else { u64::MAX / 2 };
+            body[70..78].copy_from_slice(&exp.to_le_bytes());
+            std::fs::write(&p, &body).unwrap();
+        }
+        assert!(!invite_room(&dir, &key(MAX_INVITES_PER_ACCOUNT)), "per-account cap");
+        assert!(invite_room(&dir, &key(0)), "a held key may be re-written");
+        let removed = sweep_expiring(&dir, 1_000);
+        assert_eq!(removed, MAX_INVITES_PER_ACCOUNT / 2);
+        assert!(invite_room(&dir, &key(MAX_INVITES_PER_ACCOUNT)), "room again after the sweep");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Per-namespace size caps apply before the body is read.
+    #[test]
+    fn small_namespaces_have_small_put_caps() {
+        let acct = "ab".repeat(32);
+        assert_eq!(max_put_len(&format!("{INVITE_PREFIX}{acct}/{acct}")), MAX_INVITE_BLOB as u64);
+        assert!(max_put_len(&format!("{DEVROSTER_PREFIX}{acct}")) < MAX_BLOB);
+        assert!(max_put_len(&format!("haven/disc/{acct}")) < 64 * 1024);
+        assert_eq!(max_put_len("haven/mailbox/fam/x"), MAX_BLOB);
     }
 
     /// e2e `multirelay` ("R_A pulls a fresh key from R_C": 10 s one run, never inside 420 s the
@@ -4771,7 +5162,7 @@ mod tests {
 
         let ac = BlobClient::connect_addr(ra.node_secret_bytes(), addr).await.unwrap();
         let serves = |c: &str| c == "shared";
-        let pulled = pull_missing_from_peer(&a_dir, &ac, &Retention::default(), &serves).await;
+        let pulled = pull_missing_from_peer(&a_dir, &ac, &Retention::default(), &serves, true).await;
         let mut held = local_list(&a_dir, "haven");
         held.sort();
         assert_eq!(

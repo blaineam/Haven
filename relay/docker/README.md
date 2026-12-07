@@ -31,7 +31,7 @@ the same place in the app.
 5. **Grab the relay's node id and give it to the app.** Print it:
    ```sh
    docker compose exec haven-relay haven-relay id      # 64-hex node id
-   docker compose logs -f                               # also shows it + the QR at startup
+   docker compose exec haven-relay haven-relay link    # the saved link + QR
    ```
    Back in the app on that same *Connect an external relay* screen, **paste the node id** into
    *"Paste the daemon's node id"* and tap Connect. (Or use **Relays ▸ Add relay ▸ Haven relay** and
@@ -108,7 +108,10 @@ The Docker image **ships official `cloudflared`**. Behaviour:
 # HAVEN_RELAY_HTTP_URL=http://192.168.1.50:8674
 ```
 
-On a healthy free-tunnel start you should see:
+The container keeps no logs (`logging: driver: none`), so check a start by asking the relay —
+`docker compose exec haven-relay cat /data/interface.json` lists the public URL it announces. Run
+it in the foreground once (`docker compose up`, no `-d`) to watch it start; on a healthy free-tunnel
+start you should see:
 
 ```text
 ▸ cloudflared: /usr/local/bin/cloudflared (…)
@@ -117,7 +120,7 @@ On a healthy free-tunnel start you should see:
 ```
 
 If you only see `reachable at http://<this-host>:8674` with no `public URL`, the tunnel did not
-start — check `/data/logs` inside the container and rebuild so the image includes cloudflared.
+start — make sure the container can reach Cloudflare, and rebuild so the image includes cloudflared.
 
 then `docker compose up -d`. Within a minute the members' logs should show `http-put OK` instead of
 `relay put timed out`.

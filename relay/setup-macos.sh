@@ -27,7 +27,7 @@ DATA_ARG=""; [ -n "$DATA" ] && DATA_ARG="--data $DATA"
 
 LABEL="com.haven.relay"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
-LOGDIR="$HOME/Library/Logs"; mkdir -p "$LOGDIR" "$HOME/Library/LaunchAgents"
+mkdir -p "$HOME/Library/LaunchAgents"
 
 # First run: attach to a circle (saves link.json), then we daemonize the credential-free `run`.
 if [ -n "$LINK" ]; then
@@ -50,8 +50,8 @@ cat > "$PLIST" <<EOF
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ProcessType</key><string>Background</string>
-  <key>StandardOutPath</key><string>$LOGDIR/haven-relay.log</string>
-  <key>StandardErrorPath</key><string>$LOGDIR/haven-relay.log</string>
+  <key>StandardOutPath</key><string>/dev/null</string>
+  <key>StandardErrorPath</key><string>/dev/null</string>
 </dict></plist>
 EOF
 
@@ -62,7 +62,7 @@ launchctl enable "gui/$(id -u)/$LABEL"
 echo "✓ haven-relay is now an always-on background service (starts at login)."
 # shellcheck disable=SC2086
 echo "  node id:  $("$BIN" id $DATA_ARG)"
-echo "  logs:     $LOGDIR/haven-relay.log"
+
 echo "  stop:     launchctl bootout gui/$(id -u)/$LABEL && rm \"$PLIST\""
 echo
 echo "Next: open Haven → Settings → Storage → “Connect a relay”, paste the node id above,"

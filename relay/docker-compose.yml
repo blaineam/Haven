@@ -5,7 +5,11 @@
 # the `haven-relay` binary, which links to your circle and serves BOTH the live relay and
 # the media mailbox over Haven Net with no port-forward or domain — see README.md.
 #
-# Set a strong key/secret below (or via a .env file), make a folder named 'haven' inside
+# Set a strong key/secret in a .env file next to this one (there is no default — the stack refuses
+# to start without them):
+#     HAVEN_BRIDGE_KEY=<access key>
+#     HAVEN_BRIDGE_SECRET=<long random secret, e.g. `openssl rand -hex 24`>
+# then make a folder named 'haven' inside
 # ./data (that folder IS the bucket), then paste the endpoint, bucket, and these
 # credentials into Haven → Advanced → Storage → Custom S3 bucket, and turn on
 # "Volunteer as tribute".
@@ -14,10 +18,17 @@ services:
     image: rclone/rclone
     container_name: haven-bridge
     restart: unless-stopped
+    # No logs kept on the host.
+    logging:
+      driver: none
+    security_opt:
+      - no-new-privileges:true
+    # Credentials go in the environment (rclone reads RCLONE_AUTH_KEY), not on the command line.
+    environment:
+      RCLONE_AUTH_KEY: "${HAVEN_BRIDGE_KEY:?set HAVEN_BRIDGE_KEY in .env},${HAVEN_BRIDGE_SECRET:?set HAVEN_BRIDGE_SECRET in .env}"
     command: >
       serve s3 /data
       --addr :8333
-      --auth-key "${HAVEN_BRIDGE_KEY:-havenadmin},${HAVEN_BRIDGE_SECRET:-change-me-please}"
     ports:
       - "8333:8333"   # S3 API — point Haven here
     volumes:

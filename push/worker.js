@@ -106,7 +106,8 @@ export default {
         // media is P2P DTLS-SRTP. This is a one-shot doorbell.
         const { nodeId, ciphertext } = await request.json();
         if (!nodeId) return json({ error: "nodeId required" }, 400);
-        if (await rateLimited(env, request, "call")) return json({ ok: true }, 200);
+        if (rateLimited(env, request, "call") || rateLimited(env, request, "call-to", PER_TARGET_CALL, nodeId))
+          return json({ ok: true }, 200);
         // A call push that lands after the caller gave up (~30s) must NOT ring a ghost call —
         // tell APNs to drop it instead of storing-and-forwarding it minutes later.
         const expiry = String(Math.floor(Date.now() / 1000) + 45);
@@ -234,7 +235,8 @@ export default {
         // The relay reads neither `e` nor `ev` (both ciphertext).
         const { nodeId, ciphertext, event, silent } = await request.json();
         if (!nodeId || (!silent && !ciphertext)) return json({ error: "nodeId required" }, 400);
-        if (await rateLimited(env, request, "notify")) return json({ ok: true }, 200);
+        if (rateLimited(env, request, "notify") || rateLimited(env, request, "notify-to", PER_TARGET_NOTIFY, nodeId))
+          return json({ ok: true }, 200);
         const rec = await env.TOKENS.get(nodeId, "json");
         const tokens = rec ? (rec.tokens || (rec.token ? [{ token: rec.token, sandbox: rec.sandbox }] : [])) : [];
         // Uniform response for an unknown node (audit F6) — no existence oracle.
@@ -446,10 +448,17 @@ function base64ToBytes(b) {
 /// KV version did, at zero quota cost. For a hard global limit use Cloudflare's own rate-limiting
 /// rules — the right layer for it — or a Durable Object, which is strongly consistent and priced for
 /// per-request writes.
-const rlCounts = new Map();   // `${bucket}:${ip}` → { n, resetAt }
-function rateLimited(env, request, bucket, limit = 60) {
+///
+/// `target` (optional) counts per DESTINATION instead of per source: /notify and /call need no
+/// signature from the sender (shipped clients send none), so a per-IP cap alone let many sources
+/// together ring one person's devices without limit. These per-target caps sit far above what any
+/// circle sends one member, and like the per-IP cap they answer uniformly when hit.
+const rlCounts = new Map();   // `${bucket}:${ip}` or `${bucket}:${target}` → { n, resetAt }
+const PER_TARGET_NOTIFY = 120;   // per destination node, per minute
+const PER_TARGET_CALL = 12;      // per destination node, per minute
+function rateLimited(env, request, bucket, limit = 60, target = null) {
   const ip = request.headers.get("cf-connecting-ip") || "unknown";
-  const key = `${bucket}:${ip}`;
+  const key = target ? `${bucket}:${String(target).slice(0, 128)}` : `${bucket}:${ip}`;
   const now = Date.now();
   // Bound the map: an isolate is short-lived, but a long-lived one seeing many IPs must not grow
   // without limit. Sweeping only when it gets big keeps the common path allocation-free.
@@ -714,7 +723,7 @@ async function sendFcmWake(env, tokens, extra, ttlSeconds) {
     if (res.ok) continue;
     let status = "";
     try { status = ((await res.clone().json()).error || {}).status || ""; } catch { /* not JSON */ }
-    console.error(`FCM FAIL status=${res.status} ${status} token=${String(t.token).slice(0, 8)}…`);
+    console.error(`FCM FAIL status=${res.status} ${status}`);
     if (res.status === 404 || status === "UNREGISTERED" || status === "INVALID_ARGUMENT") dead.push(t.token);
   }
   return dead;
@@ -723,7 +732,10 @@ async function sendFcmWake(env, tokens, extra, ttlSeconds) {
 async function logApns(where, res, token) {
   let reason = "";
   try { reason = ((await res.clone().json()) || {}).reason || ""; } catch { /* body not JSON */ }
-  console.error(`APNS FAIL ${where} status=${res.status} reason=${reason || "?"} token=${String(token).slice(0, 12)}…`);
+  // No token, not even a prefix: the reason and status are what diagnose a failure, and a token
+  // fragment would tie the line to one person's device.
+  void token;
+  console.error(`APNS FAIL ${where} status=${res.status} reason=${reason || "?"}`);
 }
 
 // ---- APNs provider JWT (ES256), cached ~50 min ----

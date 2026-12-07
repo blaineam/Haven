@@ -50,6 +50,10 @@ async fn relay_forwards_sealed_post_between_indirect_peers() {
 
     // Pure-forwarder relay: no member handler, it can't read anything.
     let relay = RelayNode::spawn(relay_id.node_secret_bytes(), None).await.unwrap();
+    relay.authorize_forwarding(vec![
+        hex(&alice.public().node_id_bytes()),
+        hex(&bob.public().node_id_bytes()),
+    ]);
     let relay_hex = relay.node_id_hex();
 
     // Bob connects to the relay so the relay holds a live connection to dial back on.
@@ -148,9 +152,61 @@ async fn relay_refuses_to_forward_between_two_strangers() {
     let got = timeout(Duration::from_secs(10), mrx.recv()).await.expect("member delivery timed out");
     assert_eq!(got.as_deref(), Some(&b"FOR-A-MEMBER"[..]), "a frame toward a member still forwards");
 
+    // A stranger who lists a member NEXT TO the victim reaches the member only: a non-member
+    // sender's frame goes to member destinations, never to the third parties riding along.
+    attacker_node
+        .send_via_relay(
+            &relay_hex,
+            vec![member.public().node_id_bytes(), victim.public().node_id_bytes()],
+            b"MIXED",
+        )
+        .await
+        .unwrap();
+    let got = timeout(Duration::from_secs(10), mrx.recv()).await.expect("member delivery timed out");
+    assert_eq!(got.as_deref(), Some(&b"MIXED"[..]));
+    assert!(
+        timeout(Duration::from_secs(3), rx.recv()).await.is_err(),
+        "a non-member's frame rode a member destination onto a third party"
+    );
+
     attacker_node.close().await;
     victim_node.close().await;
     member_node.close().await;
+}
+
+/// An unconfigured forwarder (empty member list) forwards for no one remote: "no members" must
+/// never read as "everyone".
+#[tokio::test]
+async fn unconfigured_relay_forwards_for_no_one() {
+    let sender = Identity::generate();
+    let target = Identity::generate();
+    let relay_id = Identity::generate();
+
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let target_node = Node::spawn(target.node_secret_bytes(), Arc::new(move |_: [u8; 32], p: Vec<u8>| {
+        let _ = tx.send(RoutingFrame::parse(&p).map(|f| f.payload).unwrap_or(p));
+    }))
+    .await
+    .unwrap();
+    let relay = RelayNode::spawn(relay_id.node_secret_bytes(), None).await.unwrap();
+    let relay_hex = relay.node_id_hex();
+    target_node.send(relay.local_dial_addr().await.unwrap(), b"register").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let sender_node = Node::spawn(sender.node_secret_bytes(), Arc::new(|_: [u8; 32], _: Vec<u8>| {})).await.unwrap();
+    sender_node.send(relay.local_dial_addr().await.unwrap(), b"hello-relay").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    sender_node
+        .send_via_relay(&relay_hex, vec![target.public().node_id_bytes()], b"NOPE")
+        .await
+        .unwrap();
+    assert!(
+        timeout(Duration::from_secs(3), rx.recv()).await.is_err(),
+        "an unconfigured relay forwarded a remote frame"
+    );
+
+    sender_node.close().await;
+    target_node.close().await;
 }
 
 fn hex(b: &[u8]) -> String {

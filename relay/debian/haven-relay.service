@@ -7,13 +7,14 @@
 # First-time setup (attach to your circle once — saves the link, then enable the service):
 #   sudo -u haven-relay HOME=/var/lib/haven-relay haven-relay run --link "<code>"   # Ctrl-C after "saved"
 #   sudo systemctl enable --now haven-relay
-#   systemctl status haven-relay        # the relay node id is printed in the log
+#   systemctl status haven-relay        # check it is running
+#   sudo -u haven-relay HOME=/var/lib/haven-relay haven-relay id   # print the relay node id
 #
 # Prefer a per-user service instead (no root)? Use ../haven-relay.service.
 #
 # Updates: /usr/bin belongs to apt, so this relay never replaces itself — it checks GitHub
-# Releases (signed, anonymous) and logs "haven-relay X is available" once per version; upgrade
-# with the new .deb. Silence even that with `ExecStart=/usr/bin/haven-relay run --auto-update off`.
+# Releases (signed, anonymous); upgrade with the new .deb. Turn the check off with
+# `ExecStart=/usr/bin/haven-relay run --auto-update off`.
 #
 [Unit]
 Description=Haven relay (always-on circle mailbox, ciphertext only)
@@ -33,6 +34,9 @@ ExecStart=/usr/bin/haven-relay run
 # Always restart (crash, OOM, or an operator/update-requested restart exit 75).
 Restart=always
 RestartSec=5
+# No logs: the relay keeps no record of what it does, so its output goes nowhere.
+StandardOutput=null
+StandardError=null
 
 # ── Hardening: the relay only ever moves ciphertext; lock it down accordingly. ──────────
 NoNewPrivileges=true

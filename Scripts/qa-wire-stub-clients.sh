@@ -53,6 +53,8 @@ AND_MEDIA_A="http://10.0.2.2:8674"
 AND_MEDIA_B="http://127.0.0.1:8674"
 AND_DERP_A="http://10.0.2.2:8675"
 AND_DERP_B="http://127.0.0.1:8675"
+# Fleet in a VM (E2E_ANDROID_HOST_ALIAS=0): 10.0.2.2 would reach the physical Mac, not the stub.
+if [[ "${E2E_ANDROID_HOST_ALIAS:-1}" == "0" ]]; then AND_MEDIA_A="$AND_MEDIA_B"; AND_DERP_A="$AND_DERP_B"; fi
 
 echo "Wiring stub node=${NODE:0:12}… token=${TOKEN:0:8}… sim=$SIM lan=${LAN:-none}"
 

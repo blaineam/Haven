@@ -409,6 +409,12 @@ final class AccountStore: ObservableObject {
     // Secure-Enclave helpers plus the NSLock-guarded seed cache; none touch main-actor state.
     nonisolated private static func saveSeed(_ data: Data) {
         invalidateSeedCache()
+        #if DEBUG
+        if seedInDefaults {
+            UserDefaults.standard.set(data.base64EncodedString(), forKey: ephemeralSeedKey)
+            return
+        }
+        #endif
         // The escrow is replaced in place (never deleted first): on the restore path it is the ONLY
         // copy of the seed until the Enclave wrap below lands.
         if backupEscrowEnabled { storeBackupEscrow(data) } else { deleteBackupEscrow() }
@@ -439,6 +445,9 @@ final class AccountStore: ObservableObject {
         cachedNodeHex = nil
     }
 
+    /// The seed `FeedStore` boots from when the Keychain holds none.
+    nonisolated static let ephemeralSeedKey = "haven.ephemeralSeed.v1"
+
     private static func loadSeed() -> Data? {
         seedCacheLock.lock()
         if let cachedSeed {
@@ -464,6 +473,14 @@ final class AccountStore: ObservableObject {
         return nil
     }
 
+    #if DEBUG
+    /// The e2e driver sets this on the copy of the stub it re-signs ad hoc for the QA guest. That
+    /// copy has no Keychain, and without one it made up two identities (this store's and the
+    /// engine's), so its invite links and incoming friend requests silently did not work.
+    nonisolated private static let seedInDefaults =
+        Bundle.main.object(forInfoDictionaryKey: "HavenQASeedInDefaults") as? Bool == true
+    #endif
+
     /// The load result must distinguish four cases so the init never wipes a real identity:
     ///   • `.found`        — seed is present and readable now.
     ///   • `.notFound`     — genuinely no seed (new install) → the only case allowed to generate.
@@ -485,6 +502,13 @@ final class AccountStore: ObservableObject {
     }
 
     private static func loadSeedStatus() -> SeedStatus {
+        #if DEBUG
+        if seedInDefaults {
+            let stored = UserDefaults.standard.string(forKey: ephemeralSeedKey).flatMap { Data(base64Encoded: $0) }
+            if let stored, stored.count == 32 { return .found(stored) }
+            return .notFound
+        }
+        #endif
         // 1. Secure-Enclave-wrapped seed takes precedence over any legacy plaintext copy.
         switch loadWrappedBlob() {
         case .found(let cipher):

@@ -1,0 +1,330 @@
+#!/usr/bin/env node
+// Run the cross-device e2e fleet in the Tart QA guest instead of on this Mac.
+//
+// On the host the fleet shares the Mac with everything else: the stub and desktop windows, the audio
+// device the calls use, ports 8674/8675 (which a real Haven can hold), and the load from other builds.
+// Here the harness, the iOS simulator, the macOS stub, the desktop app and the relays all run in the
+// guest. Only two things stay on the host:
+//   * the builds (the guest has no cargo or Gradle) — copied in, run with E2E_PREBUILT=1;
+//   * the Android emulator (a VM cannot nest one). The guest reaches it through an SSH reverse tunnel
+//     bound to loopback on both ends, so adb is never exposed on a network. `adb reverse` then lands
+//     in the guest, where the stub is.
+//
+//   node Scripts/qa-e2e-vm.mjs                 build, copy, run
+//   E2E_VM_SKIP_BUILD=1 node Scripts/...       reuse the last host builds
+//   E2E_ANDROID=0 node Scripts/...             no emulator
+// Any other E2E_* variable (E2E_STEPS, E2E_REQUIRE_PERF, …) is passed to the harness.
+//
+// One-time guest setup is in docs/QA.md ("e2e in the QA guest").
+
+import { spawn, spawnSync } from 'node:child_process';
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { acquireLock, ensureHostStartingVm, resolveVmConfig, sshBaseArgs, target } from '../../_shared/soren/lib/vm.mjs';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const log = (m) => console.log(`[e2e-vm] ${m}`);
+const ANDROID = process.env.E2E_ANDROID !== '0';
+const EMU_PORT = 5580;                      // console 5580, adb 5581: clear of other sessions' emulators
+const SERIAL = `emulator-${EMU_PORT}`;
+const ANDROID_HOME = process.env.ANDROID_HOME || '/opt/homebrew/share/android-commandlinetools';
+
+const IOS_DD = '/tmp/haven-signed-ios-dd';
+const STUB_DD = process.env.MATRIX_DD || '/tmp/matrix-haven-mac-stub';
+const IOS_APP = join(IOS_DD, 'Build/Products/Debug-iphonesimulator/Haven.app');
+const STUB_APP = join(STUB_DD, 'Build/Products/Debug/HavenStub.app');
+const DESK = join(ROOT, 'desktop/src-tauri/target/qa/haven-desktop');
+const RELAY = join(ROOT, 'core/target/debug/haven-relay');
+// Gradle output goes outside the checkout: in an iCloud folder the sync daemon makes a build crawl and
+// drops "name 2.xml" copies into the intermediates, which fails resource parsing.
+const GRADLE_OUT = join(homedir(), 'Library/Caches/haven-e2e-vm/android');
+const APK = join(GRADLE_OUT, '_app/outputs/apk/debug/app-universal-debug.apk');
+const STAGE = join(tmpdir(), 'haven-e2e-vm-stage');
+// Its own run history: guest timings are not comparable with host timings.
+const HISTORY = join(ROOT, 'build/e2e-history-vm.jsonl');
+
+function run(cmd, args, opts = {}) {
+  const r = spawnSync(cmd, args, { stdio: 'inherit', ...opts });
+  if (r.status !== 0) throw new Error(`${cmd} ${args.slice(0, 4).join(' ')} … failed (${r.status ?? r.error?.message})`);
+}
+const quiet = (cmd, args, opts = {}) => spawnSync(cmd, args, { encoding: 'utf8', ...opts });
+
+// ── host builds ──────────────────────────────────────────────────────────────
+
+function javaHome() {
+  for (const c of [process.env.JAVA_HOME, '/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home',
+    '/Applications/Android Studio.app/Contents/jbr/Contents/Home', '/opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home']) {
+    if (c && existsSync(join(c, 'bin/java'))) return c;
+  }
+  throw new Error('no JDK found for the Android build');
+}
+
+function build() {
+  if (process.env.E2E_VM_SKIP_BUILD === '1') { log('E2E_VM_SKIP_BUILD=1 — reusing the last builds'); return; }
+  // Gitignored, and nothing downstream rebuilds it: a stale one puts yesterday's core (and in-app
+  // relay) in the stub and the iOS app while every other leg runs today's.
+  log('building the Apple core'); run('bash', [join(ROOT, 'apple/build-rust-xcframework.sh')]);
+  log('building the stub'); run('bash', [join(ROOT, 'Scripts/qa-e2e-build-stub.sh')]);
+  log('building the iOS simulator app');
+  run('bash', ['-c', `source "${ROOT}/Scripts/lib/haven-dd.sh" && haven_dd_prune "${IOS_DD}"`]);
+  run('xcodegen', ['generate'], { cwd: join(ROOT, 'apple'), stdio: 'ignore' });
+  run('xcodebuild', ['-quiet', '-project', 'Haven.xcodeproj', '-scheme', 'Haven', '-configuration', 'Debug',
+    '-destination', 'generic/platform=iOS Simulator', '-derivedDataPath', IOS_DD,
+    'ARCHS=arm64', 'DEVELOPMENT_TEAM=8ZVSPZYSVF', 'build'], { cwd: join(ROOT, 'apple') });
+  log('building the desktop app'); run('cargo', ['build', '-q', '--profile', 'qa', '--bin', 'haven-desktop'], { cwd: join(ROOT, 'desktop/src-tauri') });
+  log('building the relay'); run('cargo', ['build', '-q', '-p', 'haven-relay'], { cwd: join(ROOT, 'core') });
+  if (ANDROID) {
+    // The native libraries and Kotlin bindings are gitignored build products: stale ones start an app that
+    // dies on the first missing symbol. This also sweeps iCloud's "name 2.ext" copies out of both.
+    log('building the Android core and bindings'); run('bash', [join(ROOT, 'android/build-rust.sh')]);
+    log('building the Android debug apk');
+    mkdirSync(GRADLE_OUT, { recursive: true });
+    const init = join(GRADLE_OUT, 'out-of-tree.gradle');
+    writeFileSync(init, `allprojects { p -> p.layout.buildDirectory.set(new File(${JSON.stringify(GRADLE_OUT)}, p.path.replace(':', '_'))) }\n`);
+    run('./gradlew', ['-I', init, 'assembleDebug', '-q'], { cwd: join(ROOT, 'android'), env: { ...process.env, JAVA_HOME: javaHome() } });
+  }
+}
+
+// ── staging ──────────────────────────────────────────────────────────────────
+
+// The stub is signed for THIS Mac's provisioning profile, and amfid kills it anywhere else. Re-sign a
+// copy ad hoc without the entitlements that need a profile. The sandbox and its QA-folder exception
+// stay; without the keychain group the seed lives in UserDefaults, which a QA identity can.
+const PROFILE_ONLY = ['com.apple.application-identifier', 'com.apple.developer.team-identifier',
+  'com.apple.developer.aps-environment', 'com.apple.developer.associated-domains', 'keychain-access-groups',
+  'com.apple.security.application-groups'];
+
+function adhocSign(app) {
+  const plist = join(STAGE, '..', 'haven-e2e-stub.entitlements');
+  const ents = quiet('codesign', ['-d', '--entitlements', '-', '--xml', app]).stdout;
+  if (!ents?.includes('<plist')) throw new Error(`could not read the entitlements of ${app}`);
+  writeFileSync(plist, ents);
+  for (const key of PROFILE_ONLY) quiet('/usr/libexec/PlistBuddy', ['-c', `Delete :${key}`, plist]);
+  rmSync(join(app, 'Contents/embedded.provisionprofile'), { force: true });
+  // No keychain without a profile: tell this (debug) copy to keep its seed in its settings.
+  run('plutil', ['-replace', 'HavenQASeedInDefaults', '-bool', 'YES', join(app, 'Contents/Info.plist')]);
+  const sign = (path, extra = []) => run('codesign', ['-f', '-s', '-', ...extra, path], { stdio: 'ignore' });
+  for (const sub of ['Contents/MacOS', 'Contents/Frameworks', 'Contents/Helpers', 'Contents/PlugIns']) {
+    const dir = join(app, sub);
+    if (!existsSync(dir)) continue;
+    for (const f of readdirSync(dir)) if (f !== 'Haven') sign(join(dir, f));
+  }
+  sign(app, ['--entitlements', plist]);
+}
+
+function stage() {
+  const items = [
+    [join(ROOT, 'Scripts'), 'repo/Scripts'],
+    [join(ROOT, 'android/app/src/main/AndroidManifest.xml'), 'repo/android/app/src/main/AndroidManifest.xml'],
+    [DESK, 'repo/desktop/src-tauri/target/qa/haven-desktop'],
+    [RELAY, 'repo/core/target/debug/haven-relay'],
+    [IOS_APP, 'ios/Haven.app'],
+    [STUB_APP, 'stub/Build/Products/Debug/HavenStub.app'],
+  ];
+  if (ANDROID) items.push([APK, 'repo/android/app/build/outputs/apk/debug/app-universal-debug.apk']);
+  if (existsSync(HISTORY)) items.push([HISTORY, 'repo/build/e2e-history.jsonl']);
+  rmSync(STAGE, { recursive: true, force: true });
+  for (const [from, to] of items) {
+    if (!existsSync(from)) throw new Error(`missing ${from} — build it first (drop E2E_VM_SKIP_BUILD)`);
+    mkdirSync(dirname(join(STAGE, to)), { recursive: true });
+    cpSync(from, join(STAGE, to), { recursive: true, verbatimSymlinks: true });
+  }
+  adhocSign(join(STAGE, 'stub/Build/Products/Debug/HavenStub.app'));
+}
+
+// ── guest ────────────────────────────────────────────────────────────────────
+
+const GUEST_SETUP = `
+set -euo pipefail
+missing=()
+[[ -x $HOME/e2e-tools/bin/node ]] || missing+=(node)
+[[ -x $HOME/e2e-tools/platform-tools/adb ]] || missing+=(adb)
+[[ -x /opt/homebrew/opt/ffmpeg/bin/ffmpeg ]] || missing+=(ffmpeg)
+xcrun simctl list runtimes | grep -q '^iOS ' || missing+=("iOS simulator runtime")
+if (( \${#missing[@]} )); then
+  echo "guest is missing: \${missing[*]} (docs/QA.md, e2e in the QA guest)"
+  echo "seen as $(id -un) in $HOME on $(hostname), up: $(uptime)"
+  ls -l $HOME/e2e-tools/bin/node $HOME/e2e-tools/platform-tools/adb /opt/homebrew/opt/ffmpeg/bin/ffmpeg
+  exit 75
+fi
+if ! xcrun simctl list devices available | grep -qE '^ +iPhone 17 Pro \\('; then
+  rt=$(xcrun simctl list runtimes | awk '/^iOS / {print $NF}' | head -1)
+  xcrun simctl create 'iPhone 17 Pro' com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro "$rt" >/dev/null
+fi
+pkill -x adb 2>/dev/null || true
+rm -rf $HOME/haven-e2e && mkdir -p $HOME/haven-e2e
+`;
+
+const shq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+
+// macOS charges a permission to the app that started the process. Started over SSH that is sshd, which
+// is refused the microphone without ever being asked, so every desktop call failed. Terminal can be
+// asked (once, and the answer outlives rebuilds), so it runs the harness and SSH follows its output.
+const RUN_IN_TERMINAL = `cd "$HOME/haven-e2e" || exit 70
+rm -f run.rc run.started; : > term.log
+printf '%s\\n' '#!/bin/bash' 'cd "$HOME/haven-e2e"; touch run.started' './run.sh > term.log 2>&1; echo $? > run.rc' > run.command
+chmod +x run.command
+sudo -n launchctl asuser "$(id -u)" sudo -u "$(id -un)" -H /usr/bin/open -a Terminal "$PWD/run.command" || exit 70
+for i in $(seq 1 60); do [ -f run.started ] && break; sleep 1; done
+[ -f run.started ] || { echo "Terminal never started the run in the guest"; exit 75; }
+tail -n +1 -f term.log & t=$!
+while [ ! -f run.rc ] || [ ! -s run.rc ]; do sleep 5; done
+sleep 2; kill $t 2>/dev/null
+exit "$(cat run.rc)"`;
+
+// Runs inside the guest's GUI session (windows, the simulator and the sandboxed stub need one). The
+// guest's adb server holds the tunnel open, so it is stopped at the end or ssh would never return.
+function guestRunner(env) {
+  return `#!/bin/bash
+export PATH="$HOME/e2e-tools/bin:$HOME/e2e-tools/platform-tools:/opt/homebrew/opt/ffmpeg/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+${Object.entries(env).map(([k, v]) => `export ${k}=${v.startsWith('$HOME') ? `"${v}"` : shq(v)}`).join('\n')}
+cd "$HOME/haven-e2e/repo" || exit 70
+# The first play after a guest boot can outlast the harness's 5s audio preflight; give it one slow go.
+afplay -v 0 /System/Library/Sounds/Tink.aiff >/dev/null 2>&1 & ap=$!
+for i in $(seq 1 30); do kill -0 $ap 2>/dev/null || break; sleep 1; done
+kill $ap 2>/dev/null
+${ANDROID ? 'adb start-server >/dev/null 2>&1; for i in $(seq 1 30); do adb devices | grep -q "^$ANDROID_SERIAL[[:space:]]*device" && break; sleep 1; done' : ''}
+# Reinstalling the app is not a clean start here: old relays came back from state that outlived it.
+source Scripts/lib/haven-sim.sh
+sim="$(haven_sim_udid)" && [ -n "$sim" ] && { xcrun simctl shutdown "$sim" 2>/dev/null; xcrun simctl erase "$sim"; }
+# Calls need a microphone. macOS asks Terminal for it once, on the guest's screen.
+rm -f "$HOME/haven-e2e/mic.ok"
+ffmpeg -nostdin -loglevel error -f avfoundation -i ":0" -t 1 -f null - >/dev/null 2>&1 && touch "$HOME/haven-e2e/mic.ok" & mp=$!
+for i in $(seq 1 60); do kill -0 $mp 2>/dev/null || break; sleep 1; done
+pkill -9 -f 'avfoundation -i :0' 2>/dev/null
+if [ ! -f "$HOME/haven-e2e/mic.ok" ] && [[ ",\${E2E_STEPS:-call}," == *call* ]]; then
+  echo "Terminal has no microphone access in the guest (docs/QA.md, e2e in the QA guest)"
+  exit 75
+fi
+node Scripts/qa-e2e-full.mjs </dev/null
+rc=$?
+pkill -f HavenStub.app 2>/dev/null; pkill -f target/qa/haven-desktop 2>/dev/null
+xcrun simctl shutdown all 2>/dev/null
+adb kill-server 2>/dev/null
+exit $rc
+`;
+}
+
+// A fresh boot for every run. One run with the simulator can leave the guest's virtual sound device
+// stuck (every later play hangs, and a call then crashes the simulator); a reboot clears it, along
+// with anything else the last run left behind.
+async function rebootGuest(ssh) {
+  log('rebooting the guest');
+  quiet('ssh', [...ssh, 'sudo -n shutdown -r now'], { timeout: 60_000 });
+  await sleep(30_000);
+  for (let i = 0; i < 60; i++) {
+    // Back means the desktop is logged in again, not just that SSH answers.
+    if (quiet('ssh', [...ssh, 'stat -f %Su /dev/console'], { timeout: 30_000 }).stdout?.trim() === cfgUser(ssh)) {
+      await sleep(30_000);
+      return;
+    }
+    await sleep(5000);
+  }
+  throw Object.assign(new Error('the QA guest did not come back from its reboot'), { code: 75 });
+}
+const cfgUser = (ssh) => ssh.at(-1).split('@')[0];
+
+// ── host emulator ────────────────────────────────────────────────────────────
+
+const adb = (...a) => (quiet('adb', ['-s', SERIAL, ...a], { timeout: 30_000 }).stdout || '').trim();
+
+async function bootEmulator(outDir) {
+  if (adb('get-state') === 'device') { log(`stopping the old ${SERIAL}`); adb('emu', 'kill'); await sleep(8000); }
+  log(`booting ${SERIAL} (haven_phone, headless, cold)`);
+  const child = spawn(join(ANDROID_HOME, 'emulator/emulator'), ['-avd', process.env.HAVEN_AVD || 'haven_phone', '-port', String(EMU_PORT),
+    '-no-window', '-no-audio', '-no-snapshot-load', '-no-snapshot-save', '-no-boot-anim', '-dns-server', '1.1.1.1,8.8.8.8',
+    '-crash-report-mode', 'never'], { detached: true, stdio: 'ignore' });
+  child.on('error', (e) => log(`emulator failed to start: ${e.message}`));
+  child.unref();
+  for (let i = 0; i < 160; i++) {
+    if (adb('shell', 'getprop', 'sys.boot_completed') === '1') return;
+    await sleep(3000);
+  }
+  throw new Error('the Android emulator never finished booting');
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ── run ──────────────────────────────────────────────────────────────────────
+
+// The same lock the harness takes, so a native run and a guest run never share the emulator.
+function takeHostLock() {
+  const lock = join(ROOT, 'build/.e2e-run.lock');
+  mkdirSync(dirname(lock), { recursive: true });
+  try {
+    const holder = JSON.parse(readFileSync(lock, 'utf8'));
+    process.kill(holder.pid, 0);
+    throw new Error(`another e2e run owns the fleet (pid ${holder.pid}, ${holder.startedAt})`);
+  } catch (e) {
+    if (e.message.startsWith('another e2e run')) throw e;
+  }
+  writeFileSync(lock, JSON.stringify({ pid: process.pid, out: 'QA guest', startedAt: new Date().toISOString() }));
+  return () => rmSync(lock, { force: true });
+}
+
+async function main() {
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const outDir = process.env.QA_OUT || join(ROOT, 'build', `e2e-vm-${stamp}`);
+  const cleanups = [];
+  const cleanup = () => { while (cleanups.length) { try { cleanups.pop()(); } catch { /* best effort */ } } };
+  process.on('exit', cleanup);
+  for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => process.exit(130));
+
+  cleanups.push(takeHostLock());
+  build();
+  stage();
+  const vmCfg = resolveVmConfig(true);
+  if (vmCfg.provider !== 'tart') throw new Error('this needs the Tart guest (~/.soren/vm.json: {"provider":"tart",…})');
+  const vmLock = await acquireLock('haven e2e', { timeoutMs: vmCfg.lockTimeoutMs, log });
+  if (!vmLock.ok) throw Object.assign(new Error('the QA guest stayed busy'), { code: 75 });
+  cleanups.push(vmLock.release);
+  const { cfg, error } = await ensureHostStartingVm(vmCfg, { log });
+  if (error) throw Object.assign(new Error(error), { code: 75 });
+  const ssh = (extra = []) => [...sshBaseArgs(cfg), ...extra, target(cfg)];
+  const guest = (cmd, opts = {}) => run('ssh', [...ssh(), cmd], opts);
+
+  await rebootGuest(ssh());
+  guest('bash -s', { input: GUEST_SETUP, stdio: ['pipe', 'inherit', 'inherit'] });
+
+  log('copying the fleet into the guest');
+  run('bash', ['-c', `set -o pipefail; COPYFILE_DISABLE=1 tar -C ${shq(STAGE)} -cf - . | ssh ${sshBaseArgs(cfg).map(shq).join(' ')} ${shq(target(cfg))} 'tar -C "$HOME/haven-e2e" -xf -'`]);
+
+  const env = {
+    ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('E2E_') && !k.startsWith('E2E_VM_'))),
+    E2E_PREBUILT: '1',
+    E2E_ANDROID_HOST_ALIAS: '0',
+    E2E_EMU_MAX_UPTIME_S: '0',        // the guest cannot reboot the host's emulator; it is cold-booted here
+    E2E_KILL: '1',
+    QA_OUT: '$HOME/haven-e2e/out',
+    HAVEN_IOS_APP: '$HOME/haven-e2e/ios/Haven.app',
+    MATRIX_DD: '$HOME/haven-e2e/stub',
+    HAVEN_STUB_APP: '$HOME/haven-e2e/stub/Build/Products/Debug/HavenStub.app',
+    ...(ANDROID ? { ANDROID_SERIAL: SERIAL } : {}),
+  };
+  guest('cat > haven-e2e/run.sh && chmod +x haven-e2e/run.sh', { input: guestRunner(env), stdio: ['pipe', 'inherit', 'inherit'] });
+
+  const forwards = [];
+  if (ANDROID) {
+    await bootEmulator(outDir);
+    cleanups.push(() => adb('emu', 'kill'));
+    for (const p of [EMU_PORT, EMU_PORT + 1]) forwards.push('-R', `127.0.0.1:${p}:127.0.0.1:${p}`);
+    forwards.push('-o', 'ExitOnForwardFailure=yes');
+  }
+
+  log(`running the harness in the guest (${target(cfg)})`);
+  const r = spawnSync('ssh', [...ssh(forwards), RUN_IN_TERMINAL], { stdio: ['ignore', 'inherit', 'inherit'] });
+
+  mkdirSync(outDir, { recursive: true });
+  const back = quiet('bash', ['-c', `set -o pipefail; ssh ${sshBaseArgs(cfg).map(shq).join(' ')} ${shq(target(cfg))} 'tar -C "$HOME/haven-e2e/out" -cf - .' | tar -C ${shq(outDir)} -xf -`]);
+  if (back.status !== 0) log(`WARN could not copy the results back: ${back.stderr?.trim()}`);
+  const guestHistory = quiet('ssh', [...ssh(), 'cat haven-e2e/repo/build/e2e-history.jsonl 2>/dev/null | tail -1']).stdout?.trim();
+  if (guestHistory) {
+    const have = existsSync(HISTORY) ? readFileSync(HISTORY, 'utf8') : '';
+    if (!have.includes(guestHistory)) appendFileSync(HISTORY, `${guestHistory}\n`);
+  }
+  log(`results: ${outDir}`);
+  process.exit(r.status ?? 1);
+}
+
+main().catch((e) => { console.error(`[e2e-vm] ${e.message}`); process.exit(e.code === 75 ? 75 : 1); });

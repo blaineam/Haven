@@ -631,7 +631,7 @@ final class FeedStore: ObservableObject {
             // Without a configure(), `online` stays false forever and the feed is a dead Offline shell.
             // Prefer a *stable* fallback seed in UserDefaults so restarts don't mint a new identity
             // (which breaks circle crypto / peer contacts under matrix QA). Keychain remains preferred.
-            let udKey = "haven.ephemeralSeed.v1"
+            let udKey = AccountStore.ephemeralSeedKey
             let seed: Data
             if let b64 = UserDefaults.standard.string(forKey: udKey),
                let existing = Data(base64Encoded: b64), existing.count == 32 {
@@ -1615,7 +1615,7 @@ final class FeedStore: ObservableObject {
     private var dialTargetsCache: [String: (targets: [String], at: UInt64)] = [:]
     func dialTargets(_ circleId: String) -> [String] {
         guard engine != nil else { return [] }
-        if let c = dialTargetsCache[circleId], now() - c.at < 10_000 { return c.targets }
+        if let c = dialTargetsCache[circleId], now() &- c.at < 10_000 { return c.targets }
         // Cache miss: build from the read model (members + device ids). The sync pass pre-seeds every
         // circle from its off-main `SyncReads` snapshot, so this path is the exception, not the 20s
         // tick — and a read-model miss inside it schedules the fill and invalidates this cache when
@@ -5750,7 +5750,7 @@ final class FeedStore: ObservableObject {
         // ~3 min at the tight cadence, stretching with the SAME idle/thermal multiplier as the
         // sync base — an idle phone re-sealing + re-blasting full history every flat 3 min was a
         // straight heat source with nobody new to catch up.
-        let resendHistory = nowMs - lastHistoryResendMs > adaptiveInterval(base: 180_000)
+        let resendHistory = nowMs &- lastHistoryResendMs > adaptiveInterval(base: 180_000)
         // When the app is open but quiet, skip keep-alive hello/roster to peers we heard from
         // recently. Real posts still go out via broadcastEvent; mailbox/poll covers the offline case.
         // Without this, every sync tick redials every warm peer (iroh path discovery / radio heat).
@@ -5991,7 +5991,7 @@ final class FeedStore: ObservableObject {
         let thermalBlocksCatchup = false
         #endif
         if !thermalBlocksCatchup,
-           nowMs - lastOwnDeviceCatchupMs > catchupEvery,
+           nowMs &- lastOwnDeviceCatchupMs > catchupEvery,
            !myOtherDeviceTargets(ownDeviceIds: reads.deviceIds[myNodeHex.lowercased()] ?? []).isEmpty {
             lastOwnDeviceCatchupMs = nowMs
             // Cover ALL circles via a persisted round-robin. The old "DMs + default + first 2"
@@ -6060,7 +6060,7 @@ final class FeedStore: ObservableObject {
             ? ((nowMs &- lastActivityMs) > 120_000 ? 600_000 : 180_000)
             : 120_000
         #endif
-        if nowMs - lastMediaBackfillMs > mediaEvery {
+        if nowMs &- lastMediaBackfillMs > mediaEvery {
             lastMediaBackfillMs = nowMs
             // Relay upload is what spares this device every FUTURE peer serve, so a merely warm
             // (.fair) phone keeps backing up — it was the reverse (backup skipped at .fair while
@@ -6735,7 +6735,7 @@ final class FeedStore: ObservableObject {
         // and immediacy is their entire point — the banner already told the user something exists.
         consumePushHints()
         let nowMs = now()
-        guard nowMs - lastPushPollMs > 10_000 else { return }
+        guard nowMs &- lastPushPollMs > 10_000 else { return }
         lastPushPollMs = nowMs
         pollMailboxNow()
     }
@@ -6931,7 +6931,7 @@ final class FeedStore: ObservableObject {
         // constant idle CPU/radio for no benefit. Throttle to ~2 min (convergence in 2 min instead of
         // 30s is imperceptible); explicit triggers call forceSelfSyncNextPoll to bypass it.
         let nowMs = now()
-        if nowMs - lastSelfSyncMs > 120_000 {
+        if nowMs &- lastSelfSyncMs > 120_000 {
             lastSelfSyncMs = nowMs
             selfSyncAndPull()
         } else {
@@ -10132,7 +10132,10 @@ final class FeedStore: ObservableObject {
         // The scan below is O(items × media) with a stat() per ref (MediaStore.has) — cap it to
         // once per 2s on the main actor; per-ref request throttles below stay unchanged.
         let nowMs = now()
-        guard nowMs - lastMediaScanMs > 2_000 else { return }
+        // `&-` here and wherever the wall clock is subtracted: it can step BACKWARDS (a time
+        // correction), and an unsigned `-` then traps and takes the app down. Wrapped, the gap
+        // reads as "long ago".
+        guard nowMs &- lastMediaScanMs > 2_000 else { return }
         lastMediaScanMs = nowMs
         // held != readable — a blob we hold but cannot open is invisible to the scan below. Runs
         // off-main now, and rides this 2s cap instead of walking every circle's feed per call.
@@ -10867,7 +10870,7 @@ final class FeedStore: ObservableObject {
         let nowMs = now()
         let key = requester.map { "\(ref)|\($0.prefix(16))" } ?? ref
         let window: UInt64 = isResume ? 3_000 : 25_000
-        if let last = servedAt[key], nowMs - last < window { return false }
+        if let last = servedAt[key], nowMs &- last < window { return false }
         servedAt[key] = nowMs
         if servedAt.count > 4000 { servedAt.removeAll() }
         return true

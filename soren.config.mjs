@@ -390,7 +390,7 @@ export default {
       type: 'cmd',
       cmd: 'node',
       args: ['--test', 'Scripts/lib/dump-freshness.test.mjs', 'Scripts/lib/e2e-steps.test.mjs', 'Scripts/lib/multirelay.test.mjs',
-             'Scripts/lib/screenshare-flow.test.mjs'],
+             'Scripts/lib/screenshare-flow.test.mjs', 'Scripts/lib/clock-subtraction.test.mjs'],
       description: 'e2e harness unit tests (dump-channel freshness + step decisions + multirelay + screenshare flow)',
       tags: ['e2e'],
     },

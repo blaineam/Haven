@@ -21,6 +21,12 @@ AND_PKG="${HAVEN_AND_PKG:-com.blaineam.haven}"
 
 log() { echo "[e2e-boot] $*"; }
 
+# E2E_PREBUILT=1: this machine cannot build (the QA guest has no cargo or Gradle — see
+# Scripts/qa-e2e-vm.sh). Every client must already be in place; nothing is rebuilt, and a missing
+# one stops the run instead of being skipped or replaced by whatever is installed.
+PREBUILT="${E2E_PREBUILT:-0}"
+need_prebuilt() { [[ -e "$1" ]] || { echo "error: E2E_PREBUILT=1 but $1 is missing"; exit 1; }; }
+
 # ── adb is pinned to the harness's OWN emulator (AVD haven_phone). Bare `adb` errors with "more than
 #    one device" as soon as a physical phone (or another session's emulator) is attached, which
 #    silently SKIPPED the android leg — and with a lone physical phone attached it would have
@@ -28,7 +34,11 @@ log() { echo "[e2e-boot] $*"; }
 haven_emu_serial() {
   local s
   for s in $(command adb devices 2>/dev/null | awk '/^emulator-[0-9]+[ \t]+device/ {print $1}'); do
-    if [[ "$(command adb -s "$s" emu avd name 2>/dev/null | head -1 | tr -d '\r')" == "${HAVEN_AVD:-haven_phone}" ]]; then echo "$s"; return; fi
+    # The device property first: `emu avd name` needs the console token of the machine running the
+    # emulator, which the QA guest (Scripts/qa-e2e-vm.mjs) does not have.
+    local name; name="$(command adb -s "$s" shell getprop ro.boot.qemu.avd_name </dev/null 2>/dev/null | tr -d '\r')"
+    [[ -n "$name" ]] || name="$(command adb -s "$s" emu avd name 2>/dev/null | head -1 | tr -d '\r')"
+    if [[ "$name" == "${HAVEN_AVD:-haven_phone}" ]]; then echo "$s"; return; fi
   done
   echo "emulator-none"
 }
@@ -172,6 +182,7 @@ else
       \( -name '*.swift' -o -name '*.rs' \) -newer "$IOS_BIN" -print -quit 2>/dev/null
   )
 fi
+[[ "$PREBUILT" == 1 ]] && { need_prebuilt "$IOS_BIN"; NEEDS_IOS=0; }
 if [[ "$NEEDS_IOS" == 1 ]]; then
   log "building iOS sim app (missing or stale)…"
   # FOUR dirnames, not three: Haven.app -> Debug-iphonesimulator -> Products -> Build -> <dd root>.
@@ -228,7 +239,10 @@ fi
 # fleet refused to boot. Always rebuild when core/ or the app sources are newer so
 # a run can never silently validate a stale binary.
 STUB_APP="${MATRIX_DD:-/tmp/matrix-haven-mac-stub}/Build/Products/Debug/HavenStub.app"
-STUB_BIN="$STUB_APP/Contents/MacOS/HavenStub"
+# The executable inside HavenStub.app is `Haven` (only the bundle directory is renamed). A Debug
+# build keeps the code in Haven.debug.dylib, so that is the file whose age matters.
+STUB_BIN="$STUB_APP/Contents/MacOS/Haven"
+[[ -f "$STUB_BIN.debug.dylib" ]] && STUB_BIN="$STUB_BIN.debug.dylib"
 NEEDS_STUB=0
 if [[ ! -x "$STUB_BIN" ]]; then
   NEEDS_STUB=1
@@ -238,6 +252,7 @@ else
       \( -name '*.swift' -o -name '*.rs' \) -newer "$STUB_BIN" -print -quit 2>/dev/null
   )
 fi
+[[ "$PREBUILT" == 1 ]] && { need_prebuilt "$STUB_BIN"; NEEDS_STUB=0; }
 if [[ "$NEEDS_STUB" == 1 ]]; then
   log "building HavenStub (missing or stale)…"
   "$ROOT/Scripts/qa-e2e-build-stub.sh"
@@ -291,7 +306,9 @@ authorize "$MEMBERS"
 pkill -f 'target/qa/haven-desktop' 2>/dev/null || true; sleep 1
 # Rebuild when missing OR stale — `[[ -x ]] ||` alone silently reran yesterday's binary.
 # cargo is incremental, so this is a no-op when nothing changed.
-if [[ ! -x "$DESK" ]] || [[ -n "$(find "$ROOT/core" "$ROOT/desktop/src-tauri/src" -type f -name '*.rs' -newer "$DESK" -print -quit 2>/dev/null)" ]]; then
+if [[ "$PREBUILT" == 1 ]]; then
+  need_prebuilt "$DESK"
+elif [[ ! -x "$DESK" ]] || [[ -n "$(find "$ROOT/core" "$ROOT/desktop/src-tauri/src" -type f -name '*.rs' -newer "$DESK" -print -quit 2>/dev/null)" ]]; then
   log "building haven-desktop (missing or stale)…"
   (cd "$ROOT/desktop/src-tauri" && cargo build -q --profile qa --bin haven-desktop) || { echo "error: desktop build FAILED"; exit 1; }
 fi
@@ -484,7 +501,9 @@ elif command -v adb >/dev/null 2>&1; then
     [[ -f "$APK" ]] || APK="$ROOT/android/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk"
     # Rebuild when missing or stale (same rule as the iOS/stub/desktop legs) — otherwise the
     # emulator silently validates an old APK. gradle is incremental, so this is cheap when clean.
-    if [[ ! -f "$APK" ]] || [[ -n "$(find "$ROOT/android/app/src" "$ROOT/core" -type f \( -name '*.kt' -o -name '*.rs' \) -newer "$APK" -print -quit 2>/dev/null)" ]]; then
+    if [[ "$PREBUILT" == 1 ]]; then
+      need_prebuilt "$APK"
+    elif [[ ! -f "$APK" ]] || [[ -n "$(find "$ROOT/android/app/src" "$ROOT/core" -type f \( -name '*.kt' -o -name '*.rs' \) -newer "$APK" -print -quit 2>/dev/null)" ]]; then
       log "building android debug apk (missing or stale)…"
       # Resolve a JDK. There is no system Java on this Mac — gradle dies with "Unable to locate a
       # Java Runtime", and with the output piped that failure surfaced as exit 0, so the emulator
@@ -590,7 +609,10 @@ elif command -v adb >/dev/null 2>&1; then
     sleep 8
     # Wire the stub relay through the qa driver (authoritative; prefs-file surgery
     # raced the app's own rewrites and left the leg silently relay-less).
-    printf '{"op":"wire_relay","hex":"%s","urls":["http://10.0.2.2:8674","http://127.0.0.1:8674"],"token":"%s"}' "$NODE" "$TOKEN" >/tmp/and-wire.json
+    # 10.0.2.2 is the machine running the EMULATOR. When the fleet runs in a VM that is not the
+    # machine running the stub, so E2E_ANDROID_HOST_ALIAS=0 leaves only the adb-reverse address.
+    AND_URLS='"http://10.0.2.2:8674",'; [[ "${E2E_ANDROID_HOST_ALIAS:-1}" == "0" ]] && AND_URLS=""
+    printf '{"op":"wire_relay","hex":"%s","urls":[%s"http://127.0.0.1:8674"],"token":"%s"}' "$NODE" "$AND_URLS" "$TOKEN" >/tmp/and-wire.json
     and_qa_put /tmp/and-wire.json qa-cmd.json || log "WARN: run-as wire_relay stage failed"
     adb shell am start -a android.intent.action.VIEW -d "haven://qa" -p "$AND_PKG" >/dev/null 2>&1 || true
     # Wait for the driver to CONSUME the drop (it deletes it on apply). A cold emulator's first

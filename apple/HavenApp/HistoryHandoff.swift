@@ -532,7 +532,7 @@ final class HistoryHandoff: ObservableObject {
     private func announce(force: Bool = false) async {
         guard var w = want else { return }
         let now = HistoryHandoffWire.nowMs()
-        guard force || now - w.lastNudgeAt > 10 * 60 * 1000 else { return }
+        guard force || now &- w.lastNudgeAt > 10 * 60 * 1000 else { return }
         announcing = true
         defer { announcing = false }
         // A link reconfigures the engine right before asking: wait for the new one (the roster below

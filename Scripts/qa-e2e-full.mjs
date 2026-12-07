@@ -126,7 +126,10 @@ function pinAndroidSerial(force = false) {
   pinnedAt = now;
   const list = spawnSync('adb', ['devices'], { encoding: 'utf8', timeout: 15_000, env: { ...process.env, ANDROID_SERIAL: '' } }).stdout || '';
   for (const m of list.matchAll(/^(emulator-\d+)\s+device/gm)) {
-    const name = (spawnSync('adb', ['-s', m[1], 'emu', 'avd', 'name'], { encoding: 'utf8', timeout: 15_000 }).stdout || '').split('\n')[0].trim();
+    // The device property first: `emu avd name` talks to the emulator console, whose auth token only
+    // exists on the machine running the emulator (the QA guest reaches it through a tunnel).
+    const ask = (args) => (spawnSync('adb', ['-s', m[1], ...args], { encoding: 'utf8', timeout: 15_000 }).stdout || '').split('\n')[0].trim();
+    const name = ask(['shell', 'getprop', 'ro.boot.qemu.avd_name']) || ask(['emu', 'avd', 'name']);
     if (name === (process.env.HAVEN_AVD || 'haven_phone')) { process.env.ANDROID_SERIAL = m[1]; return; }
   }
   process.env.ANDROID_SERIAL = 'emulator-none';
@@ -879,10 +882,11 @@ function mrPortBusy(port) {
 }
 
 function mrBuild() {
+  const bin = join(ROOT, 'core/target/debug/haven-relay');
+  if (process.env.E2E_PREBUILT === '1') return existsSync(bin) ? bin : null;
   const log = join(OUT, 'relay-build.log');
   const r = spawnSync('cargo', ['build', '-p', 'haven-relay'], { cwd: join(ROOT, 'core'), encoding: 'utf8' });
   writeFileSync(log, `${r.stdout || ''}\n${r.stderr || ''}`);
-  const bin = join(ROOT, 'core/target/debug/haven-relay');
   return r.status === 0 && existsSync(bin) ? bin : null;
 }
 

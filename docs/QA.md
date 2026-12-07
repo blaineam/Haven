@@ -236,6 +236,34 @@ Default step order: `newfriend,profile,circle,post,story,file,music,dm,relayfirs
 screenshare,callgate,react,comment,media,satellite,launch,responsive,invite_offline,multirelay`. Steps that need
 the circle shared with B create it themselves, so `E2E_STEPS=relayfirst` works on its own.
 
+### e2e in the QA guest
+
+`node Scripts/qa-e2e-vm.mjs` runs the same fleet in the Tart macOS guest named in `~/.soren/vm.json`,
+so the stub and desktop windows, the call audio, ports 8674/8675 and the test load stay off the Mac
+you are working on. It takes the same `E2E_*` variables, plus `E2E_VM_SKIP_BUILD=1` to reuse the
+last builds. Results are copied back to `build/e2e-vm-<time>/`; its latency history is kept apart in
+`build/e2e-history-vm.jsonl`, because guest and host timings are not comparable.
+
+| Runs in the guest | Stays on the Mac |
+|---|---|
+| harness, iOS Simulator, macOS HavenStub (relay + friend), Tauri desktop, `haven-relay` | all builds (the guest has no cargo or Gradle) and the Android emulator (a VM cannot nest one) |
+
+The guest reaches the emulator (`emulator-5580`, headless, cold-booted per run) through an SSH
+reverse tunnel bound to loopback on both ends, so adb is never exposed on a network. The stub copy is
+re-signed ad hoc without the entitlements that need a provisioning profile. The guest is rebooted at
+the start of every run: a run with the simulator can leave its virtual sound device stuck. The guest's
+QA simulator is erased too, because reinstalling the app there did not remove its old relays.
+
+One-time guest setup:
+
+- `~/e2e-tools/bin/node` and `~/e2e-tools/platform-tools/` (copy them from the Mac)
+- ffmpeg at `/opt/homebrew/opt/ffmpeg` (copy it and its Homebrew dependencies)
+- an iOS Simulator runtime: `xcodebuild -downloadPlatform iOS`
+- microphone access for Terminal, which calls need. The harness is started from Terminal because a
+  process started over SSH is refused the microphone without being asked. Boot the guest with a window
+  (`tart stop soren27`, then `tart run soren27`), start a run, and click Allow once. Until then a run
+  that includes calls stops with exit 75
+
 ### Relay-first, new friends, screen share, call gate, audience, launch, responsiveness
 
 Pure decisions for these steps live in `Scripts/lib/e2e-steps.mjs` (unit-tested, soren `qa-harness`).

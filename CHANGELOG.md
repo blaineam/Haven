@@ -9,6 +9,12 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Fixed
+- **iPhone, iPad and Mac: the app could crash when the clock was corrected backwards.** Wall-clock timestamps are unsigned, and nine throttle checks subtracted them directly, so a clock that stepped back (a time sync, a manual change) trapped. Seen as the same crash in the media scan on two apps at once in the QA guest. A backwards step now counts as "long ago", and a source check keeps unguarded subtractions out.
+
+### Testing
+- **The e2e fleet can run in the QA guest** (`node Scripts/qa-e2e-vm.mjs`, [`docs/QA.md`](docs/QA.md)), off the Mac you are working on. Builds happen on the host, the Android emulator stays there behind a loopback-only SSH tunnel, and the stub copy that is re-signed for the guest keeps its seed in its settings (debug builds with that flag only).
+
 ## 2.3.0 (2026-12-06)
 
 ### Added

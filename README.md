@@ -54,6 +54,10 @@ S3-compatible bucket, or a direct peer-to-peer link.
   everyone in <circle>"), the Post button is labeled with its audience, replies are marked as
   visible to the circle, and a Message button on profiles and member lists makes the private
   path one tap away — without an extra "are you sure?" step in front of every post.
+- **Every emoji, your own emoji, and calm GIFs (2.3).** React with any emoji, add custom `:name:` emoji
+  (still or animated) that your whole circle can use, and send GIFs straight from your system keyboard —
+  no GIF service and no API keys. GIFs play for a few seconds, then rest until you tap. A relay operator
+  can offer an [emoji pack](docs/GIFS-AND-CUSTOM-EMOJI.md) to everyone that relay serves.
 - **You're in control.** Block anyone, approve every new contact, and on-device
   sensitive-content guards keep flagged media blurred — all without anything
   leaving your phone.

@@ -110,5 +110,7 @@
   "why-it-matters-your.c22aeb": "<b>Perché è importante:</b> la tua vita non sta in un unico schermo. Haven ti segue su tutti i tuoi dispositivi: la tua identità si sposta con un codice di trasferimento locale o un QR, mai attraverso un server che potrebbe conservarla.",
   "windows.26d9c2": "Windows",
   "your-relay-does-the.6610c9": "Il tuo relay fa il lavoro pesante <span class=\"badge ok\">Novità 2.0</span>",
-  "open-haven-in-your.b1f525": "Apri Haven nel browser"
+  "open-haven-in-your.b1f525": "Apri Haven nel browser",
+  "every-emoji-and-gifs.7c2e91": "Scegli tra tutte le emoji, aggiungi le tue emoji personalizzate che tutta la cerchia può usare o invia una GIF direttamente dalla tastiera. Le GIF si animano per qualche secondo e poi si fermano finché non le tocchi, così il feed resta tranquillo.",
+  "custom-emoji-how.7c2e92": "Le emoji personalizzate sono eventi sigillati della cerchia, quindi tutti i membri hanno lo stesso set; ogni immagine viene verificata con il suo hash prima di essere mostrata. Haven non usa alcun servizio di GIF e non scarica mai un link incollato. Chi gestisce un relay può anche pubblicare un pacchetto di emoji firmato, leggibile dai membri di quel relay."
 }

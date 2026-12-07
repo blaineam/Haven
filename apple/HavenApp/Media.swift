@@ -346,12 +346,16 @@ final class MediaStore: ObservableObject {
         #else
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         #endif
+        // Decrypted media: out of device backups unless the identity escrow rides them (BackupPolicy).
+        BackupPolicy.setExcluded(d, BackupPolicy.excludeSensitiveFiles(escrowEnabled: AccountStore.backupEscrowEnabled))
         return d
     }()
     private var dir: URL { Self.storageDir }
     private func fileURL(_ ref: String) -> URL? {
-        guard let kind = MediaKind(ref: ref) else { return nil }
-        return dir.appendingPathComponent("\(ref).\(kind.ext)")
+        // Refs come from other people's posts: only a well-formed ref may name a file, and the
+        // file must land inside the store.
+        guard MediaRef.isSafe(ref), let kind = MediaKind(ref: ref) else { return nil }
+        return MediaRef.contained(in: dir, "\(ref).\(kind.ext)")
     }
 
     // MARK: - Content addressing

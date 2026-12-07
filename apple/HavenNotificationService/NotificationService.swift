@@ -37,24 +37,35 @@ final class NotificationService: UNNotificationServiceExtension {
             ?? UNMutableNotificationContent()
         self.bestAttempt = best
 
-        // Push-inline sync: if the push carried the sealed event itself (`ev`), stash it for the
-        // app to ingest on next launch — no mailbox round-trip. We can't open a circle event
-        // here (needs the engine), so we just queue the raw envelope.
-        if let ev = request.content.userInfo["ev"] as? String, let env = Data(base64Encoded: ev) {
-            SharedInbox.append(env: env)
-        }
-
         guard let e = request.content.userInfo["e"] as? String,
               let sealed = Data(base64Encoded: e),
               let seed = SharedSeed.read(),
               // Authenticated open: rejects an alert that isn't validly SIGNED by its sender (audit
               // H2) — a forger who only knows our public key can no longer spoof a banner.
               let opened = openSignedNotificationWithSeed(seed: seed, blob: sealed),
-              let decoded = NotificationPayloadCodec.decode(opened.data, lockedCircles: SharedLockedCircles.read()) else {
+              let parsed = NotificationPayloadCodec.decode(opened.data, lockedCircles: SharedLockedCircles.read()) else {
             // Couldn't decrypt — keep the relay's generic banner (don't leak/guess content).
             if best.body.isEmpty { best.body = "New activity" }
             contentHandler(best)
             return
+        }
+
+        // The signature proves WHO sealed this, not that we know them: the signer must be a
+        // non-blocked contact (and match any peer the payload claims), and the banner names them as
+        // WE know them. Anyone else gets the generic banner, no tap route, no prefetch.
+        let sender = SharedPushSenders.trustedSender(signerHex: opened.senderHex,
+                                                     claimedPeerHex: parsed.claimedPeerHex,
+                                                     directory: SharedPushSenders.read())
+        let decoded = NotificationPayloadCodec.authenticated(parsed, sender: sender)
+
+        // Push-inline sync: if the push carried the sealed event itself (`ev`), stash it for the
+        // app to ingest on next launch — no mailbox round-trip. We can't open a circle event here
+        // (needs the engine), so we queue the raw envelope — but only when it rode a push whose
+        // signed banner came from a known contact, so a stranger cannot fill (and flush) the queue.
+        // Anything dropped here still arrives through the mailbox.
+        if sender != nil, let ev = request.content.userInfo["ev"] as? String,
+           let env = Data(base64Encoded: ev), NotificationPayloadCodec.inlineEventAcceptable(env) {
+            SharedInbox.append(env: env)
         }
 
         // Foreground fast-path hand-off: record the push's coordinates in the App Group so the

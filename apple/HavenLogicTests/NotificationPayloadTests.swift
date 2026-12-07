@@ -269,4 +269,52 @@ final class NotificationPayloadTests: XCTestCase {
         XCTAssertEqual(C.localizedPlaceholder("Sent a photo of my dog"), "Sent a photo of my dog")
         XCTAssertEqual(C.localizedPlaceholder("lunch?"), "lunch?")
     }
+
+    // MARK: - Signer check
+
+    private let alice = String(repeating: "a", count: 64)
+    private let mallory = String(repeating: "f", count: 64)
+
+    func testTrustedSenderIsNamedFromLocalContactsNotThePayload() throws {
+        let dir = SharedPushSenders.directory(contacts: [(account: alice, name: "Alice", devices: [])], blocked: [])
+        let p = try XCTUnwrap(decode(["t": "Mom", "b": "hi", "c": "dm:x", "k": "dm"]))
+        let sender = SharedPushSenders.trustedSender(signerHex: alice, claimedPeerHex: nil, directory: dir)
+        let out = C.authenticated(p, sender: sender)
+        XCTAssertEqual(out.title, "Alice")
+        XCTAssertEqual(out.fullBody, "hi")
+        XCTAssertEqual(out.circleId, "dm:x")
+    }
+
+    func testUnknownOrBlockedSenderGetsTheGenericBanner() throws {
+        let dir = SharedPushSenders.directory(contacts: [(account: alice, name: "Alice", devices: []),
+                                                         (account: mallory, name: "Mallory", devices: [])],
+                                              blocked: [mallory])
+        let p = try XCTUnwrap(decode(["t": "Alice", "b": "send money", "c": "dm:x", "k": "dm", "mk": "k1"]))
+        for signer in [mallory, String(repeating: "0", count: 64)] {
+            let out = C.authenticated(p, sender: SharedPushSenders.trustedSender(signerHex: signer, claimedPeerHex: nil, directory: dir))
+            XCTAssertEqual(out.title, "Haven")
+            XCTAssertEqual(out.body, "New activity")
+            XCTAssertNil(out.deepLink); XCTAssertNil(out.circleId)
+            XCTAssertNil(C.prefetchPlan(out, hasInlineEvent: false))
+            XCTAssertNil(C.communicationPlan(out, detail: .full))
+            XCTAssertEqual(C.applyPrivacy(out, detail: .full).body, "New activity")
+        }
+    }
+
+    func testCallPayloadMustMatchItsSigner() throws {
+        let dir = SharedPushSenders.directory(contacts: [(account: alice, name: "Alice", devices: [])], blocked: [])
+        let p = try XCTUnwrap(decode(["t": "Alice", "h": alice]))
+        XCTAssertEqual(p.claimedPeerHex, alice)
+        XCTAssertNotNil(SharedPushSenders.trustedSender(signerHex: alice, claimedPeerHex: p.claimedPeerHex, directory: dir))
+        XCTAssertNil(SharedPushSenders.trustedSender(signerHex: mallory, claimedPeerHex: p.claimedPeerHex, directory: dir))
+    }
+
+    func testAmbiguousDeviceIdIsNotTrusted() {
+        let dev = String(repeating: "d", count: 64)
+        let dir = SharedPushSenders.directory(contacts: [(account: alice, name: "Alice", devices: [dev]),
+                                                         (account: mallory, name: "Mallory", devices: [dev])],
+                                              blocked: [])
+        XCTAssertNil(dir[dev])
+        XCTAssertNotNil(dir[alice])
+    }
 }

@@ -116,10 +116,12 @@ final class ConnectionsStore: ObservableObject {
         blocked.insert(idHex)
         d.set(Array(blocked), forKey: blockedKey)
         pending.removeAll { $0.idHex == idHex }
+        FeedStore.shared.publishPushSenders()   // a blocked person can no longer name themselves on a push
     }
     func unblock(_ idHex: String) {
         blocked.remove(idHex)
         d.set(Array(blocked), forKey: blockedKey)
+        FeedStore.shared.publishPushSenders()
     }
 
     func addPending(_ req: ConnectionRequest) {

@@ -1355,8 +1355,13 @@ enum SharedStore {
         // A file shared to several circles at once is sealed ONCE for all of them (see `MediaCircleSets`);
         // the set is part of the cached seal's name so a seal made for fewer circles is never reused.
         let sealSet = MediaCircleSets.shared.sealSet(ref: ref, circleId: circleId)
-        let sealedURL = url.deletingLastPathComponent()
-            .appendingPathComponent(".seal-\(ref)\(MediaCircleSets.tag(sealSet)).tmp")
+        guard MediaRef.isSafe(ref),
+              let sealedURL = MediaRef.contained(in: url.deletingLastPathComponent(),
+                                                 ".seal-\(ref)\(MediaCircleSets.tag(sealSet)).tmp") else {
+            HavenLog.sync("backup refused a malformed ref")
+            MediaBackupBackoff.recordStalled(ref)
+            return false
+        }
         // REUSE an existing seal rather than making a new one per attempt. Two reasons, and the first
         // is a correctness bug, not an optimisation:
         //

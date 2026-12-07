@@ -183,12 +183,32 @@ final class HavenAppDelegate: NSObject, NSApplicationDelegate {
         let isCall = userInfo["call"] != nil   // /call fallback (no PushKit on macOS)
         if let e = userInfo["e"] as? String, let sealed = Data(base64Encoded: e),
            let seed = SharedSeed.read(),
-           let plain = openSealedWithSeed(seed: seed, sealed: sealed),
-           let obj = try? JSONSerialization.jsonObject(with: plain) as? [String: Any] {
+           // Authenticated open (as on iOS): the blob must be validly signed by its sender.
+           let opened = openSignedNotificationWithSeed(seed: seed, blob: sealed),
+           let raw = try? JSONSerialization.jsonObject(with: opened.data) as? [String: Any] {
+            // The signer must be a non-blocked contact (matching any caller the payload claims); the
+            // title is the name WE know them by, never the payload's own `t`. An unknown sender gets
+            // the generic banner with no tap route and nothing prefetched.
+            let sender = SharedPushSenders.trustedSender(signerHex: opened.senderHex,
+                                                         claimedPeerHex: raw["h"] as? String,
+                                                         directory: SharedPushSenders.read())
+            let obj: [String: Any] = sender == nil ? [:] : raw
             let locked = (obj["c"] as? String).map { SharedLockedCircles.read().contains($0) } ?? false
-            let title = locked ? "Haven" : ((obj["t"] as? String) ?? "Haven")
+            let detail = SharedNotificationPrivacy.detail
             let fallbackBody = isCall ? "📞 Incoming call — open Haven to answer" : "New message"
-            let body = locked ? "New activity in a locked circle" : ((obj["b"] as? String) ?? fallbackBody)
+            let shown = SharedNotificationPrivacy.displayBody(full: (obj["b"] as? String) ?? fallbackBody,
+                                                              privateBody: obj["bp"] as? String,
+                                                              kind: isCall ? "call" : obj["k"] as? String,
+                                                              detail: detail)
+            let title: String
+            let body: String
+            if let sender, !locked {
+                title = shown.titleUsesName ? sender.n : "Haven"
+                body = shown.body
+            } else {
+                title = "Haven"
+                body = locked ? "New activity in a locked circle" : "New activity"
+            }
             let cid = obj["c"] as? String
             let postId = obj["p"] as? String
             let mailboxKey = obj["mk"] as? String
@@ -685,6 +705,9 @@ struct RootView: View {
             // once we're active + unlocked (never silently keeps a throwaway identity).
             if phase == .active {
                 accountStore.reloadIfTemporary()
+                // A release launch that found the Keychain locked waits rather than booting a
+                // stand-in identity (FeedStore.configureForCurrentIdentity); boot now if it did.
+                if !FeedStore.shared.engineReady { FeedStore.shared.configureForCurrentIdentity() }
                 #if os(iOS)
                 CarPlayBridge.shared.drain()
                 Task { await ShareRouter.shared.ingest() }   // foreground fallback if open-URL didn't fire

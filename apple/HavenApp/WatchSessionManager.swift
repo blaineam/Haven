@@ -55,29 +55,53 @@ final class WatchSessionManager: NSObject, WCSessionDelegate {
 
     @MainActor static func buildSnapshot() -> WatchSnapshot {
         let store = FeedStore.shared
+        let detail = SharedNotificationPrivacy.detail
+        let reads = DMReadStore.shared
         var threads: [WatchThread] = []
+        // Same privacy rules as CarPlay / Siri (WatchPrivacy → MessagingPrivacy): a locked circle reads
+        // "Locked", and the notification-privacy level caps what the preview may say.
         for c in store.dmCircles {
             // feed() is newest-first, so the latest message is `.first` (was `.last` → showed the oldest).
             let latest = store.messages(in: c.id).first
-            threads.append(WatchThread(id: c.id, title: store.dmPartnerName(c.id),
-                                       subtitle: preview(latest), timestamp: latest?.createdAt ?? 0,
-                                       isDM: true, unread: 0))
+            let unread = latest.map { !$0.isMe && !$0.unsent && $0.createdAt > reads.watermark(c.id) } ?? false
+            threads.append(WatchPrivacy.threadRow(id: c.id, title: store.dmPartnerName(c.id), isDM: true,
+                                                  latest: latest.map(messagingMessage), locked: isLocked(c.id),
+                                                  unread: unread, detail: detail))
         }
         for c in store.feedCircles {
             let latest = store.messages(in: c.id).first
-            threads.append(WatchThread(id: c.id, title: c.name,
-                                       subtitle: preview(latest), timestamp: latest?.createdAt ?? 0,
-                                       isDM: false, unread: 0))
+            threads.append(WatchPrivacy.threadRow(id: c.id, title: CircleSettingsStore.shared.displayName(c.id, real: c.name),
+                                                  isDM: false, latest: latest.map(messagingMessage),
+                                                  locked: isLocked(c.id), unread: false, detail: detail))
         }
         threads.sort { $0.timestamp > $1.timestamp }
         return WatchSnapshot(threads: threads, generatedAt: nowMs(), palette: PaletteStore.current.id)
+    }
+
+    /// A circle behind Face ID / Touch ID is locked on the Watch whether or not it was unlocked on the
+    /// phone this session: nobody can authenticate on the wrist, and a watch face is easy to glance at.
+    @MainActor private static func isLocked(_ circleId: String) -> Bool {
+        CircleSettingsStore.shared.biometricRequired(circleId)
+    }
+
+    @MainActor private static func messagingMessage(_ item: FeedItemFfi) -> MessagingMessage {
+        MessagingMessage(id: item.id, isMe: item.isMe, unsent: item.unsent, createdAt: item.createdAt,
+                         body: EmojiToken.plain(item.body), hasAttachment: !item.media.isEmpty || item.music != nil,
+                         author: item.isMe ? "" : authorName(item),
+                         attachment: .kind(mediaRefs: item.media, hasMusic: item.music != nil))
     }
 
     @MainActor static func buildThread(_ threadId: String) -> WatchThreadDetail {
         let store = FeedStore.shared
         let isDM = threadId.hasPrefix("dm:")
         let title = isDM ? store.dmPartnerName(threadId)
-                         : (store.circles.first { $0.id == threadId }?.name ?? "Circle")
+                         : (store.circles.first { $0.id == threadId }.map {
+                               CircleSettingsStore.shared.displayName($0.id, real: $0.name) } ?? "Circle")
+        // A locked circle opens to nothing on the Watch: no messages, no media.
+        guard WatchPrivacy.threadAccessible(locked: isLocked(threadId)) else {
+            return WatchThreadDetail(threadId: threadId, title: title, isDM: isDM, messages: [])
+        }
+        let detail = SharedNotificationPrivacy.detail
         // feed() is newest-first. DMs read as a chat (oldest→newest, scrolled to bottom); a circle reads
         // as a feed (newest→oldest). Cap the count either way.
         let feed = store.messages(in: threadId)
@@ -89,21 +113,17 @@ final class WatchSessionManager: NSObject, WCSessionDelegate {
         // that, leaving room for the message text + encoding overhead.
         var budget = 45_000
         var mediaById: [String: [WatchMedia]] = [:]
-        let recentFirst = isDM ? Array(ordered.reversed()) : ordered   // newest-first for budgeting
-        for item in recentFirst where !item.media.isEmpty {
-            let m = watchMedia(item.media, budget: &budget)
-            if !m.isEmpty { mediaById[item.id] = m }
+        if detail == .full {   // thumbnails are content: only at the full privacy level
+            let recentFirst = isDM ? Array(ordered.reversed()) : ordered   // newest-first for budgeting
+            for item in recentFirst where !item.media.isEmpty {
+                let m = watchMedia(item.media, budget: &budget)
+                if !m.isEmpty { mediaById[item.id] = m }
+            }
         }
         let messages = ordered.map { item -> WatchMessage in
-            WatchMessage(id: item.id,
-                         author: authorName(item),
-                         isMe: item.isMe,
-                         body: item.unsent ? "Message unsent" : EmojiToken.plain(item.body),
-                         timestamp: item.createdAt,
-                         hasMedia: !item.media.isEmpty,
-                         reactions: reactionSummary(item.reactions),
-                         media: mediaById[item.id] ?? [],
-                         isStory: item.story)
+            WatchPrivacy.message(messagingMessage(item), reactions: reactionSummary(item.reactions),
+                                 media: mediaById[item.id] ?? [], hasMedia: !item.media.isEmpty,
+                                 isStory: item.story, detail: detail)
         }
         return WatchThreadDetail(threadId: threadId, title: title, isDM: isDM, messages: messages)
     }
@@ -128,15 +148,6 @@ final class WatchSessionManager: NSObject, WCSessionDelegate {
             out.append(WatchMedia(thumbnail: data, w: Int(img.size.width), h: Int(img.size.height), isVideo: item.kind == .video))
         }
         return out
-    }
-
-    private static func preview(_ item: FeedItemFfi?) -> String {
-        guard let item else { return "" }
-        if item.unsent { return "Message unsent" }
-        if !item.body.isEmpty { return EmojiToken.plain(item.body) }
-        if !item.media.isEmpty { return "📎 Attachment" }
-        if item.music != nil { return "🎵 Song" }
-        return ""
     }
 
     private static func reactionSummary(_ reactions: [ReactionFfi]) -> String {
@@ -164,6 +175,10 @@ final class WatchSessionManager: NSObject, WCSessionDelegate {
             }
         case .quickReply:
             if let r = WatchCodec.decode(WatchReply.self, from: message) {
+                // No posting into a locked circle from the wrist (it cannot be unlocked there).
+                guard WatchPrivacy.threadAccessible(locked: Self.isLocked(r.threadId)) else {
+                    respond(WatchCodec.encode(.thread, Self.buildThread(r.threadId))); return
+                }
                 if let postId = r.targetId {
                     FeedStore.shared.commentMessage(in: r.threadId, postId, r.body)   // circle: comment on a post
                 } else {
@@ -173,6 +188,9 @@ final class WatchSessionManager: NSObject, WCSessionDelegate {
             }
         case .react:
             if let r = WatchCodec.decode(WatchReaction.self, from: message) {
+                guard WatchPrivacy.threadAccessible(locked: Self.isLocked(r.threadId)) else {
+                    respond(WatchCodec.encode(.thread, Self.buildThread(r.threadId))); return
+                }
                 FeedStore.shared.reactMessage(in: r.threadId, r.messageId, r.emoji)
                 respond(WatchCodec.encode(.thread, Self.buildThread(r.threadId)))
             }

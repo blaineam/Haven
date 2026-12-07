@@ -68,3 +68,11 @@ enum HavenHTTP {
         URLCache.shared = URLCache(memoryCapacity: 4 * 1024 * 1024, diskCapacity: 0, directory: nil)
     }
 }
+
+/// The declared-length half of the prefetch byte ceiling (pure, unit tested).
+enum BodyLimit {
+    /// `expectedContentLength` is -1 when the server declared none (then the streaming cap decides).
+    static func acceptsDeclared(_ expected: Int64, limit: Int) -> Bool {
+        expected < 0 || expected <= Int64(limit)
+    }
+}

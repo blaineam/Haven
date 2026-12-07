@@ -32,8 +32,17 @@ struct CircleView: View {
         }
     }
 
+    @ObservedObject private var gate = BiometricGate.shared
+
     var body: some View {
-        platformBody
+        Group {
+            // A locked circle's members, invites, calls and settings stay behind its lock.
+            if CircleLockPolicy.managementVisible(isLocked: gate.isLocked(store.activeCircleId)) {
+                platformBody
+            } else {
+                CircleLockView(circleName: store.activeCircleName, circleId: store.activeCircleId)
+            }
+        }
             // Membership covers the feed — stop the post song playing behind it.
             .havenPausesPostAudio()
             .sheet(isPresented: $showInvite) { ConnectView(account: account, contacts: contacts).macSheetFrame() }

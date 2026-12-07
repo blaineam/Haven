@@ -161,8 +161,13 @@ final class BiometricGate: ObservableObject {
         ctx.localizedFallbackTitle = "Use Passcode"
         var err: NSError?
         guard ctx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &err) else {
-            // No biometrics/passcode set up — don't trap the user out of their own circle.
-            unlocked.insert(circleId)
+            // No passcode set up at all — don't trap the user out of their own circle. Any
+            // other failure (lockout, service unavailable) keeps the circle locked.
+            if CircleLockPolicy.opensWithoutAuthentication(canEvaluateErrorCode: err?.code) {
+                unlocked.insert(circleId)
+            } else {
+                lastError = err?.localizedDescription
+            }
             return
         }
         ctx.evaluatePolicy(.deviceOwnerAuthentication,
@@ -176,6 +181,40 @@ final class BiometricGate: ObservableObject {
                     // Don't trap the user: if they have a circle that isn't locked, drop them
                     // there. If every circle is locked, they stay on the lock screen.
                     FeedStore.shared.switchToUnlockedCircle(excluding: circleId)
+                }
+            }
+        }
+    }
+
+    /// Change a circle's lock setting from the UI. Turning the lock ON applies at once; turning
+    /// it OFF first asks the device owner (Face ID / Touch ID / passcode), so whoever holds an
+    /// unlocked phone or Mac cannot simply switch the lock off.
+    func requestBiometric(_ on: Bool, for circleId: String) {
+        let store = CircleSettingsStore.shared
+        switch CircleLockPolicy.change(currentlyRequired: store.biometricRequired(circleId), to: on) {
+        case .none: return
+        case .apply: store.setBiometric(on, for: circleId)
+        case .requiresAuthentication:
+            let ctx = LAContext()
+            ctx.localizedFallbackTitle = "Use Passcode"
+            var err: NSError?
+            guard ctx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &err) else {
+                if CircleLockPolicy.opensWithoutAuthentication(canEvaluateErrorCode: err?.code) {
+                    store.setBiometric(false, for: circleId)
+                } else {
+                    lastError = err?.localizedDescription
+                }
+                return
+            }
+            ctx.evaluatePolicy(.deviceOwnerAuthentication,
+                               localizedReason: "Unlock this circle") { [weak self] ok, error in
+                Task { @MainActor in
+                    if ok {
+                        CircleSettingsStore.shared.setBiometric(false, for: circleId)
+                        self?.lastError = nil
+                    } else {
+                        self?.lastError = error?.localizedDescription
+                    }
                 }
             }
         }
@@ -254,8 +293,19 @@ struct CircleSettingsView: View {
 
     private var isDefault: Bool { circleId == "default" }
 
+    @ObservedObject private var gate = BiometricGate.shared
+
     var body: some View {
-        platformBody
+        Group {
+            // A locked circle's settings (lock toggle, rename, relays, leave) stay behind its lock.
+            if CircleLockPolicy.managementVisible(isLocked: gate.isLocked(circleId)) {
+                platformBody
+            } else {
+                CircleLockView(circleName: circleSettings.displayName(
+                    circleId, real: FeedStore.shared.circles.first { $0.id == circleId }?.name ?? ""),
+                               circleId: circleId)
+            }
+        }
             // Settings covers the feed — the post song behind it must stop. Applied on the DESTINATION
             // rather than at each presentation site so it holds wherever this is opened from.
             .havenPausesPostAudio()
@@ -264,6 +314,8 @@ struct CircleSettingsView: View {
                 nick = circleSettings.nickname(circleId) ?? ""
             }
             .onDisappear {
+                // Never persist edits made behind a lock that has since come back down.
+                guard !gate.isLocked(circleId) else { return }
                 FeedStore.shared.renameCircle(circleId, to: name)   // persist a rename made without hitting return
                 circleSettings.setNickname(nick, for: circleId)
             }
@@ -316,7 +368,7 @@ struct CircleSettingsView: View {
                     if CircleSettingsStore.biometricsAvailable {
                         Toggle(isOn: Binding(
                             get: { circleSettings.biometricRequired(circleId) },
-                            set: { circleSettings.setBiometric($0, for: circleId) }
+                            set: { BiometricGate.shared.requestBiometric($0, for: circleId) }
                         )) { Label("Require Face ID to open", systemImage: "faceid") }
                         .tint(HavenTheme.pink)
                     }
@@ -421,7 +473,7 @@ struct CircleSettingsView: View {
                     .disabled(circleSettings.biometricRequired(circleId))
                 if CircleSettingsStore.biometricsAvailable {
                     togglePill(Binding(get: { circleSettings.biometricRequired(circleId) },
-                                       set: { circleSettings.setBiometric($0, for: circleId) }),
+                                       set: { BiometricGate.shared.requestBiometric($0, for: circleId) }),
                                "Require Face ID to open", "faceid")
                 }
                 footnote(circleSettings.biometricRequired(circleId)

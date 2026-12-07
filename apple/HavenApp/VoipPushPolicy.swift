@@ -30,6 +30,20 @@ struct VoipPushCaller: Equatable {
         let hex = (obj["h"] as? String) ?? ""
         return VoipPushCaller(name: name, peerHex: hex)
     }
+
+    /// Parse an authenticated payload AND check its proven signer (`senderHex` from
+    /// `openSignedNotificationWithSeed`): the signer must be a known, non-blocked contact in
+    /// `directory` whose account matches the caller the payload claims (`h`). The ring screen shows
+    /// the name THIS user knows them by, never the payload's `t`. `nil` (→ report-and-end) otherwise.
+    static func authenticated(opened: Data, signerHex: String,
+                              directory: [String: SharedPushSenders.Entry]) -> VoipPushCaller? {
+        guard var caller = parse(opened: opened), !caller.peerHex.isEmpty,
+              let sender = SharedPushSenders.trustedSender(signerHex: signerHex, claimedPeerHex: caller.peerHex,
+                                                           directory: directory) else { return nil }
+        let name = sender.n.trimmingCharacters(in: .whitespacesAndNewlines)
+        caller.name = name.isEmpty ? "Someone" : name
+        return caller
+    }
 }
 
 /// What the call machine looks like when the push lands.

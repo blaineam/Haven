@@ -7,7 +7,7 @@ import UserNotifications
 /// logic tests can cover it; the extension itself only wires these to the system.
 
 struct NotificationPayload {
-    let title: String
+    var title: String
     let fullBody: String
     let privateBody: String?
     let kind: String?
@@ -21,6 +21,8 @@ struct NotificationPayload {
     var postId: String?
     var mailboxKey: String?
     var mediaRefs: [String]?
+    /// The peer the payload itself claims (`h`, a call push's caller). Checked against the signer.
+    var claimedPeerHex: String?
     /// Convenience when already fully redacted (locked circle / call).
     var body: String { fullBody }
 }
@@ -124,7 +126,8 @@ enum NotificationPayloadCodec {
         if obj["b"] == nil, obj["h"] is String {
             return NotificationPayload(title: title, fullBody: "📞 Incoming call — open Haven to answer",
                            privateBody: "Incoming call",
-                           kind: "call", emoji: nil, threadId: obj["h"] as? String, deepLink: nil)
+                           kind: "call", emoji: nil, threadId: obj["h"] as? String, deepLink: nil,
+                           claimedPeerHex: obj["h"] as? String)
         }
         var full = (obj["b"] as? String) ?? "New message"
         if full.isEmpty, let kind {
@@ -137,6 +140,28 @@ enum NotificationPayloadCodec {
                        circleId: circleId, postId: postId,
                        mailboxKey: obj["mk"] as? String,
                        mediaRefs: obj["mr"] as? [String])
+    }
+
+    /// Apply the sender check (`SharedPushSenders.trustedSender`) to a decoded payload. A trusted
+    /// sender's banner is titled with the name THIS user knows them by (never the payload's `t`);
+    /// an unknown, blocked or mismatched sender gets the generic "New activity" banner with no
+    /// tap route and nothing to prefetch. A locked-circle redaction is already generic and stays.
+    static func authenticated(_ p: NotificationPayload, sender: SharedPushSenders.Entry?) -> NotificationPayload {
+        if p.redactedForLock { return p }
+        guard let sender else { return unverified }
+        var out = p
+        out.title = sender.n.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Haven" : sender.n
+        return out
+    }
+
+    /// The push service drops `ev` above ~3.9 KB, so anything much larger did not come from it.
+    static let maxInlineEventBytes = 8 * 1024
+    static func inlineEventAcceptable(_ env: Data) -> Bool { !env.isEmpty && env.count <= maxInlineEventBytes }
+
+    /// The banner for a push whose sender could not be confirmed.
+    static var unverified: NotificationPayload {
+        NotificationPayload(title: "Haven", fullBody: "New activity", privateBody: "New activity",
+                            kind: nil, emoji: nil, threadId: nil, deepLink: nil, redactedForLock: true)
     }
 
     static func fallbackBody(kind: String, emoji: String?) -> String {

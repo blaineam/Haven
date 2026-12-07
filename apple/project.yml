@@ -644,9 +644,22 @@ targets:
       # animation policy + playback state machine (Foundation only), plus the ImageIO frame decoder.
       - path: HavenApp/EmojiGrammar.swift
       - path: HavenApp/AnimatedImage.swift
+      # Security hardening (2026-12): the circle-lock rules. LocalAuthentication only.
+      - path: HavenApp/CircleLockPolicy.swift
+      # The Watch mirror + local banner privacy filter (MessagingPrivacy rules).
+      - path: HavenApp/WatchPrivacy.swift
+      # Who may name themselves on a push banner / incoming call (signer vs contacts + blocklist).
+      - path: Shared/SharedPushSenders.swift
+      # Media-ref shape check + contained path building (untrusted refs never name a file outside the store).
+      - path: Shared/MediaRef.swift
+      # Engine state sealed at rest: load / migrate / fail-safe rules behind injected seams, + the backup rule.
+      - path: HavenApp/StateAtRest.swift
+      - path: HavenApp/BackupPolicy.swift
       - path: HavenLogicTests
     settings:
       base:
+        # Compiles the iOS-only halves of shared rule files (e.g. WatchPrivacy) on macOS for tests.
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) HAVEN_LOGIC_TESTS"
         PRODUCT_BUNDLE_IDENTIFIER: com.blaineam.kith.logictests
         GENERATE_INFOPLIST_FILE: YES
         CODE_SIGNING_ALLOWED: NO

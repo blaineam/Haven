@@ -71,4 +71,32 @@ final class VoipPushPolicyTests: XCTestCase {
         XCTAssertEqual(weird, VoipPushCaller(name: "Someone", peerHex: ""))
         XCTAssertEqual(VoipPushPolicy.decide(caller: weird, state: state()), .reportAndEnd(.malformed))
     }
+
+    // MARK: - Signer check (who may ring this phone, and under what name)
+
+    private func directory(blocked: Set<String> = []) -> [String: SharedPushSenders.Entry] {
+        SharedPushSenders.directory(contacts: [(account: bob, name: "Bob (mine)", devices: [String(repeating: "d", count: 64)])],
+                                    blocked: blocked)
+    }
+
+    func testOnlyAKnownSignerMatchingTheClaimedCallerRings() {
+        let payload = Data(#"{"t":"Mom","h":"\#(bob)"}"#.utf8)
+        // Bob signed, claims Bob → rings, named as WE know him (not the payload's "Mom").
+        let ok = VoipPushCaller.authenticated(opened: payload, signerHex: bob, directory: directory())
+        XCTAssertEqual(ok, VoipPushCaller(name: "Bob (mine)", peerHex: bob))
+        // One of Bob's authorized devices signed → still Bob.
+        XCTAssertEqual(VoipPushCaller.authenticated(opened: payload, signerHex: String(repeating: "d", count: 64),
+                                                    directory: directory())?.name, "Bob (mine)")
+        // A stranger signed a payload claiming to be Bob → no caller → report-and-end.
+        let spoof = VoipPushCaller.authenticated(opened: payload, signerHex: carol, directory: directory())
+        XCTAssertNil(spoof)
+        XCTAssertEqual(VoipPushPolicy.decide(caller: spoof, state: state()), .reportAndEnd(.malformed))
+        // Bob signed but claims to be Carol → rejected.
+        XCTAssertNil(VoipPushCaller.authenticated(opened: Data(#"{"t":"Carol","h":"\#(carol)"}"#.utf8),
+                                                  signerHex: bob, directory: directory()))
+        // Blocked Bob → rejected.
+        XCTAssertNil(VoipPushCaller.authenticated(opened: payload, signerHex: bob, directory: directory(blocked: [bob])))
+        // No directory at all (never written) → nobody rings by name.
+        XCTAssertNil(VoipPushCaller.authenticated(opened: payload, signerHex: bob, directory: [:]))
+    }
 }

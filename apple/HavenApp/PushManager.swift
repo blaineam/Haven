@@ -264,6 +264,20 @@ final class PushManager: NSObject, ObservableObject {
 
 #if os(iOS)
 extension PushManager: PKPushRegistryDelegate {
+    /// The shared push-sender directory, topped up from the in-process contact list: a VoIP push can
+    /// launch the app before the engine has refreshed the mirror (e.g. the first call after an update),
+    /// and a contact's account id alone is enough to recognise the usual account-signed push.
+    @MainActor static func pushSenderDirectory() -> [String: SharedPushSenders.Entry] {
+        var dir = SharedPushSenders.read()
+        let fallback = SharedPushSenders.directory(
+            contacts: ContactsStore.shared.contacts.map { ($0.idHex, $0.displayName, []) },
+            blocked: Set(ConnectionsStore.shared.blocked))
+        for (k, v) in fallback where dir[k] == nil { dir[k] = v }
+        // Blocked wins over a stale mirror entry.
+        let blocked = Set(ConnectionsStore.shared.blocked.map { $0.lowercased() })
+        return dir.filter { !blocked.contains($0.key) && !blocked.contains($0.value.a) }
+    }
+
     nonisolated func pushRegistry(_ registry: PKPushRegistry, didUpdate credentials: PKPushCredentials, for type: PKPushType) {
         let hex = credentials.token.map { String(format: "%02x", $0) }.joined()
         Task { @MainActor in self.registerVoip(hex) }
@@ -285,7 +299,11 @@ extension PushManager: PKPushRegistryDelegate {
                let sealed = Data(base64Encoded: e), let seed = SharedSeed.read(),
                // Authenticated open: only a validly-signed caller payload rings the phone (audit H2).
                let opened = openSignedNotificationWithSeed(seed: seed, blob: sealed) {
-                caller = VoipPushCaller.parse(opened: opened.data)
+                // …and only a KNOWN, non-blocked contact whose proven signer matches the caller it
+                // claims, named as we know them. Anyone else still gets PushKit's mandatory CallKit
+                // report, as a generic call that is ended at once (VoipPushPolicy → reportAndEnd).
+                caller = VoipPushCaller.authenticated(opened: opened.data, signerHex: opened.senderHex,
+                                                      directory: Self.pushSenderDirectory())
             }
             CallManager.shared.handleVoipPush(caller: caller)
             completion()

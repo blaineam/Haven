@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import SwiftUI
 #if os(macOS)
 import Darwin
@@ -134,18 +135,25 @@ final class CloudflaredTunnel: ObservableObject {
 
     /// Cloudflare Zero Trust tunnel install token (dashboard → Tunnels → Install connector).
     /// Used only in **bundled** mode.
+    ///
+    /// It is a credential for the operator's Cloudflare tunnel, so it lives in the Keychain (this
+    /// device only, never synced), not in the preferences plist where older builds kept it; the
+    /// first read migrates a plist value over and deletes it once the Keychain copy reads back.
     var tunnelToken: String {
         get {
-            (UserDefaults.standard.string(forKey: "haven.relay.cfTunnelToken") ?? "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if let cachedTunnelToken { return cachedTunnelToken }
+            let t = TunnelTokenStore.load()
+            cachedTunnelToken = t
+            return t
         }
         set {
             let t = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            if t.isEmpty { UserDefaults.standard.removeObject(forKey: "haven.relay.cfTunnelToken") }
-            else { UserDefaults.standard.set(t, forKey: "haven.relay.cfTunnelToken") }
+            TunnelTokenStore.save(t)
+            cachedTunnelToken = t
             objectWillChange.send()
         }
     }
+    private var cachedTunnelToken: String?
 
     /// Result of applying front-door prefs for this host start.
     struct FrontDoorResult {
@@ -764,11 +772,16 @@ final class CloudflaredTunnel: ObservableObject {
         )
         let proc = Process()
         proc.executableURL = bin
+        // The token rides the environment (cloudflared reads TUNNEL_TOKEN for `tunnel run`), never
+        // argv: any local process can read another's command line with `ps`.
         proc.arguments = [
             "--logfile", logURL.path, "--loglevel", "info",
             "tunnel", "--no-autoupdate", "--protocol", "http2",
-            "run", "--token", token,
+            "run",
         ]
+        var env = ProcessInfo.processInfo.environment
+        env["TUNNEL_TOKEN"] = token
+        proc.environment = env
         let ready = ReadyBox()
         guard attach(proc: proc, ready: ready, mode: .named, teeLog: logURL) else { return nil }
         HavenLog.relay("cloudflared: named log → \(logURL.path)")
@@ -1064,11 +1077,15 @@ final class CloudflaredTunnel: ObservableObject {
            FileManager.default.isExecutableFile(atPath: exe.path) {
             return exe
         }
+        #if DEBUG
+        // Developer convenience only: a release build runs the signed helper it ships with, never
+        // whatever `cloudflared` happens to be first on PATH.
         let path = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/local/bin:/opt/homebrew/bin:/usr/bin"
         for dir in path.split(separator: ":") {
             let p = URL(fileURLWithPath: String(dir)).appendingPathComponent(name)
             if FileManager.default.isExecutableFile(atPath: p.path) { return p }
         }
+        #endif
         return nil
     }
 
@@ -1217,3 +1234,75 @@ enum CloudflaredChildGuard {
     }
 }
 #endif
+
+/// Keychain home of the Cloudflare tunnel token (see `CloudflaredTunnel.tunnelToken`).
+enum TunnelTokenStore {
+    static let legacyDefaultsKey = "haven.relay.cfTunnelToken"
+    private static let service = "com.blaineam.kith"
+    private static let account = "haven.relay.cf-tunnel-token"
+
+    private static func query() -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+         kSecAttrAccount as String: account, kSecUseDataProtectionKeychain as String: true,
+         kSecAttrSynchronizable as String: kCFBooleanFalse!]
+    }
+
+    enum Read: Equatable { case found(String), notFound, error }
+
+    static func read() -> Read {
+        var q = query()
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        switch SecItemCopyMatching(q as CFDictionary, &item) {
+        case errSecSuccess:
+            guard let d = item as? Data, let s = String(data: d, encoding: .utf8) else { return .error }
+            return .found(s)
+        case errSecItemNotFound: return .notFound
+        default: return .error
+        }
+    }
+
+    @discardableResult
+    static func write(_ token: String) -> Bool {
+        SecItemDelete(query() as CFDictionary)
+        guard !token.isEmpty else { return true }
+        var add = query()
+        add[kSecValueData as String] = Data(token.utf8)
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+    }
+
+    /// The stored token ("" when none). Migrates a legacy plist value into the Keychain, deleting the
+    /// plist copy only once the Keychain copy reads back identical. A Keychain error never loses the
+    /// legacy value.
+    static func load() -> String {
+        let d = UserDefaults.standard
+        let legacy = (d.string(forKey: legacyDefaultsKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        switch read() {
+        case .found(let t):
+            if !legacy.isEmpty { d.removeObject(forKey: legacyDefaultsKey) }   // already migrated
+            return t
+        case .notFound:
+            guard !legacy.isEmpty else { return "" }
+            if write(legacy), read() == .found(legacy) { d.removeObject(forKey: legacyDefaultsKey) }
+            return legacy
+        case .error:
+            return legacy
+        }
+    }
+
+    /// Store (or clear, with "") the token. The legacy plist copy is always removed; if the Keychain
+    /// refuses the write, DEBUG builds (unsigned test hosts) keep it in the plist, release builds
+    /// keep it in memory for this session only.
+    static func save(_ token: String) {
+        let d = UserDefaults.standard
+        let ok = write(token)
+        d.removeObject(forKey: legacyDefaultsKey)
+        #if DEBUG
+        if !ok, !token.isEmpty { d.set(token, forKey: legacyDefaultsKey) }
+        #else
+        if !ok { HavenLog.relay("cloudflared: Keychain refused the tunnel token — kept for this session only") }
+        #endif
+    }
+}

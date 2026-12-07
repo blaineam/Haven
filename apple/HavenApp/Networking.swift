@@ -37,15 +37,13 @@ actor StatePersister {
         guard let (data, generation) = await engine.exportIfChanged() else { return true }
         HavenPerf.shared.notePersistExport(reason: reason, startedAtMs: startedAtMs)
         guard let url = await destination() else { return false }
-        do {
-            try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-            await engine.markPersisted(generation)
-            // Export + write cost sets how soon the next network-driven export may run.
-            PersistCadence.record(bytes: data.count, duration: Double(HavenPerf.nowMs() &- startedAtMs) / 1000)
-            return true
-        } catch {
-            // Left dirty: the next persist exports again.
-            return false
-        }
+        // Sealed at rest (StateAtRest): temp file → read back + open (first write per destination) →
+        // atomic rename. False when the sealing key is unavailable (locked) or anything failed: the
+        // old file is untouched and the engine stays dirty, so the next persist tries again.
+        guard StateVault.shared.write(data, to: url) else { return false }
+        await engine.markPersisted(generation)
+        // Export + write cost sets how soon the next network-driven export may run.
+        PersistCadence.record(bytes: data.count, duration: Double(HavenPerf.nowMs() &- startedAtMs) / 1000)
+        return true
     }
 }

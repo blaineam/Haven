@@ -160,7 +160,7 @@ final class AccountStore: ObservableObject {
         // (A user "starting over" to escape a compromise must not stay wired to the old social graph.)
         FeedStore.shared.reconfigure(seed: fresh.secretSeed())
         _ = SharedInbox.drain()          // discard the old identity's queued sealed push envelopes
-        SharedLockedCircles.write([])     // old circle ids are meaningless (and leaky) to the new identity
+        SharedLockedCircles.write([]); SharedPushSenders.clear()     // old circle ids are meaningless (and leaky) to the new identity
     }
 
     // MARK: - Multi-device: iCloud Keychain sync
@@ -275,7 +275,7 @@ final class AccountStore: ObservableObject {
         // Joined an existing account: its history lives on my other devices — ask for all of it.
         HistoryHandoff.shared.requestHistory(reason: "linked by transfer code")
         _ = SharedInbox.drain()
-        SharedLockedCircles.write([])
+        SharedLockedCircles.write([]); SharedPushSenders.clear()
         // Seed a transport so SelfSync can immediately bootstrap (pull slots + mailbox).
         if !bootstrapRelays.isEmpty { RelayMailboxStore.shared.adoptBootstrapRelays(bootstrapRelays) }
         return true
@@ -705,6 +705,8 @@ final class AccountStore: ObservableObject {
         guard !seedless, !usingTemporaryIdentity else { return }
         DispatchQueue.global(qos: .utility).async {
             if on { Self.storeBackupEscrow(seed) } else { Self.deleteBackupEscrow() }
+            // The state + media backup exclusion and the state key's class follow the escrow.
+            StateVault.applyBackupPolicy()
         }
     }
 
@@ -896,7 +898,7 @@ final class AccountStore: ObservableObject {
         let d = UserDefaults.standard
         for key in d.dictionaryRepresentation().keys where key.hasPrefix("haven.") { d.removeObject(forKey: key) }
         SpilledDefaults.shared.removeAll()   // the per-media maps that moved out of UserDefaults
-        SharedLockedCircles.write([])
+        SharedLockedCircles.write([]); SharedPushSenders.clear()
         _ = SharedInbox.drain()
         #if os(iOS)
         // Conversation names we donated to the system's share-sheet suggestions live OUTSIDE the

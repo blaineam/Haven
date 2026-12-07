@@ -279,6 +279,19 @@ final class FeedStore: ObservableObject {
         var changed = false
         for (a, d) in ids where deviceIdsCache[a.lowercased()] != d { deviceIdsCache[a.lowercased()] = d; changed = true }
         if changed { dialTargetsCache.removeAll(); ownDeviceHexCache = (0, []); republishRelayScope() }
+        publishPushSenders()
+    }
+
+    /// Mirror who may name themselves on push banners / incoming calls (non-blocked contacts, by
+    /// account and authorized device ids) for the Notification Service Extension and PushKit.
+    /// `SharedPushSenders.write` skips the Keychain when nothing changed.
+    func publishPushSenders() {
+        guard !DemoEnv.isDemo else { return }
+        let contacts = ContactsStore.shared.contacts.map { c in
+            (account: c.idHex, name: c.displayName, devices: deviceIdsCache[c.idHex.lowercased()] ?? [])
+        }
+        SharedPushSenders.write(SharedPushSenders.directory(contacts: contacts,
+                                                            blocked: ConnectionsStore.shared.blocked))
     }
     /// Engine mutations that must land BEFORE a later pass may use their result — `startDM` creates
     /// the circle a `sendMessage` a moment later posts into. Actor jobs from two unstructured Tasks
@@ -625,8 +638,24 @@ final class FeedStore: ObservableObject {
         if SeedlessState.isEnabled, let bundle = AccountPublicStore.load() {
             configure(mode: .seedless(accountBundle: bundle, deviceSeed: DeviceKeyStore.deviceAccount().secretSeed()), then: then)
         } else if let seed = AccountStore.storedSeed() {
+            #if !DEBUG
+            // A throwaway seed an older build left in UserDefaults while the Keychain was unreadable.
+            // The real seed is readable now, so that one is not this account's identity: drop it.
+            UserDefaults.standard.removeObject(forKey: AccountStore.ephemeralSeedKey)
+            #endif
             configure(seed: seed, then: then)
         } else {
+            #if !DEBUG
+            // No readable Keychain seed in a release build means the Keychain is locked or erroring
+            // (AccountStore only ever mints a seed on a genuine `.notFound`). Booting a stand-in
+            // identity here would import — and then export over — the REAL identity's state file, so
+            // stay offline instead and boot once the Keychain answers (app activation / protected data
+            // becoming available retry this; see `retryConfigureWhenSeedReadable`).
+            HavenLog.net("configureForCurrentIdentity: Keychain seed unreadable — waiting, no stand-in identity")
+            if let then { configureCompletions.append(then) }
+            retryConfigureWhenSeedReadable()
+            return
+            #else
             // No keychain seed (locked, missing entitlement on unsigned sim builds, or first-run race).
             // Without a configure(), `online` stays false forever and the feed is a dead Offline shell.
             // Prefer a *stable* fallback seed in UserDefaults so restarts don't mint a new identity
@@ -645,7 +674,28 @@ final class FeedStore: ObservableObject {
                 UserDefaults.standard.set(seed.base64EncodedString(), forKey: udKey)
             }
             configure(seed: seed, then: then)
+            #endif
         }
+    }
+
+    private var seedRetryObserver: NSObjectProtocol?
+    /// The Keychain (seed or state key) or the protected state file was unreadable at boot. Try again
+    /// as soon as protected data is available (iOS) — app activation also re-runs
+    /// `configureForCurrentIdentity`.
+    private func retryConfigureWhenSeedReadable() {
+        #if os(iOS)
+        guard seedRetryObserver == nil else { return }
+        seedRetryObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                if let o = self.seedRetryObserver { NotificationCenter.default.removeObserver(o) }
+                self.seedRetryObserver = nil
+                if self.engine == nil { self.configureForCurrentIdentity() }
+            }
+        }
+        #endif
     }
 
 
@@ -684,6 +734,26 @@ final class FeedStore: ObservableObject {
         let isDemo = DemoEnv.isDemo
         let inputs = postBootInputs(mode: mode)
         Task(priority: .userInitiated) { @MainActor [weak self] in
+            // The persisted state, opened (it is sealed at rest) off the main actor. If it exists but
+            // can't be read right now — its key is locked, or the file is protected — do NOT boot:
+            // an engine started on "no state" would export over the real one. Retry later instead.
+            let loaded: StateLoad = isDemo ? .absent : await Task.detached(priority: .userInitiated) {
+                StateVault.shared.load(stateURL)
+            }.value
+            let stateData: Data?
+            switch loaded {
+            case .absent: stateData = nil
+            case .plaintext(let d, _): stateData = d
+            case .setAside(let moved):
+                HavenLog.net("configure: state file could not be opened — moved aside to \(moved.lastPathComponent), booting without it")
+                stateData = nil
+            case .unavailable:
+                HavenLog.net("configure: state file unreadable right now (locked) — not booting; will retry")
+                guard let self else { return }
+                self.configureInFlight = false
+                self.retryConfigureWhenSeedReadable()
+                return
+            }
             // Construction (identity key derivation) is real work too — off the main actor, like
             // every engine call after it.
             let core: HavenSocial? = await Task.detached(priority: .userInitiated) {
@@ -695,7 +765,7 @@ final class FeedStore: ObservableObject {
                 let e = Engine(core)
                 await e.run { s in
                     Self.bootEngine(s, mode: mode, deviceSeed: deviceSeed, deviceBundle: deviceBundle, deviceName: deviceName,
-                                    rosterWire: rosterWire, stateURL: stateURL, isDemo: isDemo)
+                                    rosterWire: rosterWire, stateData: stateData)
                 }
                 snapshot = await e.run { s in Self.postBootPass(s, inputs) }
                 engine = e
@@ -717,7 +787,7 @@ final class FeedStore: ObservableObject {
     /// Identity + import + register, on the engine actor. The ORDER is unchanged from the
     /// synchronous version and matters — see the comments inline.
     nonisolated private static func bootEngine(_ social: HavenSocial, mode: BootMode, deviceSeed: Data, deviceBundle: Data,
-                                               deviceName: String, rosterWire: Data?, stateURL: URL, isDemo: Bool) {
+                                               deviceName: String, rosterWire: Data?, stateData: Data?) {
         let seedless: Bool
         switch mode {
         case .seeded:
@@ -745,7 +815,8 @@ final class FeedStore: ObservableObject {
         // Demo mode reseeds a fresh deterministic dataset on every launch, so it must NOT load
         // (or, later, persist) engine state — otherwise the synthetic posts/DMs/contacts compound
         // across the many per-scene launches the screenshot harness makes.
-        if !isDemo, let data = try? Data(contentsOf: stateURL) { social.importState(data: data) }
+        // `stateData` is nil in demo mode and when there is no (readable) state file.
+        if let stateData, !stateData.isEmpty { social.importState(data: stateData) }
         // Self-register THIS device AFTER importing persisted state. Registering first wrote a fresh
         // v1 roster that import_state's higher-version-wins restore then CLOBBERED with the persisted
         // roster — so if that roster carried a (stale) revocation of our own device id, the device
@@ -1005,6 +1076,9 @@ final class FeedStore: ObservableObject {
                 if t.removed > 0 { HavenLog.sync("tmp sweep: freed \(t.bytes / 1_048_576) MB across \(t.removed) items") }
             }
             Self.migrateLegacyKithData()
+            // Backup exclusion for the state files + media store and the sealing key's class, re-
+            // asserted every launch (covers existing installs and anything a write left unflagged).
+            if !DemoEnv.isDemo { StateVault.applyBackupPolicy() }
         }
         #if DEBUG
         CallManager.shared.debugSimulateIncomingRing()   // HAVEN_RING_TEST=1 only — bounded-ring self-test
@@ -2884,7 +2958,7 @@ final class FeedStore: ObservableObject {
         guard let engine else { return nil }
         let url = Self.setAsideStateURL
         let cleaned: (Data, Int)? = await Task.detached(priority: .userInitiated) {
-            guard let raw = try? Data(contentsOf: url) else { return nil }
+            guard let raw = StateVault.shared.readPlaintext(url) else { return nil }   // sealed or legacy
             return Self.stripOwnIdentityMaterial(raw, dropping: ownOtherIdentities)
         }.value
         guard let (data, count) = cleaned else { return nil }
@@ -2948,7 +3022,8 @@ final class FeedStore: ObservableObject {
         let fm = FileManager.default
         let dir = liveStateURL.deletingLastPathComponent()
         guard let items = try? fm.contentsOfDirectory(atPath: dir.path) else { return }
-        for name in items where name == "haven-feed.prev.json" || (name.hasPrefix("haven-feed.id-") && name.hasSuffix(".json")) {
+        for name in items where name == "haven-feed.prev.json" || (name.hasPrefix("haven-feed.id-") && name.hasSuffix(".json"))
+            || StateAtRest.isSetAsideFileName(name) {
             try? fm.removeItem(at: dir.appendingPathComponent(name))
         }
     }
@@ -3139,20 +3214,22 @@ final class FeedStore: ObservableObject {
                 self.publishAccountDevices()   // account id → my device ids, so contacts can dial me relay-free
                 // Matrix QA: dump public identity bundle so Scripts/qa-exchange-bundles.sh can seed
                 // the Android peer when HELLO cannot dial (HTTP-mailbox-only stub path).
+                // QA scaffolding only: release builds write nothing (and sweep what older builds left).
+                #if DEBUG
                 let b = self.cachedBundle
-                if !b.isEmpty {
-                    #if DEBUG
-                    let dir = QaFiles.dir
-                    #else
-                    let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-                    #endif
-                    if let url = dir?.appendingPathComponent("qa-my-bundle.bin") {
-                        try? b.write(to: url, options: .atomic)
-                        let name = ProfileStore.shared.displayName.isEmpty ? "SimPeer" : ProfileStore.shared.displayName
-                        try? Data(name.utf8).write(to: dir!.appendingPathComponent("qa-my-name.txt"), options: .atomic)
-                        HavenLog.net("qa-my-bundle written bytes=\(b.count) name=\(name)")
+                if !b.isEmpty, let dir = QaFiles.dir {
+                    try? b.write(to: dir.appendingPathComponent("qa-my-bundle.bin"), options: .atomic)
+                    let name = ProfileStore.shared.displayName.isEmpty ? "SimPeer" : ProfileStore.shared.displayName
+                    try? Data(name.utf8).write(to: dir.appendingPathComponent("qa-my-name.txt"), options: .atomic)
+                    HavenLog.net("qa-my-bundle written bytes=\(b.count) name=\(name)")
+                }
+                #else
+                if let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+                    for leftover in ["qa-my-bundle.bin", "qa-my-name.txt"] {
+                        try? FileManager.default.removeItem(at: dir.appendingPathComponent(leftover))
                     }
                 }
+                #endif
                 // Dump account seed for linked-device Tauri (haven-seed:…). Keychain-only stores were
                 // unreadable to Scripts/qa-link-tauri-to-ios.sh under the sim.
                 #if DEBUG
@@ -6803,7 +6880,7 @@ final class FeedStore: ObservableObject {
         guard !items.isEmpty else { return }
         let known = circles.map(\.id)
         Task { @MainActor in
-            for item in items where !MediaStore.shared.has(item.ref) {
+            for item in items where MediaRef.isSafe(item.ref) && !MediaStore.shared.has(item.ref) {
                 var cids = [item.circleId]
                 cids.append(contentsOf: known.filter { $0 != item.circleId })
                 let opened: Data? = await engine.run { s in
@@ -8868,9 +8945,10 @@ final class FeedStore: ObservableObject {
                     HavenLog.relay("\(replace ? "replaced" : "enrolled") \(list.count) members of \(circleId) at \(hex.prefix(8))")
                 }
             }
+            let didLand = landed
             await MainActor.run { [weak self] in
-                self?.lastEnrollLanded[circleId] = landed
-                if landed { self?.lastEnrollMembers[circleId] = memberSet }
+                self?.lastEnrollLanded[circleId] = didLand
+                if didLand { self?.lastEnrollMembers[circleId] = memberSet }
             }
         }
     }
@@ -8996,7 +9074,8 @@ final class FeedStore: ObservableObject {
             var payload = Data()
             lpAppend(&payload, Data(p.circleId.utf8))
             payload.append(p.sealed)                    // [LP cid][sealed] — frame 19's layout
-            Task { await self.handleRelayNode(payload) }
+            let frame = payload
+            Task { await self.handleRelayNode(frame) }
         }
     }
 
@@ -11688,14 +11767,13 @@ final class FeedStore: ObservableObject {
         // is suppressed (foreground, deduped, unauthorized). Same event id as the engine pull.
         ActivityStore.shared.noteFeedItem(newest, circleId: circleId)
         let name = ContactsStore.shared.name(forNodePrefix: newest.authorShort) ?? "Someone"
-        if CircleSettingsStore.shared.biometricRequired(circleId) {
-            NotificationManager.shared.notify(title: "Haven", body: "New activity", dedupeKey: newest.id,
-                                              deepLink: DeepLink.interactionLink(circleId: circleId, postId: newest.id))
-            return
-        }
-        let body = newest.story ? "shared a story" : (newest.body.isEmpty ? "sent you media" : newest.body)
-        let title = circleId.hasPrefix("dm:") ? name : "\(name) in your circle"
-        NotificationManager.shared.notify(title: title, body: body, dedupeKey: newest.id,
+        // A locked circle shows only "New activity"; otherwise the notification-privacy level
+        // (Settings) caps the banner exactly as the NSE does for pushes.
+        let banner = LocalBannerPrivacy.banner(name: name, isDM: circleId.hasPrefix("dm:"), isStory: newest.story,
+                                         body: newest.body,
+                                         locked: CircleSettingsStore.shared.biometricRequired(circleId),
+                                         detail: SharedNotificationPrivacy.detail)
+        NotificationManager.shared.notify(title: banner.title, body: banner.body, dedupeKey: newest.id,
                                           deepLink: DeepLink.interactionLink(circleId: circleId, postId: newest.id))
     }
 
@@ -11787,14 +11865,13 @@ final class FeedStore: ObservableObject {
         let name = ContactsStore.shared.name(forNodePrefix: newest.authorShort) ?? "Someone"
         // A biometric-locked circle must not spill its content (or even who/where) onto the lock
         // screen — mirror the NSE's redaction for this in-process notification path too.
-        if CircleSettingsStore.shared.biometricRequired(circleId) {
-            NotificationManager.shared.notify(title: "Haven", body: "New activity", dedupeKey: newest.id,
-                                              deepLink: DeepLink.interactionLink(circleId: circleId, postId: newest.id))
-            return
-        }
-        let body = newest.story ? "shared a story" : (newest.body.isEmpty ? "sent you media" : newest.body)
-        let title = circleId.hasPrefix("dm:") ? name : "\(name) in your circle"
-        NotificationManager.shared.notify(title: title, body: body, dedupeKey: newest.id,
+        // A locked circle shows only "New activity"; otherwise the notification-privacy level
+        // (Settings) caps the banner exactly as the NSE does for pushes.
+        let banner = LocalBannerPrivacy.banner(name: name, isDM: circleId.hasPrefix("dm:"), isStory: newest.story,
+                                         body: newest.body,
+                                         locked: CircleSettingsStore.shared.biometricRequired(circleId),
+                                         detail: SharedNotificationPrivacy.detail)
+        NotificationManager.shared.notify(title: banner.title, body: banner.body, dedupeKey: newest.id,
                                           deepLink: DeepLink.interactionLink(circleId: circleId, postId: newest.id))
     }
 }

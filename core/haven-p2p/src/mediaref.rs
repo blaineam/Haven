@@ -116,6 +116,67 @@ pub fn is_synthetic(reference: &str) -> bool {
     reference.find(':').is_some_and(|i| i > 1)
 }
 
+/// The longest id we accept after a ref's kind prefix. Content addresses are 64 hex chars and the
+/// legacy UUID ids 36; the headroom is for nothing in particular, the cap is what matters.
+pub const MAX_REF_ID_LEN: usize = 128;
+
+fn is_safe_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= MAX_REF_ID_LEN
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// Is `reference` a well-formed, fetchable media ref — one that is safe to use as (part of) a file
+/// name or a storage key?
+///
+/// Refs come from peers, inside signed events, and every client turns them into file names. So the
+/// shape is strict: a known kind prefix (`img_` `vid_` `aud_` `file_`, or the legacy `i:` `v:` `a:`)
+/// followed by 1–[`MAX_REF_ID_LEN`] characters of `[0-9A-Za-z_-]`, or a kindless lowercase sha-256
+/// hex digest (the pre-parity desktop/Android scheme). Anything else — separators, dots, NUL, an
+/// absolute path, an empty id, an over-long id — is not a media ref. Every ref any client mints
+/// (content addresses, the iOS `img_<UUID>` ids) passes.
+///
+/// This is the ONE validator: the engine applies it at ingest, the desktop store before building a
+/// path, and the apps call it through the FFI (`media_ref_is_safe`).
+pub fn is_safe(reference: &str) -> bool {
+    for p in PREFIXES {
+        if let Some(rest) = reference.strip_prefix(p) {
+            return is_safe_id(rest);
+        }
+    }
+    is_sha256_hex(reference)
+}
+
+/// Variant markers that name two fetchable refs: `<scheme><ref>:<ref>` (see `mediavariants`).
+const PAIR_MARKERS: [&str; 4] = ["poster:", "thumb:", "preview:", "orig:"];
+
+/// May this entry stay in a received event's `media` list?
+///
+/// A fetchable ref must pass [`is_safe`]. A variant marker (`poster:`/`thumb:`/`preview:`/`orig:`)
+/// must name two safe refs (either may be a legacy `i:`-style ref, so every split point is tried).
+/// Other synthetic entries (`geo:` location pins, and schemes a newer client may add) are never
+/// fetched or stored as files by any client, so they are kept as long as they carry no control
+/// character, no path separator and no `..` (a `geo:` label may contain `/`) and stay a sane length.
+pub fn is_acceptable_entry(entry: &str) -> bool {
+    if is_safe(entry) {
+        return true;
+    }
+    if !is_synthetic(entry) || entry.len() > 1024 || entry.chars().any(char::is_control) {
+        return false;
+    }
+    for m in PAIR_MARKERS {
+        if let Some(rest) = entry.strip_prefix(m) {
+            return rest
+                .match_indices(':')
+                .any(|(i, _)| is_safe(&rest[..i]) && is_safe(&rest[i + 1..]));
+        }
+    }
+    if entry.starts_with("geo:") {
+        return true;
+    }
+    !entry.contains('/') && !entry.contains('\\') && !entry.contains("..")
+}
+
 /// True if `reference` is a content address we can hold bytes to account for — i.e. its bare id is a
 /// sha-256 hex digest. False for the legacy UUID refs iOS minted (nothing to check against) and for
 /// synthetic attachments (no bytes at all). This is the migration hinge: verifiable refs are
@@ -233,6 +294,45 @@ mod tests {
         // Poster/original markers are multi-char schemes → synthetic, not fetchable.
         assert!(is_synthetic("poster:vid_abc:img_def"));
         assert!(is_synthetic("orig:vid_opt:vid_orig"));
+    }
+
+    #[test]
+    fn safe_refs_accept_every_minted_shape() {
+        for kind in [MediaKind::Image, MediaKind::Video, MediaKind::Audio, MediaKind::File] {
+            assert!(is_safe(&mint(kind, b"x")));
+        }
+        assert!(is_safe("img_7E1B4A2C-9F3D-4E5A-8B6C-1D2E3F4A5B6C")); // iOS UUID id
+        assert!(is_safe(&format!("v:{}", sha256_hex(b"x"))));
+        assert!(is_safe("i:photo-b"));
+        assert!(is_safe(&sha256_hex(b"x"))); // kindless content hash
+        assert!(is_safe(&format!("img_{}", "a".repeat(MAX_REF_ID_LEN))));
+    }
+
+    #[test]
+    fn unsafe_refs_are_rejected() {
+        let long = format!("img_{}", "a".repeat(MAX_REF_ID_LEN + 1));
+        for bad in [
+            "", "img_", "../x", "/etc/passwd", "a/../../b", "..\\x", "img_../x", "img_a/b", "img_a\\b",
+            "img_..", "img_a.b", "img_a\0b", "vid_ a", "C:\\x", "deadbeef", "x", "geo", &long,
+        ] {
+            assert!(!is_safe(bad), "{bad:?} must not be a safe ref");
+        }
+    }
+
+    #[test]
+    fn media_entries_keep_markers_and_pins_but_drop_traversal() {
+        assert!(is_acceptable_entry("img_abc"));
+        assert!(is_acceptable_entry("thumb:img_a:img_b"));
+        assert!(is_acceptable_entry("thumb:i:photo-b:i:thumb-b"));
+        assert!(is_acceptable_entry("poster:vid_v:img_p"));
+        assert!(is_acceptable_entry("orig:vid_o:vid_x"));
+        assert!(is_acceptable_entry("geo:37.7,-122.4,Main St / 5th Ave"));
+        for bad in [
+            "../x", "/etc/passwd", "a/../../b", "..\\x", "", "poster:vid_v:../p", "thumb:../a:img_b",
+            "preview:img_a", "geo:1,2,a\nb", "../x:y", "zzz:a/b", "zzz:..",
+        ] {
+            assert!(!is_acceptable_entry(bad), "{bad:?} must be dropped");
+        }
     }
 
     #[test]

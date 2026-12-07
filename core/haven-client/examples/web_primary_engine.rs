@@ -212,7 +212,7 @@ async fn run() -> AnyResult<()> {
                 continue;
             }
             if let Some(uri) = line.strip_prefix("!connect ") {
-                println!("CONNECTING {}", engine.connect_by_link(uri.trim().to_string()));
+                println!("CONNECTING {}", engine.connect_by_link(uri.trim().to_string(), true));
                 continue;
             }
             // `!web on|off` states this account's position on web devices in the circle

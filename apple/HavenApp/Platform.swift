@@ -154,11 +154,28 @@ enum PlatformPasteboard {
             [["public.utf8-plain-text": value]],
             options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(60)])
         #else
+        // macOS has no expiring pasteboard item. Mark it CONCEALED + TRANSIENT (the nspasteboard.org
+        // convention clipboard managers and Universal Clipboard history honour: don't record, don't
+        // show), then clear it after the same 60 s — but only if the pasteboard still holds exactly
+        // what we put there (changeCount unchanged), never something the user copied since.
         let pb = NSPasteboard.general
         pb.clearContents()
+        pb.declareTypes([.string, secretConcealedType, secretTransientType], owner: nil)
         pb.setString(value, forType: .string)
+        pb.setString("", forType: secretConcealedType)
+        pb.setString("", forType: secretTransientType)
+        let stamp = pb.changeCount
+        DispatchQueue.main.asyncAfter(deadline: .now() + secretLifetime) {
+            if NSPasteboard.general.changeCount == stamp { NSPasteboard.general.clearContents() }
+        }
         #endif
     }
+
+    #if !canImport(UIKit)
+    static let secretLifetime: TimeInterval = 60
+    static let secretConcealedType = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+    static let secretTransientType = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
+    #endif
 }
 
 // MARK: - Idle timer (keep a Mac serving while the relay is hosted)

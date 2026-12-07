@@ -5868,12 +5868,65 @@ impl Engine {
 
     // ---- connect / handshake ------------------------------------------------------------
 
-    pub fn connect_by_link(self: &Arc<Self>, uri: String) -> bool {
+    /// Read a `haven://` / reach-me link WITHOUT acting on it: who it names, the safety words to
+    /// compare out loud, and whether that account is someone I removed or blocked. No side effects —
+    /// nothing is stored, sent or cleared. `None` when the text is not a reach-me link.
+    ///
+    /// A link can arrive from anywhere (a tapped URL, a QR code, a paste), so the UI shows this and
+    /// asks before calling [`Self::connect_by_link`] with `confirmed = true`.
+    pub fn preview_link(&self, uri: String) -> Option<LinkPreview> {
+        let trimmed = uri.trim().to_string();
+        let info = parse_link(trimmed.clone()).ok()?;
+        let id = info.id_hex.to_lowercase();
+        let (contact_name, is_contact, is_blocked, contact_removed) = {
+            let p = self.prefs.lock();
+            let c = p.contacts.iter().find(|c| c.id_hex.eq_ignore_ascii_case(&id));
+            (
+                c.map(|c| c.name.clone()).filter(|n| !n.is_empty()),
+                c.is_some(),
+                p.blocked.iter().any(|b| b.eq_ignore_ascii_case(&id)),
+                p.is_contact_removed(&id),
+            )
+        };
+        let is_removed = contact_removed || self.is_removed_from_circle(DEFAULT_CIRCLE, &id);
+        Some(LinkPreview {
+            safety_words: safety_words(&info.verification_hex),
+            is_self: self.node_id_hex().eq_ignore_ascii_case(&id),
+            display_name: contact_name,
+            is_contact,
+            is_blocked,
+            is_removed,
+            is_removed_or_blocked: is_blocked || is_removed,
+            has_invite_ticket: Self::friend_invite_extract(&trimmed).is_some(),
+            id_hex: id,
+            verification_hex: info.verification_hex,
+        })
+    }
+
+    /// Connect to the account a reach-me link names — ONLY once the user has confirmed it.
+    ///
+    /// `confirmed = false` does nothing and returns false: a link alone (a tapped URL, a QR code)
+    /// must never connect, clear a removal, or accept a ticketed invite. Show [`Self::preview_link`]
+    /// first and call again with `confirmed = true` from the user's explicit "Connect".
+    ///
+    /// Confirmed, this is a deliberate (re-)add: a removal tombstone for that account is lifted and
+    /// the hello is sent. A BLOCKED account is never connected here, confirmed or not — the user
+    /// unblocks it explicitly first (`unblock`). Returns whether a connection attempt was started.
+    pub fn connect_by_link(self: &Arc<Self>, uri: String, confirmed: bool) -> bool {
+        if !confirmed {
+            return false;
+        }
         let trimmed = uri.trim().to_string();
         let info = match parse_link(trimmed.clone()) {
             Ok(i) => i,
             Err(_) => return false,
         };
+        let id = info.id_hex.to_lowercase();
+        if self.node_id_hex().eq_ignore_ascii_case(&id)
+            || self.prefs.lock().blocked.iter().any(|b| b.eq_ignore_ascii_case(&id))
+        {
+            return false;
+        }
         // Scanning/pasting an invite is a DELIBERATE add: clear any old removal tombstone, or their
         // hellos stay dropped (handshake guard) and self-sync re-severs them (re-add never sticks).
         self.clear_circle_removal(DEFAULT_CIRCLE, &info.id_hex);
@@ -6848,7 +6901,7 @@ impl Engine {
             self.dyn_state.lock().parked_relay_announces.park(&circle_id, &sealed, now_ms());
             return None;
         };
-        let announcer_hex = opened.sender_hex.to_lowercase(); // authenticated envelope sender (account id)
+        let announcer_hex = opened.sender_hex.to_lowercase(); // signature-proven sender, or empty
         let text = String::from_utf8_lossy(&opened.data).trim().to_string();
         // Extended announce: JSON {node, urls, token, derp, turn, turnUser, turnPass}.
         // Legacy announces are the bare 64-hex id.
@@ -6908,12 +6961,15 @@ impl Engine {
             // deleted — but which is still RUNNING somewhere (an old docker container, a forgotten
             // daemon) — bounced back within one sync tick, forever. Non-owner announces of a tombstoned
             // relay are dropped; brand-new relays still auto-pool below. iOS/Android parity.
-            let announcer_owns_relay = node_hex == announcer_hex
-                || self
+            // `announcer_hex` is empty unless the envelope's signature proved who sent it — any
+            // member can seal an announce under the circle key and write any sender into the header.
+            let announcer_owns_relay = !announcer_hex.is_empty()
+                && (node_hex == announcer_hex
+                    || self
                     .social
                     .device_node_ids_for(announcer_hex.clone())
                     .iter()
-                    .any(|d| d.to_lowercase() == node_hex);
+                    .any(|d| d.to_lowercase() == node_hex));
             let mut p = self.prefs.lock();
             let is_forgotten = p.suppressed_relays.contains(&node_hex);
             let is_inactive = !p.relay_is_active(&node_hex);
@@ -14975,6 +15031,56 @@ mod round_trip_tests {
         assert_eq!((index, total), (0, 1));
         assert_eq!(bob.open_media(chunk[off..].to_vec()), Some(blob), "bob reassembles + decrypts the media");
     }
+}
+
+/// What a reach-me link names, read without acting on it ([`Engine::preview_link`]). The UI shows
+/// it in the confirm sheet before calling `connect_by_link(uri, true)`.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct LinkPreview {
+    /// The account the link names (lowercase hex).
+    pub id_hex: String,
+    /// The link's verification fingerprint (hex).
+    pub verification_hex: String,
+    /// Four words derived from the fingerprint — same words as the Apple/Android apps show.
+    pub safety_words: Vec<String>,
+    /// The name I already know them by, when they are (or were) a contact.
+    pub display_name: Option<String>,
+    /// The link is my own.
+    pub is_self: bool,
+    /// Already a contact.
+    pub is_contact: bool,
+    /// I blocked this account. `connect_by_link` refuses it until the user unblocks.
+    pub is_blocked: bool,
+    /// I removed this account (from my contacts or my main circle). Connecting re-adds them.
+    pub is_removed: bool,
+    /// `is_blocked || is_removed` — the sheet should say so plainly.
+    pub is_removed_or_blocked: bool,
+    /// The link carries an offline invite ticket (`?t=`), accepted on confirm.
+    pub has_invite_ticket: bool,
+}
+
+/// The safety words for a verification fingerprint: the first four bytes, each mapped onto a fixed
+/// word list. Byte-for-byte the same as Apple's `SafetyWords.words(fromHex:)`.
+pub fn safety_words(verification_hex: &str) -> Vec<String> {
+    const LIST: [&str; 76] = [
+        "apple", "amber", "anchor", "aspen", "basil", "bay", "bear", "berry",
+        "birch", "bloom", "breeze", "brook", "cedar", "clay", "clover", "cloud",
+        "coral", "cove", "crane", "daisy", "dawn", "deer", "dove", "dune",
+        "ember", "fern", "finch", "fox", "frost", "garden", "grove", "harbor",
+        "hazel", "heron", "honey", "ivy", "lake", "lark", "leaf", "lily",
+        "lotus", "maple", "meadow", "mint", "moon", "moss", "olive", "otter",
+        "panda", "peach", "pearl", "pine", "poppy", "quail", "rain", "reed",
+        "river", "robin", "sage", "shell", "sky", "snow", "sparrow", "spruce",
+        "stone", "storm", "sun", "swan", "thistle", "tide", "topaz", "tulip",
+        "vale", "violet", "willow", "wren",
+    ];
+    verification_hex
+        .as_bytes()
+        .chunks(2)
+        .filter_map(|c| std::str::from_utf8(c).ok().and_then(|h| u8::from_str_radix(h, 16).ok()))
+        .take(4)
+        .map(|b| LIST[b as usize % LIST.len()].to_string())
+        .collect()
 }
 
 /// Where "Message the author" should take the user, and what should be WAITING there — the thread id,

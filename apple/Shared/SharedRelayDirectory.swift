@@ -152,6 +152,8 @@ enum SharedPushMediaScratch {
 enum SharedPushPrefetch {
     /// Hard total cap on prefetched media per push (sealed bytes). Thumbs/posters by contract.
     static let mediaBudget = 4 * 1024 * 1024
+    /// Cap on one prefetched mailbox envelope (sealed bytes). A bigger one waits for the app.
+    static let envelopeLimit = 4 * 1024 * 1024
 
     static func run(circleId: String, mailboxKey: String?, mediaRefs: [String], skipEnvelope: Bool) async {
         let ifaces = SharedRelayDirectory.interfaces(for: circleId)
@@ -159,15 +161,15 @@ enum SharedPushPrefetch {
         if !skipEnvelope, let mk = mailboxKey,
            mk.hasPrefix("haven/mailbox/\(circleId)/"),          // hint sanity — never a free fetch
            !SharedRelayDirectory.recentlyFetched(mk) {
-            if let env = await get(ifaces, seed: seed, key: mk), !env.isEmpty {
+            if let env = await get(ifaces, seed: seed, key: mk, limit: envelopeLimit), !env.isEmpty {
                 SharedInbox.append(env: env)                    // app ingests on next open
                 SharedRelayDirectory.markFetched(mk)
             }
         }
         var budget = mediaBudget
         for ref in mediaRefs.prefix(4) where budget > 0 {
-            guard !ref.isEmpty, !SharedRelayDirectory.recentlyFetched("media:" + ref) else { continue }
-            guard let blob = await get(ifaces, seed: seed, key: "haven/media/\(ref)"),
+            guard MediaRef.isSafe(ref), !SharedRelayDirectory.recentlyFetched("media:" + ref) else { continue }
+            guard let blob = await get(ifaces, seed: seed, key: "haven/media/\(ref)", limit: budget),
                   !blob.isEmpty, blob.count <= budget,
                   !blob.starts(with: Data("HVCHUNK1".utf8))     // chunked manifest → app-side fetch
             else { continue }
@@ -181,7 +183,7 @@ enum SharedPushPrefetch {
     /// one-shot nonce (a reused header is a replay and the relay refuses it). Short timeout: the
     /// whole prefetch lives inside the NSE's ~10s slice of its budget.
     private static func get(_ ifaces: [SharedRelayDirectory.RelayInterface],
-                            seed: Data, key: String) async -> Data? {
+                            seed: Data, key: String, limit: Int) async -> Data? {
         guard !HavenNet.offline else { return nil }   // HAVEN_NO_NET: no prefetch from the extension
         let enc = key.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? key
         for iface in ifaces {
@@ -192,12 +194,31 @@ enum SharedPushPrefetch {
                                                      key: key, body: Data()) else { continue }
                 var req = URLRequest(url: url, timeoutInterval: 8)
                 req.setValue(auth, forHTTPHeaderField: "Authorization")
-                guard let (data, resp) = try? await HavenHTTP.session.data(for: req),
-                      (200...299).contains((resp as? HTTPURLResponse)?.statusCode ?? 0),
-                      !data.isEmpty else { continue }
+                guard let data = await boundedBody(req, limit: limit), !data.isEmpty else { continue }
                 return data
             }
         }
         return nil
+    }
+
+    /// GET with a byte ceiling enforced WHILE the body streams: a declared Content-Length over the
+    /// limit is refused before reading, and an undeclared (or lying) body is cut off the moment it
+    /// passes the limit — the extension's memory is small and a relay is not trusted to be polite.
+    static func boundedBody(_ req: URLRequest, limit: Int) async -> Data? {
+        guard limit > 0, let (bytes, resp) = try? await HavenHTTP.session.bytes(for: req) else { return nil }
+        guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+              BodyLimit.acceptsDeclared(http.expectedContentLength, limit: limit) else {
+            bytes.task.cancel()
+            return nil
+        }
+        var out = Data()
+        if http.expectedContentLength > 0 { out.reserveCapacity(Int(http.expectedContentLength)) }
+        do {
+            for try await b in bytes {
+                out.append(b)
+                if out.count > limit { bytes.task.cancel(); return nil }
+            }
+        } catch { return nil }
+        return out
     }
 }

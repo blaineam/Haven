@@ -240,4 +240,17 @@ final class ZipReaderTests: XCTestCase {
         defer { zip?.close() }
         XCTAssertTrue(zip?.entries.isEmpty ?? true)
     }
+
+    func testHostileSizesAreRefusedNotTrapped() throws {
+        let zip = try XCTUnwrap(open(build([E(name: "a", data: Data("alpha".utf8))])))
+        defer { zip.close() }
+        let real = try XCTUnwrap(zip.entry(named: "a"))
+        // A compressed size that cannot be an Int (or is absurd) must come back nil, never crash.
+        for size in [UInt64.max, UInt64(Int.max) + 1, ZipReader.maxEntryBytes * 4] {
+            let lying = ZipReader.Entry(name: "a", compressedSize: size, uncompressedSize: real.uncompressedSize,
+                                        method: 0, crc32: real.crc32, localHeaderOffset: real.localHeaderOffset)
+            XCTAssertNil(zip.data(for: lying))
+        }
+        XCTAssertEqual(zip.data(for: real), Data("alpha".utf8))
+    }
 }

@@ -537,6 +537,8 @@ struct FeedView: View {
                         .accessibilityIdentifier("circleMembers")
                         .buttonStyle(HavenGlassIcon())
                         .accessibilityLabel("Manage circle")
+                        // Managing a locked circle waits until it is unlocked.
+                        .disabled(!CircleLockPolicy.managementVisible(isLocked: gate.isLocked(store.activeCircleId)))
                 }
             }
             .sheet(isPresented: $showActivity) {

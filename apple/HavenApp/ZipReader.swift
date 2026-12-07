@@ -61,13 +61,17 @@ struct ZipReader {
               u32(head, 0) == 0x04034b50 else { return nil }
         let nameLen = UInt64(u16(head, 26))
         let extraLen = UInt64(u16(head, 28))
-        let start = entry.localHeaderOffset + 30 + nameLen + extraLen
-        guard let raw = read(at: start, count: Int(entry.compressedSize)) else { return nil }
+        // Sizes and offsets come straight from the archive: checked arithmetic, never a trap. Deflate
+        // can expand incompressible data a little, so the compressed cap is the entry cap plus slack.
+        let (start, overflow) = entry.localHeaderOffset.addingReportingOverflow(30 + nameLen + extraLen)
+        guard !overflow, entry.compressedSize <= Self.maxEntryBytes + Self.maxEntryBytes / 64,
+              let count = Int(exactly: entry.compressedSize),
+              let raw = read(at: start, count: count) else { return nil }
 
         let out: Data?
         switch entry.method {
         case 0:  out = raw
-        case 8:  out = Self.inflate(raw, expected: Int(entry.uncompressedSize))
+        case 8:  out = Int(exactly: entry.uncompressedSize).flatMap { Self.inflate(raw, expected: $0) }
         default: out = nil          // we never write anything else, and nothing else appears in practice
         }
         guard let result = out, UInt64(result.count) == entry.uncompressedSize else { return nil }
@@ -138,7 +142,8 @@ struct ZipReader {
         guard (try? h.seek(toOffset: z64At)) != nil,
               let rec = try? h.read(upToCount: 56), rec.count == 56,
               u32(rec, 0) == 0x06064b50 else { return nil }
-        return (u64(rec, 48), Int(u64(rec, 32)))
+        // The entry count only sizes a reservation; clamp it rather than trap on a hostile value.
+        return (u64(rec, 48), Int(clamping: min(u64(rec, 32), UInt64(Int32.max))))
     }
 
     private static func readCentralDirectory(_ h: FileHandle, at offset: UInt64, count: Int) -> [Entry]? {

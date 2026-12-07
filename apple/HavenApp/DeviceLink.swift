@@ -91,7 +91,7 @@ struct LinkDeviceView: View {
                                 .screenshotProtected()   // the QR encodes the full identity (H2)
                         }
                         Button {
-                            PlatformPasteboard.string = code
+                            PlatformPasteboard.setSecret(code)   // local-only + expiring (it grants the identity)
                             copied = true
                         } label: {
                             Label(copied ? "Copied" : "Copy link code", systemImage: copied ? "checkmark" : "doc.on.doc")
@@ -161,7 +161,7 @@ struct EnrollDeviceView: View {
                                 .padding(12).background(.white, in: RoundedRectangle(cornerRadius: 16))
                                 .screenshotProtected()   // one-time, but still an authorization credential (H2)
                             Button {
-                                PlatformPasteboard.string = code
+                                PlatformPasteboard.setSecret(code)   // local-only + expiring (a device-link grant)
                                 copied = true
                             } label: {
                                 Label(copied ? "Copied" : "Copy link code", systemImage: copied ? "checkmark" : "doc.on.doc")

@@ -251,7 +251,7 @@ final class TransportCloudflaredTests: XCTestCase {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let args = dir.appendingPathComponent("args.txt")
         let bin = dir.appendingPathComponent("cloudflared")
-        try "#!/bin/sh\nprintf '%s\\n' \"$@\" > '\(args.path)'\n\(body)\n".write(to: bin, atomically: true, encoding: .utf8)
+        try "#!/bin/sh\nprintf '%s\\n' \"$@\" \"env:TUNNEL_TOKEN=${TUNNEL_TOKEN}\" > '\(args.path)'\n\(body)\n".write(to: bin, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bin.path)
         return (bin, args)
     }
@@ -311,7 +311,10 @@ final class TransportCloudflaredTests: XCTestCase {
         XCTAssertTrue(tunnel.expectsLiveConnector)
         XCTAssertNotNil(tunnel.mainLogPath)
         let given = try String(contentsOf: args, encoding: .utf8).split(separator: "\n").map(String.init)
-        XCTAssertTrue(given.contains("run") && given.contains("--token") && given.contains("tok-123"), "\(given)")
+        XCTAssertTrue(given.contains("run"), "\(given)")
+        // The token reaches cloudflared through its environment, never the (world-readable) argv.
+        XCTAssertFalse(given.contains("--token") || given.contains("tok-123"), "\(given)")
+        XCTAssertTrue(given.contains("env:TUNNEL_TOKEN=tok-123"), "\(given)")
         XCTAssertTrue(given.contains("--no-autoupdate") && given.contains("http2"), "a connector that must not update itself or use UDP")
         tunnel.setFrontDoorLayout(pathProxy: true, localPort: 8675)
         tunnel.stop()

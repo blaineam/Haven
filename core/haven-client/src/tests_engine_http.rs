@@ -513,7 +513,7 @@ async fn a_hello_parked_on_the_relay_reaches_a_recipient_who_polls_and_is_not_of
     let (b, _) = new_engine(232);
     wire_to(&a, &stub).await;
     wire_to(&b, &stub).await;
-    assert!(a.connect_by_link(b.invite_uri()));
+    assert!(a.connect_by_link(b.invite_uri(), true));
     let hello = a.hello_payload(DEFAULT_CIRCLE).expect("hello");
     let bh = b.node_id_hex();
 

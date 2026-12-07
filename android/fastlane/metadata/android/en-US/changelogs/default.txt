@@ -1,4 +1,5 @@
-2.3.1 — Less location access.
-• On Android 13 and later, Haven no longer has permission to read your precise location.
-• Adding a place to a post uses your approximate location, only when you tap the pin.
-• Android 10 to 12 still ask for precise location for Nearby sharing, because those versions require it.
+2.3.2 — Stronger privacy protections.
+• Your circles’ keys and history are now stored encrypted on your device and kept out of backups.
+• Locked circles lock again after you leave the app, and stay hidden in screenshots and Recents.
+• Calls started by the assistant now ask first.
+• Safer handling of shared files, links and photos.

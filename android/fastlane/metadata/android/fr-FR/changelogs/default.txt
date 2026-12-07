@@ -1,4 +1,5 @@
-2.3.1 — Moins d’accès à la position.
-• Sur Android 13 et plus, Haven n’a plus l’autorisation de lire votre position exacte.
-• Ajouter un lieu à une publication utilise votre position approximative, uniquement quand vous touchez l’épingle.
-• Android 10 à 12 demandent toujours la position exacte pour le partage à proximité, car ces versions l’exigent.
+2.3.2 — Une meilleure protection de votre vie privée.
+• Les clés et l’historique de vos cercles sont désormais chiffrés sur votre appareil et exclus des sauvegardes.
+• Les cercles verrouillés se reverrouillent quand vous quittez l’app et restent masqués dans les captures et les Récents.
+• Les appels lancés par l’assistant demandent désormais confirmation.
+• Gestion plus sûre des fichiers, liens et photos partagés.

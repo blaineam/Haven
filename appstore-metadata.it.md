@@ -35,24 +35,25 @@ privato,crittografato,famiglia,amici,messaggi sicuri,offline,chiamate,senza pubb
 Novità della 2.0: il tuo relay fa il lavoro pesante con foto e video, così il telefono resta fresco, e vedi sempre chi raggiunge un post. Sempre gratis.
 
 ## whats_new
-2.3.1 — Tutte le emoji, le tue emoji e le GIF.
-• Reagisci con qualsiasi emoji esistente, con ricerca e tonalità della pelle.
-• Aggiungi le tue emoji a un cerchio, anche animate, e usale in post, risposte, messaggi e reazioni. Chiunque nel cerchio può aggiungerne.
-• Incolla una GIF dalla tastiera o salva le preferite per riutilizzarle. Le GIF si animano per un momento e poi si fermano. Tocca per riavviarle o scegli quanto si muovono in Impostazioni › Movimento.
-• Chi gestisce un relay può condividere un set di emoji con tutti quelli che lo usano.
-• Corretto un arresto anomalo che poteva verificarsi quando l’orologio del dispositivo veniva corretto.
-• La foto di una storia ora esce come la mostrava il mirino, non girata di lato.
+2.3.2 — Maggiore protezione della tua privacy.
+• Disattivare il blocco di un cerchio ora richiede Face ID o il tuo codice, e i cerchi bloccati restano nascosti su Apple Watch.
+• Notifiche e chiamate da persone bloccate o sconosciute non possono più spacciarsi per qualcun altro.
+• I link di invito ora chiedono conferma prima di collegarti.
+• Le chiavi e la cronologia dei tuoi cerchi sono ora salvate cifrate sul tuo dispositivo.
+• Gestione più sicura di file, link e foto condivisi e relay più robusti.
 
 ## whats_new_macos
-2.3.1 — Corretto un arresto anomalo.
-• Corretto un arresto anomalo che poteva verificarsi quando l’orologio del dispositivo veniva corretto.
+2.3.2 — Maggiore protezione della tua privacy.
+• Disattivare il blocco di un cerchio ora richiede Touch ID o la tua password.
+• I link di invito ora chiedono conferma prima di collegarti.
+• Le chiavi e la cronologia dei tuoi cerchi sono ora salvate cifrate sul tuo dispositivo.
+• Gestione più sicura di file, link e foto condivisi e relay più robusti.
 
 ## whats_new_windows
-2.3.0 — Tutte le emoji, le tue emoji e le GIF.
-• Reagisci con qualsiasi emoji esistente, con ricerca e tonalità della pelle.
-• Aggiungi le tue emoji a un cerchio, anche animate, e usale in post, risposte, messaggi e reazioni. Chiunque nel cerchio può aggiungerne.
-• Incolla una GIF dalla tastiera o salva le preferite per riutilizzarle. Le GIF si animano per un momento e poi si fermano. Tocca per riavviarle o scegli quanto si muovono in Impostazioni › Movimento.
-• Chi gestisce un relay può condividere un set di emoji con tutti quelli che lo usano.
+2.3.2 — Maggiore protezione della tua privacy.
+• I link di invito ora chiedono conferma prima di collegarti.
+• Le chiavi e la cronologia dei tuoi cerchi sono ora salvate cifrate sul tuo dispositivo.
+• Gestione più sicura di file, link e foto condivisi e relay più robusti.
 
 ## marketing_url
 https://wemiller.com/apps/haven/

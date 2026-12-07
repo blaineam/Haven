@@ -1,4 +1,5 @@
-2.3.1 — Meno accesso alla posizione.
-• Su Android 13 e successivi, Haven non ha più il permesso di leggere la tua posizione precisa.
-• Aggiungere un luogo a un post usa la posizione approssimativa, solo quando tocchi la puntina.
-• Android 10–12 chiedono ancora la posizione precisa per la condivisione nelle vicinanze, perché queste versioni la richiedono.
+2.3.2 — Maggiore protezione della tua privacy.
+• Le chiavi e la cronologia dei tuoi cerchi sono ora cifrate sul tuo dispositivo e escluse dai backup.
+• I cerchi bloccati si bloccano di nuovo quando esci dall’app e restano nascosti negli screenshot e nei Recenti.
+• Le chiamate avviate dall’assistente ora chiedono conferma.
+• Gestione più sicura di file, link e foto condivisi.

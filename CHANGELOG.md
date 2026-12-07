@@ -9,6 +9,52 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+## 2.3.2 (2026-12-07)
+
+A security hardening release, from our own review of every app, the core and the relay. Nothing here
+changes how circles, posts or calls work day to day.
+
+### Security
+- **Files and links from other members are checked before they touch your device's storage.** A
+  member of one of your circles could send a post whose attachment reference was written to point
+  somewhere other than Haven's media folder, which could make the app delete its own files. References
+  are now validated where posts arrive, again where files are read and written (Android, Apple and
+  desktop), and anything unexpected is dropped. Existing saved posts are untouched.
+- **Circle keys and history are stored encrypted on the device** (Android, iPhone, iPad, Mac, Windows,
+  Linux). They were previously plain files next to the encrypted media. Existing data is migrated in
+  place after a verified read-back; if the device's key store is unavailable Haven keeps the old file
+  and waits instead of starting over. Android now also stays out of device-to-device transfer, and the
+  Apple state files and decrypted media are marked out of backups where the setting allows it.
+- **Changing a circle's lock needs Face ID or your passcode** (it could be switched off from the
+  circle's settings without it), and a locked circle's settings, members and rename are locked with it.
+  The Apple Watch now honours locked circles and notification privacy; Android circles re-lock after you
+  leave the app and are hidden from screenshots and Recents.
+- **Notifications and calls can no longer claim to be someone else.** The banner name and the caller
+  now come from your own contacts, and a signed push from a blocked or unknown account is shown
+  generically.
+- **Invite links ask before connecting you** on desktop and the web client (they connected on open,
+  and could bring back someone you had removed). A blocked person's link stays blocked.
+- **A forged "relay owner" announce from a circle member is rejected**, a forged direct message can no
+  longer use up a real message's key, and a malformed sender id can no longer crash the engine.
+- **Assistant calls on Android ask first**, and the share target no longer accepts the app's own files.
+- **Relays** (operators): invite, discovery and roster storage is capped and expires; per-connection
+  and per-address limits and timeouts; a member-taught node can no longer read other accounts' sync
+  data; forwarding for non-members is limited to members; replay checks ignore hex letter case; the TURN
+  relay refuses loopback and local-service peers. The relay no longer prints circle ids or the interface
+  token anywhere, logs nothing from cloudflared, and Docker runs it as a non-root user with no default
+  credentials. See `docs/RELAY-AND-DEPLOY.md`.
+- **Desktop and web:** song artwork loads only from Apple, profile links open only as https or mail, the
+  desktop CSP is tighter, a public-computer web session keeps its notes out of long-lived storage, file
+  reads are limited to files you chose, and the cloudflared download is checksum-pinned.
+- **Dependencies and releases:** `serde_json` is updated (a stack-overflow advisory), key material is
+  wiped on drop and no longer printed by Debug, Ed25519 signatures use strict verification, and CI now
+  pins every action to a commit, runs `cargo-deny`, and publishes `SHA256SUMS` with build provenance.
+
+### Known limits
+- Still open and tracked: per-member time-limited TURN credentials, members-only DERP, create-only
+  media storage on relays, replay protection for notification frames, and serving the web client from
+  its own origin. None of them exposes message content.
+
 ## 2.3.1 (2026-12-07)
 
 ### Changed

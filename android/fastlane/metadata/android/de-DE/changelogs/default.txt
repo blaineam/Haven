@@ -1,4 +1,5 @@
-2.3.1 — Weniger Standortzugriff.
-• Ab Android 13 hat Haven keine Berechtigung mehr für deinen genauen Standort.
-• Ein Ort in einem Beitrag nutzt deinen ungefähren Standort, nur wenn du auf die Stecknadel tippst.
-• Android 10 bis 12 fragen für das Teilen in der Nähe weiter nach dem genauen Standort, weil diese Versionen ihn verlangen.
+2.3.2 — Stärkerer Schutz deiner Privatsphäre.
+• Die Schlüssel und der Verlauf deiner Kreise werden jetzt verschlüsselt auf deinem Gerät gespeichert und aus Backups ausgenommen.
+• Gesperrte Kreise sperren sich wieder, wenn du die App verlässt, und bleiben in Screenshots und der Übersicht verborgen.
+• Vom Assistenten gestartete Anrufe fragen jetzt zuerst nach.
+• Sicherer Umgang mit geteilten Dateien, Links und Fotos.

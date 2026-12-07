@@ -35,24 +35,25 @@ privat,verschlüsselt,Familie,Freunde,sicher,Messenger,offline,Anrufe,ohne Werbu
 Neu in 2.0: Dein Relay übernimmt die schwere Arbeit bei Fotos und Videos, damit dein Handy kühl bleibt – und du siehst immer genau, wen ein Beitrag erreicht. Kostenlos.
 
 ## whats_new
-2.3.1 — Alle Emoji, eigene Emoji und GIFs.
-• Reagiere mit jedem Emoji, das es gibt – mit Suche und Hautfarben.
-• Füge einem Kreis eigene Emoji hinzu, auch animierte, und nutze sie in Beiträgen, Antworten, Nachrichten und Reaktionen. Alle im Kreis können welche hinzufügen.
-• Füge ein GIF von deiner Tastatur ein oder speichere Favoriten zur Wiederverwendung. GIFs spielen kurz und ruhen dann. Tippe zum erneuten Abspielen oder lege unter Einstellungen › Bewegung fest, wie stark sie sich bewegen.
-• Wer ein Relay betreibt, kann ein Emoji-Set mit allen teilen, die es nutzen.
-• Ein Absturz wurde behoben, der auftreten konnte, wenn die Uhr deines Geräts korrigiert wurde.
-• Ein Story-Foto kommt jetzt so heraus, wie der Sucher es gezeigt hat, nicht seitlich gedreht.
+2.3.2 — Stärkerer Schutz deiner Privatsphäre.
+• Das Ausschalten der Sperre eines Kreises verlangt jetzt Face ID oder deinen Code, und gesperrte Kreise bleiben auf der Apple Watch verborgen.
+• Benachrichtigungen und Anrufe von blockierten oder unbekannten Personen können sich nicht mehr als jemand anderes ausgeben.
+• Einladungslinks fragen jetzt nach, bevor sie dich verbinden.
+• Die Schlüssel und der Verlauf deiner Kreise werden jetzt verschlüsselt auf deinem Gerät gespeichert.
+• Sicherer Umgang mit geteilten Dateien, Links und Fotos und stärkere Relays.
 
 ## whats_new_macos
-2.3.1 — Ein Absturz behoben.
-• Ein Absturz wurde behoben, der auftreten konnte, wenn die Uhr deines Geräts korrigiert wurde.
+2.3.2 — Stärkerer Schutz deiner Privatsphäre.
+• Das Ausschalten der Sperre eines Kreises verlangt jetzt Touch ID oder dein Passwort.
+• Einladungslinks fragen jetzt nach, bevor sie dich verbinden.
+• Die Schlüssel und der Verlauf deiner Kreise werden jetzt verschlüsselt auf deinem Gerät gespeichert.
+• Sicherer Umgang mit geteilten Dateien, Links und Fotos und stärkere Relays.
 
 ## whats_new_windows
-2.3.0 — Alle Emoji, eigene Emoji und GIFs.
-• Reagiere mit jedem Emoji, das es gibt – mit Suche und Hautfarben.
-• Füge einem Kreis eigene Emoji hinzu, auch animierte, und nutze sie in Beiträgen, Antworten, Nachrichten und Reaktionen. Alle im Kreis können welche hinzufügen.
-• Füge ein GIF von deiner Tastatur ein oder speichere Favoriten zur Wiederverwendung. GIFs spielen kurz und ruhen dann. Tippe zum erneuten Abspielen oder lege unter Einstellungen › Bewegung fest, wie stark sie sich bewegen.
-• Wer ein Relay betreibt, kann ein Emoji-Set mit allen teilen, die es nutzen.
+2.3.2 — Stärkerer Schutz deiner Privatsphäre.
+• Einladungslinks fragen jetzt nach, bevor sie dich verbinden.
+• Die Schlüssel und der Verlauf deiner Kreise werden jetzt verschlüsselt auf deinem Gerät gespeichert.
+• Sicherer Umgang mit geteilten Dateien, Links und Fotos und stärkere Relays.
 
 ## marketing_url
 https://wemiller.com/apps/haven/

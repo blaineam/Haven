@@ -1,4 +1,5 @@
-2.3.1 — Menos acceso a la ubicación.
-• En Android 13 y posteriores, Haven ya no tiene permiso para leer tu ubicación precisa.
-• Añadir un lugar a una publicación usa tu ubicación aproximada, solo al tocar el pin.
-• Android 10 a 12 siguen pidiendo la ubicación precisa para compartir con quien está cerca, porque esas versiones la exigen.
+2.3.2 — Mayor protección de tu privacidad.
+• Las claves y el historial de tus círculos ahora se guardan cifrados en tu dispositivo y fuera de las copias de seguridad.
+• Los círculos bloqueados se vuelven a bloquear al salir de la app y siguen ocultos en capturas y en Recientes.
+• Las llamadas iniciadas por el asistente ahora piden confirmación.
+• Manejo más seguro de archivos, enlaces y fotos compartidos.

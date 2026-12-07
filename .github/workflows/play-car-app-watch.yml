@@ -16,12 +16,14 @@ on:
 
 permissions:
   contents: read
-  issues: write
 
 jobs:
   watch:
     if: vars.PLAY_CAR_APP_ALLOWED != 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write   # opens the reminder issue
     env:
       GH_TOKEN: ${{ github.token }}
     steps:

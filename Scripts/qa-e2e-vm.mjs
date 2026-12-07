@@ -51,6 +51,29 @@ function run(cmd, args, opts = {}) {
 }
 const quiet = (cmd, args, opts = {}) => spawnSync(cmd, args, { encoding: 'utf8', ...opts });
 
+// `from | to` without a shell: each side is an argv array, so no path is ever parsed as shell text.
+// Resolves to the first non-zero exit status (0 when both succeed) and the stderr of both sides.
+function pipe([fromCmd, fromArgs, fromOpts = {}], [toCmd, toArgs, toOpts = {}]) {
+  return new Promise((resolve) => {
+    const a = spawn(fromCmd, fromArgs, { stdio: ['ignore', 'pipe', 'pipe'], ...fromOpts });
+    const b = spawn(toCmd, toArgs, { stdio: ['pipe', 'inherit', 'pipe'], ...toOpts });
+    let stderr = '';
+    a.stderr.on('data', (d) => { stderr += d; process.stderr.write(d); });
+    b.stderr.on('data', (d) => { stderr += d; process.stderr.write(d); });
+    a.stdout.pipe(b.stdin);
+    b.stdin.on('error', () => { /* reported through the exit status */ });
+    const codes = [];
+    const done = (code) => {
+      codes.push(code ?? 1);
+      if (codes.length === 2) resolve({ status: codes.find((c) => c !== 0) ?? 0, stderr });
+    };
+    a.on('error', () => { b.stdin.end(); done(127); });
+    b.on('error', () => done(127));
+    a.on('close', done);
+    b.on('close', done);
+  });
+}
+
 // ── host builds ──────────────────────────────────────────────────────────────
 
 function javaHome() {
@@ -68,7 +91,10 @@ function build() {
   log('building the Apple core'); run('bash', [join(ROOT, 'apple/build-rust-xcframework.sh')]);
   log('building the stub'); run('bash', [join(ROOT, 'Scripts/qa-e2e-build-stub.sh')]);
   log('building the iOS simulator app');
-  run('bash', ['-c', 'source "$1" && haven_dd_prune "$2"', 'bash', join(ROOT, 'Scripts/lib/haven-dd.sh'), IOS_DD]);
+  // Paths travel as environment values, never inside the script text.
+  run('bash', ['-c', 'source "$HAVEN_DD_LIB" && haven_dd_prune "$HAVEN_DD_DIR"'], {
+    env: { ...process.env, HAVEN_DD_LIB: join(ROOT, 'Scripts/lib/haven-dd.sh'), HAVEN_DD_DIR: IOS_DD },
+  });
   run('xcodegen', ['generate'], { cwd: join(ROOT, 'apple'), stdio: 'ignore' });
   run('xcodebuild', ['-quiet', '-project', 'Haven.xcodeproj', '-scheme', 'Haven', '-configuration', 'Debug',
     '-destination', 'generic/platform=iOS Simulator', '-derivedDataPath', IOS_DD,
@@ -288,8 +314,11 @@ async function main() {
   guest('bash -s', { input: GUEST_SETUP, stdio: ['pipe', 'inherit', 'inherit'] });
 
   log('copying the fleet into the guest');
-  run('bash', ['-c', `set -o pipefail; COPYFILE_DISABLE=1 tar -C "$1" -cf - . | ssh "\${@:2}" 'tar -C "$HOME/haven-e2e" -xf -'`,
-    'bash', STAGE, ...sshBaseArgs(cfg), target(cfg)]);
+  const copyIn = await pipe(
+    ['tar', ['-C', STAGE, '-cf', '-', '.'], { env: { ...process.env, COPYFILE_DISABLE: '1' } }],
+    ['ssh', [...ssh(), 'tar -C "$HOME/haven-e2e" -xf -']],
+  );
+  if (copyIn.status !== 0) throw new Error(`copying the fleet into the guest failed (${copyIn.status})`);
 
   const env = {
     ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('E2E_') && !k.startsWith('E2E_VM_'))),
@@ -317,8 +346,10 @@ async function main() {
   const r = spawnSync('ssh', [...ssh(forwards), RUN_IN_TERMINAL], { stdio: ['ignore', 'inherit', 'inherit'] });
 
   mkdirSync(outDir, { recursive: true });
-  const back = quiet('bash', ['-c', `set -o pipefail; ssh "\${@:2}" 'tar -C "$HOME/haven-e2e/out" -cf - .' | tar -C "$1" -xf -`,
-    'bash', outDir, ...sshBaseArgs(cfg), target(cfg)]);
+  const back = await pipe(
+    ['ssh', [...ssh(), 'tar -C "$HOME/haven-e2e/out" -cf - .']],
+    ['tar', ['-C', outDir, '-xf', '-']],
+  );
   if (back.status !== 0) log(`WARN could not copy the results back: ${back.stderr?.trim()}`);
   const guestHistory = quiet('ssh', [...ssh(), 'cat haven-e2e/repo/build/e2e-history.jsonl 2>/dev/null | tail -1']).stdout?.trim();
   if (guestHistory) {

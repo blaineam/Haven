@@ -49,7 +49,7 @@ on:
         required: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   # ── The version gate ───────────────────────────────────────────────────────────────────
@@ -68,7 +68,7 @@ jobs:
       full_version: ${{ steps.v.outputs.full_version }}
       is_rc: ${{ steps.v.outputs.is_rc }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: v
         # Via env, not `${{ }}` interpolation — a tag name is attacker-controllable text and
         # must never be pasted into a shell.
@@ -173,11 +173,12 @@ jobs:
       # `haven-relay version` reports this (incl. -rc.N) — the self-updater compares it.
       HAVEN_RELAY_BUILD_VERSION: ${{ needs.meta.outputs.full_version }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
+          toolchain: stable
           targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: core
       - name: Stamp version
@@ -220,7 +221,7 @@ jobs:
         continue-on-error: true
         working-directory: core
         run: cargo deb -p haven-relay --no-build --no-strip --target ${{ matrix.target }} --output ../dist/
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: relay-${{ matrix.target }}
           path: dist/*
@@ -238,11 +239,12 @@ jobs:
     env:
       HAVEN_RELAY_BUILD_VERSION: ${{ needs.meta.outputs.full_version }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
+          toolchain: stable
           targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: core
       - name: Stamp version
@@ -257,7 +259,7 @@ jobs:
         run: |
           mkdir -p dist
           cp "core/target/${{ matrix.target }}/release/haven-relay.exe" "dist/haven-relay-${{ matrix.target }}.exe"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: relay-${{ matrix.target }}
           path: dist/*
@@ -304,9 +306,11 @@ jobs:
             name: linux-arm64
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: desktop/src-tauri
       - name: Linux build deps
@@ -339,7 +343,7 @@ jobs:
       - name: Fetch the web client
         id: webclient
         continue-on-error: true
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: web-client
           path: web-client-archive
@@ -540,7 +544,7 @@ jobs:
       # desktop-windows is the PRIVATE download channel for the Windows GUI (Microsoft Store is the
       # public one; PUBLISH_WINDOWS_TO_GH=false keeps it off the Release). Short retention so it
       # stays recent-only rather than accumulating a long artifact history.
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-${{ matrix.name }}
           path: out/*
@@ -558,8 +562,8 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-rc') && vars.MSSTORE_PUBLISH == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: desktop-windows
           path: out
@@ -588,8 +592,8 @@ jobs:
       image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
       options: --privileged
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: desktop-linux
           path: linux-build
@@ -657,13 +661,13 @@ jobs:
           mv /var/lib/flatpak.up /var/lib/flatpak
           df -h /var/lib | tail -1
       - name: Build Flatpak bundle
-        uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        uses: flatpak/flatpak-github-actions/flatpak-builder@79327416609af08178ad73b352877e51450790b3 # v6.8
         with:
           bundle: haven.flatpak
           manifest-path: desktop/flatpak/com.blaineam.haven.yml
           cache: false
           upload-artifact: false
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: flatpak
           path: haven.flatpak
@@ -687,10 +691,12 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: write       # publishes the Release
+      id-token: write       # build-provenance attestation (Sigstore OIDC)
+      attestations: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           merge-multiple: true
@@ -773,7 +779,9 @@ jobs:
       # file's SHA-256 + asset name + version) from a key compiled into the relay. Fail CLOSED: no
       # secret → no release, so an unsigned (un-updatable) relay can never ship. The signer also
       # refuses a key the relay doesn't trust, and every .sig is re-verified before upload.
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
       - name: Sign relay binaries (fails closed without RELAY_SIGNING_KEY)
         env:
           RELAY_SIGNING_KEY: ${{ secrets.RELAY_SIGNING_KEY }}
@@ -798,8 +806,25 @@ jobs:
           fi
           "$signer" sign --version "$FULL_VERSION" "${bins[@]}"
           "$signer" verify --version "$FULL_VERSION" "${bins[@]}"
+      # ── Integrity: one checksum file + a signed build-provenance attestation ──────────────────
+      # SHA256SUMS lets anyone check a download with `sha256sum -c --ignore-missing SHA256SUMS`.
+      # The attestation (Sigstore, recorded in the public transparency log) proves each asset was
+      # built by this workflow from this commit: `gh attestation verify <file> --repo blaineam/Haven`.
+      - name: Write SHA256SUMS
+        run: |
+          set -euo pipefail
+          cd dist
+          rm -f SHA256SUMS
+          sums="$(find . -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort | xargs -r -d '\n' sha256sum --)"
+          printf '%s\n' "$sums" > SHA256SUMS
+          test -s SHA256SUMS
+          cat SHA256SUMS
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*
       - name: Publish
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           # A tag push publishes to THAT tag verbatim — which for an rc is `vX.Y.Z-rc.N`, so a
           # candidate can never overwrite the stable `vX.Y.Z` release's assets. A workflow_dispatch
@@ -864,7 +889,7 @@ jobs:
         if: steps.gate.outputs.publish == 'true'
         run: pacman -Syu --noconfirm --needed git openssh sudo namcap
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.gate.outputs.publish == 'true'
 
       - name: Stamp pkgver from the tag + regenerate .SRCINFO

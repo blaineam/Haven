@@ -33,18 +33,16 @@ private,encrypted,family,friends,circle,secure,messaging,offline,stories,calls,n
 New in 2.0: your relay does the heavy lifting for photos and videos, so your phone stays cool — and you always see exactly who a post reaches. Still free.
 
 ## whats_new
-2.3.0 — Every emoji, your own emoji, and GIFs.
+2.3.1 — Every emoji, your own emoji, and GIFs.
 • React with every emoji there is, with search and skin tones.
 • Add your own emoji to a circle, even animated ones, and use them in posts, replies, messages and reactions. Anyone in the circle can add them.
 • Paste a GIF from your keyboard or save favorites to reuse. GIFs play for a moment, then rest. Tap to replay, or choose how much they move in Settings › Motion.
 • Anyone who runs a relay can share an emoji set with everyone who uses it.
+• Fixed a crash that could happen when your device’s clock was corrected.
 
 ## whats_new_macos
-2.3.0 — Every emoji, your own emoji, and GIFs.
-• React with every emoji there is, with search and skin tones.
-• Add your own emoji to a circle, even animated ones, and use them in posts, replies, messages and reactions. Anyone in the circle can add them.
-• Paste a GIF from your keyboard or save favorites to reuse. GIFs play for a moment, then rest. Tap to replay, or choose how much they move in Settings › Motion.
-• Anyone who runs a relay can share an emoji set with everyone who uses it.
+2.3.1 — A crash fix.
+• Fixed a crash that could happen when your device’s clock was corrected.
 
 ## whats_new_windows
 2.3.0 — Every emoji, your own emoji, and GIFs.
@@ -70,7 +68,10 @@ https://wemiller.com/
 https://wemiller.com/privacy/
 
 ## review_notes
-WHAT IS NEW IN 2.3.0
+WHAT IS NEW IN 2.3.1
+A crash fix: the app could quit when the device clock was corrected backwards.
+
+ADDED IN 2.3.0 (on iPhone and iPad, 2.3.1 replaces the 2.3.0 submission that was still waiting for review)
 The reaction picker now offers every Unicode emoji (search, skin tones). Members can add their own custom emoji (including animated ones) to a circle and use them in posts, replies, messages and reactions, and can attach GIFs to posts and replies by pasting one from the system keyboard or saving it to "My GIFs". Animated images play for a few seconds and then rest; Settings > Motion turns animation off, and Reduce Motion and Low Power Mode are honored. Haven contacts no GIF or emoji service: images come only from the system keyboard, the photo library or other members, and travel end-to-end encrypted like every other attachment. Anyone who hosts a relay can also share an emoji set with the people who use it; those images are checked against a signature and a hash before they are shown. Custom emoji and GIFs are user content in private circles and are covered by the existing Report, hide, remove-member and block controls described below.
 
 Haven is a serverless, peer-to-peer, end-to-end encrypted social app for small private circles. There is no central server and no login.

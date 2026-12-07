@@ -35,18 +35,16 @@ privé,chiffré,famille,amis,cercle,sécurisé,messagerie,hors ligne,stories,app
 Nouveau en 2.0 : votre relay prend en charge photos et vidéos pour que votre téléphone reste frais, et vous voyez toujours qui atteint chaque publication. Gratuit.
 
 ## whats_new
-2.3.0 — Tous les emoji, vos propres emoji et des GIF.
+2.3.1 — Tous les emoji, vos propres emoji et des GIF.
 • Réagissez avec n’importe quel emoji, avec recherche et teintes de peau.
 • Ajoutez vos propres emoji à un cercle, même animés, et utilisez-les dans les publications, réponses, messages et réactions. Chaque membre du cercle peut en ajouter.
 • Collez un GIF depuis votre clavier ou enregistrez vos favoris pour les réutiliser. Les GIF s’animent un instant puis se figent. Touchez pour les relancer, ou choisissez leur mouvement dans Réglages › Animations.
 • Quiconque gère un relais peut partager un jeu d’emoji avec toutes les personnes qui l’utilisent.
+• Correction d’un plantage qui pouvait survenir lorsque l’horloge de l’appareil était corrigée.
 
 ## whats_new_macos
-2.3.0 — Tous les emoji, vos propres emoji et des GIF.
-• Réagissez avec n’importe quel emoji, avec recherche et teintes de peau.
-• Ajoutez vos propres emoji à un cercle, même animés, et utilisez-les dans les publications, réponses, messages et réactions. Chaque membre du cercle peut en ajouter.
-• Collez un GIF depuis votre clavier ou enregistrez vos favoris pour les réutiliser. Les GIF s’animent un instant puis se figent. Touchez pour les relancer, ou choisissez leur mouvement dans Réglages › Animations.
-• Quiconque gère un relais peut partager un jeu d’emoji avec toutes les personnes qui l’utilisent.
+2.3.1 — Correction d’un plantage.
+• Correction d’un plantage qui pouvait survenir lorsque l’horloge de l’appareil était corrigée.
 
 ## whats_new_windows
 2.3.0 — Tous les emoji, vos propres emoji et des GIF.

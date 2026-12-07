@@ -35,18 +35,16 @@ privato,crittografato,famiglia,amici,messaggi sicuri,offline,chiamate,senza pubb
 Novità della 2.0: il tuo relay fa il lavoro pesante con foto e video, così il telefono resta fresco, e vedi sempre chi raggiunge un post. Sempre gratis.
 
 ## whats_new
-2.3.0 — Tutte le emoji, le tue emoji e le GIF.
+2.3.1 — Tutte le emoji, le tue emoji e le GIF.
 • Reagisci con qualsiasi emoji esistente, con ricerca e tonalità della pelle.
 • Aggiungi le tue emoji a un cerchio, anche animate, e usale in post, risposte, messaggi e reazioni. Chiunque nel cerchio può aggiungerne.
 • Incolla una GIF dalla tastiera o salva le preferite per riutilizzarle. Le GIF si animano per un momento e poi si fermano. Tocca per riavviarle o scegli quanto si muovono in Impostazioni › Movimento.
 • Chi gestisce un relay può condividere un set di emoji con tutti quelli che lo usano.
+• Corretto un arresto anomalo che poteva verificarsi quando l’orologio del dispositivo veniva corretto.
 
 ## whats_new_macos
-2.3.0 — Tutte le emoji, le tue emoji e le GIF.
-• Reagisci con qualsiasi emoji esistente, con ricerca e tonalità della pelle.
-• Aggiungi le tue emoji a un cerchio, anche animate, e usale in post, risposte, messaggi e reazioni. Chiunque nel cerchio può aggiungerne.
-• Incolla una GIF dalla tastiera o salva le preferite per riutilizzarle. Le GIF si animano per un momento e poi si fermano. Tocca per riavviarle o scegli quanto si muovono in Impostazioni › Movimento.
-• Chi gestisce un relay può condividere un set di emoji con tutti quelli che lo usano.
+2.3.1 — Corretto un arresto anomalo.
+• Corretto un arresto anomalo che poteva verificarsi quando l’orologio del dispositivo veniva corretto.
 
 ## whats_new_windows
 2.3.0 — Tutte le emoji, le tue emoji e le GIF.

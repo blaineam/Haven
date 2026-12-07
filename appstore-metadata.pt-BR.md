@@ -35,18 +35,16 @@ privado,criptografado,família,amigos,mensagens,seguro,offline,chamadas,sem anú
 Novo no 2.0: seu relay faz o trabalho pesado com fotos e vídeos para o celular não esquentar, e você sempre vê quem uma publicação alcança. Continua grátis.
 
 ## whats_new
-2.3.0 — Todos os emojis, seus próprios emojis e GIFs.
+2.3.1 — Todos os emojis, seus próprios emojis e GIFs.
 • Reaja com qualquer emoji, com busca e tons de pele.
 • Adicione seus próprios emojis a um círculo, inclusive animados, e use-os em publicações, respostas, mensagens e reações. Qualquer pessoa do círculo pode adicionar.
 • Cole um GIF do teclado ou salve favoritos para reutilizar. Os GIFs se movem por um instante e depois ficam parados. Toque para repetir ou escolha o quanto se movem em Ajustes › Movimento.
 • Quem opera um relay pode compartilhar um conjunto de emojis com todos que o usam.
+• Corrigido um travamento que podia acontecer quando o relógio do aparelho era corrigido.
 
 ## whats_new_macos
-2.3.0 — Todos os emojis, seus próprios emojis e GIFs.
-• Reaja com qualquer emoji, com busca e tons de pele.
-• Adicione seus próprios emojis a um círculo, inclusive animados, e use-os em publicações, respostas, mensagens e reações. Qualquer pessoa do círculo pode adicionar.
-• Cole um GIF do teclado ou salve favoritos para reutilizar. Os GIFs se movem por um instante e depois ficam parados. Toque para repetir ou escolha o quanto se movem em Ajustes › Movimento.
-• Quem opera um relay pode compartilhar um conjunto de emojis com todos que o usam.
+2.3.1 — Correção de um travamento.
+• Corrigido um travamento que podia acontecer quando o relógio do aparelho era corrigido.
 
 ## whats_new_windows
 2.3.0 — Todos os emojis, seus próprios emojis e GIFs.

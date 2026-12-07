@@ -9,6 +9,8 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+## 2.3.1 (2026-12-07, Apple only)
+
 ### Fixed
 - **iPhone, iPad and Mac: the app could crash when the clock was corrected backwards.** Wall-clock timestamps are unsigned, and nine throttle checks subtracted them directly, so a clock that stepped back (a time sync, a manual change) trapped. Seen as the same crash in the media scan on two apps at once in the QA guest. A backwards step now counts as "long ago", and a source check keeps unguarded subtractions out.
 

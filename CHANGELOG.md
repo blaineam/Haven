@@ -9,7 +9,13 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
-## 2.3.1 (2026-12-07, Apple only)
+## 2.3.1 (2026-12-07)
+
+### Changed
+- **Android 13 and later: no precise location.** `ACCESS_FINE_LOCATION` is declared for Android 10-12
+  only, where offline Nearby cannot discover without it. Attaching a place to a post asks for
+  approximate location on every version, when you tap the pin. Ahead of Google Play's precise
+  location rule (mandatory 2027-01-27).
 
 ### Fixed
 - **iPhone: a story photo comes out as the viewfinder showed it.** On an iPhone 17 Pro Max a photo

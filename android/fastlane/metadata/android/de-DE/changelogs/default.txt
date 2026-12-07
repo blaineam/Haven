@@ -1,4 +1,4 @@
-2.3.0 — Alle Emoji, eigene Emoji und GIFs.
-• Reagiere mit jedem Emoji, das es gibt – mit Suche und Hautfarben.
-• Füge einem Kreis eigene Emoji hinzu, auch animierte, und nutze sie in Beiträgen, Antworten, Nachrichten und Reaktionen. Alle im Kreis können welche hinzufügen.
-• Füge ein GIF von deiner Tastatur ein oder speichere Favoriten zur Wiederverwendung. GIFs spielen kurz und ruhen dann. Tippe zum erneuten Abspielen oder lege unter Einstellungen › Bewegung fest, wie stark sie sich bewegen.
+2.3.1 — Weniger Standortzugriff.
+• Ab Android 13 hat Haven keine Berechtigung mehr für deinen genauen Standort.
+• Ein Ort in einem Beitrag nutzt deinen ungefähren Standort, nur wenn du auf die Stecknadel tippst.
+• Android 10 bis 12 fragen für das Teilen in der Nähe weiter nach dem genauen Standort, weil diese Versionen ihn verlangen.

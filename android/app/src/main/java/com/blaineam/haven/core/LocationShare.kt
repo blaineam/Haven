@@ -34,8 +34,9 @@ object LocationShare {
     fun currentRef(context: Context): String? {
         val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
         val loc = runCatching {
-            lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-                ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+            // Coarse only: GPS_PROVIDER needs ACCESS_FINE_LOCATION (throws SecurityException), so use
+            // the network/passive providers, which a coarse grant covers.
+            lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
                 ?: lm.getLastKnownLocation(LocationManager.PASSIVE_PROVIDER)
         }.getOrNull() ?: return null
         val label = runCatching {

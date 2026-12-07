@@ -373,10 +373,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                         checked = nearbyOn,
                         onCheckedChange = { on ->
                             if (on) {
-                                val perms = if (android.os.Build.VERSION.SDK_INT >= 33)
-                                    arrayOf(android.Manifest.permission.BLUETOOTH_ADVERTISE, android.Manifest.permission.BLUETOOTH_CONNECT,
-                                        android.Manifest.permission.BLUETOOTH_SCAN, android.Manifest.permission.NEARBY_WIFI_DEVICES)
-                                else arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION)
+                                val perms = com.blaineam.haven.core.NearbyTransport.runtimePermissions()
                                 nearbyPerms.launch(perms)
                             } else { HavenNet.disableNearby(); nearbyOn = false }
                         },

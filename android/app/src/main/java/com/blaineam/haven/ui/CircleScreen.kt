@@ -265,10 +265,9 @@ fun CircleScreen(onAddFriend: () -> Unit) {
         if (grants.values.any { it }) com.blaineam.haven.core.LocationShare.currentRef(context)?.let { pendingMedia.add(it) }
     }
     fun attachLocation() {
-        val fine = androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
         val coarse = androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.ACCESS_COARSE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
-        if (fine || coarse) com.blaineam.haven.core.LocationShare.currentRef(context)?.let { pendingMedia.add(it) }
-        else locPermission.launch(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION))
+        if (coarse) com.blaineam.haven.core.LocationShare.currentRef(context)?.let { pendingMedia.add(it) }
+        else locPermission.launch(arrayOf(android.Manifest.permission.ACCESS_COARSE_LOCATION))
     }
 
     HavenBackground {

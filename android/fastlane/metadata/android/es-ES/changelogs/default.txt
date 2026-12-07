@@ -1,4 +1,4 @@
-2.3.0 — Todos los emojis, tus propios emojis y GIF.
-• Reacciona con cualquier emoji que exista, con búsqueda y tonos de piel.
-• Añade tus propios emojis a un círculo, también animados, y úsalos en publicaciones, respuestas, mensajes y reacciones. Cualquier persona del círculo puede añadirlos.
-• Pega un GIF desde tu teclado o guarda tus favoritos para reutilizarlos. Los GIF se mueven un momento y luego se detienen. Toca para repetirlos o elige cuánto se mueven en Ajustes › Movimiento.
+2.3.1 — Menos acceso a la ubicación.
+• En Android 13 y posteriores, Haven ya no tiene permiso para leer tu ubicación precisa.
+• Añadir un lugar a una publicación usa tu ubicación aproximada, solo al tocar el pin.
+• Android 10 a 12 siguen pidiendo la ubicación precisa para compartir con quien está cerca, porque esas versiones la exigen.

@@ -124,15 +124,17 @@ object NearbyTransport : NearbyLink {
         for (waiting in inFlight.values) if (waiting.first == endpointId) waiting.second.complete(false)
     }
 
-    /** True if the runtime perms Nearby needs are already granted (so we can auto-start on launch). */
-    fun hasPermissions(context: Context): Boolean {
-        val perms = if (android.os.Build.VERSION.SDK_INT >= 33)
+    /** The runtime permissions Nearby needs. The one place precise location is asked for: Android 10-12
+     *  require it (with coarse in the same request, or Android 12 ignores it); 13+ must not. */
+    fun runtimePermissions(): Array<String> =
+        if (android.os.Build.VERSION.SDK_INT >= 33)
             arrayOf(android.Manifest.permission.BLUETOOTH_ADVERTISE, android.Manifest.permission.BLUETOOTH_CONNECT,
                 android.Manifest.permission.BLUETOOTH_SCAN, android.Manifest.permission.NEARBY_WIFI_DEVICES)
-        else arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION)
-        return perms.all {
-            androidx.core.content.ContextCompat.checkSelfPermission(context, it) == android.content.pm.PackageManager.PERMISSION_GRANTED
-        }
+        else arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION)
+
+    /** True if the runtime perms Nearby needs are already granted (so we can auto-start on launch). */
+    fun hasPermissions(context: Context): Boolean = runtimePermissions().all {
+        androidx.core.content.ContextCompat.checkSelfPermission(context, it) == android.content.pm.PackageManager.PERMISSION_GRANTED
     }
 
     @Synchronized

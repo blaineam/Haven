@@ -10,7 +10,7 @@
     <!-- P2P transport, mailbox, relay. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <!-- Optional: attach your current location to a post (geo: ref, iOS parity). -->
+    <!-- Optional: attach your approximate location to a post (geo: ref). Coarse only, requested at the moment the user taps the pin button. -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!-- Wave 3+: camera, mic, media. Declared early so the manifest is stable. -->
     <!-- Ring over the lock screen like a phone call. Without it the incoming-call notification
@@ -43,14 +43,15 @@
          switch apps mid-call: you keep hearing them (playback is unrestricted) and they hear
          nothing at all from you. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
-    <!-- Nearby Connections (offline mesh). Location is required for BLE scanning on API <= 30. -->
+    <!-- Nearby Connections (offline mesh). Android 10-12 will not discover without precise location, so it
+         is declared for those versions only (maxSdkVersion). Android 13+ never has or asks for it. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" android:usesPermissionFlags="neverForLocation" />
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 

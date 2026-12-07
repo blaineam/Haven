@@ -274,6 +274,42 @@ pub fn emoji_sniff_image(bytes: Vec<u8>) -> Option<EmojiImageInfoFfi> {
     })
 }
 
+/// Is `reference` a well-formed, fetchable media ref that is safe to use as a file name or storage
+/// key? A known kind prefix (`img_` `vid_` `aud_` `file_` `i:` `v:` `a:`) followed by 1-128 chars of
+/// `[0-9A-Za-z_-]`, or a kindless lowercase sha-256 hex digest. Apps must check every peer-supplied
+/// ref with this before building a path from it, and refuse the ref when it answers false.
+#[uniffi::export]
+pub fn media_ref_is_safe(reference: String) -> bool {
+    haven_p2p::mediaref::is_safe(&reference)
+}
+
+fn state_key(key: &[u8]) -> Option<&[u8; 32]> {
+    key.try_into().ok()
+}
+
+/// Seal an `export_state` document for storage at rest: `HSS1` magic, random 96-bit nonce,
+/// AES-256-GCM under `key` (exactly 32 bytes, held by the platform's key store) with a fixed
+/// purpose label as associated data. Errors only for a key that is not 32 bytes.
+#[uniffi::export]
+pub fn seal_state(key: Vec<u8>, plaintext: Vec<u8>) -> Result<Vec<u8>, HavenError> {
+    let k = state_key(&key).ok_or_else(|| HavenError::Invalid { msg: "state key must be 32 bytes".into() })?;
+    Ok(haven_p2p::statebox::seal(k, &plaintext))
+}
+
+/// Open bytes made by [`seal_state`]. `None` for a wrong key, damaged or truncated bytes, a key
+/// that is not 32 bytes, or bytes that are not sealed state at all. Use [`state_is_sealed`] first
+/// to tell legacy plaintext state (read it as before, then re-save it sealed) from a failure.
+#[uniffi::export]
+pub fn open_state(key: Vec<u8>, bytes: Vec<u8>) -> Option<Vec<u8>> {
+    haven_p2p::statebox::open(state_key(&key)?, &bytes).ok()
+}
+
+/// Do these stored state bytes carry the sealed-state header? `false` for legacy plaintext JSON.
+#[uniffi::export]
+pub fn state_is_sealed(bytes: Vec<u8>) -> bool {
+    haven_p2p::statebox::is_sealed(&bytes)
+}
+
 /// Is `s` a well-formed reaction string (unicode, `:name#ref8:` or `gif:<ref>`)?
 #[uniffi::export]
 pub fn emoji_reaction_valid(s: String) -> bool {
@@ -724,6 +760,12 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// Parse a 64-char lowercase-hex account/node id into 32 bytes (the inverse of [`hex`] for ids).
+/// The first `n` characters of a hex id for a log line — the whole string when it is shorter, never
+/// a panic (ids reach diagnostics from peer-supplied bytes).
+fn hex_prefix(s: &str, n: usize) -> &str {
+    s.get(..n).unwrap_or(s)
+}
+
 fn decode_hex32(s: &str) -> Result<[u8; 32], ()> {
     if s.len() != 64 {
         return Err(());
@@ -744,8 +786,9 @@ pub struct ContactRosterWire {
     pub wire: Vec<u8>,
 }
 
-/// A circle-sealed blob opened together with its authenticated sender (a member's account id hex) —
-/// for callers that must judge the ANNOUNCER, not just read the payload (owner-gated relay announces).
+/// A circle-sealed blob opened together with its authenticated sender (a member's account or device
+/// id hex) — for callers that must judge the ANNOUNCER, not just read the payload (owner-gated relay
+/// announces). `sender_hex` is EMPTY when the sender could not be proven by signature.
 #[derive(uniffi::Record)]
 pub struct OpenedCircleBlobFfi {
     pub sender_hex: String,
@@ -5726,15 +5769,19 @@ fn receive_epoch_event(st: &mut NetState, idx: usize, body: &[u8], pre: Option<P
     // `RatchetReceiver`, whose bounded skipped-key cache tolerates OUT-OF-ORDER and DAYS-LATE
     // delivery (the mailbox contract). A non-ratcheted envelope — feed post, the epoch-keyed re-seal
     // backstop, or any legacy/OFF traffic — opens under `key` unchanged (the switch-OFF no-op).
+    //
+    // The ratchet is only PEEKED here: deriving `MK_i` consumes nothing until the envelope's hybrid
+    // signature has verified and the AEAD has opened under it. Consuming first let any forged
+    // envelope naming index `i` advance the chain (and evict skipped keys), so the genuine message
+    // `i` then found its key gone.
     let mut open_key = key;
+    let ratchet_slot = (key_author_hex.to_string(), env.epoch);
     if let Some(i) = env.ratchet_index() {
-        let gid = st.circles[idx].id.as_bytes().to_vec();
-        let recv = st.circles[idx]
-            .mls_ratchet
-            .recv
-            .entry((key_author_hex.to_string(), env.epoch))
-            .or_insert_with(|| treekem::RatchetReceiver::new(&key, &gid, env.epoch));
-        match recv.message_key(i) {
+        let peeked = match st.circles[idx].mls_ratchet.recv.get(&ratchet_slot) {
+            Some(r) => r.peek_message_key(i),
+            None => treekem::RatchetReceiver::new(&key, st.circles[idx].id.as_bytes(), env.epoch).peek_message_key(i),
+        };
+        match peeked {
             Some(mk) => open_key = mk,
             None => {
                 // Beyond the cache horizon, or a rejected out-of-cap jump: this ratcheted copy can't
@@ -5751,6 +5798,19 @@ fn receive_epoch_event(st: &mut NetState, idx: usize, body: &[u8], pre: Option<P
     // (its authorizing account for a contact device, itself for a member account, or unbound for my own
     // self-forwards). A device of account A can only produce author==A, so no re-attribution is possible.
     let opened = open_epoch_event_memo(&sender, &open_key, &parsed, expected_author.as_deref());
+    if let (Some(i), true) = (env.ratchet_index(), opened.is_ok()) {
+        // Verified and opened: NOW consume `MK_i` (advance / cache the skipped keys / delete-on-use).
+        // It yields the same key that was peeked; wipe that copy too.
+        let gid = st.circles[idx].id.as_bytes().to_vec();
+        let recv = st.circles[idx]
+            .mls_ratchet
+            .recv
+            .entry(ratchet_slot)
+            .or_insert_with(|| treekem::RatchetReceiver::new(&key, &gid, env.epoch));
+        if let Some(mut used) = recv.message_key(i) {
+            treekem::wipe_secret(&mut used);
+        }
+    }
     // FS: wipe the derived per-message key the instant it has been used (or failed). A no-op-ish
     // wipe of the plain epoch-key copy in the non-ratcheted path is harmless (the map still holds it).
     if env.ratchet_index().is_some() {
@@ -9375,7 +9435,7 @@ impl HavenSocial {
         let me_hex = hex(&st.me().node_id_bytes());
         let dev_hex = st.device.as_ref().map(|d| hex(&d.public().node_id_bytes()));
         let Some(idx) = st.circles.iter().position(|c| c.id == circle_id) else {
-            return format!("NO-SUCH-CIRCLE circle={circle_id} sender={}", &sender_hex[..16]);
+            return format!("NO-SUCH-CIRCLE circle={circle_id} sender={}", hex_prefix(&sender_hex, 16));
         };
         let recips = env.recipient_ids_hex();
         let me_listed = recips.iter().any(|r| *r == me_hex);
@@ -9392,46 +9452,34 @@ impl HavenSocial {
         format!(
             "sender={} kind={sender_kind} recipients={} me_listed={me_listed} dev_listed={dev_listed} \
 have_seed={} have_device={} members={}",
-            &sender_hex[..16], recips.len(), st.me_secret.is_some(), st.device.is_some(),
+            hex_prefix(&sender_hex, 16), recips.len(), st.me_secret.is_some(), st.device.is_some(),
             st.circles[idx].members.len())
     }
 
     pub fn open_circle_media(&self, circle_id: String, sealed: Vec<u8>) -> Option<Vec<u8>> {
         let env = SealedEnvelope::from_bytes(&sealed).ok()?;
-        // Snapshot the keys under the lock; decrypt the (possibly large) blob with it released.
-        let keys = {
-            let st = self.state.lock().unwrap();
-            let sender_hex = env.sender_hex();
-            let me_hex = hex(&st.me().node_id_bytes());
-            let idx = st.circles.iter().position(|c| c.id == circle_id)?;
-            // EPOCH entry first. It needs no sender resolution and no place on the recipient list, so it
-            // is the path that works for a member who joined after this blob was sealed — and for one
-            // whose device roster cannot resolve the sealer, which otherwise fails below at the `?`.
-            let epoch_keys: Vec<[u8; 32]> = st.circles[idx].media_epoch_keys().collect();
-            // C6: the sender may be a member's ACCOUNT, mine, or an authorized DEVICE (seed-drop signs media
-            // under the device in a fully-capable circle). Resolve a device sender via the verified roster.
-            // Unresolvable ⇒ only the epoch entry can open it (an empty sender list).
-            let sender_pub = if sender_hex == me_hex {
-                Some(st.me().clone())
-            } else if let Some(m) =
-                st.circles[idx].members.iter().find(|m| hex(&m.node_id_bytes()) == sender_hex)
-            {
-                Some(m.clone())
-            } else {
-                authorized_device_and_account(&st, idx, &sender_hex).map(|(bundle, _)| bundle)
-            };
-            MediaOpenKeys::snapshot(&st, &sealed, epoch_keys, sender_pub.into_iter().collect())
-        };
-        keys.open(&env)
+        circle_media_keys(self, &circle_id, &sealed, &env)?.open(&env)
     }
 
-    /// [`Self::open_circle_media`] that ALSO returns who sealed the blob (the envelope's verified
-    /// sender, a circle member's account id hex). Callers that must make a trust decision about the
-    /// announcement itself — e.g. "only the relay's OWNER may reactivate a deactivated relay" — need
-    /// the authenticated sender, not just the plaintext.
+    /// [`Self::open_circle_media`] that ALSO returns who sealed the blob — but only when that is
+    /// PROVEN. Callers that make a trust decision about the announcement itself (e.g. "only the
+    /// relay's OWNER may reactivate a deactivated relay") need the authenticated sender.
+    ///
+    /// The envelope header names a sender, but most opens go through the circle's epoch entry,
+    /// which any member can produce and which checks no signature. So `sender_hex` is filled only
+    /// when the envelope's hybrid signature verifies against the key of the sender it names (a
+    /// member, me, or an authorized device); otherwise it is EMPTY and the data is still returned
+    /// (it is circle content all the same, just not attributable). Treat empty as "not the owner".
     pub fn open_circle_media_sender(&self, circle_id: String, sealed: Vec<u8>) -> Option<OpenedCircleBlobFfi> {
-        let sender_hex = SealedEnvelope::from_bytes(&sealed).ok()?.sender_hex();
-        let data = self.open_circle_media(circle_id, sealed)?;
+        let env = SealedEnvelope::from_bytes(&sealed).ok()?;
+        let keys = circle_media_keys(self, &circle_id, &sealed, &env)?;
+        let data = keys.open(&env)?;
+        let sender_hex = keys
+            .senders
+            .iter()
+            .find(|s| env.is_signed_by(s))
+            .map(|s| hex(&s.node_id_bytes()))
+            .unwrap_or_default();
         Some(OpenedCircleBlobFfi { sender_hex, data })
     }
 
@@ -10526,6 +10574,9 @@ impl HavenSocial {
         let removed_ids: HashSet<[u8; 32]> =
             st.circles[idx].removed_members.iter().map(|m| m.node_id_bytes()).collect();
         st.circles[idx].members.retain(|m| !removed_ids.contains(&m.node_id_bytes()));
+        // Stored state is the account's own (and every ref in it already passed ingest, or was
+        // authored here): it is restored verbatim, never pruned. The media stores validate refs
+        // before building a path, which is where a malformed one could matter.
         for e in pc.events {
             if !st.circles[idx].seen.contains(&e.id) {
                 st.circles[idx].seen.insert(e.id.clone());
@@ -11189,6 +11240,35 @@ fn blob_refs_of(entry: &str) -> Vec<&str> {
 pub fn blob_refs(entries: &[String]) -> Vec<String> {
     let mut seen = HashSet::new();
     entries.iter().flat_map(|e| blob_refs_of(e)).filter(|r| seen.insert(*r)).map(str::to_string).collect()
+}
+
+/// What opening `env` (a blob sealed to `circle_id`) needs, snapshotted under the engine lock.
+fn circle_media_keys(social: &HavenSocial, circle_id: &str, sealed: &[u8], env: &SealedEnvelope) -> Option<MediaOpenKeys> {
+    // Snapshot the keys under the lock; decrypt the (possibly large) blob with it released.
+    let keys = {
+        let st = social.state.lock().unwrap();
+        let sender_hex = env.sender_hex();
+        let me_hex = hex(&st.me().node_id_bytes());
+        let idx = st.circles.iter().position(|c| c.id == circle_id)?;
+        // EPOCH entry first. It needs no sender resolution and no place on the recipient list, so it
+        // is the path that works for a member who joined after this blob was sealed — and for one
+        // whose device roster cannot resolve the sealer, which otherwise fails below at the `?`.
+        let epoch_keys: Vec<[u8; 32]> = st.circles[idx].media_epoch_keys().collect();
+        // C6: the sender may be a member's ACCOUNT, mine, or an authorized DEVICE (seed-drop signs media
+        // under the device in a fully-capable circle). Resolve a device sender via the verified roster.
+        // Unresolvable ⇒ only the epoch entry can open it (an empty sender list).
+        let sender_pub = if sender_hex == me_hex {
+            Some(st.me().clone())
+        } else if let Some(m) =
+            st.circles[idx].members.iter().find(|m| hex(&m.node_id_bytes()) == sender_hex)
+        {
+            Some(m.clone())
+        } else {
+            authorized_device_and_account(&st, idx, &sender_hex).map(|(bundle, _)| bundle)
+        };
+        MediaOpenKeys::snapshot(&st, sealed, epoch_keys, sender_pub.into_iter().collect())
+    };
+    Some(keys)
 }
 
 /// The most per-item keys a device keeps (64 bytes each): far above a large library, and a bound.
@@ -13356,6 +13436,77 @@ mod net_tests {
     }
 
     #[test]
+    fn a_circle_blob_reports_its_sender_only_when_the_signature_proves_it() {
+        let alice = HavenSocial::new([75u8; 32].to_vec()).unwrap();
+        let bob = HavenSocial::new([76u8; 32].to_vec()).unwrap();
+        let mallory = HavenSocial::new([77u8; 32].to_vec()).unwrap();
+        let cid = DEFAULT_CIRCLE.to_string();
+        for (x, y) in [(&alice, &bob), (&alice, &mallory), (&bob, &mallory)] {
+            x.add_contact_bundle(cid.clone(), y.my_bundle()).unwrap();
+            y.add_contact_bundle(cid.clone(), x.my_bundle()).unwrap();
+        }
+        let now = wall_ms();
+        for (i, s) in [&alice, &bob, &mallory].into_iter().enumerate() {
+            s.post(cid.clone(), "hi".into(), vec![], None, None, false, false, now + i as u64).unwrap();
+        }
+        for (x, y) in [(&alice, &bob), (&mallory, &bob), (&bob, &alice), (&bob, &mallory)] {
+            sync(x, y, &cid);
+        }
+        let alice_hex = alice.my_node_hex();
+        let genuine = alice.seal_circle_media(cid.clone(), b"relay-announce".to_vec()).unwrap();
+        assert_eq!(bob.open_circle_media_sender(cid.clone(), genuine).unwrap().sender_hex, alice_hex);
+
+        // Mallory seals under the circle key and writes Alice into the (unsigned) header field.
+        let mut forged = mallory.seal_circle_media(cid.clone(), b"relay-announce".to_vec()).unwrap();
+        assert_eq!((&forged[..4], forged[4]), (&b"HVE1"[..], 32u8), "binary envelope layout");
+        forged[5..37].copy_from_slice(&decode_hex32(&alice_hex).unwrap());
+        let opened = bob.open_circle_media_sender(cid.clone(), forged).expect("circle content still opens via the epoch entry");
+        assert_eq!(opened.data, b"relay-announce");
+        assert_eq!(opened.sender_hex, "", "the forged sender is not reported");
+    }
+
+    #[test]
+    fn sealed_state_round_trips_an_exported_engine() {
+        let a = HavenSocial::new([74u8; 32].to_vec()).unwrap();
+        a.post(DEFAULT_CIRCLE.into(), "kept".into(), vec![], None, None, false, false, wall_ms()).unwrap();
+        let plain = a.export_state();
+        assert!(!state_is_sealed(plain.clone()), "legacy plaintext is recognised");
+        let key = vec![9u8; 32];
+        let sealed = seal_state(key.clone(), plain.clone()).unwrap();
+        assert!(state_is_sealed(sealed.clone()));
+        assert_eq!(open_state(key.clone(), sealed.clone()).as_deref(), Some(plain.as_slice()));
+        assert!(open_state(vec![8u8; 32], sealed.clone()).is_none(), "wrong key");
+        let mut t = sealed.clone();
+        let last = t.len() - 1;
+        t[last] ^= 1;
+        assert!(open_state(key.clone(), t).is_none(), "tampered");
+        assert!(open_state(key.clone(), plain).is_none(), "plaintext is not sealed state");
+        assert!(seal_state(vec![1u8; 16], vec![]).is_err(), "short key refused");
+        assert!(open_state(vec![1u8; 16], sealed).is_none());
+    }
+
+    #[test]
+    fn received_posts_lose_malformed_media_refs_but_keep_everything_else() {
+        let alice = HavenSocial::new([72u8; 32].to_vec()).unwrap();
+        let bob = HavenSocial::new([73u8; 32].to_vec()).unwrap();
+        let cid = DEFAULT_CIRCLE.to_string();
+        alice.add_contact_bundle(cid.clone(), bob.my_bundle()).unwrap();
+        bob.add_contact_bundle(cid.clone(), alice.my_bundle()).unwrap();
+        let now = wall_ms();
+        let good = format!("img_{}", "ab".repeat(32));
+        let media: Vec<String> = vec![
+            good.clone(), "../x".into(), "/etc/passwd".into(), "a/../../b".into(), "..\\x".into(),
+            "".into(), format!("img_{}", "a".repeat(300)), format!("thumb:{good}:../t"), "geo:1,2,x".into(),
+        ];
+        alice.post(cid.clone(), "still here".into(), media, None, None, false, false, now).unwrap();
+        sync(&alice, &bob, &cid);
+        let feed = bob.feed(cid.clone(), now + 10, None);
+        assert_eq!(feed.len(), 1, "the event itself is kept");
+        assert_eq!(feed[0].body, "still here");
+        assert_eq!(feed[0].media, vec![good, "geo:1,2,x".to_string()]);
+    }
+
+    #[test]
     fn history_handoff_pages_the_whole_circle_by_time_and_a_sibling_opens_every_page() {
         with_clock_advanced(0, || {
         let alice = HavenSocial::new([70u8; 32].to_vec()).unwrap();
@@ -13424,13 +13575,13 @@ mod net_tests {
 
         let now = wall_ms();
         // "vanishes" carries a 10s sender expiry + a media ref; "stays" has no retention (control).
-        alice.post(cid.clone(), "vanishes".into(), vec!["ref-a".into()], None, Some(10), false, false, now).unwrap();
+        alice.post(cid.clone(), "vanishes".into(), vec!["img_ref-a".into()], None, Some(10), false, false, now).unwrap();
         alice.post(cid.clone(), "stays".into(), vec![], None, None, false, false, now + 1).unwrap();
         sync(&alice, &bob, &cid);
 
         // A different member replies on the expiring post — these must go transitively with it.
         let post_id = bob.feed(cid.clone(), now + 100, None).iter().find(|m| m.body == "vanishes").unwrap().id.clone();
-        bob.comment(cid.clone(), post_id.clone(), "cute!".into(), vec!["ref-c".into()], now + 100).unwrap();
+        bob.comment(cid.clone(), post_id.clone(), "cute!".into(), vec!["img_ref-c".into()], now + 100).unwrap();
         bob.react(cid.clone(), post_id.clone(), "❤️".into(), now + 200).unwrap();
         sync(&bob, &alice, &cid);
 
@@ -13448,7 +13599,7 @@ mod net_tests {
         // Past the sender expiry: the post, its comment, AND its reaction leave the log; the media
         // refs of everything purged (the post's and the comment's) come back for blob GC.
         let refs = alice.purge_expired(cid.clone(), None, now + 11_000);
-        assert_eq!(refs, vec!["ref-a".to_string(), "ref-c".to_string()]);
+        assert_eq!(refs, vec!["img_ref-a".to_string(), "img_ref-c".to_string()]);
         assert_eq!(epoch_event_count(&alice.export_recent_envelopes(cid.clone(), 0)), 1, "only 'stays' still ships");
         assert_eq!(epoch_event_count(&alice.sync_envelopes(cid.clone())), 1, "expired content no longer rides sync bundles");
         let after = alice.feed(cid.clone(), now + 11_000, None);
@@ -13502,14 +13653,14 @@ mod net_tests {
 
         let now = wall_ms();
         // Both posts are 100s old with no sender retention; the circle's auto-delete is 50s.
-        bob.post(cid.clone(), "friend's old".into(), vec!["ref-b".into()], None, None, false, false, now - 100_000).unwrap();
+        bob.post(cid.clone(), "friend's old".into(), vec!["img_ref-b".into()], None, None, false, false, now - 100_000).unwrap();
         sync(&bob, &alice, &cid);
         alice.post(cid.clone(), "my archive".into(), vec![], None, None, false, false, now - 100_000).unwrap();
 
         // keep-my-posts ON: the friend's stale post purges (media ref returned), mine survives.
         alice.set_keep_own_posts(true);
         let refs = alice.purge_expired(cid.clone(), Some(50), now);
-        assert_eq!(refs, vec!["ref-b".to_string()]);
+        assert_eq!(refs, vec!["img_ref-b".to_string()]);
         // Read back with NO viewer filter — proves the friend's post is gone from the log while
         // mine is genuinely retained, not merely displayed.
         let feed = alice.feed(cid.clone(), now, None);
@@ -14240,6 +14391,40 @@ mod net_tests {
         let feed = b.feed(cid.clone(), 4_000, None);
         for body in ["dm-0", "dm-1", "dm-2"] {
             assert!(feed.iter().any(|m| m.body == body), "B reads {body} despite out-of-order delivery");
+        }
+    }
+
+    /// A ratcheted DM that fails verification must not consume its index: the receiver only peeks
+    /// `MK_i` until the signature has verified and the AEAD has opened. A forged envelope naming the
+    /// next index (or a far jump) leaves the chain where it was, and the genuine messages still open.
+    #[test]
+    fn a_forged_ratcheted_dm_does_not_consume_the_real_key() {
+        let _clk = clock_guard();
+        let (insts, cid) = mls_capable_fleet(&[[3u8; 32], [4u8; 32]], &[[13u8; 32], [14u8; 32]], 0);
+        let (a, b) = (&insts[0], &insts[1]);
+        flip_and_join(&insts, &cid);
+        a.set_circle_live_lane(cid.clone(), true);
+        b.set_circle_live_lane(cid.clone(), true);
+        let w0 = a.post(cid.clone(), "dm-0".into(), vec![], None, None, false, false, 3_000).unwrap();
+        let w1 = a.post(cid.clone(), "dm-1".into(), vec![], None, None, false, false, 3_100).unwrap();
+        assert_eq!((wire_ratchet_index(&w0), wire_ratchet_index(&w1)), (Some(0), Some(1)));
+
+        // Same envelope, one byte changed in the middle (ciphertext or signature): still decodes,
+        // still names index 0, but can never verify.
+        let forge = |w: &[u8]| {
+            let mut f = w.to_vec();
+            let mid = f.len() / 2;
+            f[mid] ^= 0x01;
+            assert_eq!(wire_ratchet_index(&f), wire_ratchet_index(w), "the forgery keeps its index");
+            f
+        };
+        assert!(!b.receive(cid.clone(), forge(&w0)).unwrap(), "a forged DM never opens");
+        assert!(!b.receive(cid.clone(), forge(&w1)).unwrap(), "a forged jump never opens");
+        assert!(b.receive(cid.clone(), w0).unwrap(), "the genuine index 0 still opens");
+        assert!(b.receive(cid.clone(), w1).unwrap(), "and so does index 1");
+        let feed = b.feed(cid.clone(), 4_000, None);
+        for body in ["dm-0", "dm-1"] {
+            assert!(feed.iter().any(|m| m.body == body), "B reads {body}");
         }
     }
 

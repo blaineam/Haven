@@ -17,7 +17,7 @@ use ed25519_dalek::{Signer, SigningKey, Verifier, VerifyingKey};
 use hkdf::Hkdf;
 use ml_dsa::{
     EncodedSignature, EncodedVerifyingKey, Keypair as _, MlDsa65, Signature as DsaSignature,
-    Signer as _, SigningKey as DsaSigningKey, Verifier as _, VerifyingKey as DsaVerifyingKey, B32,
+    SigningKey as DsaSigningKey, VerifyingKey as DsaVerifyingKey, B32,
 };
 use ml_kem::{Encoded, EncodedSizeUser, KemCore, MlKem768};
 use rand_core::OsRng;
@@ -88,8 +88,10 @@ impl HavenId {
 
         let ed_sig = ed25519_dalek::Signature::from_slice(ed_part)
             .map_err(|_| CoreError::Crypto("bad ed25519 signature length"))?;
+        // Strict: rejects non-canonical and small-order encodings that plain `verify` tolerates,
+        // so a signature has exactly one valid form. Every signer we have (this crate) is canonical.
         self.signing
-            .verify(msg, &ed_sig)
+            .verify_strict(msg, &ed_sig)
             .map_err(|_| CoreError::Crypto("ed25519 verification failed"))?;
 
         let enc = EncodedSignature::<MlDsa65>::try_from(dsa_part)
@@ -118,7 +120,7 @@ impl HavenId {
             .map_err(|_| CoreError::Crypto("bad ed25519 node id"))?;
         let sig = ed25519_dalek::Signature::from_slice(sig)
             .map_err(|_| CoreError::Crypto("bad ed25519 signature length"))?;
-        vk.verify(msg, &sig)
+        vk.verify_strict(msg, &sig)
             .map_err(|_| CoreError::Crypto("ed25519 verification failed"))
     }
 
@@ -165,6 +167,14 @@ pub struct Identity {
     kem_x: XStaticSecret,
     kem_pq_dk: DecapKey,
     kem_pq_ek: EncapKey,
+}
+
+/// The master seed is wiped when an identity is dropped. (The derived Ed25519 / X25519 keys wipe
+/// themselves; the seed is a plain array and would otherwise linger in freed memory.)
+impl Drop for Identity {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.seed);
+    }
 }
 
 impl Identity {
@@ -256,5 +266,30 @@ impl Identity {
     }
     pub(crate) fn kem_pq_decap(&self) -> &DecapKey {
         &self.kem_pq_dk
+    }
+}
+
+#[cfg(test)]
+mod hardening_tests {
+    use super::*;
+
+    #[test]
+    fn a_small_order_key_cannot_verify_anything() {
+        // The identity point as a public key, with R = identity and s = 0, satisfies the plain
+        // Ed25519 equation for EVERY message. Strict verification refuses it.
+        let mut id_point = [0u8; 32];
+        id_point[0] = 1;
+        let mut sig = [0u8; 64];
+        sig[0] = 1;
+        assert!(HavenId::verify_ed25519_only(&id_point, b"any message", &sig).is_err());
+    }
+
+    #[test]
+    fn genuine_signatures_still_verify_strictly() {
+        let me = Identity::from_seed(&[3u8; 32]);
+        let msg = b"hello";
+        assert!(me.public().verify(msg, &me.sign(msg)).is_ok());
+        let node = me.public().node_id_bytes();
+        assert!(HavenId::verify_ed25519_only(&node, msg, &me.sign_ed25519_only(msg)).is_ok());
     }
 }

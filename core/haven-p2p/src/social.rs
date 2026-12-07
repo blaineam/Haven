@@ -116,6 +116,21 @@ impl Event {
         let id = hex(&h.finalize().as_bytes()[..16]);
         Self { id, author, created_at, kind }
     }
+
+    /// Drop every entry of this event's `media` list that is not a well-formed media ref or a known
+    /// synthetic attachment ([`crate::mediaref::is_acceptable_entry`]). Refs arrive from peers and
+    /// every client turns them into file names, so a malformed one is removed at the door rather
+    /// than trusted downstream; the rest of the event (its text, its other media) is kept. Returns
+    /// how many entries were removed. The id is left as received — it names the event as signed.
+    pub fn strip_unsafe_media(&mut self) -> usize {
+        let media = match &mut self.kind {
+            EventKind::Post { media, .. } | EventKind::Comment { media, .. } | EventKind::Edit { media, .. } => media,
+            _ => return 0,
+        };
+        let before = media.len();
+        media.retain(|r| crate::mediaref::is_acceptable_entry(r));
+        before - media.len()
+    }
 }
 
 /// A group of members (their public identities). 1:1 is just two members.
@@ -164,6 +179,14 @@ impl SealedEnvelope {
         hex(&self.sender)
     }
 
+    /// Did `sender_pub` sign this envelope, and is it the sender the header names? The header's
+    /// `sender` field alone is NOT authenticated: an open through the epoch entry or a content key
+    /// never checks the signature, so only a `true` here makes [`Self::sender_hex`] trustworthy.
+    pub fn is_signed_by(&self, sender_pub: &HavenId) -> bool {
+        sender_pub.node_id_bytes()[..] == self.sender[..]
+            && sender_pub.verify(&self.transcript(), &self.signature).is_ok()
+    }
+
     /// Serialize for transport / storage.
     ///
     /// COMPACT BINARY, tagged. `serde_json` renders every `Vec<u8>` as an array of decimal numbers,
@@ -189,10 +212,17 @@ impl SealedEnvelope {
     /// holds. A JSON envelope always begins with `{`, which no postcard encoding can start with,
     /// because the tag is checked first.
     pub fn from_bytes(b: &[u8]) -> Result<Self> {
-        if let Some(rest) = b.strip_prefix(ENVELOPE_MAGIC) {
-            return postcard::from_bytes(rest).map_err(|_| CoreError::Encoding("malformed envelope"));
+        let env: Self = if let Some(rest) = b.strip_prefix(ENVELOPE_MAGIC) {
+            postcard::from_bytes(rest).map_err(|_| CoreError::Encoding("malformed envelope"))?
+        } else {
+            serde_json::from_slice(b).map_err(|_| CoreError::Encoding("malformed envelope"))?
+        };
+        // A node id is 32 bytes. Anything else is not an envelope any client sealed, and a short one
+        // would only reach code that assumes a full-length id.
+        if env.sender.len() != 32 {
+            return Err(CoreError::Encoding("envelope sender is not a node id"));
         }
-        serde_json::from_slice(b).map_err(|_| CoreError::Encoding("malformed envelope"))
+        Ok(env)
     }
 
     /// Node ids (hex) this envelope was wrapped to. DIAGNOSIS ONLY — reveals nothing a holder of
@@ -562,8 +592,9 @@ pub fn open_event(me: &Identity, sender_pub: &HavenId, env: &SealedEnvelope) -> 
         .map_err(|_| CoreError::Crypto("bad content key"))?;
     let plaintext = open(&content_key, &env.ciphertext)?;
 
-    let event: Event =
+    let mut event: Event =
         serde_json::from_slice(&plaintext).map_err(|_| CoreError::Encoding("event decode"))?;
+    event.strip_unsafe_media();
 
     // 4. The signed sender must match the event's claimed author.
     if event.author != hex(&env.sender) {
@@ -1292,6 +1323,19 @@ mod envelope_container_tests {
         let b = Identity::from_seed(&[9u8; 32]);
         let group = Group::new("default".to_string(), vec![a.public(), b.public()]);
         seal_bytes(&a, &group, b"a video's worth of bytes").expect("seals")
+    }
+
+    /// A sender that is not a 32-byte node id is rejected at parse time, in both containers.
+    #[test]
+    fn short_or_empty_sender_is_rejected() {
+        for sender in [vec![], vec![1u8; 4], vec![1u8; 31], vec![1u8; 33]] {
+            let mut env = sealed();
+            env.sender = sender.clone();
+            assert!(SealedEnvelope::from_bytes(&env.to_bytes()).is_err(), "binary, {} bytes", sender.len());
+            let json = serde_json::to_vec(&env).unwrap();
+            assert!(SealedEnvelope::from_bytes(&json).is_err(), "json, {} bytes", sender.len());
+        }
+        assert!(SealedEnvelope::from_bytes(&sealed().to_bytes()).is_ok());
     }
 
     /// The new container is binary and TAGGED, and round-trips.

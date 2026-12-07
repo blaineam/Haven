@@ -122,13 +122,25 @@ pub mod hosting {
         }
     }
 
-    #[derive(Clone, Debug)]
+    #[derive(Clone)]
     pub struct TurnConfig {
         pub enabled: bool,
         pub bind: String,
         pub public_ip: String,
         pub secret: String,
         pub public_urls: Vec<String>,
+    }
+
+    /// The shared TURN secret never reaches a log line.
+    impl std::fmt::Debug for TurnConfig {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("TurnConfig")
+                .field("enabled", &self.enabled)
+                .field("bind", &self.bind)
+                .field("public_ip", &self.public_ip)
+                .field("public_urls", &self.public_urls)
+                .finish_non_exhaustive()
+        }
     }
 
     pub struct TurnServer {

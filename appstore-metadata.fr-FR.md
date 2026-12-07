@@ -41,6 +41,7 @@ Nouveau en 2.0 : votre relay prend en charge photos et vidéos pour que votre t�
 • Collez un GIF depuis votre clavier ou enregistrez vos favoris pour les réutiliser. Les GIF s’animent un instant puis se figent. Touchez pour les relancer, ou choisissez leur mouvement dans Réglages › Animations.
 • Quiconque gère un relais peut partager un jeu d’emoji avec toutes les personnes qui l’utilisent.
 • Correction d’un plantage qui pouvait survenir lorsque l’horloge de l’appareil était corrigée.
+• Une photo de story sort désormais telle que le viseur l’affichait, et non de travers.
 
 ## whats_new_macos
 2.3.1 — Correction d’un plantage.

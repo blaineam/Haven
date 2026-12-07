@@ -41,6 +41,7 @@ Novità della 2.0: il tuo relay fa il lavoro pesante con foto e video, così il 
 • Incolla una GIF dalla tastiera o salva le preferite per riutilizzarle. Le GIF si animano per un momento e poi si fermano. Tocca per riavviarle o scegli quanto si muovono in Impostazioni › Movimento.
 • Chi gestisce un relay può condividere un set di emoji con tutti quelli che lo usano.
 • Corretto un arresto anomalo che poteva verificarsi quando l’orologio del dispositivo veniva corretto.
+• La foto di una storia ora esce come la mostrava il mirino, non girata di lato.
 
 ## whats_new_macos
 2.3.1 — Corretto un arresto anomalo.

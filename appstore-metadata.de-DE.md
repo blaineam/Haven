@@ -41,6 +41,7 @@ Neu in 2.0: Dein Relay übernimmt die schwere Arbeit bei Fotos und Videos, damit
 • Füge ein GIF von deiner Tastatur ein oder speichere Favoriten zur Wiederverwendung. GIFs spielen kurz und ruhen dann. Tippe zum erneuten Abspielen oder lege unter Einstellungen › Bewegung fest, wie stark sie sich bewegen.
 • Wer ein Relay betreibt, kann ein Emoji-Set mit allen teilen, die es nutzen.
 • Ein Absturz wurde behoben, der auftreten konnte, wenn die Uhr deines Geräts korrigiert wurde.
+• Ein Story-Foto kommt jetzt so heraus, wie der Sucher es gezeigt hat, nicht seitlich gedreht.
 
 ## whats_new_macos
 2.3.1 — Ein Absturz behoben.

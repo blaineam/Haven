@@ -553,6 +553,8 @@ targets:
       - path: HavenApp/MailboxIngest.swift
       # Call ringback/ringtone start off the main actor. AVFoundation only.
       - path: HavenApp/CallTones.swift
+      # Whether a story still came back turned from what the viewfinder showed. CoreGraphics only.
+      - path: HavenApp/StoryStill.swift
       # Camera tile vs screen stage for a peer whose media rides the hairpin relay. Pure, generic.
       - path: HavenApp/HairpinVideoRouting.swift
       # Whether call audio may start (RemoteIO aborts on a hung audio server) — the probe/decide/

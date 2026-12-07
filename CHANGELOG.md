@@ -12,6 +12,10 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 ## 2.3.1 (2026-12-07, Apple only)
 
 ### Fixed
+- **iPhone: a story photo comes out as the viewfinder showed it.** On an iPhone 17 Pro Max a photo
+  was reported arriving turned a quarter turn, so the story showed the middle of a sideways picture.
+  When the still's shape disagrees with the portrait viewfinder, the viewfinder's own frame is used,
+  as video already does. Not yet confirmed on that hardware.
 - **iPhone, iPad and Mac: the app could crash when the clock was corrected backwards.** Wall-clock timestamps are unsigned, and nine throttle checks subtracted them directly, so a clock that stepped back (a time sync, a manual change) trapped. Seen as the same crash in the media scan on two apps at once in the QA guest. A backwards step now counts as "long ago", and a source check keeps unguarded subtractions out.
 
 ### Testing

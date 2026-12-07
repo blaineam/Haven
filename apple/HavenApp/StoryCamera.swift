@@ -96,6 +96,8 @@ final class CameraModel: NSObject, ObservableObject {
     nonisolated(unsafe) private var usingUltraWide = false
     nonisolated(unsafe) private var onPhoto: ((PlatformImage) -> Void)?
     nonisolated(unsafe) private var onVideo: ((URL) -> Void)?
+    /// The viewfinder's frame at the last shutter press, oriented as it was shown.
+    private var viewfinderStill: CIImage?
     nonisolated(unsafe) private var recordTimer: Timer?
     /// When the current clip hits this many seconds, recording auto-stops (the 90s total cap).
     nonisolated(unsafe) private var capSeconds = StoryCaptureModel.maxTotal
@@ -259,6 +261,7 @@ final class CameraModel: NSObject, ObservableObject {
 
     func capturePhoto(_ completion: @escaping (PlatformImage) -> Void) {
         onPhoto = completion
+        viewfinderStill = frameTap.latest?.oriented(havenPinnedPortraitOrientation(position: position))
         let settings = AVCapturePhotoSettings()
         queue.async { [weak self] in
             guard let self else { return }
@@ -322,7 +325,17 @@ final class CameraModel: NSObject, ObservableObject {
 extension CameraModel: AVCapturePhotoCaptureDelegate {
     nonisolated func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
         guard let data = photo.fileDataRepresentation(), let img = PlatformImage(data: data) else { return }
-        Task { @MainActor in self.onPhoto?(img) }
+        Task { @MainActor in self.onPhoto?(self.asShown(img)) }
+    }
+
+    /// The photo, or the viewfinder's frame where the photo came back turned (`StoryStill`).
+    private func asShown(_ photo: UIImage) -> UIImage {
+        defer { viewfinderStill = nil }
+        guard let frame = viewfinderStill,
+              !StoryStill.matchesViewfinder(photo: photo.size, viewfinder: frame.extent.size),
+              let cg = CIContext().createCGImage(frame, from: frame.extent) else { return photo }
+        HavenLog.sync("story camera: the photo came back \(Int(photo.size.width))x\(Int(photo.size.height)), using the viewfinder frame")
+        return UIImage(cgImage: cg)
     }
 }
 

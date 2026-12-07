@@ -2,8 +2,12 @@
 # Security updates are separate and arrive as soon as an alert does.
 version: 2
 updates:
+  # Actions are pinned to full commit SHAs with a `# vX.Y.Z` comment; Dependabot bumps the SHA
+  # and the comment together. "/" covers .github/workflows; the glob covers composite actions.
   - package-ecosystem: "github-actions"
-    directory: "/"
+    directories:
+      - "/"
+      - "/.github/actions/*"
     schedule:
       interval: "weekly"
     groups:

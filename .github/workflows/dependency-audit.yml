@@ -1,0 +1,85 @@
+name: dependency-audit
+
+# Supply-chain checks that are cheap enough to run on every relevant change:
+#   • cargo-deny over both Rust workspaces (core/ and desktop/src-tauri/): RustSec advisories,
+#     banned crates, and crate sources (crates.io only, no unknown git or registries). Licenses
+#     are checked where the workspace's deny.toml declares a license policy (core/ today).
+#     Policy lives in core/deny.toml and desktop/src-tauri/deny.toml.
+#   • actions-pinned: every `uses:` is pinned to a full commit SHA, every workflow declares a
+#     top-level `permissions:` block, and none uses pull_request_target
+#     (Scripts/check-actions-pinned.sh).
+# The weekly run catches advisories published after a dependency was last touched.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "core/**"
+      - "desktop/src-tauri/**"
+      - ".github/workflows/**"
+      - ".github/actions/**"
+      - "Scripts/check-actions-pinned.sh"
+  pull_request:
+    paths:
+      - "core/**"
+      - "desktop/src-tauri/**"
+      - ".github/workflows/**"
+      - ".github/actions/**"
+      - "Scripts/check-actions-pinned.sh"
+  schedule:
+    - cron: "17 6 * * 1"   # Mondays 06:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-audit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cargo-deny:
+    name: cargo-deny (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: core
+            dir: core
+            checks: advisories bans sources licenses
+          - name: desktop
+            dir: desktop/src-tauri
+            checks: advisories bans sources
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: cargo-deny@0.22.3
+      - name: cargo deny check
+        working-directory: ${{ matrix.dir }}
+        env:
+          CHECKS: ${{ matrix.checks }}
+        run: |
+          set -euo pipefail
+          test -f deny.toml || { echo "::error::$PWD/deny.toml is missing"; exit 1; }
+          read -r -a checks <<< "$CHECKS"
+          cargo deny --locked check --show-stats "${checks[@]}"
+
+  actions-pinned:
+    name: actions-pinned
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Every action pinned to a commit SHA; every workflow declares permissions
+        run: Scripts/check-actions-pinned.sh

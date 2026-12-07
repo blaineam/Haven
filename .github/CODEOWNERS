@@ -1,0 +1,12 @@
+# Review owners for the security-sensitive parts of the tree.
+# A pull request touching any of these paths requests review from the owner.
+
+/.github/            @blaineam
+/core/               @blaineam
+/relay/              @blaineam
+/push/               @blaineam
+/apple/              @blaineam
+/android/            @blaineam
+/desktop/            @blaineam
+/SECURITY.md         @blaineam
+/docs/formal/        @blaineam

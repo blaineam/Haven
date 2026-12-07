@@ -21,14 +21,16 @@ on:
         default: ""
 
 permissions:
-  contents: write
-  actions: write
+  contents: read
 
 jobs:
   cut:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write   # stamps versions on main and pushes the tag
+      actions: write    # dispatches the release pipelines at the tag
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }
       - name: Validate + stamp + tag
         id: cut

@@ -74,6 +74,33 @@ function readSession() {
   } catch { return null; }
 }
 
+// What the page itself keeps in Web Storage (web-host.js and app.js): app notes under "haven-…"
+// and this module's own bookkeeping under "haven.…". Kept in localStorage even outside "my
+// computer" mode only because they say nothing about the person: the look of the page and which
+// terms were accepted. Everything else app.js keeps in sessionStorage unless the mode is "persist".
+const COSMETIC_KEYS = new Set(["haven-theme", "haven-palette", "haven-terms-accepted-version"]);
+const APP_KEY = /^haven-/;
+const HAVEN_KEY = /^haven[-.]/;
+
+function keysOf(store, pattern) {
+  const out = [];
+  try {
+    for (let i = 0; i < store.length; i++) {
+      const k = store.key(i);
+      if (k && pattern.test(k)) out.push(k);
+    }
+  } catch { /* storage off */ }
+  return out;
+}
+
+/** Drop the person's notes from localStorage: what an older version, or a "my computer" session
+ *  since forgotten, left there. Only the cosmetic keys survive. */
+function forgetPersonalNotes() {
+  for (const k of keysOf(localStorage, HAVEN_KEY)) {
+    if (!COSMETIC_KEYS.has(k) && !k.startsWith("haven.web.")) localStorage.removeItem(k);
+  }
+}
+
 /** Did this page load come from a reload (ours after linking, or the person's)? */
 function arrivedByReload() {
   const nav = performance.getEntriesByType?.("navigation")?.[0];
@@ -97,8 +124,11 @@ export async function resumeMode() {
   for (const name of names) if (name !== keep) await deleteDatabase(name);
   registry.write(names.filter((n) => n === keep));
 
+  const persist = localStorage.getItem(MODE_KEY) === "persist";
+  // Outside "my computer" mode, nothing about the person belongs in long-lived storage.
+  if (!persist) forgetPersonalNotes();
   if (session) return "session";
-  return localStorage.getItem(MODE_KEY) === "persist" ? "persist" : null;
+  return persist ? "persist" : null;
 }
 
 /** The database and key for a mode, creating them on first use. */
@@ -220,4 +250,8 @@ export async function eraseStorage() {
   for (const name of names) await deleteDatabase(name);
   registry.write([]);
   await deleteDatabase(PERSIST_DB);
+  // Then every key the page keeps, in both stores. (A "haven.web.*" flag in sessionStorage stays:
+  // the page sets one just before erasing, to explain on the next screen why it was unlinked.)
+  for (const k of keysOf(localStorage, HAVEN_KEY)) localStorage.removeItem(k);
+  for (const k of keysOf(sessionStorage, APP_KEY)) sessionStorage.removeItem(k);
 }

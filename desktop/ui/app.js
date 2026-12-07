@@ -9,6 +9,22 @@ const HOST_WEB = !!(window.__HAVEN_HOST__ && window.__HAVEN_HOST__.web);
 // Set when the page was served by an ordinary web site rather than by a circle's relay: the
 // site's host name, shown wherever the page says whom it trusts.
 const HOST_SITE = (window.__HAVEN_HOST__ && window.__HAVEN_HOST__.site) || "";
+/** Where this device keeps its own small personal notes (pinned chats, nicknames, hidden posts,
+ *  picture shapes, chosen microphone…). The desktop app and a browser the person called "my
+ *  computer" keep them in localStorage. A browser in "public computer" mode (or not linked yet)
+ *  keeps them in this tab's sessionStorage, so they go when the tab does and nothing about the
+ *  person is left in the browser's long-lived storage. Chosen at each call: linking changes it. */
+const personal = {
+  _store() {
+    try {
+      if (HOST_WEB && localStorage.getItem("haven.web.mode") !== "persist" && typeof sessionStorage !== "undefined") return sessionStorage;
+    } catch (_) {}
+    return localStorage;
+  },
+  getItem(k) { try { return this._store().getItem(k); } catch (_) { return null; } },
+  setItem(k, v) { try { this._store().setItem(k, v); } catch (_) {} },
+  removeItem(k) { try { this._store().removeItem(k); } catch (_) {} },
+};
 const hostInvoke = TAURI.core ? TAURI.core.invoke : async () => { throw new Error("Tauri not ready"); };
 // Most commands need nothing but the engine and are shared with the browser build
 // (haven_client::commands); the host exposes them all through ONE entry point, `engine_invoke`.
@@ -1091,8 +1107,47 @@ async function routeDeepLink(raw) {
     switchView("circle");
     return "circle";
   }
-  try { return (await invoke("connect_by_link", { uri: (raw || "").trim() })) ? "invite" : null; }
-  catch (_) { return null; }
+  return confirmConnect(raw);
+}
+
+/** Ask before connecting to someone's reach-me link. A link can reach Haven from anywhere (a
+ *  tapped URL the OS hands over, a QR code, a paste), so nothing happens until the person has seen
+ *  who it is, compared the safety words, and pressed Connect. Says plainly when it is someone they
+ *  removed or blocked before. Resolves "invite" (a connection was started), "cancelled", "self"
+ *  (their own link), or null (not a reach-me link). */
+async function confirmConnect(raw) {
+  const uri = (raw || "").trim();
+  let pv = null;
+  try { pv = await invoke("preview_link", { uri }); } catch (_) { pv = null; }
+  if (!pv || !pv.id_hex) return null;
+  if (pv.is_self) { toast(t("connect_own_link")); return "self"; }
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (v) => { if (settled) return; settled = true; state.modalOnClose = null; $("#modal-root").replaceChildren(); resolve(v); };
+    const words = el("div", { class: "row wrap safety-words", style: "gap:8px;justify-content:center;margin:12px 0" },
+      ...(pv.safety_words || []).map((w) => el("span", { class: "glass mono", style: "font-size:17px;padding:6px 14px;border-radius:999px" }, w)));
+    const warning = pv.is_blocked ? t("connect_confirm_blocked") : (pv.is_removed ? t("connect_confirm_removed") : "");
+    const connect = el("button", {
+      class: "btn primary",
+      onclick: async () => {
+        connect.disabled = true;
+        let ok = false;
+        try {
+          if (pv.is_blocked) await invoke("unblock", { idHex: pv.id_hex });
+          ok = !!(await invoke("connect_by_link", { uri, confirmed: true }));
+        } catch (_) { ok = false; }
+        finish(ok ? "invite" : null);
+      },
+    }, pv.is_blocked ? t("connect_unblock_and_connect") : t("connect"));
+    const cancel = el("button", { class: "btn ghost", onclick: () => finish("cancelled") }, t("cancel"));
+    sheet(pv.display_name ? t("connect_confirm_title", pv.display_name) : t("connect_confirm_title_unknown"), [
+      el("p", { class: "muted" }, t("connect_confirm_words")),
+      words,
+      warning ? el("div", { class: "card connect-warning", role: "alert", style: "color:#fb7185;border-color:rgba(244,63,94,0.4)" }, warning) : null,
+    ], el("div", { class: "row", style: "justify-content:flex-end;gap:8px" }, cancel, connect));
+    // Esc, the backdrop and the close button all mean Cancel.
+    state.modalOnClose = () => finish("cancelled");
+  });
 }
 
 /** Open a deep-linked story in the viewer (music, framing, progress) or show "Story expired". */
@@ -1189,7 +1244,7 @@ function focusPostCard(root, postId) {
 // array is pin order; persisted so pins survive relaunch. Mirrors iOS `DMPinStore`.
 const Pins = {
   MAX: 6,
-  ids: JSON.parse(localStorage.getItem("haven-dm-pinned") || "[]"),
+  ids: JSON.parse(personal.getItem("haven-dm-pinned") || "[]"),
   has(id) { return this.ids.includes(id); },
   get full() { return this.ids.length >= this.MAX; },
   toggle(id) {
@@ -1212,12 +1267,12 @@ const Pins = {
         await invoke("set_pinned_dms", { ids: this.ids }).catch(() => {});
       } else {
         this.ids = synced;
-        localStorage.setItem("haven-dm-pinned", JSON.stringify(this.ids));
+        personal.setItem("haven-dm-pinned", JSON.stringify(this.ids));
       }
     } catch (_) {}   // engine not ready — the localStorage copy still renders
   },
   _save() {
-    localStorage.setItem("haven-dm-pinned", JSON.stringify(this.ids));
+    personal.setItem("haven-dm-pinned", JSON.stringify(this.ids));
     invoke("set_pinned_dms", { ids: this.ids }).catch(() => {});
   },
 };
@@ -1236,10 +1291,10 @@ const RelayNudge = {
   /// four counting you. `member_count` is the circle's members excluding me, exactly like iOS
   /// `memberHexes` (both are core `Circle::members`), so the threshold ports across unchanged.
   THRESHOLD: 2,
-  ids: new Set(JSON.parse(localStorage.getItem("haven-relay-nudge-dismissed") || "[]")),
+  ids: new Set(JSON.parse(personal.getItem("haven-relay-nudge-dismissed") || "[]")),
   isDismissed(id) { return this.ids.has(id); },
   /// One-way and persisted, like iOS: nothing here ever un-dismisses, so we never nag twice.
-  dismiss(id) { this.ids.add(id); localStorage.setItem(this.KEY, JSON.stringify([...this.ids])); },
+  dismiss(id) { this.ids.add(id); personal.setItem(this.KEY, JSON.stringify([...this.ids])); },
 
   /// The single gate the feed needs (iOS `shouldShow(for:)`).
   async shouldShow(circleId, memberCount) {
@@ -1369,12 +1424,12 @@ function relayWalkthrough(circleId) {
  * localStorage rather than Prefs on purpose: it is device-local and must never reach self-sync.
  */
 const CircleNick = {
-  map: JSON.parse(localStorage.getItem("haven-circle-nick") || "{}"),
+  map: JSON.parse(personal.getItem("haven-circle-nick") || "{}"),
   get(id) { return (this.map[id] || "").trim() || null; },
   set(id, v) {
     const t = (v || "").trim();
     if (t) this.map[id] = t; else delete this.map[id];
-    localStorage.setItem("haven-circle-nick", JSON.stringify(this.map));
+    personal.setItem("haven-circle-nick", JSON.stringify(this.map));
   },
 };
 
@@ -1384,13 +1439,13 @@ function circleDisplayName(id, real) {
 }
 
 const Hidden = {
-  ids: new Set(JSON.parse(localStorage.getItem("haven-hidden") || "[]")),
+  ids: new Set(JSON.parse(personal.getItem("haven-hidden") || "[]")),
   showHidden: false,
   has(id) { return this.ids.has(id); },
   hide(id) { this.ids.add(id); this._save(); },
   unhide(id) { this.ids.delete(id); this._save(); },
   toggle() { this.showHidden = !this.showHidden; },
-  _save() { localStorage.setItem("haven-hidden", JSON.stringify([...this.ids])); },
+  _save() { personal.setItem("haven-hidden", JSON.stringify([...this.ids])); },
 };
 
 /** The Circle feed. Column order is the macOS LazyVStack's, exactly:
@@ -2136,13 +2191,36 @@ function buildComposer(onPost, placeholder = t("share_something"), opts = {}) {
   return bar;
 }
 
+/** The only kinds of link Haven hands to the OS: https, mailto, and plain http to this machine
+ *  (a local relay's page). Anything else (javascript:, file:, custom app schemes, data:) comes
+ *  back null and is never opened. A bare host ("example.com/x"), which is how people type a
+ *  profile link, is read as https. */
+function safeExternalUrl(raw) {
+  if (typeof raw !== "string") return null;
+  let s = raw.trim();
+  if (!s || /[\u0000-\u001f\u007f]/.test(s)) return null;
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(s)) s = "https://" + s.replace(/^\/+/, "");
+  let u;
+  try { u = new URL(s); } catch (_) { return null; }
+  // Hand back the text as written (the scheme is what was checked; the parser agrees on it).
+  if (u.protocol === "https:") return u.hostname ? s : null;
+  if (u.protocol === "mailto:") return s;
+  if (u.protocol === "http:") {
+    const h = u.hostname.replace(/^\[|\]$/g, "");
+    return (h === "localhost" || h === "127.0.0.1" || h === "::1") ? s : null;
+  }
+  return null;
+}
+
 // Open a URL in the user's browser (Tauri opener plugin, falling back to window.open).
-function openExternal(url) {
+function openExternal(raw) {
+  const url = safeExternalUrl(raw);
+  if (!url) return;
   try {
     if (TAURI.opener && TAURI.opener.openUrl) return TAURI.opener.openUrl(url);
     if (TAURI.shell && TAURI.shell.open) return TAURI.shell.open(url);
   } catch (_) {}
-  window.open(url, "_blank");
+  window.open(url, "_blank", "noopener,noreferrer");
 }
 
 /** SONG PICKER — search the catalog, or take a suggestion based on what the post says.
@@ -2187,7 +2265,7 @@ function musicDialog(onPick, ctx = {}) {
     // commitment the user then had to undo. Tapping the cover plays the 30 seconds iTunes gives,
     // tapping again stops, and starting another stops the first.
     const art = el("span", { class: "song-art-btn", title: trk.preview_url ? t("preview") : "" });
-    if (trk.artwork_url) art.append(el("img", { src: trk.artwork_url, class: "song-art", loading: "lazy", decoding: "async", alt: "" }));
+    if (safeArtworkUrl(trk.artwork_url)) art.append(el("img", { src: safeArtworkUrl(trk.artwork_url), class: "song-art", loading: "lazy", decoding: "async", alt: "" }));
     else art.append(el("span", { class: "note" }, icon("music.note")));
     if (trk.preview_url) {
       const glyph = el("span", { class: "song-art-glyph" });
@@ -2372,7 +2450,7 @@ function guardSensitive(node, ref) {
 const MEDIA_SIZE_KEY = "haven.mediaSizes";
 const MEDIA_SIZE_CAP = 800;
 const mediaSizes = (() => {
-  try { return new Map(Object.entries(JSON.parse(localStorage.getItem(MEDIA_SIZE_KEY) || "{}"))); }
+  try { return new Map(Object.entries(JSON.parse(personal.getItem(MEDIA_SIZE_KEY) || "{}"))); }
   catch (_) { return new Map(); }
 })();
 let mediaSizeSaveTimer = null;
@@ -2383,7 +2461,7 @@ function persistMediaSizes() {
     mediaSizeSaveTimer = null;
     try {
       while (mediaSizes.size > MEDIA_SIZE_CAP) mediaSizes.delete(mediaSizes.keys().next().value);
-      localStorage.setItem(MEDIA_SIZE_KEY, JSON.stringify(Object.fromEntries(mediaSizes)));
+      personal.setItem(MEDIA_SIZE_KEY, JSON.stringify(Object.fromEntries(mediaSizes)));
     } catch (_) {}   // quota/private-mode: the in-memory map still works for this session
   }, 1200);
 }
@@ -4380,8 +4458,8 @@ function cappedReactions(reactions, cap) {
  *  the quick-react row is yours rather than a fixed list. */
 const EmojiStore = {
   KEY: "haven-emoji-freq",
-  counts: JSON.parse(localStorage.getItem("haven-emoji-freq") || "{}"),
-  record(e) { this.counts[e] = (this.counts[e] || 0) + 1; localStorage.setItem(this.KEY, JSON.stringify(this.counts)); },
+  counts: JSON.parse(personal.getItem("haven-emoji-freq") || "{}"),
+  record(e) { this.counts[e] = (this.counts[e] || 0) + 1; personal.setItem(this.KEY, JSON.stringify(this.counts)); },
 };
 const DEFAULT_EMOJI = ["❤️", "😂", "👍"];
 function frequentEmoji(n) {
@@ -5880,9 +5958,21 @@ function addStoryDialog() {
  */
 function musicArtwork(m) {
   const raw = (m && m.artwork_url) || "";
-  if (!raw.startsWith("start:")) return raw;
+  if (!raw.startsWith("start:")) return safeArtworkUrl(raw);
   const semi = raw.indexOf(";");
-  return semi > 0 ? raw.slice(semi + 1) : "";
+  return semi > 0 ? safeArtworkUrl(raw.slice(semi + 1)) : "";
+}
+
+/** Song artwork is Apple's catalog art and nothing else: an https URL on mzstatic.com. A post's
+ *  song comes from another person's device, and an image URL from anywhere else would make this
+ *  computer fetch from a server of their choosing (the same rule as the web client's CSP). */
+function safeArtworkUrl(raw) {
+  if (typeof raw !== "string" || !raw) return "";
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== "https:" || u.username || u.password || u.port) return "";
+    return (u.hostname === "mzstatic.com" || u.hostname.endsWith(".mzstatic.com")) ? u.href : "";
+  } catch (_) { return ""; }
 }
 
 function musicLink(m) {
@@ -6797,7 +6887,7 @@ async function connectSheet() {
       const kind = await routeDeepLink(linkInput.value);
       if (kind === "invite") { toast(t("invite_sent")); linkInput.value = ""; }
       else if (kind === "post") linkInput.value = "";
-      else toast(t("not_haven_link"));
+      else if (kind === null) toast(t("not_haven_link"));
     } }, t("connect"))),
     el("button", { class: "btn ghost small", onclick: startScan }, t("scan_qr_camera")),
   );
@@ -6870,7 +6960,10 @@ async function startScan(onCode) {
           stop();
           // Default: a contact's invite. A caller scanning for something else says what to do with it.
           if (onCode) onCode(code.data.trim());
-          else invoke("connect_by_link", { uri: code.data.trim() }).then((ok) => toast(ok ? t("invite_sent_short") : t("not_haven_qr")));
+          else confirmConnect(code.data.trim()).then((kind) => {
+            if (kind === "invite") toast(t("invite_sent_short"));
+            else if (kind === null) toast(t("not_haven_qr"));
+          });
           return;
         }
       }
@@ -7220,7 +7313,9 @@ async function renderYou() {
     avatar,
     el("div", { class: "profile-name" }, p.name || t("you")),
     p.bio ? el("div", { class: "profile-bio" }, p.bio) : null,
-    p.link ? el("button", { class: "profile-link", onclick: () => openExternal(p.link) }, icon("link"), p.link) : null,
+    (p.link && safeExternalUrl(p.link))
+      ? el("button", { class: "profile-link", onclick: () => openExternal(p.link) }, icon("link"), p.link)
+      : (p.link ? el("div", { class: "profile-bio" }, p.link) : null),
     (!p.bio && !p.link) ? el("div", { class: "profile-bio" }, t("profile_private_hint")) : null,
   );
 
@@ -7761,15 +7856,8 @@ function igBullet(text) {
 /** The .zip picker. Desktop has real paths — the backend opens the archive itself, so nothing is
  *  read into the WebView and a 1.28 GB file costs this process nothing. */
 async function pickInstagramArchive() {
-  const dlg = TAURI.dialog;
-  if (!dlg || !dlg.open) { toast(t("ig_no_picker")); return; }
-  let picked;
-  try {
-    picked = await dlg.open({ multiple: false, directory: false, filters: [{ name: "Zip", extensions: ["zip"] }] });
-  } catch (e) { toast("" + e); return; }
-  if (!picked) return;
-  const path = typeof picked === "string" ? picked : (picked.path || picked);
-  await invoke("instagram_read", { path }).catch((e) => toast("" + e));
+  // The backend opens the picker itself, so the file chosen there is the only one it will read.
+  try { await invoke("instagram_pick"); } catch (e) { toast("" + e); }
 }
 
 // ---- Preview — nothing publishes until this is confirmed ----
@@ -8718,8 +8806,8 @@ const call = {
   minimized: false,
   // Device routing. Persisted so the next call starts on the devices the user chose.
   audioIns: [], audioOuts: [],
-  micDevice: localStorage.getItem("haven-mic-device") || "",
-  spkDevice: localStorage.getItem("haven-spk-device") || "",
+  micDevice: personal.getItem("haven-mic-device") || "",
+  spkDevice: personal.getItem("haven-spk-device") || "",
   /// Peers whose camera is OFF, per frame 22 — their tile shows an avatar instead of the frozen
   /// last frame their stopped track left behind. Cleared with the rest of the call state.
   camOff: {},
@@ -9625,7 +9713,7 @@ try { navigator.mediaDevices.addEventListener("devicechange", () => { refreshAud
 /// Switch the microphone mid-call: capture the chosen device, swap the audio track into the local
 /// stream and into every peer connection via replaceTrack (no renegotiation).
 async function applyMicDevice(id) {
-  call.micDevice = id; try { localStorage.setItem("haven-mic-device", id); } catch (_) {}
+  call.micDevice = id; personal.setItem("haven-mic-device", id);
   try {
     const fresh = await navigator.mediaDevices.getUserMedia({ audio: id ? { deviceId: { exact: id } } : true });
     const track = fresh.getAudioTracks()[0];
@@ -9645,7 +9733,7 @@ async function applyMicDevice(id) {
 /// Route call audio to the chosen output. setSinkId lives on media ELEMENTS, so it must be applied
 /// to every element the overlay creates — applySink() is called on each at render time too.
 function applySpeakerDevice(id) {
-  call.spkDevice = id; try { localStorage.setItem("haven-spk-device", id); } catch (_) {}
+  call.spkDevice = id; personal.setItem("haven-spk-device", id);
   document.querySelectorAll(".call-stage video, .call-audio-dock audio").forEach(applySink);
 }
 function applySink(elm) {

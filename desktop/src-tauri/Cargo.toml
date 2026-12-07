@@ -11,6 +11,8 @@ description = "Haven — private, post-quantum, peer-to-peer social. Desktop cli
 authors = ["Blaine Miller"]
 edition = "2021"
 rust-version = "1.77"
+# Never published to crates.io (also lets cargo-deny treat its path dependencies as private).
+publish = false
 
 # Detach from any parent workspace; build as our own root.
 [workspace]

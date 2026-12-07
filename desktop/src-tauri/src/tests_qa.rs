@@ -111,7 +111,7 @@ async fn circle_ops_and_unknown_circle_fallback() {
 async fn dm_mark_read_ui_and_unknown_ops() {
     let (a, _) = new_engine(72);
     let (b, _) = new_engine(73);
-    a.connect_by_link(b.invite_uri());
+    a.connect_by_link(b.invite_uri(), true);
     hello_into(&a, &b);
     apply(&a, &json!({"op": "dm", "dm_to": b.node_id_hex().to_uppercase(), "body": "hey", "media": "photo"}));
     let threads = a.dm_threads();
@@ -160,7 +160,7 @@ async fn file_and_media_staging_ops() {
 async fn the_dump_reports_identity_posts_dms_circles_and_media_presence() {
     let (a, _) = new_engine(75);
     let (b, _) = new_engine(76);
-    a.connect_by_link(b.invite_uri());
+    a.connect_by_link(b.invite_uri(), true);
     hello_into(&a, &b);
     apply(&a, &json!({"op": "post", "body": "dumped", "media": "photo"}));
     apply(&a, &json!({"op": "dm", "dm_to": b.node_id_hex(), "body": "dm body"}));

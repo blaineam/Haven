@@ -369,6 +369,17 @@
     return fn(args ?? {});
   }
 
+  // What the page may open in a new tab: https, mailto, and http only to this machine. Everything
+  // else (javascript:, data:, blob:, file:, other schemes) is dropped.
+  function safeOpenUrl(raw) {
+    let u;
+    try { u = new URL(String(raw)); } catch (_) { return null; }
+    if (u.protocol === "https:" || u.protocol === "mailto:") return u.href;
+    if (u.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname)) return u.href;
+    return null;
+  }
+  window.__HAVEN_SAFE_OPEN__ = safeOpenUrl;   // for the tests
+
   async function listen(name, fn) {
     if (!listeners.has(name)) listeners.set(name, new Set());
     listeners.get(name).add(fn);
@@ -378,7 +389,7 @@
   window.__TAURI__ = {
     core: { invoke },
     event: { listen },
-    opener: { openUrl: (url) => { window.open(url, "_blank", "noopener,noreferrer"); } },
+    opener: { openUrl: (url) => { const ok = safeOpenUrl(url); if (ok) window.open(ok, "_blank", "noopener,noreferrer"); } },
     app: { getVersion: async () => (await ready, haven.version()) },
   };
 

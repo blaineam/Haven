@@ -1,0 +1,127 @@
+// desktop/ui-test/app.security.test.mjs — what the page hands to the OS or loads from elsewhere:
+// external links, song artwork, invite links, and what a browser session leaves behind.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { boot, tab, click } from './uiharness.mjs';
+
+test('links: only https, mailto and loopback http are handed to the OS', async () => {
+  const { app } = await boot();
+  const ok = (u) => app.ev(`safeExternalUrl(${JSON.stringify(u)})`);
+  assert.equal(ok('https://example.com/x'), 'https://example.com/x');
+  assert.equal(ok('example.com/x'), 'https://example.com/x', 'a bare host reads as https');
+  assert.equal(ok('mailto:someone@example.com'), 'mailto:someone@example.com');
+  assert.equal(ok('http://127.0.0.1:8674/app/'), 'http://127.0.0.1:8674/app/');
+  for (const bad of ['javascript:alert(1)', 'JaVaScRiPt:alert(1)', 'file:///etc/passwd', 'data:text/html,x', 'http://example.com/',
+    'smb://host/share', 'ms-settings:', 'vbscript:x', ' javascript:x', 'https://ex\nample.com', '', null]) {
+    assert.equal(ok(bad), null, String(bad));
+  }
+  const before = app.opened.length;
+  app.ev('openExternal("javascript:alert(1)")');
+  app.ev('openExternal("file:///etc/passwd")');
+  assert.equal(app.opened.length, before, 'a refused link opens nothing');
+  app.ev('openExternal("https://example.com/")');
+  assert.equal(app.opened.at(-1), 'https://example.com/');
+});
+
+test('profile: a link that is not a web address is shown as text, not as a button', async () => {
+  const { app } = await boot({ state: { profile: { name: 'Ada', bio: '', link: 'javascript:alert(1)', emoji: '', avatar: '' } } });
+  await tab(app, 'you');
+  assert.equal(app.q('#view-you .profile-link'), null);
+  assert.match(app.q('#view-you').textContent, /javascript:alert\(1\)/);
+  const good = await boot({ state: { profile: { name: 'Ada', bio: '', link: 'ada.example', emoji: '', avatar: '' } } });
+  await tab(good.app, 'you');
+  good.app.q('#view-you .profile-link').click();
+  await good.app.settle();
+  assert.equal(good.app.opened.at(-1), 'https://ada.example');
+});
+
+test('songs: artwork loads only from Apple\'s catalog image hosts over https', async () => {
+  const { app } = await boot();
+  const art = (u) => app.ev(`musicArtwork({ artwork_url: ${JSON.stringify(u)} })`);
+  assert.equal(art('https://is1-ssl.mzstatic.com/image/a.jpg'), 'https://is1-ssl.mzstatic.com/image/a.jpg');
+  for (const bad of ['http://is1-ssl.mzstatic.com/a.jpg', 'https://mzstatic.com.evil.example/a.jpg', 'https://evil.example/a.jpg',
+    'https://user@is1.mzstatic.com/a.jpg', 'https://is1.mzstatic.com:8443/a.jpg', 'data:image/png;base64,AA', 'start:1;https://evil.example/a.jpg']) {
+    assert.equal(art(bad), '', bad);
+  }
+});
+
+test('web, public computer: personal notes stay in this tab\'s sessionStorage, not localStorage', async () => {
+  const { app } = await boot({ host: { web: true, site: '' } });
+  app.ev('Pins.toggle("dm:x-y"); CircleNick.set("c1", "Family"); Hidden.hide("p1"); EmojiStore.record("🙂")');
+  for (const k of ['haven-dm-pinned', 'haven-circle-nick', 'haven-hidden', 'haven-emoji-freq']) {
+    assert.equal(app.localStorage.getItem(k), null, `${k} not in localStorage`);
+    assert.ok(app.sessionStorage.getItem(k), `${k} in sessionStorage`);
+  }
+});
+
+test('web, "my computer" and desktop: personal notes stay in localStorage', async () => {
+  const web = await boot({ host: { web: true, site: '' }, local: { 'haven.web.mode': 'persist' } });
+  web.app.ev('Hidden.hide("p1")');
+  assert.ok(web.app.localStorage.getItem('haven-hidden'));
+  const desk = await boot();
+  desk.app.ev('Hidden.hide("p2")');
+  assert.ok(desk.app.localStorage.getItem('haven-hidden'));
+  assert.equal(desk.app.sessionStorage.getItem('haven-hidden'), null);
+});
+
+// ── haven:// invite links: nothing happens until the person confirms ─────────────────────────
+const PEER = 'c'.repeat(64);
+const pv = (over = {}) => ({ id_hex: PEER, verification_hex: 'ab', safety_words: ['fox', 'moss', 'tide', 'wren'], display_name: null,
+  is_self: false, is_contact: false, is_blocked: false, is_removed: false, is_removed_or_blocked: false, has_invite_ticket: false, ...over });
+const sheetBtn = (app, re) => [...app.qa('#modal-root .modal-foot button')].find((b) => re.test(b.textContent));
+const inviteApp = (preview) => boot({ be: {
+  preview_link: ({ uri }) => (uri.startsWith('haven://invite') ? preview : null),
+  connect_by_link: ({ confirmed }) => !!confirmed,
+  take_deep_links: ['haven://invite#abc.def'],
+} });
+
+test('an invite link from the OS opens a confirm sheet and connects nothing by itself', async () => {
+  const { app } = await inviteApp(pv({ display_name: 'Bo' }));
+  const text = app.q('#modal-root').textContent;
+  assert.match(text, /Connect with Bo\?/);
+  assert.match(text, /fox.*moss.*tide.*wren/s, 'the safety words to compare');
+  assert.match(text, /safety words/i);
+  assert.equal(app.calls.filter((c) => c.cmd === 'connect_by_link').length, 0, 'no side effect before Connect');
+  await click(app, sheetBtn(app, /^Connect$/));
+  const call = app.calls.filter((c) => c.cmd === 'connect_by_link');
+  assert.equal(call.length, 1);
+  assert.equal(call[0].args.confirmed, true);
+  assert.equal(call[0].args.uri, 'haven://invite#abc.def');
+});
+
+test('Cancel, Esc or the close button connect nothing', async () => {
+  const a = await inviteApp(pv());
+  assert.match(a.app.q('#modal-root').textContent, /Connect with this person\?/);
+  await click(a.app, sheetBtn(a.app, /^Cancel$/));
+  assert.equal(a.app.q('#modal-root').children.length, 0);
+  const b = await inviteApp(pv());
+  await b.app.winEvent('keydown', { key: 'Escape' });
+  assert.equal(b.app.q('#modal-root').children.length, 0);
+  const c = await inviteApp(pv());
+  await click(c.app, '#modal-root .modal-head button');
+  for (const { app } of [a, b, c]) assert.equal(app.calls.filter((x) => x.cmd === 'connect_by_link').length, 0);
+});
+
+test('someone removed before is named as such; connecting is still the person\'s choice', async () => {
+  const { app } = await inviteApp(pv({ is_removed: true, is_removed_or_blocked: true }));
+  assert.match(app.q('#modal-root [role="alert"]').textContent, /removed this person before/);
+  await click(app, sheetBtn(app, /^Connect$/));
+  assert.equal(lastCallOf(app, 'connect_by_link').args.confirmed, true);
+});
+
+test('a blocked person is named as such, and connecting means unblocking first', async () => {
+  const { app } = await inviteApp(pv({ is_blocked: true, is_removed_or_blocked: true }));
+  assert.match(app.q('#modal-root [role="alert"]').textContent, /blocked this person/);
+  assert.equal(sheetBtn(app, /^Connect$/), undefined, 'no plain Connect for a blocked person');
+  await click(app, sheetBtn(app, /Unblock and connect/));
+  const cmds = app.calls.map((c) => c.cmd).filter((c) => c === 'unblock' || c === 'connect_by_link');
+  assert.deepEqual(cmds, ['unblock', 'connect_by_link'], 'unblock, then connect');
+});
+
+test('your own link says so and opens nothing', async () => {
+  const { app } = await inviteApp(pv({ is_self: true }));
+  assert.equal(app.q('#modal-root').children.length, 0);
+  assert.match(app.q('#toast').textContent, /your own link/);
+});
+
+function lastCallOf(app, cmd) { return app.calls.filter((c) => c.cmd === cmd).at(-1); }

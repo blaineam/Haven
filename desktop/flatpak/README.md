@@ -10,14 +10,17 @@ Discover**, or the terminal.
 # 1. GNOME runtime (ships WebKitGTK, which the Tauri WebView needs)
 flatpak install -y flathub org.gnome.Platform//51 org.gnome.Sdk//51
 
-# 2. Build + install Haven from the manifest (uses the .deb CI publishes)
+# 2. Build + install Haven from the manifest ATTACHED TO THE GITHUB RELEASE you want (its .deb
+#    URL and sha256 are pinned to that release). The copy in this repository is a template whose
+#    checksum is a placeholder, so it refuses to build until CI fills it in.
 flatpak-builder --user --install --force-clean build-dir com.blaineam.haven.yml
 
 # 3. Run (or launch "Haven" from the app grid; add it to Steam via "Add a Non-Steam Game")
 flatpak run com.blaineam.haven
 ```
 
-Update the manifest's `url`/`sha256` to the release `.deb` you want, then rebuild.
+To build against another `.deb`, set the manifest's `url` to that release asset and `sha256` to
+the checksum listed for it in the release's `SHA256SUMS`, then rebuild.
 
 ## Permissions
 

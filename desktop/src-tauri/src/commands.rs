@@ -51,6 +51,7 @@ pub fn self_test() -> serde_json::Value {
 /// raw-seed codes still go through `onboard_link` — this is the new, seedless link path.
 #[tauri::command]
 pub fn onboard_link_seedless(app: tauri::AppHandle, ticket: String) -> R<()> {
+    refuse_unless_fresh()?;
     crate::engine::onboard_seedless(&ticket)?;
     app.restart();
 }
@@ -104,19 +105,30 @@ pub fn set_autostart(app: tauri::AppHandle, engine: TauriEng, login_item: bool, 
 /// across this same boundary, so the only new cost is holding the SOURCE in memory too — and
 /// `max_bytes` (the caller's `MEDIA_TARGETS.MAX_SOURCE_BYTES_*`) bounds it. Enforced here, not just
 /// in JS, so an oversize file is refused before it is ever read.
+///
+/// Only a file dropped onto the window this session is read ([`crate::GrantedPaths`]).
 #[tauri::command]
-pub fn read_media_file_b64(path: String, max_bytes: u64) -> R<serde_json::Value> {
+pub fn read_media_file_b64(granted: State<'_, crate::GrantedPaths>, path: String, max_bytes: u64) -> R<serde_json::Value> {
+    read_granted_media_file_b64(&granted, path, max_bytes)
+}
+
+pub(crate) fn read_granted_media_file_b64(granted: &crate::GrantedPaths, path: String, max_bytes: u64) -> R<serde_json::Value> {
     let p = std::path::Path::new(&path);
     let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
     let is_video = DROP_VIDEO_EXTS.contains(&ext.as_str());
     if !is_video && !DROP_IMAGE_EXTS.contains(&ext.as_str()) {
         return Err(format!("not a media file: {path}"));
     }
-    let len = std::fs::metadata(p).map_err(|e| format!("{path}: {e}"))?.len();
+    let real = granted.check(&path)?;
+    let meta = std::fs::metadata(&real).map_err(|e| format!("{path}: {e}"))?;
+    if !meta.is_file() {
+        return Err(format!("not a media file: {path}"));
+    }
+    let len = meta.len();
     if len > max_bytes {
         return Err(format!("too large: {len} bytes"));
     }
-    let bytes = std::fs::read(p).map_err(|e| format!("{path}: {e}"))?;
+    let bytes = std::fs::read(&real).map_err(|e| format!("{path}: {e}"))?;
     let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("dropped").to_string();
     Ok(serde_json::json!({
         "name": name,
@@ -158,9 +170,34 @@ pub fn demo_mode() -> bool {
     }
 }
 
+/// Onboarding is for a computer with no identity at all. Once one exists (in the roster or as the
+/// legacy keyring seed) these commands refuse, so nothing can replace the identity this computer
+/// already has. A keyring that cannot be read counts as "exists": refusing is the safe answer.
+fn refuse_unless_fresh() -> R<()> {
+    let base = crate::store::Paths::resolve().map_err(|e| e.to_string())?;
+    onboarding_allowed(
+        crate::store::Identities::load(&base).is_empty(),
+        crate::store::load_seed().map(|s| s.is_some()).map_err(|e| e.to_string()),
+    )
+}
+
+/// The rule behind [`refuse_unless_fresh`], on its inputs.
+pub(crate) fn onboarding_allowed(roster_empty: bool, legacy_seed: Result<bool, String>) -> R<()> {
+    const EXISTS: &str = "this computer already has a Haven identity";
+    if !roster_empty {
+        return Err(EXISTS.into());
+    }
+    match legacy_seed {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(EXISTS.into()),
+        Err(e) => Err(format!("could not check for an existing identity: {e}")),
+    }
+}
+
 /// "Create my Haven" — mint a brand-new identity, then relaunch into it.
 #[tauri::command]
 pub fn onboard_create(app: tauri::AppHandle) -> R<()> {
+    refuse_unless_fresh()?;
     let acct = haven_ffi::Account::generate();
     let seed: [u8; 32] = acct
         .secret_seed()
@@ -173,6 +210,7 @@ pub fn onboard_create(app: tauri::AppHandle) -> R<()> {
 /// "Link an existing identity" — adopt a transfer code/seed from another device, then relaunch.
 #[tauri::command]
 pub fn onboard_link(app: tauri::AppHandle, code: String) -> R<()> {
+    refuse_unless_fresh()?;
     let seed = decode_seed(&code)?;
     save_first_identity(seed)?;
     app.restart();
@@ -187,9 +225,36 @@ pub fn switch_identity(app: tauri::AppHandle, engine: TauriEng, node_hex: String
 
 /// Parse a picked `.zip` for the preview. Result arrives on `haven:import` (phase `previewing`, or
 /// `failed` with the message to show).
+///
+/// Only an archive chosen in [`instagram_pick`] this session is read.
 #[tauri::command]
-pub fn instagram_read(engine: TauriEng, path: String) {
-    crate::igimport::read(engine.inner().clone(), path);
+pub fn instagram_read(engine: TauriEng, granted: State<'_, crate::GrantedPaths>, path: String) -> R<()> {
+    let real = granted.check(&path)?;
+    crate::igimport::read(engine.inner().clone(), real.to_string_lossy().into_owned());
+    Ok(())
+}
+
+/// The archive picker: the native open dialog, run from here so the chosen file is what this
+/// process records as granted. `true` when a file was chosen and its preview started.
+#[tauri::command]
+pub async fn instagram_pick(
+    app: tauri::AppHandle,
+    engine: TauriEng<'_>,
+    granted: State<'_, crate::GrantedPaths>,
+) -> R<bool> {
+    use tauri_plugin_dialog::DialogExt;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog().file().add_filter("Zip", &["zip"]).pick_file(move |picked| {
+        let _ = tx.send(picked);
+    });
+    let Some(picked) = rx.await.map_err(|e| e.to_string())? else {
+        return Ok(false);
+    };
+    let path = picked.into_path().map_err(|e| e.to_string())?;
+    granted.grant(&path);
+    let real = granted.check(&path.to_string_lossy())?;
+    crate::igimport::read(engine.inner().clone(), real.to_string_lossy().into_owned());
+    Ok(true)
 }
 
 /// The whole importer state, for a view that mounts mid-import (or after a relaunch resumed one).

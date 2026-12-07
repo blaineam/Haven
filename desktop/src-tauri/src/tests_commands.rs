@@ -131,7 +131,7 @@ async fn dm_commands_thread_pin_and_clear() {
     let (b, _) = new_engine(45);
     let st: St = Eng(&a);
     // Make b a contact of a through the hello handlers.
-    a.connect_by_link(b.invite_uri());
+    a.connect_by_link(b.invite_uri(), true);
     hello_into(&a, &b);
     assert_eq!(contacts(st.clone()).len(), 1);
 
@@ -181,7 +181,7 @@ async fn contact_request_commands_approve_dismiss_block() {
     let (a, _) = new_engine(46);
     let (b, _) = new_engine(47);
     let st: St = Eng(&b);
-    assert!(!connect_by_link(st.clone(), "garbage".into()));
+    assert!(!connect_by_link(st.clone(), "garbage".into(), Some(true)));
     hello_into(&b, &a);
     let p = pending(st.clone());
     assert_eq!(p.len(), 1);
@@ -456,20 +456,59 @@ fn itunes_ids_come_from_track_links_only() {
 #[test]
 fn dropped_files_are_type_and_size_checked() {
     let dir = crate::covtest_util::tmp_paths().root;
+    let granted = crate::GrantedPaths::default();
+    let read = |p: &std::path::Path, max: u64| read_granted_media_file_b64(&granted, p.to_string_lossy().into(), max);
     let img = dir.join("pic.JPG");
     std::fs::write(&img, b"imgbytes").unwrap();
-    let ok = read_media_file_b64(img.to_string_lossy().into(), 100).unwrap();
+    granted.grant(&img);
+    let ok = read(&img, 100).unwrap();
     assert_eq!(ok["name"], "pic.JPG");
     assert_eq!(ok["is_video"], false);
     assert_eq!(ok["data_base64"], base64::engine::general_purpose::STANDARD.encode(b"imgbytes"));
     let vid = dir.join("clip.mov");
     std::fs::write(&vid, b"v").unwrap();
-    assert_eq!(read_media_file_b64(vid.to_string_lossy().into(), 100).unwrap()["is_video"], true);
-    assert!(read_media_file_b64(img.to_string_lossy().into(), 3).unwrap_err().contains("too large"));
+    granted.grant(&vid);
+    assert_eq!(read(&vid, 100).unwrap()["is_video"], true);
+    assert!(read(&img, 3).unwrap_err().contains("too large"));
     let txt = dir.join("notes.txt");
     std::fs::write(&txt, b"x").unwrap();
-    assert!(read_media_file_b64(txt.to_string_lossy().into(), 100).unwrap_err().contains("not a media file"));
-    assert!(read_media_file_b64(dir.join("missing.png").to_string_lossy().into(), 100).is_err());
+    granted.grant(&txt);
+    assert!(read(&txt, 100).unwrap_err().contains("not a media file"));
+    assert!(read(&dir.join("missing.png"), 100).is_err());
+}
+
+#[test]
+fn only_files_chosen_this_session_are_read_back() {
+    let dir = crate::covtest_util::tmp_paths().root;
+    let granted = crate::GrantedPaths::default();
+    let chosen = dir.join("chosen.png");
+    let other = dir.join("other.png");
+    std::fs::write(&chosen, b"a").unwrap();
+    std::fs::write(&other, b"b").unwrap();
+    granted.grant(&chosen);
+    let read = |p: String| read_granted_media_file_b64(&granted, p, 100);
+    assert!(read(chosen.to_string_lossy().into()).is_ok());
+    assert!(read(other.to_string_lossy().into()).unwrap_err().contains("not chosen"), "a file nobody chose is refused");
+    // The same file reached another way is still the chosen one; a different file via `..` is not.
+    let sub = dir.join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    assert!(read(sub.join("..").join("chosen.png").to_string_lossy().into()).is_ok());
+    assert!(read(sub.join("..").join("other.png").to_string_lossy().into()).is_err());
+    #[cfg(unix)]
+    {
+        // A link named like media, pointing at a file nobody chose, resolves to that file: refused.
+        let link = dir.join("link.png");
+        std::os::unix::fs::symlink(&other, &link).unwrap();
+        assert!(read(link.to_string_lossy().into()).is_err());
+    }
+}
+
+#[test]
+fn onboarding_refuses_once_an_identity_exists() {
+    assert!(onboarding_allowed(true, Ok(false)).is_ok(), "a fresh computer may onboard");
+    assert!(onboarding_allowed(false, Ok(false)).unwrap_err().contains("already has"), "a roster entry blocks it");
+    assert!(onboarding_allowed(true, Ok(true)).unwrap_err().contains("already has"), "the legacy keyring seed blocks it");
+    assert!(onboarding_allowed(true, Err("locked".into())).is_err(), "an unreadable keyring blocks it");
 }
 
 #[tokio::test]

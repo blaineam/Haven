@@ -42,7 +42,7 @@ impl Paths {
             let dir = dir.trim();
             if !dir.is_empty() {
                 let base = PathBuf::from(dir);
-                fs::create_dir_all(&base).with_context(|| format!("create {}", base.display()))?;
+                create_private_dir(&base).with_context(|| format!("create {}", base.display()))?;
                 return Ok(Self { base: base.clone(), root: base });
             }
         }
@@ -52,9 +52,10 @@ impl Paths {
         let base = PathBuf::from("/haven");
         #[cfg(not(target_arch = "wasm32"))]
         let base = dirs::data_dir().ok_or_else(|| anyhow!("no data dir"))?.join("Haven");
-        fs::create_dir_all(&base).with_context(|| format!("create {}", base.display()))?;
+        // Owner-only on Unix (0700): the tree holds the engine state, prefs and media cache.
+        create_private_dir(&base).with_context(|| format!("create {}", base.display()))?;
         let root = if dir_rel.is_empty() { base.clone() } else { base.join(dir_rel) };
-        fs::create_dir_all(&root).with_context(|| format!("create {}", root.display()))?;
+        create_private_dir(&root).with_context(|| format!("create {}", root.display()))?;
         Ok(Self { base, root })
     }
 
@@ -751,9 +752,10 @@ impl Prefs {
     }
 
     pub fn load(paths: &Paths) -> Self {
-        let mut prefs: Prefs = match fs::read(paths.prefs_file()) {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
-            Err(_) => Prefs::default(),
+        // Sealed prefs are opened with the at-rest key; legacy plaintext is read and re-saved sealed.
+        let mut prefs: Prefs = match at_rest::read(&paths.prefs_file(), &at_rest::mode_for(paths)) {
+            Some(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
+            None => Prefs::default(),
         };
         // Migrate the legacy single-relay-per-circle map into the redundant `relays` list.
         // Idempotent: re-runs harmlessly on every load until the next save clears `relay_nodes`.
@@ -1291,9 +1293,11 @@ impl Prefs {
             .map(|e| e.hex.clone())
             .collect()
     }
+    /// Persist, sealed when this device has an at-rest key (it holds relay tokens and TURN
+    /// secrets), atomically and owner-only.
     pub fn save(&self, paths: &Paths) -> Result<()> {
         let bytes = serde_json::to_vec_pretty(self)?;
-        fs::write(paths.prefs_file(), bytes).context("write prefs")
+        at_rest::write(&paths.prefs_file(), &bytes, &at_rest::mode_for(paths)).context("write prefs")
     }
 }
 
@@ -1399,7 +1403,7 @@ impl Identities {
 
     pub fn save(&self, paths: &Paths) -> Result<()> {
         let bytes = serde_json::to_vec_pretty(self)?;
-        fs::write(paths.identities_file(), bytes).context("write identities")
+        write_atomic(&paths.identities_file(), &bytes).context("write identities")
     }
 
     pub fn is_empty(&self) -> bool {
@@ -1504,34 +1508,363 @@ pub fn delete_s3_secret() {
     }
 }
 
-/// Read the persisted social-state blob, if any.
+/// Read the persisted social-state blob, if any. Sealed state is opened with the at-rest key;
+/// legacy plaintext is read as before and re-saved sealed (see [`at_rest`]).
 pub fn read_state(paths: &Paths) -> Option<Vec<u8>> {
-    fs::read(paths.state_file()).ok()
+    at_rest::read(&paths.state_file(), &at_rest::mode_for(paths))
 }
 
-/// Write the social-state blob.
+/// Write the social-state blob (sealed when this device has an at-rest key).
 pub fn write_state(paths: &Paths, data: &[u8]) -> Result<()> {
-    write_atomic(&paths.state_file(), data).context("write state")
+    at_rest::write(&paths.state_file(), data, &at_rest::mode_for(paths)).context("write state")
 }
 
 /// Write `data` to `path` so a kill at any instant leaves either the old file or the new one —
 /// never a truncated one. `fs::write` truncates first: a crash / force-quit mid-write left an
 /// empty or partial engine state that the next launch could not import (the whole account's
 /// circles, keys and history). Temp file in the same directory, fsync, then rename over.
+/// On Unix the file is created owner-only (0600).
 pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    write_atomic_via(path, &path.with_extension("tmp-write"), data)
+}
+
+fn write_atomic_via(path: &Path, tmp: &Path, data: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
-    let tmp = path.with_extension("tmp-write");
     {
-        let mut f = fs::File::create(&tmp)?;
+        let mut f = create_private(tmp)?;
         f.write_all(data)?;
         f.sync_all()?;
     }
-    fs::rename(&tmp, path)
+    fs::rename(tmp, path)?;
+    sync_parent(path);
+    Ok(())
+}
+
+/// Create (or truncate) a file readable and writable by its owner only.
+fn create_private(path: &Path) -> std::io::Result<fs::File> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?;
+        // `mode` applies only when the file is created; a temp file left by an older build keeps
+        // its old bits unless they are set here.
+        f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        Ok(f)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::File::create(path)
+    }
+}
+
+/// Make a rename durable: fsync the directory that holds `path` (Unix; elsewhere a no-op).
+fn sync_parent(path: &Path) {
+    #[cfg(unix)]
+    if let Some(dir) = path.parent() {
+        if let Ok(d) = std::fs::File::open(dir) {
+            let _ = d.sync_all();
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
+/// Create `dir` (and its parents) owner-only on Unix (0700), and tighten it if it already exists.
+fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        fs::create_dir_all(dir)
+    }
 }
 
 /// Remove a file, ignoring "not found".
 pub fn remove_if_exists(p: &Path) {
     let _ = fs::remove_file(p);
+    at_rest::forget_unreadable(p);
+}
+
+/// Engine state and prefs at rest: sealed under a random 32-byte key that lives in the OS key
+/// store (Keychain / Credential Manager / Secret Service), next to the identity seed.
+///
+/// Before this, `haven_social_state.bin` (circle keys, history) and `prefs.json` (contacts, relay
+/// tokens, TURN secrets) sat on disk as plain JSON, readable by anything that could read the user's
+/// files. Sealed, a copy of the data directory alone opens nothing.
+///
+/// The rules, in the order they matter:
+/// - Never lose data. Legacy plaintext is read as before and re-saved sealed in place: the sealed
+///   copy is written to a temp file, fsynced, read back and opened, and only then renamed over the
+///   plaintext. Any failure keeps the plaintext file as it was.
+/// - Fail safe. When the key store will not give up the key but sealed files exist, nothing sealed
+///   is read and nothing is written over it; a key is never minted while sealed files exist (that
+///   would orphan them). A sealed file that will not open is never overwritten either.
+/// - Never brick. With no key store at all (a headless Linux box without a Secret Service, a
+///   browser, whose own storage layer encrypts), files stay plaintext, owner-only on Unix.
+pub mod at_rest {
+    use super::*;
+    use std::collections::{HashMap, HashSet};
+    use std::sync::OnceLock;
+
+    const KEY_ACCOUNT: &str = "state-key";
+
+    /// How this data tree is kept at rest.
+    #[derive(Clone, PartialEq, Eq)]
+    pub enum Mode {
+        /// Seal with this key, and open sealed files with it.
+        Sealed([u8; 32]),
+        /// No key store on this device: plaintext, owner-only on Unix.
+        Plain,
+        /// The key store would not give up the key and sealed files exist: read nothing sealed,
+        /// write nothing.
+        Locked,
+    }
+
+    impl std::fmt::Debug for Mode {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(match self {
+                Mode::Sealed(_) => "Sealed",
+                Mode::Plain => "Plain",
+                Mode::Locked => "Locked",
+            })
+        }
+    }
+
+    /// What the key store said when asked for the at-rest key.
+    pub enum Lookup {
+        Found(String),
+        Missing,
+        /// The store exists but refused (locked, denied).
+        Refused,
+        /// There is no usable store on this device.
+        Unavailable,
+    }
+
+    /// Where the at-rest key is kept.
+    pub trait KeyStore {
+        fn get(&self) -> Lookup;
+        /// Store `b64`; `false` when the store could not keep it.
+        fn set(&self, b64: &str) -> bool;
+    }
+
+    /// The OS key store (the same service the identity seed uses).
+    struct OsKeyStore;
+
+    impl KeyStore for OsKeyStore {
+        fn get(&self) -> Lookup {
+            let Ok(entry) = keyring::Entry::new(SERVICE, KEY_ACCOUNT) else {
+                return Lookup::Unavailable;
+            };
+            match entry.get_password() {
+                Ok(v) => Lookup::Found(v),
+                Err(keyring::Error::NoEntry) => Lookup::Missing,
+                #[cfg(not(target_arch = "wasm32"))]
+                Err(keyring::Error::PlatformFailure(_)) | Err(keyring::Error::NoStorageAccess(_)) => {
+                    // macOS / Windows report a locked or denied store here too; Linux reports a
+                    // missing Secret Service. Which it is does not change the safe answer: the
+                    // caller treats it as unavailable only when no sealed file exists.
+                    Lookup::Unavailable
+                }
+                #[allow(unreachable_patterns)]
+                Err(_) => Lookup::Refused,
+            }
+        }
+        fn set(&self, b64: &str) -> bool {
+            let Ok(entry) = keyring::Entry::new(SERVICE, KEY_ACCOUNT) else {
+                return false;
+            };
+            entry.set_password(b64).is_ok()
+        }
+    }
+
+    /// A key kept in a file in the data directory. Only for scratch QA instances
+    /// (`HAVEN_DESKTOP_DATA` in a debug build), which must never wait on a key-store prompt; it
+    /// keeps the sealing code exercised there without touching the developer's key store.
+    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+    struct FileKeyStore(PathBuf);
+
+    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+    impl KeyStore for FileKeyStore {
+        fn get(&self) -> Lookup {
+            match fs::read_to_string(&self.0) {
+                Ok(v) => Lookup::Found(v),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Lookup::Missing,
+                Err(_) => Lookup::Refused,
+            }
+        }
+        fn set(&self, b64: &str) -> bool {
+            write_atomic(&self.0, b64.as_bytes()).is_ok()
+        }
+    }
+
+    fn cache() -> &'static parking_lot::Mutex<HashMap<PathBuf, Mode>> {
+        static C: OnceLock<parking_lot::Mutex<HashMap<PathBuf, Mode>>> = OnceLock::new();
+        C.get_or_init(Default::default)
+    }
+
+    fn unreadable() -> &'static parking_lot::Mutex<HashSet<PathBuf>> {
+        static U: OnceLock<parking_lot::Mutex<HashSet<PathBuf>>> = OnceLock::new();
+        U.get_or_init(Default::default)
+    }
+
+    /// Fix the mode for one data tree (tests; a host that manages its own key).
+    pub fn set_mode_for(base: &Path, mode: Mode) {
+        cache().lock().insert(base.to_path_buf(), mode);
+    }
+
+    /// The mode for `paths`' data tree, resolved once per tree per process.
+    pub fn mode_for(paths: &Paths) -> Mode {
+        if let Some(m) = cache().lock().get(&paths.base) {
+            return m.clone();
+        }
+        let m = default_mode(paths);
+        cache().lock().entry(paths.base.clone()).or_insert(m).clone()
+    }
+
+    fn default_mode(paths: &Paths) -> Mode {
+        // A browser: the page's storage layer encrypts every record (web-client/storage.js).
+        if cfg!(target_arch = "wasm32") {
+            return Mode::Plain;
+        }
+        // Test builds never touch the developer's key store: plaintext unless a test sets a mode.
+        if cfg!(any(test, feature = "test-util")) {
+            return Mode::Plain;
+        }
+        #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+        if std::env::var("HAVEN_DESKTOP_DATA").map(|v| !v.trim().is_empty()).unwrap_or(false) {
+            return resolve(paths, &FileKeyStore(paths.base.join(".state-key")));
+        }
+        resolve(paths, &OsKeyStore)
+    }
+
+    /// Is there a sealed state or prefs file anywhere in this data tree (every identity)?
+    pub fn sealed_files_exist(paths: &Paths) -> bool {
+        let mut roots = vec![paths.base.clone(), paths.root.clone()];
+        if let Ok(rd) = fs::read_dir(paths.base.join("identities")) {
+            roots.extend(rd.filter_map(|e| e.ok()).map(|e| e.path()));
+        }
+        roots.iter().any(|r| {
+            ["haven_social_state.bin", "prefs.json"].iter().any(|f| {
+                fs::read(r.join(f)).map(|b| haven_ffi::state_is_sealed(b)).unwrap_or(false)
+            })
+        })
+    }
+
+    fn decode_key(b64: &str) -> Option<[u8; 32]> {
+        base64::engine::general_purpose::STANDARD.decode(b64.trim()).ok()?.try_into().ok()
+    }
+
+    /// Decide the mode from what the key store says and what is on disk.
+    pub fn resolve(paths: &Paths, store: &dyn KeyStore) -> Mode {
+        match store.get() {
+            Lookup::Found(b64) => match decode_key(&b64) {
+                Some(k) => Mode::Sealed(k),
+                // Something else is stored under our name. Never replace it.
+                None => if sealed_files_exist(paths) { Mode::Locked } else { Mode::Plain },
+            },
+            Lookup::Missing => {
+                if sealed_files_exist(paths) {
+                    // The key that sealed them is gone from the store. Minting a new one would
+                    // orphan them for good; keep them as they are.
+                    return Mode::Locked;
+                }
+                let mut k = [0u8; 32];
+                {
+                    use rand::TryRng;
+                    if rand::rngs::SysRng.try_fill_bytes(&mut k).is_err() {
+                        return Mode::Plain;
+                    }
+                }
+                let b64 = base64::engine::general_purpose::STANDARD.encode(k);
+                // Only seal with a key the store demonstrably kept.
+                if store.set(&b64) {
+                    if let Lookup::Found(back) = store.get() {
+                        if decode_key(&back) == Some(k) {
+                            return Mode::Sealed(k);
+                        }
+                    }
+                }
+                Mode::Plain
+            }
+            // Locked, denied, or no store at all. With sealed files on disk, keep them untouched;
+            // without, carry on in plaintext exactly as before this existed (never brick the app).
+            Lookup::Refused | Lookup::Unavailable => {
+                if sealed_files_exist(paths) { Mode::Locked } else { Mode::Plain }
+            }
+        }
+    }
+
+    pub(crate) fn forget_unreadable(p: &Path) {
+        unreadable().lock().remove(p);
+    }
+
+    fn mark_unreadable(p: &Path) {
+        unreadable().lock().insert(p.to_path_buf());
+    }
+
+    /// Read `path` under `mode`. `None` when missing, or sealed and not openable here — in which
+    /// case the file is also marked so that nothing is written over it this run.
+    pub fn read(path: &Path, mode: &Mode) -> Option<Vec<u8>> {
+        let bytes = fs::read(path).ok()?;
+        if haven_ffi::state_is_sealed(bytes.clone()) {
+            let opened = match mode {
+                Mode::Sealed(k) => haven_ffi::open_state(k.to_vec(), bytes),
+                Mode::Plain | Mode::Locked => None,
+            };
+            if opened.is_none() {
+                mark_unreadable(path);
+            }
+            return opened;
+        }
+        if let Mode::Sealed(k) = mode {
+            // Legacy plaintext: seal it in place. A failure keeps the plaintext file untouched.
+            let _ = migrate(path, &bytes, k);
+        }
+        Some(bytes)
+    }
+
+    /// Replace plaintext `path` (holding `plain`) with its sealed form, verified before the swap.
+    pub fn migrate(path: &Path, plain: &[u8], key: &[u8; 32]) -> std::io::Result<()> {
+        let sealed = haven_ffi::seal_state(key.to_vec(), plain.to_vec())
+            .map_err(|e| std::io::Error::other(e.to_string()))?;
+        let tmp = path.with_extension("tmp-seal");
+        {
+            use std::io::Write;
+            let mut f = create_private(&tmp)?;
+            f.write_all(&sealed)?;
+            f.sync_all()?;
+        }
+        let back = fs::read(&tmp)?;
+        if haven_ffi::open_state(key.to_vec(), back).as_deref() != Some(plain) {
+            let _ = fs::remove_file(&tmp);
+            return Err(std::io::Error::other("sealed copy did not read back"));
+        }
+        fs::rename(&tmp, path)?;
+        sync_parent(path);
+        Ok(())
+    }
+
+    /// Write `data` to `path` under `mode`, atomically. Refused when the tree is locked or the file
+    /// on disk is sealed and could not be opened this run.
+    pub fn write(path: &Path, data: &[u8], mode: &Mode) -> std::io::Result<()> {
+        if unreadable().lock().contains(path) {
+            return Err(std::io::Error::other("kept: the file on disk could not be opened, so it is not overwritten"));
+        }
+        match mode {
+            Mode::Sealed(k) => {
+                let sealed = haven_ffi::seal_state(k.to_vec(), data.to_vec())
+                    .map_err(|e| std::io::Error::other(e.to_string()))?;
+                write_atomic(path, &sealed)
+            }
+            Mode::Plain => write_atomic(path, data),
+            Mode::Locked => Err(std::io::Error::other("the key store is locked; nothing is written until it opens")),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1772,5 +2105,229 @@ mod state_format_migration_tests {
         let again = engine(read_state(&paths));
         assert_eq!(view(&again), before);
         let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod at_rest_tests {
+    use super::at_rest::{self, KeyStore, Lookup, Mode};
+    use super::*;
+    use crate::covtest_util::tmp_paths;
+    use std::cell::RefCell;
+
+    /// A key store the test scripts: what `get` answers, and whether `set` keeps the value.
+    struct FakeStore {
+        held: RefCell<Option<String>>,
+        get_says: Option<fn() -> Lookup>,
+        keeps: bool,
+        sets: RefCell<u32>,
+    }
+
+    impl FakeStore {
+        fn empty() -> Self {
+            FakeStore { held: RefCell::new(None), get_says: None, keeps: true, sets: RefCell::new(0) }
+        }
+        fn answering(f: fn() -> Lookup) -> Self {
+            FakeStore { get_says: Some(f), ..Self::empty() }
+        }
+    }
+
+    impl KeyStore for FakeStore {
+        fn get(&self) -> Lookup {
+            if let Some(f) = self.get_says {
+                return f();
+            }
+            match self.held.borrow().clone() {
+                Some(v) => Lookup::Found(v),
+                None => Lookup::Missing,
+            }
+        }
+        fn set(&self, b64: &str) -> bool {
+            *self.sets.borrow_mut() += 1;
+            if self.keeps {
+                *self.held.borrow_mut() = Some(b64.to_string());
+            }
+            self.keeps
+        }
+    }
+
+    const LEGACY_STATE: &[u8] = br#"{"circles":[{"id":"default","name":"Family","events":[]}],"v":1}"#;
+
+    fn legacy_prefs() -> Vec<u8> {
+        serde_json::to_vec_pretty(&serde_json::json!({
+            "profile": { "name": "Ada" },
+            "contacts": [{ "id_hex": "ab", "name": "Bo", "verify_hex": "cd" }],
+            "relay_http_token": "relay-token-123",
+            "relay_turn_token": "turn-secret-456",
+            "dm_read_seeded_at": 5
+        }))
+        .unwrap()
+    }
+
+    fn contains(hay: &[u8], needle: &[u8]) -> bool {
+        hay.windows(needle.len()).any(|w| w == needle)
+    }
+
+    fn no_temp_files(dir: &Path) -> bool {
+        std::fs::read_dir(dir).unwrap().filter_map(|e| e.ok()).all(|e| {
+            let n = e.file_name().to_string_lossy().to_string();
+            !n.contains("tmp-seal") && !n.contains("tmp-write")
+        })
+    }
+
+    #[test]
+    fn legacy_plaintext_is_sealed_in_place_and_reads_back_the_same() {
+        let paths = tmp_paths();
+        std::fs::write(paths.state_file(), LEGACY_STATE).unwrap();
+        std::fs::write(paths.prefs_file(), legacy_prefs()).unwrap();
+        let store = FakeStore::empty();
+        let mode = at_rest::resolve(&paths, &store);
+        assert!(matches!(mode, Mode::Sealed(_)), "no sealed files and an empty store: a key is minted");
+        assert_eq!(*store.sets.borrow(), 1);
+        at_rest::set_mode_for(&paths.base, mode.clone());
+
+        assert_eq!(read_state(&paths).unwrap(), LEGACY_STATE, "legacy state reads as before");
+        let p = Prefs::load(&paths);
+        assert_eq!(p.profile.name, "Ada");
+        assert_eq!(p.relay_http_token, "relay-token-123");
+        assert_eq!(p.contacts[0].name, "Bo");
+
+        let on_disk_state = std::fs::read(paths.state_file()).unwrap();
+        let on_disk_prefs = std::fs::read(paths.prefs_file()).unwrap();
+        assert!(haven_ffi::state_is_sealed(on_disk_state.clone()) && haven_ffi::state_is_sealed(on_disk_prefs.clone()));
+        assert!(!contains(&on_disk_state, b"Family"), "no plaintext left in the state file");
+        for secret in [&b"relay-token-123"[..], b"turn-secret-456", b"Ada"] {
+            assert!(!contains(&on_disk_prefs, secret), "no plaintext left in prefs.json");
+        }
+        assert!(no_temp_files(&paths.root));
+        // And from then on, the sealed files read back (a relaunch).
+        assert_eq!(read_state(&paths).unwrap(), LEGACY_STATE);
+        assert_eq!(Prefs::load(&paths).relay_turn_token, "turn-secret-456");
+        write_state(&paths, b"next").unwrap();
+        assert_eq!(read_state(&paths).unwrap(), b"next");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for f in [paths.state_file(), paths.prefs_file()] {
+                assert_eq!(std::fs::metadata(&f).unwrap().permissions().mode() & 0o777, 0o600, "{f:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_missing_key_with_sealed_files_on_disk_is_never_replaced() {
+        let paths = tmp_paths();
+        let sealed = haven_ffi::seal_state(vec![3u8; 32], LEGACY_STATE.to_vec()).unwrap();
+        std::fs::write(paths.state_file(), &sealed).unwrap();
+        let store = FakeStore::empty();
+        assert_eq!(at_rest::resolve(&paths, &store), Mode::Locked);
+        assert_eq!(*store.sets.borrow(), 0, "no key is minted over sealed data");
+        // A second identity's sealed prefs count too.
+        let other = tmp_paths();
+        let sub = other.base.join("identities").join("bb");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(sub.join("prefs.json"), &sealed).unwrap();
+        assert_eq!(at_rest::resolve(&other, &FakeStore::empty()), Mode::Locked);
+    }
+
+    #[test]
+    fn a_locked_store_keeps_sealed_files_untouched() {
+        let paths = tmp_paths();
+        let sealed = haven_ffi::seal_state(vec![3u8; 32], LEGACY_STATE.to_vec()).unwrap();
+        std::fs::write(paths.state_file(), &sealed).unwrap();
+        for answer in [(|| Lookup::Refused) as fn() -> Lookup, || Lookup::Unavailable] {
+            let mode = at_rest::resolve(&paths, &FakeStore::answering(answer));
+            assert_eq!(mode, Mode::Locked);
+            at_rest::set_mode_for(&paths.base, mode);
+            assert!(read_state(&paths).is_none());
+            assert!(write_state(&paths, b"fresh empty state").is_err(), "nothing is written over it");
+            Prefs::load(&paths).save(&paths).unwrap_err();
+            assert_eq!(std::fs::read(paths.state_file()).unwrap(), sealed);
+        }
+    }
+
+    #[test]
+    fn no_key_store_at_all_keeps_working_in_plaintext() {
+        let paths = tmp_paths();
+        std::fs::write(paths.state_file(), LEGACY_STATE).unwrap();
+        let mode = at_rest::resolve(&paths, &FakeStore::answering(|| Lookup::Unavailable));
+        assert_eq!(mode, Mode::Plain, "a headless box without a Secret Service still runs");
+        at_rest::set_mode_for(&paths.base, mode);
+        assert_eq!(read_state(&paths).unwrap(), LEGACY_STATE);
+        write_state(&paths, b"plain").unwrap();
+        assert_eq!(std::fs::read(paths.state_file()).unwrap(), b"plain");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(paths.state_file()).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        // A store that will not keep a new key is the same: plaintext, not a key nobody holds.
+        let p2 = tmp_paths();
+        let mut forgetful = FakeStore::empty();
+        forgetful.keeps = false;
+        assert_eq!(at_rest::resolve(&p2, &forgetful), Mode::Plain);
+    }
+
+    #[test]
+    fn a_sealed_file_that_will_not_open_is_kept_not_overwritten() {
+        let paths = tmp_paths();
+        let sealed = haven_ffi::seal_state(vec![3u8; 32], LEGACY_STATE.to_vec()).unwrap();
+        std::fs::write(paths.state_file(), &sealed).unwrap();
+        let wrong = Mode::Sealed([4u8; 32]);
+        at_rest::set_mode_for(&paths.base, wrong);
+        assert!(read_state(&paths).is_none());
+        assert!(write_state(&paths, b"would replace it").is_err());
+        assert_eq!(std::fs::read(paths.state_file()).unwrap(), sealed);
+        // Start over removes the file deliberately; after that, writing is allowed again.
+        remove_if_exists(&paths.state_file());
+        write_state(&paths, b"new").unwrap();
+    }
+
+    #[test]
+    fn a_failed_migration_leaves_the_plaintext_file_as_it_was() {
+        let paths = tmp_paths();
+        std::fs::write(paths.state_file(), LEGACY_STATE).unwrap();
+        // The directory cannot take the temp file: the migration fails, the original stays.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&paths.root, std::fs::Permissions::from_mode(0o500)).unwrap();
+            assert!(at_rest::migrate(&paths.state_file(), LEGACY_STATE, &[1u8; 32]).is_err());
+            std::fs::set_permissions(&paths.root, std::fs::Permissions::from_mode(0o700)).unwrap();
+            assert_eq!(std::fs::read(paths.state_file()).unwrap(), LEGACY_STATE);
+        }
+        at_rest::migrate(&paths.state_file(), LEGACY_STATE, &[1u8; 32]).unwrap();
+        assert!(haven_ffi::state_is_sealed(std::fs::read(paths.state_file()).unwrap()));
+    }
+
+    #[tokio::test]
+    async fn an_engine_on_sealed_storage_survives_a_relaunch() {
+        let paths = tmp_paths();
+        at_rest::set_mode_for(&paths.base, Mode::Sealed([6u8; 32]));
+        let e = crate::engine::Engine::new(paths.clone(), [61u8; 32]).unwrap();
+        let mut p = e.get_profile();
+        p.name = "Ada".into();
+        e.set_profile(p);
+        e.post(crate::engine::DEFAULT_CIRCLE.into(), "sealed hello".into(), vec![], None, false, None);
+        e.flush_pending_persist();
+        drop(e);
+        let state = std::fs::read(paths.state_file()).unwrap();
+        assert!(haven_ffi::state_is_sealed(state.clone()) && !contains(&state, b"sealed hello"));
+        assert!(haven_ffi::state_is_sealed(std::fs::read(paths.prefs_file()).unwrap()));
+        let again = crate::engine::Engine::new(paths, [61u8; 32]).unwrap();
+        assert_eq!(again.get_profile().name, "Ada");
+        assert!(again.feed(crate::engine::DEFAULT_CIRCLE).iter().any(|i| i.body == "sealed hello"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn data_directories_are_created_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("haven-perm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let nested = dir.join("a").join("b");
+        super::create_private_dir(&nested).unwrap();
+        assert_eq!(std::fs::metadata(&nested).unwrap().permissions().mode() & 0o777, 0o700);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

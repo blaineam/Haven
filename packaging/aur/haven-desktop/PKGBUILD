@@ -22,7 +22,12 @@ options=('!lto')
 # Pinned to the release tag — never a moving HEAD. A non-VCS package (no `-git` suffix) must
 # build one specific, reproducible revision. `SKIP` is correct for a git source: the tag name
 # is the integrity anchor, and unlike GitHub's auto-generated tarballs it is byte-stable.
-source=("haven::git+https://github.com/blaineam/haven.git#tag=v$pkgver")
+# The release workflow also stamps `_commit` with the full commit id the tag points at, so the
+# package builds exactly that revision even if the tag were later moved. Left empty (a local or
+# hand-edited build), the tag is used as before.
+_commit=
+if [[ -n $_commit ]]; then _ref="commit=$_commit"; else _ref="tag=v$pkgver"; fi
+source=("haven::git+https://github.com/blaineam/haven.git#$_ref")
 sha256sums=('SKIP')
 
 prepare() {

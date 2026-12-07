@@ -212,7 +212,7 @@ class LocalMediaStoreTest {
     // ---- chunked reassembly ---------------------------------------------------------------------
 
     @Test fun a_sealed_part_is_assembled_by_appending_and_adopted_under_its_ref() {
-        val part = LocalMedia.newSealedPart("vid_$hash")
+        val part = LocalMedia.newSealedPart("vid_$hash")!!
         assertTrue(part.name.startsWith("incoming_vid_$hash") && part.name.endsWith(".part"))
         assertTrue(LocalMedia.appendSealedPart(part, "AAAA".toByteArray()))
         assertTrue(LocalMedia.appendSealedPart(part, "BB".toByteArray()))
@@ -224,13 +224,13 @@ class LocalMediaStoreTest {
     }
 
     @Test fun an_empty_reassembly_is_not_adopted() {
-        val part = LocalMedia.newSealedPart("img_$hash")
+        val part = LocalMedia.newSealedPart("img_$hash")!!
         assertFalse(LocalMedia.adoptSealedPart("img_$hash", part))
         assertFalse(LocalMedia.has("img_$hash"))
     }
 
     @Test fun positional_writes_fill_holes_out_of_order() {
-        val part = LocalMedia.newPlainPart("vid_$hash")
+        val part = LocalMedia.newPlainPart("vid_$hash")!!
         assertTrue(LocalMedia.writePartAt(part, 4, "WXYZ".toByteArray()))
         assertTrue(LocalMedia.writePartAt(part, 0, "abcd".toByteArray()))
         assertEquals("abcdWXYZ", part.readText())
@@ -238,7 +238,7 @@ class LocalMediaStoreTest {
     }
 
     @Test fun a_part_that_does_not_account_for_its_content_address_is_rejected_and_deleted() {
-        val part = LocalMedia.newPlainPart("img_$hash")
+        val part = LocalMedia.newPlainPart("img_$hash")!!
         part.writeBytes("not the bytes that hash to this ref".toByteArray())
         assertFalse(LocalMedia.adoptPlainPart("circ", "img_$hash", part))
         assertFalse(part.exists()); assertFalse(LocalMedia.has("img_$hash"))
@@ -274,5 +274,73 @@ class LocalMediaStoreTest {
         LocalMedia.recordPixelSize("img_bad", 0, 100); LocalMedia.recordPixelSize("img_bad", 100, -1)
         assertNull(LocalMedia.cachedPixelSize("img_bad")); assertNull(LocalMedia.cachedAspect("img_bad"))
         assertEquals(400 to 300, LocalMedia.pixelSize("circ", "img_sized"))
+    }
+
+    // ---- malformed refs name no file ------------------------------------------------------------
+
+    private val hostile = listOf(
+        "../haven_social_state_x.bin", "img_../haven_social_state_x.bin", "../../shared_prefs/x.xml",
+        "vid_../../shared_prefs/x.xml", "/data/data/x/files/haven_social_state_x.bin", "img_/etc/hosts",
+        "img_a\u0000b", "a/b", "img_a/b", "img_a\\b", "..", ".", "img_", "", "img_" + "a".repeat(129),
+        "geo:1.0,2.0,../../x",
+    )
+
+    @Test fun a_malformed_ref_is_missing_and_every_operation_on_it_is_a_no_op() {
+        // A victim file just outside the store, where a traversing ref would land.
+        val victim = blob("haven_social_state_x.bin", dir = ctx.filesDir)
+        blob("haven_social_state_x.bin.mp4", dir = ctx.filesDir)
+        for (ref in hostile) {
+            assertFalse(ref, LocalMedia.has(ref))
+            assertNull(ref, LocalMedia.rawSealed(ref))
+            assertNull(ref, LocalMedia.load("circ", ref))
+            assertNull(ref, LocalMedia.loadAnyCircle(ref))
+            assertNull(ref, LocalMedia.videoFile("circ", ref))
+            assertNull(ref, LocalMedia.openForServing(ref))
+            assertNull(ref, LocalMedia.opensForAnyCircle(ref))
+            assertEquals(ref, 0L, LocalMedia.sizeOf(ref))
+            assertEquals(ref, -1L, LocalMedia.sealedSize(ref))
+            assertFalse(ref, LocalMedia.hasPlainCache(ref, "mp4"))
+            assertFalse(ref, LocalMedia.writeRawSealed(ref, "evil".toByteArray()))
+            assertNull(ref, LocalMedia.newPlainPart(ref))
+            assertEquals(ref, emptySet<String>(), LocalMedia.normalizedKeys(ref))
+            assertEquals(ref, 0L, LocalMedia.delete(ref))
+            LocalMedia.dropPlainCache(ref, "mp4")
+            LocalMedia.storeUnderRef("circ", ref, "evil".toByteArray())
+        }
+        assertTrue(victim.exists()); assertEquals(10L, victim.length())
+        assertTrue(File(ctx.filesDir, "haven_social_state_x.bin.mp4").exists())
+        assertEquals(0, media.list()!!.size)
+    }
+
+    @Test fun a_part_name_that_leaves_the_store_resolves_to_nothing() {
+        assertNull(LocalMedia.partFile("../haven_social_state_x.bin"))
+        assertNull(LocalMedia.partFile("a/b"))
+        assertNull(LocalMedia.partFile(".."))
+        assertNull(LocalMedia.partFile(""))
+    }
+
+    @Test fun legacy_and_modern_well_formed_refs_still_resolve() {
+        for (ref in listOf("img_$hash", "vid_$hash", "aud_$hash", "file_$hash", "v:$hash", "i:$hash", hash,
+                           "img_6F9619FF-8B86-D011-B42D-00C04FC964FF", "vid_demo_ridge")) {
+            assertTrue(ref, LocalMedia.writeRawSealed(ref, "x".toByteArray()))
+            assertTrue(ref, LocalMedia.has(ref))
+            assertTrue(ref, LocalMedia.delete(ref) > 0)
+        }
+    }
+
+    @Test fun a_new_process_starts_with_no_decrypted_playback_caches() {
+        blob("vid_$hash.mp4", dir = plain); blob("aud_$hash.m4a", dir = plain)
+        blob("vid_$hash.mp4", dir = ctx.filesDir)          // legacy loose cache
+        blob("notes.mp4", dir = ctx.filesDir)              // not ours: not shaped like a media key
+        blob("img_$hash")                                   // the sealed copy of record
+        LocalMedia.resetPlainCacheSweepForTest()
+        LocalMedia.init(ctx)
+        assertEquals(0, plain.list()!!.size)
+        assertFalse(File(ctx.filesDir, "vid_$hash.mp4").exists())
+        assertTrue(File(ctx.filesDir, "notes.mp4").exists())
+        assertTrue("sealed blobs are untouched", File(media, "img_$hash").exists())
+        blob("vid_$hash.mp4", dir = plain)
+        LocalMedia.init(ctx)
+        assertTrue("only once per process", File(plain, "vid_$hash.mp4").exists())
     }
 }

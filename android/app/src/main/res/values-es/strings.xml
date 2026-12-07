@@ -680,6 +680,7 @@ Se configura para arrancar en cada reinicio y luego muestra un id de nodo. Añá
     <string name="root_activity">Actividad</string>
     <string name="root_return_to_call">Volver a la llamada</string>
     <string name="root_call_tab_label">Llamada</string>
+    <string name="assistant_call_confirm_title">¿Llamar a %1$s?</string>
     <string name="qr_point_at_qr">Apunta al QR de Haven de la otra persona</string>
     <string name="camera_status_tap_hold">Toca para hacer una foto · mantén pulsado para grabar</string>
     <string name="camera_status_capturing">Capturando…</string>

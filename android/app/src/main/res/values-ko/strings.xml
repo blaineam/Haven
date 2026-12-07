@@ -674,6 +674,7 @@
     <string name="root_activity">활동</string>
     <string name="root_return_to_call">통화로 돌아가기</string>
     <string name="root_call_tab_label">통화</string>
+    <string name="assistant_call_confirm_title">%1$s님에게 전화할까요?</string>
     <string name="qr_point_at_qr">친구의 Haven QR을 비춰 보세요</string>
     <string name="camera_status_tap_hold">탭하면 사진 · 길게 누르면 동영상</string>
     <string name="camera_status_capturing">촬영 중…</string>

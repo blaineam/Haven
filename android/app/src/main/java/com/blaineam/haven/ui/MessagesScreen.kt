@@ -74,6 +74,8 @@ import kotlinx.coroutines.launch
 fun MessagesScreen() {
     val context = androidx.compose.ui.platform.LocalContext.current
     val lockV by com.blaineam.haven.core.CircleLock.version
+    // A locked Messages tab stays out of screenshots and the Recents thumbnail, unlocked or not.
+    SecureWhile(remember(lockV) { com.blaineam.haven.core.CircleLock.isLocked(com.blaineam.haven.core.DEFAULT_CIRCLE) }, "messages-lock")
     if (remember(lockV) { com.blaineam.haven.core.CircleLock.needsUnlock(com.blaineam.haven.core.DEFAULT_CIRCLE) }) {
         HavenBackground {
             Column(Modifier.fillMaxSize().padding(32.dp),
@@ -385,6 +387,8 @@ internal fun NewMessagePicker(onDismiss: () -> Unit, onStart: (List<Contact>) ->
 @Composable
 fun DmThread(circleId: String, partner: Contact, onBack: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val threadLockV by com.blaineam.haven.core.CircleLock.version
+    SecureWhile(remember(circleId, threadLockV) { com.blaineam.haven.core.CircleLock.isLocked(circleId) }, "thread-lock")
     var draft by remember { mutableStateOf("") }
     // A draft staged elsewhere ("Message the author" on a post) lands in the composer, UNSENT.
     // Appended rather than assigned, so re-entering a thread can't discard something half-typed.

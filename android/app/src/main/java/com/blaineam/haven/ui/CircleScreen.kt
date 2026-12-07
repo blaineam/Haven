@@ -296,6 +296,8 @@ fun CircleScreen(onAddFriend: () -> Unit) {
 
             val lockV by com.blaineam.haven.core.CircleLock.version
             val locked = remember(active, lockV) { com.blaineam.haven.core.CircleLock.needsUnlock(active) }
+            // A locked circle (unlocked for now or not) stays out of screenshots and the Recents thumbnail.
+            SecureWhile(remember(active, lockV) { com.blaineam.haven.core.CircleLock.isLocked(active) }, "circle-lock")
             if (locked) {
                 // A locked circle hides EVERYTHING in it — stories, posts and the composer — until unlock.
                 Column(Modifier.fillMaxWidth().weight(1f).padding(32.dp),
@@ -2316,13 +2318,13 @@ fun VideoTile(
                                     // Some codecs report the real size only after the first frame decodes.
                                     mp.setOnVideoSizeChangedListener { _, _, _ -> applyAspect() }
                                     mp.setOnErrorListener { _, what, extra ->
-                                        android.util.Log.e("VideoTile", "error what=$what extra=$extra ref=$ref path=${f.absolutePath}")
+                                        android.util.Log.e("VideoTile", "error what=$what extra=$extra ref=${ref.take(12)}")
                                         false
                                     }
                                     mp.prepareAsync()
                                     player.value = mp
                                 }.onFailure {
-                                    android.util.Log.e("VideoTile", "setup failed ref=$ref path=${f.absolutePath}", it)
+                                    android.util.Log.e("VideoTile", "setup failed ref=${ref.take(12)}", it)
                                     runCatching { mp.release() }
                                 }
                             }
@@ -2903,8 +2905,7 @@ private fun sharePost(context: android.content.Context, url: String) {
 }
 
 private fun copyPostLink(context: android.content.Context, url: String) {
-    (context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
-        .setPrimaryClip(android.content.ClipData.newPlainText("haven post link", url))
+    com.blaineam.haven.core.SensitiveClip.copy(context, "haven post link", url)
     android.widget.Toast.makeText(context, context.getString(R.string.circle_link_copied), android.widget.Toast.LENGTH_SHORT).show()
 }
 

@@ -197,8 +197,15 @@ class MainActivity : FragmentActivity() {
         com.blaineam.haven.core.QaDriver.onPause()
     }
 
+    override fun onStart() {
+        super.onStart()
+        com.blaineam.haven.core.CircleLock.onForeground()
+    }
+
     override fun onStop() {
         super.onStop()
+        // Leaving the app starts the circle re-lock clock (see CircleLock.RELOCK_GRACE_MS); a rotation does not.
+        if (!isChangingConfigurations) com.blaineam.haven.core.CircleLock.onBackground()
         com.blaineam.haven.core.HavenNet.flushPendingPersist()
     }
 
@@ -375,18 +382,19 @@ class MainActivity : FragmentActivity() {
             return
         }
         // Google Assistant "call <name> on Haven" (res/xml/shortcuts.xml). Dialed immediately only when
-        // the launch came from the Google app / Assistant (the system-provided referrer — never an
-        // extra the sender wrote); any other launcher gets the conversation opened, not a call.
+        // the SYSTEM reports the Google app / Assistant as the launcher (getLaunchedFromPackage, API 34+).
+        // The referrer is NOT used: the sender can set it. Any other launch asks "Call <name>?" first.
         // See core/AssistantCallRoute.kt.
         if (intent?.action == com.blaineam.haven.core.AssistantCallRoute.ACTION) {
             val name = intent.getStringExtra(com.blaineam.haven.core.AssistantCallRoute.EXTRA_NAME)
             val format = intent.getStringExtra(com.blaineam.haven.core.AssistantCallRoute.EXTRA_FORMAT)
             intent.removeExtra(com.blaineam.haven.core.AssistantCallRoute.EXTRA_NAME)
             intent.removeExtra(com.blaineam.haven.core.AssistantCallRoute.EXTRA_FORMAT)
-            val trusted = com.blaineam.haven.core.AssistantCallRoute.isTrustedReferrer(referrer?.toString())
-            // The launcher package only (no name, no text): lets the owner see which package Gemini / Assistant
-            // launches from, and add it to AssistantCallRoute.TRUSTED_PACKAGES if it is not already there.
-            android.util.Log.i("HavenAssistant", "call launch referrer=${referrer?.host ?: "none"} trusted=$trusted")
+            val launchedFrom = if (android.os.Build.VERSION.SDK_INT >= 34) runCatching { launchedFromPackage }.getOrNull() else null
+            val trusted = com.blaineam.haven.core.AssistantCallRoute.isTrustedLauncher(launchedFrom)
+            // The system-reported launcher package only (no name, no text), so the owner can see which
+            // package Gemini / Assistant launches from.
+            android.util.Log.i("HavenAssistant", "call launch launchedFrom=${launchedFrom ?: "unknown"} trusted=$trusted")
             val app = applicationContext
             lifecycleScope.launch(Dispatchers.IO) {
                 val plan = runCatching { com.blaineam.haven.core.AssistantLaunch.resolveCall(app, name, format, trusted) }.getOrNull()
@@ -455,12 +463,37 @@ class MainActivity : FragmentActivity() {
         if (uris.isEmpty()) return
         lifecycleScope.launch(Dispatchers.IO) {
             val cid = HavenNet.activeCircle.value
-            val refs = uris.flatMap { uri -> stage(uri, cid) }
+            // Only someone else's content: URIs — never a file: URI or one that resolves into Haven's
+            // own private storage (see ShareUriPolicy). Dropped silently, like any unreadable share.
+            val refs = uris.filter { uri -> mayReadShared(uri) }.flatMap { uri -> stage(uri, cid) }
             if (refs.isNotEmpty()) withContext(Dispatchers.Main) {
                 ShareInbox.offer(ShareInbox.Payload(media = refs, targetCircleId = target))
             }
         }
     }
+
+    /** May a URI shared into Haven be read? Gathers the facts; [com.blaineam.haven.core.ShareUriPolicy] decides. */
+    private fun mayReadShared(uri: Uri): Boolean = runCatching {
+        val authority = uri.authority
+        val own = authority != null && (authority == packageName || authority.startsWith("$packageName.") ||
+            runCatching { packageManager.resolveContentProvider(authority, 0)?.packageName == packageName }.getOrDefault(true))
+        // Where the descriptor REALLY points, read back from the kernel — a provider's own idea of its
+        // path is not evidence. Null for a pipe/socket or a provider that will not hand out a descriptor.
+        val resolved = if (uri.scheme.equals("content", ignoreCase = true)) runCatching {
+            contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                java.io.File(android.system.Os.readlink("/proc/self/fd/${pfd.fd}")).canonicalPath
+            }
+        }.getOrNull() else null
+        val roots = listOfNotNull(
+            runCatching { java.io.File(applicationInfo.dataDir).canonicalPath }.getOrNull(),
+            runCatching { dataDir.canonicalPath }.getOrNull(),
+            runCatching { java.io.File("/data/data/$packageName").canonicalPath }.getOrNull(),
+            runCatching { createDeviceProtectedStorageContext().dataDir.canonicalPath }.getOrNull(),
+        ).distinct()
+        val staging = runCatching { java.io.File(cacheDir, "shared-files").canonicalPath }.getOrNull()
+        com.blaineam.haven.core.ShareUriPolicy.mayRead(
+            com.blaineam.haven.core.ShareUriPolicy.Facts(uri.scheme, authority, own, resolved), roots, staging)
+    }.getOrDefault(false)
 
     /** One shared URI → media refs. Photos downscale, videos transcode, and anything else becomes a
      *  `file_` attachment so a PDF or a spreadsheet arrives intact. */

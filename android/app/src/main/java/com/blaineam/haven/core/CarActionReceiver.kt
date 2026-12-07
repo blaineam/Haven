@@ -22,8 +22,10 @@ import androidx.core.app.RemoteInput
 class CarActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val app = context.applicationContext
-        val circleId = intent.getStringExtra(CarMessaging.EXTRA_CIRCLE_ID)
         val action = intent.action
+        // From the Intent DATA, which nobody can rewrite on our PendingIntent — not the extra, which the
+        // mutable reply PendingIntent would let a sender fill in. See CarMessaging.circleIdFromData.
+        val circleId = CarMessaging.circleIdFromData(action, intent.dataString)
         val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(CarMessaging.KEY_REPLY_TEXT)
         val pending = goAsync()
         EngineBoot.background {

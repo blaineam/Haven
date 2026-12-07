@@ -160,6 +160,26 @@ private fun MainScaffold() {
     // A voice command (Assistant) that could not pick ONE recipient: open the Messages list to pick.
     val assistantPick by com.blaineam.haven.core.AssistantLaunch.showMessages
     LaunchedEffect(assistantPick) { if (assistantPick > 0) tab = Tab.Messages }
+    // A voice call from a launcher the system could not vouch for: one tap to confirm, never a silent dial.
+    val pendingVoiceCall by com.blaineam.haven.core.AssistantLaunch.pendingCall
+    pendingVoiceCall?.let { pc ->
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { com.blaineam.haven.core.AssistantLaunch.pendingCall.value = null },
+            containerColor = HavenTheme.card,
+            title = { Text(stringResource(R.string.assistant_call_confirm_title, pc.name), color = HavenTheme.textPrimary) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { com.blaineam.haven.core.AssistantLaunch.confirmPendingCall(ctx) }) {
+                    Text(stringResource(R.string.root_call_tab_label), color = HavenTheme.pink)
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { com.blaineam.haven.core.AssistantLaunch.pendingCall.value = null }) {
+                    Text(stringResource(R.string.common_cancel), color = HavenTheme.textSecondary)
+                }
+            },
+        )
+    }
 
     // Content shared into Haven from another app (text, a link, photos, a document) → raise the
     // routing sheet, which asks whether it should be a post, a story, or a message and to whom.

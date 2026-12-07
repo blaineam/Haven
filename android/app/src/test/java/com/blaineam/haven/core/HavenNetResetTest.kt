@@ -30,6 +30,7 @@ class HavenNetResetTest {
         env.seen().let { (it as MutableSet<String>).add("haven/mailbox/default/abc") }
         env.bindCircleRelay("default")
         val stateFile = File(env.ctx.filesDir, "haven_social_state_${env.me}.bin").apply { writeBytes(byteArrayOf(1)) }
+        val sealedFile = File(env.ctx.filesDir, "haven_social_state_${env.me}.sealed").apply { writeBytes(byteArrayOf(2)) }
         val seenFile = File(env.ctx.filesDir, "haven_mailbox_seen.txt").apply { writeText("x") }
         env.ctx.prefs("haven.contacts").data["contacts"] = "[{}]"
         env.ctx.prefs("haven.notified").data["notifiedIds"] = "x"
@@ -40,7 +41,7 @@ class HavenNetResetTest {
         assertTrue(env.seen().isEmpty())
         assertTrue(env.entries().isEmpty())
         assertNull(HavenNet.defaultRelay())
-        assertFalse(stateFile.exists()); assertFalse(seenFile.exists())
+        assertFalse(stateFile.exists()); assertFalse(sealedFile.exists()); assertFalse(seenFile.exists())
         assertTrue(env.ctx.prefs("haven.contacts").data.isEmpty())
         assertTrue(env.ctx.prefs("haven.notified").data.isEmpty())
         assertEquals(DEFAULT_CIRCLE, HavenNet.activeCircle.value)

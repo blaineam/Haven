@@ -35,10 +35,34 @@ object LocalMedia {
      *  removes the loose stragglers too. */
     private lateinit var plainDir: File
 
+    @Volatile private var plainCachesDropped = false
+
+    /**
+     * Decrypted playback caches never outlive the process that made them. They are a pure cache — the
+     * sealed blob is the copy of record and the next play simply decrypts again — so the first init of
+     * each process removes whatever an earlier run left behind (media-plain/ and the legacy loose
+     * filesDir copies). Media therefore sits decrypted on disk only while Haven is running and needed it.
+     */
+    private fun dropPlainCachesOnce() {
+        if (plainCachesDropped) return
+        plainCachesDropped = true
+        runCatching { plainDir.listFiles()?.forEach { if (it.isFile) it.delete() } }
+        runCatching {
+            dir.parentFile?.listFiles()?.forEach { f ->
+                val n = f.name
+                if (f.isFile && (n.endsWith(".mp4") || n.endsWith(".m4a")) && isMediaKeyStem(n.dropLast(4))) f.delete()
+            }
+        }
+    }
+
+    /** Test hook: let the next [init] sweep the playback caches again, as a fresh process would. */
+    internal fun resetPlainCacheSweepForTest() { plainCachesDropped = false }
+
     fun init(context: Context) {
         val files = context.applicationContext.filesDir
         dir = File(files, "media").apply { mkdirs() }
         plainDir = File(files, "media-plain").apply { mkdirs() }
+        dropPlainCachesOnce()
         thumbPrefs = context.applicationContext
             .getSharedPreferences("haven.media.thumbs", Context.MODE_PRIVATE)
         sealPrefs = context.applicationContext
@@ -80,7 +104,7 @@ object LocalMedia {
     fun ensureSealedFor(ref: String, circleIds: List<String>): Sealed {
         val wanted = circleIds.filter { it.isNotBlank() }.distinct()
         if (wanted.isEmpty() || isSynthetic(ref)) return Sealed.ALREADY
-        val dst = mediaFile(ref)
+        val dst = mediaFile(ref) ?: return Sealed.FAILED
         if (!dst.exists()) return Sealed.FAILED
         val recorded = sealedCircles(ref)
         if (SealSets.covers(recorded, wanted)) return Sealed.ALREADY
@@ -127,7 +151,8 @@ object LocalMedia {
             used = listOf(circleId)
             fresh = runCatching { HavenNet.engine.sealCircleMedia(circleId, plain) }.getOrNull() ?: return null
         }
-        if (!MediaFiles.writeAtomic(mediaFile(ref), fresh)) return null
+        val dst = mediaFile(ref) ?: return null
+        if (!MediaFiles.writeAtomic(dst, fresh)) return null
         recordSealSet(ref, used)
         return fresh
     }
@@ -172,7 +197,7 @@ object LocalMedia {
         // prefix so a recipient on either platform knows how to render it. iOS hard-rejects any ref
         // without an img_/vid_/aud_ prefix, so bare hashes were being dropped cross-platform.
         val ref = (if (isVideo) "vid_" else "img_") + sha256Hex(bytes)
-        sealToFile(circleId, bytes, mediaFile(ref))   // large blobs seal file→file (off-heap) to avoid OOM
+        mediaFile(ref)?.let { sealToFile(circleId, bytes, it) }   // large blobs seal file→file (off-heap) to avoid OOM
         recordSealSet(ref, listOf(circleId))
         // Record the shape AT INGEST: reading an image header here is a few microseconds on bytes we
         // already hold, and it means the feed can lay this item's card out at the correct height the
@@ -224,7 +249,7 @@ object LocalMedia {
      */
     fun maySendOnUltraConstrained(ref: String): Boolean {
         if (isPreviewRef(ref)) return true
-        val f = runCatching { mediaFile(ref) }.getOrNull() ?: return false
+        val f = mediaFile(ref) ?: return false
         return f.exists() && f.length() <= PreviewCodec.MAX_BYTES
     }
 
@@ -354,7 +379,7 @@ object LocalMedia {
     /** Store a recorded voice message; returns an `aud_` ref (sealed at rest like other media). */
     fun storeAudio(circleId: String, bytes: ByteArray): String {
         val ref = "aud_" + sha256Hex(bytes)
-        sealToFile(circleId, bytes, mediaFile(ref))   // large blobs seal file→file (off-heap) to avoid OOM
+        mediaFile(ref)?.let { sealToFile(circleId, bytes, it) }   // large blobs seal file→file (off-heap) to avoid OOM
         recordSealSet(ref, listOf(circleId))
         return ref
     }
@@ -362,16 +387,16 @@ object LocalMedia {
     /** The decrypted playback-cache file for [ref]: the legacy loose filesDir location if a cache
      *  already exists there (read-compat), else the media-plain/ subdir that clear() + the orphan
      *  sweep own. */
-    private fun plainCacheFile(ref: String, ext: String): File {
-        val key = storageKey(ref)
-        val legacy = File(dir.parentFile, "$key.$ext")
-        return if (legacy.exists()) legacy else File(plainDir, "$key.$ext")
+    private fun plainCacheFile(ref: String, ext: String): File? {
+        val key = storageKey(ref) ?: return null
+        val legacy = dir.parentFile?.let { MediaRefSafety.childOf(it, "$key.$ext") }
+        return if (legacy != null && legacy.exists()) legacy else MediaRefSafety.childOf(plainDir, "$key.$ext")
     }
 
     /** Decrypt an audio ref to a cache file MediaPlayer can read; null if missing. */
     fun audioFile(circleId: String, ref: String): File? {
         val bytes = load(circleId, ref) ?: return null
-        val out = plainCacheFile(ref, "m4a")
+        val out = plainCacheFile(ref, "m4a") ?: return null
         if (!out.exists()) runCatching { out.writeBytes(bytes) }
         return if (out.exists()) out else null
     }
@@ -401,13 +426,13 @@ object LocalMedia {
 
     /** Does a decrypted playback cache ALREADY exist for [ref]? Used by the re-optimize pass to tell
      *  a cache it may reuse from one it is about to create (and must therefore clean up again). */
-    fun hasPlainCache(ref: String, ext: String): Boolean = plainCacheFile(ref, ext).exists()
+    fun hasPlainCache(ref: String, ext: String): Boolean = plainCacheFile(ref, ext)?.exists() == true
 
     /** Drop the decrypted playback cache for [ref]. The sealed blob is untouched; the next read
      *  simply decrypts again. The re-optimize pass calls this after probing/encoding a video it had
      *  to decrypt, so scanning a 1.3 GB library never leaves 1.3 GB of plaintext behind it. */
     fun dropPlainCache(ref: String, ext: String) {
-        runCatching { plainCacheFile(ref, ext).delete() }
+        runCatching { plainCacheFile(ref, ext)?.delete() }
     }
 
     /** Free space on the volume holding the media store, for the re-optimize pass's headroom check. */
@@ -428,7 +453,7 @@ object LocalMedia {
 
     /** The at-rest sealed file size for [ref] (≈ plaintext size; AEAD overhead is a few bytes), or -1. */
     fun sealedSize(ref: String): Long {
-        val f = mediaFile(ref)
+        val f = mediaFile(ref) ?: return -1L
         return if (f.exists()) f.length() else -1L
     }
 
@@ -455,7 +480,7 @@ object LocalMedia {
      * minted before iOS parity — have no kind to qualify with and keep the bare key they were
      * written under.
      */
-    private fun storageKey(ref: String): String = when {
+    private fun storageKey(ref: String): String? = if (!MediaRefSafety.isSafe(ref)) null else when {
         ref.startsWith("img_") || ref.startsWith("i:") -> "img_${bareId(ref)}"
         ref.startsWith("vid_") || ref.startsWith("v:") -> "vid_${bareId(ref)}"
         ref.startsWith("file_") -> "file_${bareId(ref)}"
@@ -476,11 +501,15 @@ object LocalMedia {
      * claims it and the other reads as missing — and re-fetches — instead of being handed the wrong
      * bytes, which is the corruption this fixes.
      */
-    private fun mediaFile(ref: String): File {
-        val f = File(dir, storageKey(ref))
+    private fun mediaFile(ref: String): File? {
+        // The single choke point for turning a ref into a path: a ref that is not shaped like a
+        // media ref names no file at all (see [MediaRefSafety]) — every caller reads that as
+        // "missing", so a malformed ref can never read, write or delete anything outside the store.
+        val key = storageKey(ref) ?: return null
+        val f = MediaRefSafety.childOf(dir, key) ?: return null
         if (f.exists()) return f
-        val legacy = File(dir, bareId(ref))
-        if (legacy != f && legacy.exists()) runCatching { legacy.renameTo(f) }
+        val legacy = MediaRefSafety.childOf(dir, bareId(ref))
+        if (legacy != null && legacy != f && legacy.exists()) runCatching { legacy.renameTo(f) }
         return f
     }
 
@@ -493,7 +522,7 @@ object LocalMedia {
      *  paying for a second decrypt. It also means a blob is checked at the point it is USED, so a
      *  tampered at-rest file is caught too, not just a swap in flight. */
     fun load(circleId: String, ref: String): ByteArray? {
-        val f = mediaFile(ref)
+        val f = mediaFile(ref) ?: return null
         if (!f.exists()) return null
         if (f.length() > maxInMemoryBytes()) return null   // too big to decrypt in RAM here → skip
         val stored = f.readBytes()
@@ -517,9 +546,9 @@ object LocalMedia {
      *  allocations aren't bound by the managed-heap cap, only by physical RAM. The player then streams
      *  from the file, so the whole video is never held in the app's heap at once. */
     fun videoFile(circleId: String, ref: String): File? {
-        val out = plainCacheFile(ref, "mp4")
+        val out = plainCacheFile(ref, "mp4") ?: return null
         if (out.exists()) return out
-        val sealed = mediaFile(ref)
+        val sealed = mediaFile(ref) ?: return null
         if (!sealed.exists()) return null
         val ok = runCatching {
             HavenNet.engine.openCircleMediaFile(circleId, sealed.absolutePath, out.absolutePath)
@@ -623,7 +652,7 @@ object LocalMedia {
      *  Scaled by the retriever itself to fit [maxDim] (aspect kept): a plain getFrameAtTime hands back
      *  the clip's FULL frame — 8 MB for 1080p, 33 MB for 4K — for every video tile in the feed. */
     fun videoPoster(circleId: String, ref: String, maxDim: Int = 1280): Bitmap? {
-        val file = plainCacheFile(ref, "mp4")
+        val file = plainCacheFile(ref, "mp4") ?: return null
         if (!file.exists()) return null
         val mmr = android.media.MediaMetadataRetriever()
         return runCatching {
@@ -737,7 +766,7 @@ object LocalMedia {
         sizeCache[ref]?.let { return if (it == UNKNOWN_SIZE) null else it }
         val size = if (isVideo(ref)) {
             val file = plainCacheFile(ref, "mp4")
-            if (!file.exists()) null else {
+            if (file == null || !file.exists()) null else {
                 val mmr = android.media.MediaMetadataRetriever()
                 runCatching { mmr.setDataSource(file.absolutePath); mmrSize(mmr) }
                     .getOrNull().also { runCatching { mmr.release() } }
@@ -757,7 +786,7 @@ object LocalMedia {
         return size
     }
 
-    fun has(ref: String): Boolean = mediaFile(ref).exists()
+    fun has(ref: String): Boolean = mediaFile(ref)?.exists() == true
 
     /**
      * True if [ref] is a synthetic, non-fetchable attachment (e.g. a `geo:<lat>,<lon>,<label>`
@@ -776,7 +805,7 @@ object LocalMedia {
      *  Verified as well: we must never RE-SERVE a substituted blob onward under the ref it claims —
      *  that would make every honest device a second-hop launderer for the relay's swap. */
     fun loadAnyCircle(ref: String): ByteArray? {
-        val f = mediaFile(ref)
+        val f = mediaFile(ref) ?: return null
         if (!f.exists()) return null
         if (f.length() > maxInMemoryBytes()) return null
         val stored = f.readBytes()
@@ -803,7 +832,7 @@ object LocalMedia {
      * served in place. Null if missing, undecryptable, or not the bytes the ref names.
      */
     fun openForServing(ref: String): ServeFile? {
-        val f = mediaFile(ref)
+        val f = mediaFile(ref) ?: return null
         if (!f.exists()) return null
         val circles = runCatching { HavenNet.engine.circles() }.getOrDefault(emptyList())
         val out = File(plainDir, "serve-${java.util.UUID.randomUUID()}.tmp")
@@ -835,7 +864,7 @@ object LocalMedia {
      * media on a low-heap phone.
      */
     fun opensForAnyCircle(ref: String): Boolean? {
-        val f = mediaFile(ref)
+        val f = mediaFile(ref) ?: return null
         if (!f.exists()) return null
         val circles = runCatching { HavenNet.engine.circles() }.getOrDefault(emptyList())
         if (circles.isEmpty()) return null
@@ -847,7 +876,7 @@ object LocalMedia {
             return false
         }
         // Too big for the managed heap — decrypt to a scratch file off-heap instead of guessing.
-        val probe = plainCacheFile(ref, "probe")
+        val probe = plainCacheFile(ref, "probe") ?: return null
         try {
             for (c in circles) {
                 val ok = runCatching {
@@ -865,7 +894,8 @@ object LocalMedia {
      *  don't account for [ref] are dropped at the door rather than sealed and kept. */
     fun storeUnderRef(circleId: String, ref: String, bytes: ByteArray) {
         if (checked(ref, bytes) == null) return
-        sealToFile(circleId, bytes, mediaFile(ref))   // large blobs seal file→file (off-heap) to avoid OOM
+        val dst = mediaFile(ref) ?: return
+        sealToFile(circleId, bytes, dst)   // large blobs seal file→file (off-heap) to avoid OOM
         recordSealSet(ref, listOf(circleId))
     }
 
@@ -874,10 +904,10 @@ object LocalMedia {
      *  media it can't even load (the source device + relay already hold it) instead of OOM-crashing
      *  during background backfill. */
     /** Sealed size on disk, or 0 when absent. Lets a caller skip work whose cost scales with it. */
-    fun sizeOf(ref: String): Long = mediaFile(ref).let { if (it.exists()) it.length() else 0L }
+    fun sizeOf(ref: String): Long = mediaFile(ref)?.let { if (it.exists()) it.length() else 0L } ?: 0L
 
     fun rawSealed(ref: String): ByteArray? {
-        val f = mediaFile(ref)
+        val f = mediaFile(ref) ?: return null
         if (!f.exists() || f.length() > maxInMemoryBytes()) return null
         return f.readBytes()
     }
@@ -892,8 +922,9 @@ object LocalMedia {
      * 85dd646b is the same race). Temp + rename: readers see the old file or the new one.
      */
     fun writeRawSealed(ref: String, blob: ByteArray): Boolean {
+        val dst = mediaFile(ref) ?: return false
         forgetSealSet(ref)   // a fetched blob's recipient set is not ours to vouch for
-        return MediaFiles.writeAtomic(mediaFile(ref), blob)
+        return MediaFiles.writeAtomic(dst, blob)
     }
 
     // ---- Chunked reassembly (large-media fix) ---------------------------------------------------
@@ -903,8 +934,9 @@ object LocalMedia {
     // OOM-killed low-heap phones). Once every chunk has landed, adoptSealedPart moves it into place.
 
     /** A fresh empty temp file to reassemble an incoming chunked (sealed) transfer for [ref]. */
-    fun newSealedPart(ref: String): File {
-        val f = File(dir, "incoming_${storageKey(ref)}_${System.nanoTime()}.part")
+    fun newSealedPart(ref: String): File? {
+        val key = storageKey(ref) ?: return null
+        val f = MediaRefSafety.childOf(dir, "incoming_${key}_${System.nanoTime()}.part") ?: return null
         runCatching { f.delete() }
         runCatching { f.createNewFile() }
         return f
@@ -916,7 +948,7 @@ object LocalMedia {
 
     /** Rejoin a persisted part-file NAME with this launch's media dir. [ReassemblyStore] records the
      *  name, not the path, because filesDir isn't guaranteed to be the same string next launch. */
-    fun partFile(name: String): File = File(dir, name)
+    fun partFile(name: String): File? = MediaRefSafety.childOf(dir, name)
 
     /**
      * A fresh temp file for a POSITIONALLY-written peer-to-peer transfer (frame 5).
@@ -927,7 +959,7 @@ object LocalMedia {
      * this one holds PLAINTEXT (frame-5 chunks are opened before they land), so it is adopted by
      * [adoptPlainPart], not [adoptSealedPart].
      */
-    fun newPlainPart(ref: String): File = newSealedPart(ref)
+    fun newPlainPart(ref: String): File? = newSealedPart(ref)
 
     /**
      * Write one chunk's bytes at [offset] in a reassembly part.
@@ -959,7 +991,7 @@ object LocalMedia {
             runCatching { part.delete() }
             return false
         }
-        val dst = mediaFile(ref)
+        val dst = mediaFile(ref) ?: run { runCatching { part.delete() }; return false }
         // Seal into scratch, then ONE rename over the target (never delete-then-write into it).
         val scratch = MediaFiles.scratchFor(dst, "seal")
         val sealed = runCatching {
@@ -978,7 +1010,7 @@ object LocalMedia {
     /** Move a fully-reassembled sealed temp file into place under [ref] (load() opens it on read). */
     fun adoptSealedPart(ref: String, part: File): Boolean =
         runCatching {
-            val dst = mediaFile(ref)   // adopts any legacy-key file first, so it isn't left orphaned
+            val dst = mediaFile(ref) ?: return@runCatching false   // adopts any legacy-key file first, so it isn't left orphaned
             // An empty reassembly is a miss, not a blob; and ONE rename over the target — the old
             // delete-first left a window in which the ref looked absent.
             part.length() > 0 && MediaFiles.replace(dst, part)
@@ -1090,7 +1122,10 @@ object LocalMedia {
 
     /** Every on-disk name [ref] resolves to — the kind-qualified storage key plus the legacy bare
      *  key. One definition shared by [delete] and the sweep's keep-set so the two can't drift. */
-    fun normalizedKeys(ref: String): Set<String> = setOf(storageKey(ref), bareId(ref))
+    fun normalizedKeys(ref: String): Set<String> {
+        val key = storageKey(ref) ?: return emptySet()
+        return setOf(key, bareId(ref))
+    }
 
     /** True when [stem] is shaped like one of our storage keys — a kind-prefixed ref or a bare
      *  64-hex content hash. Gates which loose filesDir files the cache cleanup may touch (filesDir
@@ -1106,7 +1141,7 @@ object LocalMedia {
      */
     fun storeFile(circleId: String, bytes: ByteArray): String {
         val ref = "file_" + sha256Hex(bytes)
-        sealToFile(circleId, bytes, mediaFile(ref))
+        mediaFile(ref)?.let { sealToFile(circleId, bytes, it) }
         return ref
     }
 
@@ -1204,14 +1239,15 @@ object LocalMedia {
      *  event references — the caller owns the in-use check. Returns bytes freed. */
     fun delete(ref: String): Long {
         if (isSynthetic(ref)) return 0L
+        val key = storageKey(ref) ?: return 0L
         var freed = 0L
-        fun rm(f: File) {
-            if (f.isFile) { freed += f.length(); runCatching { f.delete() } }
+        fun rm(f: File?) {
+            if (f != null && f.isFile) { freed += f.length(); runCatching { f.delete() } }
         }
-        for (key in normalizedKeys(ref)) rm(File(dir, key))
+        for (k in normalizedKeys(ref)) rm(MediaRefSafety.childOf(dir, k))
         for (ext in listOf("mp4", "m4a")) {
-            rm(File(dir.parentFile, "${storageKey(ref)}.$ext"))
-            rm(File(plainDir, "${storageKey(ref)}.$ext"))
+            dir.parentFile?.let { rm(MediaRefSafety.childOf(it, "$key.$ext")) }
+            rm(MediaRefSafety.childOf(plainDir, "$key.$ext"))
         }
         sizeCache.remove(ref)
         forgetSealSet(ref)

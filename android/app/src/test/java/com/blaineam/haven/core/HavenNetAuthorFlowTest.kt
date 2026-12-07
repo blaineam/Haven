@@ -36,7 +36,6 @@ class HavenNetAuthorFlowTest {
     private fun until(cond: () -> Boolean) = runBlocking { withTimeout(15_000) { while (!cond()) yield() } }
     private fun landed(envelope: ByteArray) = env.relay.store.containsKey(HavenKeys.mailboxKey("default", envelope))
     private fun pushes() = env.relay.hits.filter { it.method == "POST" && it.path == "/notify" }.map { JSONObject(String(it.body)) }
-    private val stateFile get() = java.io.File(env.ctx.filesDir, "haven_social_state_${env.me}.bin")
 
     @Test fun a_post_is_saved_uploaded_to_the_relay_and_pushed_to_members_and_my_other_devices() {
         env.social.authorOk = "ENV-post".toByteArray()
@@ -44,7 +43,7 @@ class HavenNetAuthorFlowTest {
         HavenNet.post("default", "hello circle")
         assertEquals("post", env.social.authored.single().verb)
         assertEquals("hello circle", env.social.authored.single().body)
-        assertArrayEquals("the engine state is saved before anything leaves the device", byteArrayOf(4, 2), stateFile.readBytes())
+        assertArrayEquals("the engine state is saved before anything leaves the device", byteArrayOf(4, 2), HavenNet.savedStateForTest())
         until { landed("ENV-post".toByteArray()) }
         until { pushes().any { it.optString("nodeId") == peer } && pushes().any { it.optString("nodeId") == env.me } }
         val own = pushes().first { it.optString("nodeId") == env.me }

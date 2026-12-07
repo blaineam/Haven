@@ -72,16 +72,23 @@ object LinkSafety {
     }
 
     /**
-     * Parse [raw] and accept it only if it is an http(s) URL with a host. Does NOT resolve — this is
+     * Parse [raw] and accept it only if it is an HTTPS URL with a host. Does NOT resolve — this is
      * the cheap syntactic gate, [resolvesPublicly] is the expensive one.
+     *
+     * HTTPS only: everything fetched here (previews, poster images, song artwork) is named by somebody
+     * else, and the app's network config has to allow plain HTTP for user-run relays on a LAN (an IP
+     * range cannot be expressed there). So the "no plain HTTP to the open internet" rule lives in
+     * code: a plain-http link simply gets no preview, and a redirect down to http ends the fetch.
      */
     fun vetSyntax(raw: String): URL? {
         val url = runCatching { URL(raw) }.getOrNull() ?: return null
-        val scheme = url.protocol?.lowercase()
-        if (scheme != "http" && scheme != "https") return null
+        if (url.protocol?.lowercase() != "https") return null
         if (url.host.isNullOrBlank()) return null
         return url
     }
+
+    /** Cheap, no-DNS check for a URL handed straight to a platform player: HTTPS with a host, nothing else. */
+    fun isHttpsUrl(raw: String?): Boolean = raw != null && vetSyntax(raw) != null
 
     /**
      * Resolve [url]'s host and require EVERY address it answers with to be publicly routable.

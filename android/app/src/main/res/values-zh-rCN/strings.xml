@@ -673,6 +673,7 @@
     <string name="root_activity">动态</string>
     <string name="root_return_to_call">返回通话</string>
     <string name="root_call_tab_label">通话</string>
+    <string name="assistant_call_confirm_title">呼叫 %1$s？</string>
     <string name="qr_point_at_qr">对准好友的 Haven 二维码</string>
     <string name="camera_status_tap_hold">轻点拍照 · 长按录像</string>
     <string name="camera_status_capturing">拍摄中…</string>

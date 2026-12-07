@@ -103,8 +103,8 @@ safety comes from *who launched it* and *what it would call*:
 
 | Situation | What Haven does |
 |---|---|
-| Launched by the Google app / Assistant (`com.google.android.googlequicksearchbox`, `com.google.android.apps.googleassistant`), one 1:1 contact matches, no call active, microphone granted | **Dials immediately** through Telecom ([ANDROID-CALLS.md](ANDROID-CALLS.md)); the in-app call screen with Hang up appears and the ring is cancellable |
-| Any other launcher (adb, another app, unknown) | Opens that contact's conversation; the user taps Call. **Never dials.** |
+| Android reports the Google app / Assistant as the launcher (`getLaunchedFromPackage`, Android 14+), one 1:1 contact matches, no call active, microphone granted | **Dials immediately** through Telecom ([ANDROID-CALLS.md](ANDROID-CALLS.md)); the in-app call screen with Hang up appears and the ring is cancellable |
+| Any other launch (launcher not reported, adb, another app) | Shows "Call <name>?"; dials only when the person taps Call. **Never dials on its own.** |
 | Microphone permission not granted | Opens the conversation (a voice launch from the background cannot show the prompt); tapping Call runs it |
 | Genuine tie ("Tracy" with two Tracys) | Opens the Messages list to pick |
 | No match / no name | Opens the Messages list. No guessing, no dissimilar names |
@@ -112,11 +112,11 @@ safety comes from *who launched it* and *what it would call*:
 | A call is already active | Brings the live call to the front; starts nothing |
 | `call.callFormat` Video | Never auto-dialed; opens the conversation |
 
-The launch is trusted by the **system-provided referrer** (`Activity.getReferrer()`: the package that launched
-the activity), compared by scheme and package only - never an intent extra the sender wrote. The trusted set is the
-Google app and the Assistant package. If Assistant in some car or Android version launches from a different
-package the call falls back to "opens the conversation" (safe), and the package can be added to
-`AssistantCallRoute.TRUSTED_PACKAGES` once observed in `adb logcat`. The shortcuts published for 1:1 threads also
+The launch is trusted only by the **launcher package Android itself reports** (`Activity.getLaunchedFromPackage()`,
+Android 14+, present only when the launcher chose to share its identity) - never the activity referrer and never an
+intent extra, both of which the sender controls. The trusted set is the Google app, the Assistant package and the
+Gemini app. Any other launch (older Android, a launcher that does not share its identity, another app) shows a
+one-tap "Call <name>?" prompt; nothing is dialed until the person taps Call. The shortcuts published for 1:1 threads also
 bind the contact's names to `call.participant.name`; group threads are never bound for calling.
 
 The Android Auto path is the same intent: Assistant in the car hands the BII to the phone. The phone may need
@@ -187,28 +187,31 @@ a `locusId`, and `capabilityBindings` entries for `actions.intent.CREATE_MESSAGE
   action and package/class, the parameter keys against what `MainActivity` reads, that no parameter is
   required (so the single intent is also the fallback), the manifest meta-data on every launcher
   entry, and the dynamic shortcut's capability binding and conversation markers.
-* `AssistantCallRouteTest`: the same matching for calls, trusted vs untrusted referrers (incl. look-alike
-  packages and spoofed URIs), ambiguous, video, busy, locked/blocked exclusion, and that an untrusted launch can
-  only open, never dial.
+* `AssistantCallRouteTest`: the same matching for calls, trusted vs untrusted launcher packages (incl. look-alike
+  packages and referrer-shaped strings), ambiguous, video, busy, locked/blocked exclusion, and that an unvouched
+  launch only ever asks for confirmation, never dials.
 * `AssistantShortcutsDeclarationTest` also parses the `CREATE_CALL` capability (action, package/class, keys vs
-  what `MainActivity` reads, no phone number bound, optional parameters), that `MainActivity` checks the
-  referrer before dialing, and that only 1:1 shortcuts are bound for calling.
+  what `MainActivity` reads, no phone number bound, optional parameters), that `MainActivity` trusts only the
+  system-reported launcher (never the referrer), and that only 1:1 shortcuts are bound for calling.
 
 ## Trusted launchers and how to see which one Gemini uses
 
-A call is dialed only when the launcher package is in `AssistantCallRoute.TRUSTED_PACKAGES`: the Google app
+A call is dialed straight away only when Android itself reports the launcher package
+(`Activity.getLaunchedFromPackage`, Android 14+, and only when the launcher shares its identity) and that package is
+in `AssistantCallRoute.TRUSTED_PACKAGES`. The activity referrer is never consulted, because the sender can set it.
+Every other launch shows a one-tap "Call <name>?" prompt. Trusted packages: the Google app
 (`com.google.android.googlequicksearchbox`, which hosts Assistant and Gemini's voice entry on most phones), the
 standalone Assistant app (`com.google.android.apps.googleassistant`) and the Gemini app
 (`com.google.android.apps.bard`, added defensively: Google does not document which package launches App Action
-fulfilment under Gemini). Every assistant call launch logs the referrer package, nothing else:
+fulfilment under Gemini). Every assistant call launch logs the system-reported launcher package, nothing else:
 
 ```bash
 adb logcat -s HavenAssistant
 ```
 
-Expected: `call launch referrer=com.google.android.googlequicksearchbox trusted=true`. If a voice command opens the
-conversation instead of dialing, this line shows the package that launched it; add it to `TRUSTED_PACKAGES` only
-if it is a Google-signed package.
+Expected: `call launch launchedFrom=com.google.android.googlequicksearchbox trusted=true`, or
+`launchedFrom=unknown trusted=false` when the launcher did not share its identity (the confirmation prompt then
+appears). Add a package to `TRUSTED_PACKAGES` only if it is a Google-signed package.
 
 ## Android Auto messaging notifications checklist
 
@@ -238,7 +241,7 @@ the car does not read.
 2. Install from Play (not a sideload). Open Haven once so the conversation shortcuts are published.
 3. Set the phone's assistant language to English (US). Say "Hey Google, send a message to <contact> on Haven": Haven
    should open that conversation with the text ready. Say "Hey Google, call <contact> on Haven": the call should ring
-   out. Watch `adb logcat -s HavenAssistant` to see the launcher package.
+   out, or a "Call <contact>?" prompt appears first. Watch `adb logcat -s HavenAssistant` to see the launcher package.
 4. In the car (or the Desktop Head Unit with "Unknown sources" on): have the iPhone send a DM. The notification should
    be read aloud, and "reply" by voice should send. Mark as read should clear it.
 5. Result matrix to report back: (a) phone voice works / does not, (b) car voice works / does not, (c) the launcher

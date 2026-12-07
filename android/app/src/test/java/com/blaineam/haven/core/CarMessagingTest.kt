@@ -195,4 +195,22 @@ class CarMessagingTest {
         assertFalse(d.removePrefix("haven-car://reply/").contains('/'))
         assertTrue(d.startsWith("haven-car://reply/"))
     }
+
+    @Test fun `the receiver reads the conversation back from the intent data, round trip`() {
+        for (action in listOf(CarMessaging.ACTION_REPLY, CarMessaging.ACTION_MARK_READ)) {
+            for (id in listOf(dm, groupDm, "dm:x/../markread/y")) {
+                assertEquals(id, CarMessaging.circleIdFromData(action, CarMessaging.actionData(action, id)))
+            }
+        }
+    }
+
+    @Test fun `data that was not made for this action names no conversation`() {
+        val reply = CarMessaging.actionData(CarMessaging.ACTION_REPLY, dm)
+        assertNull("a mark-read data under the reply action", CarMessaging.circleIdFromData(CarMessaging.ACTION_MARK_READ, reply))
+        assertNull(CarMessaging.circleIdFromData(CarMessaging.ACTION_REPLY, null))
+        assertNull(CarMessaging.circleIdFromData(null, reply))
+        assertNull(CarMessaging.circleIdFromData(CarMessaging.ACTION_REPLY, "haven-car://reply/"))
+        assertNull(CarMessaging.circleIdFromData(CarMessaging.ACTION_REPLY, "haven-car://reply/a/b"))
+        assertNull(CarMessaging.circleIdFromData(CarMessaging.ACTION_REPLY, "https://evil/reply/$dm"))
+    }
 }

@@ -83,7 +83,7 @@ class HavenNetHistoryTest {
     @Test fun keys_are_trusted_only_after_the_engine_state_is_saved() {
         env.social.exported = byteArrayOf(8)
         assertTrue(HavenNet.historySave())
-        assertArrayEquals(byteArrayOf(8), File(env.ctx.filesDir, "haven_social_state_${env.me}.bin").readBytes())
+        assertArrayEquals(byteArrayOf(8), HavenNet.savedStateForTest())
         env.social.exported = null   // the engine can no longer export: a failed save must not report success
         assertFalse(HavenNet.historySave())
     }

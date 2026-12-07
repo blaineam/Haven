@@ -51,7 +51,6 @@ import com.blaineam.haven.R
 import com.blaineam.haven.core.MusicSearch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.net.URL
 import uniffi.haven_ffi.TrackRefFfi
 import com.blaineam.haven.core.SongSuggester
 import androidx.compose.material3.CircularProgressIndicator
@@ -98,17 +97,9 @@ private const val ARTWORK_TARGET_PX = 512
  * straight decodeStream would rasterize whatever the URL claims at full size.
  */
 private fun fetchArtwork(url: String): ImageBitmap? {
-    val raw = URL(url).openStream().use { input ->
-        val out = java.io.ByteArrayOutputStream()
-        val buf = ByteArray(16 * 1024)
-        while (true) {
-            val n = input.read(buf)
-            if (n < 0) break
-            out.write(buf, 0, n)
-            if (out.size() > ARTWORK_MAX_BYTES) return null
-        }
-        out.toByteArray()
-    }
+    // The URL rides in someone else's post or story: same public-HTTPS-only, byte-capped, re-vetted
+    // redirect path as a link preview — never a raw openStream on whatever scheme it names.
+    val raw = LinkSafety.openVetted(url, ARTWORK_MAX_BYTES, "image/*") ?: return null
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
     val w = bounds.outWidth
@@ -204,6 +195,9 @@ object MusicPlayer : com.blaineam.haven.core.AudioFocus.Holder {
     fun play(context: android.content.Context, url: String) {
         if (com.blaineam.haven.core.HavenOffline.enabled) return   // haven_no_net: no 30s stream
         if (playingUrl == url) return
+        // A song's preview URL is named by whoever posted it: only an HTTPS stream reaches the
+        // player, never a local path, a content: URI or plain HTTP.
+        if (!LinkSafety.isHttpsUrl(url)) return
         stop()
         // Call audio priority: never start a song preview while a call is ringing/connecting/live.
         if (com.blaineam.haven.core.CallManager.callInProgress) return

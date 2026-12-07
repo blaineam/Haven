@@ -1,9 +1,6 @@
 package com.blaineam.haven.ui
 
-import android.app.Activity
 import android.content.Context
-import android.content.ContextWrapper
-import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
@@ -34,17 +31,10 @@ import androidx.compose.ui.unit.sp
 import com.blaineam.haven.core.SecretMessages
 import kotlinx.coroutines.delay
 
-private fun Context.findActivity(): Activity? {
-    var c: Context? = this
-    while (c is ContextWrapper) { if (c is Activity) return c; c = c.baseContext }
-    return null
-}
-
-private fun setSecureFlag(context: Context, on: Boolean) {
-    val activity = context.findActivity() ?: return
-    if (on) activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-    else activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-}
+// Held under a per-bubble reason so hiding one secret never clears the flag a locked circle (or
+// another revealed secret) still needs — see SecureWindow.
+private fun setSecureFlag(context: Context, reason: String, on: Boolean) =
+    SecureWindow.set(context.findHostActivity(), reason, on)
 
 /**
  * A tap-to-reveal secret message: hidden behind a lock until tapped, auto-hides after ~6s, and
@@ -57,11 +47,12 @@ private fun setSecureFlag(context: Context, on: Boolean) {
 fun SecretBubble(body: String, contentColor: Color = HavenTheme.textPrimary) {
     val context = LocalContext.current
     var revealed by remember(body) { mutableStateOf(false) }
+    val reason = remember { "secret-" + java.util.UUID.randomUUID() }
     LaunchedEffect(revealed) {
-        if (revealed) { setSecureFlag(context, true); delay(6000); revealed = false }
-        else setSecureFlag(context, false)
+        if (revealed) { setSecureFlag(context, reason, true); delay(6000); revealed = false }
+        else setSecureFlag(context, reason, false)
     }
-    DisposableEffect(Unit) { onDispose { setSecureFlag(context, false) } }
+    DisposableEffect(Unit) { onDispose { setSecureFlag(context, reason, false) } }
     Row(
         Modifier.clip(RoundedCornerShape(10.dp)).background(contentColor.copy(alpha = 0.10f))
             .clickable { if (!revealed) revealed = true }

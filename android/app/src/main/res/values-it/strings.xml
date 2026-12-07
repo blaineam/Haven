@@ -674,6 +674,7 @@
     <string name="root_activity">Attività</string>
     <string name="root_return_to_call">Torna alla chiamata</string>
     <string name="root_call_tab_label">Chiamata</string>
+    <string name="assistant_call_confirm_title">Chiamare %1$s?</string>
     <string name="qr_point_at_qr">Inquadra il QR Haven del tuo amico</string>
     <string name="camera_status_tap_hold">Tocca per una foto · tieni premuto per un video</string>
     <string name="camera_status_capturing">Scatto in corso…</string>

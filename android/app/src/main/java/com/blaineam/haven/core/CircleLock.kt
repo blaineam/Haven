@@ -9,9 +9,43 @@ import androidx.fragment.app.FragmentActivity
 
 /**
  * Per-circle Face/fingerprint lock (parity with the iOS biometric circle lock). A locked circle's
- * feed is hidden until the user authenticates; unlock lasts for the session (re-locks on relaunch).
+ * feed is hidden until the user authenticates. An unlock lasts while Haven is in front: leaving the
+ * app for longer than [RELOCK_GRACE_MS] re-locks every circle (iOS re-locks on backgrounding; the
+ * short grace only absorbs Android's own round trips — the device-credential screen, a photo picker,
+ * the share sheet — which take the app to the background on Android but not on iOS).
+ *
+ * Fails CLOSED: before [init] has run, every circle reads as locked — the answer that hides
+ * content rather than the one that reveals it.
  */
 object CircleLock {
+    /** How long Haven may sit in the background before unlocked circles lock again. */
+    const val RELOCK_GRACE_MS = 10_000L
+
+    /** Elapsed-realtime ms when the app last left the foreground, or null while it is in front. */
+    @Volatile private var backgroundSinceMs: Long? = null
+
+    /** Pure rule, for tests: re-lock when the app was away for at least the grace period. */
+    internal fun shouldRelock(backgroundSinceMs: Long?, nowMs: Long, graceMs: Long = RELOCK_GRACE_MS): Boolean =
+        backgroundSinceMs != null && nowMs - backgroundSinceMs >= graceMs
+
+    /** The app left the foreground (MainActivity.onStop, not for a configuration change). */
+    fun onBackground(nowMs: Long = android.os.SystemClock.elapsedRealtime()) {
+        if (backgroundSinceMs == null) backgroundSinceMs = nowMs
+    }
+
+    /** The app came back (MainActivity.onStart): re-lock everything if it was away past the grace. */
+    fun onForeground(nowMs: Long = android.os.SystemClock.elapsedRealtime()) {
+        val since = backgroundSinceMs
+        backgroundSinceMs = null
+        if (shouldRelock(since, nowMs)) relockAll()
+    }
+
+    /** Forget every session unlock (iOS `BiometricGate.relockAll`). */
+    fun relockAll() {
+        synchronized(unlocked) { if (unlocked.isEmpty()) return; unlocked.clear() }
+        version.value++
+    }
+
     private lateinit var prefs: android.content.SharedPreferences
     private val unlocked = HashSet<String>()           // session-unlocked circle ids
     val version = mutableStateOf(0)                     // bump to recompose gated screens
@@ -25,13 +59,14 @@ object CircleLock {
     private fun locked(): MutableSet<String> =
         if (!ready) mutableSetOf() else prefs.getStringSet("locked", emptySet())!!.toMutableSet()
 
-    fun isLocked(circleId: String): Boolean = ready && locked().contains(circleId)
-    fun needsUnlock(circleId: String): Boolean = isLocked(circleId) && !unlocked.contains(circleId)
+    fun isLocked(circleId: String): Boolean = !ready || locked().contains(circleId)
+    fun needsUnlock(circleId: String): Boolean =
+        isLocked(circleId) && synchronized(unlocked) { !unlocked.contains(circleId) }
 
     fun setLocked(context: Context, circleId: String, on: Boolean) {
         if (!ready) return
         val s = locked()
-        if (on) s.add(circleId) else { s.remove(circleId); unlocked.add(circleId) }
+        if (on) s.add(circleId) else { s.remove(circleId); synchronized(unlocked) { unlocked.add(circleId) } }
         prefs.edit().putStringSet("locked", s).apply()
         version.value++
         // A circle that just became locked must drop out of the share sheet's Direct Share row for
@@ -40,13 +75,20 @@ object CircleLock {
         if (on) ShareShortcuts.remove(context, circleId) else ShareShortcuts.refresh(context)
     }
 
-    fun markUnlocked(circleId: String) { unlocked.add(circleId); version.value++ }
+    fun markUnlocked(circleId: String) { synchronized(unlocked) { unlocked.add(circleId) }; version.value++ }
+
+    /**
+     * Class 3 (strong) biometrics or the device PIN/pattern/password. Android 10 cannot combine
+     * BIOMETRIC_STRONG with DEVICE_CREDENTIAL (androidx.biometric rejects it below API 30), so there the
+     * platform's biometric-or-credential pair is used — the device credential remains the fallback.
+     */
+    internal fun authenticators(sdk: Int = android.os.Build.VERSION.SDK_INT): Int =
+        if (sdk >= 30) BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        else BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
 
     /** True if the device can do biometric (or device-credential) auth. */
     fun canAuth(context: Context): Boolean =
-        BiometricManager.from(context).canAuthenticate(
-            BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL,
-        ) == BiometricManager.BIOMETRIC_SUCCESS
+        BiometricManager.from(context).canAuthenticate(authenticators()) == BiometricManager.BIOMETRIC_SUCCESS
 
     /** Prompt for biometric/device-credential auth; calls [onSuccess] when the user passes. */
     fun authenticate(activity: FragmentActivity, circleId: String, onSuccess: () -> Unit) {
@@ -59,14 +101,13 @@ object CircleLock {
         val info = BiometricPrompt.PromptInfo.Builder()
             .setTitle("Unlock this circle")
             .setSubtitle("Haven locked this circle on this device")
-            .setAllowedAuthenticators(
-                BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+            .setAllowedAuthenticators(authenticators())
             .build()
         runCatching { prompt.authenticate(info) }
     }
 
     fun reset() {
-        unlocked.clear()
+        synchronized(unlocked) { unlocked.clear() }
         if (this::prefs.isInitialized) prefs.edit().clear().commit()
         version.value++
     }

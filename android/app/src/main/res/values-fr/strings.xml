@@ -674,6 +674,7 @@ Tout ce que vous publiez est chiffré de bout en bout pour votre cercle.</string
     <string name="root_activity">Activité</string>
     <string name="root_return_to_call">Revenir à l\'appel</string>
     <string name="root_call_tab_label">Appeler</string>
+    <string name="assistant_call_confirm_title">Appeler %1$s ?</string>
     <string name="qr_point_at_qr">Visez le QR Haven de votre ami</string>
     <string name="camera_status_tap_hold">Appuyez pour une photo · maintenez pour une vidéo</string>
     <string name="camera_status_capturing">Prise de vue…</string>

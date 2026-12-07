@@ -15,13 +15,21 @@ final class MediaFetchSafetyTests: XCTestCase {
             await gate.wait()
             return Data("sealed".utf8)
         }
-        async let a = flights.run("img_abc", body)
-        async let b = flights.run("img_abc", body)
-        async let c = flights.run("img_abc", body)
-        await Task.yield(); await Task.yield()
+        // A caller counts itself and reaches its first suspension inside `run` in one main-actor
+        // turn, so once all three have counted, all three are attached to the flight. Opening the
+        // gate before that let a late caller start a second run on a loaded machine.
+        var joined = 0
+        let callers = (0..<3).map { _ in
+            Task { @MainActor in
+                joined += 1
+                return await flights.run("img_abc", body)
+            }
+        }
+        while joined < 3 { await Task.yield() }
         XCTAssertTrue(flights.inFlight("img_abc"))
         gate.open()
-        let results = await [a, b, c]
+        var results: [Data?] = []
+        for caller in callers { results.append(await caller.value) }
         XCTAssertEqual(runs, 1, "joiners must await the leader, not start their own fetch")
         XCTAssertEqual(results, Array(repeating: Data("sealed".utf8), count: 3))
         XCTAssertFalse(flights.inFlight("img_abc"), "a finished run must not be joined later")

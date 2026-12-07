@@ -522,6 +522,7 @@ elif command -v adb >/dev/null 2>&1; then
       # Any " N" copy, not just " 2": a "HavenNet$ErasedRelay 3.dex" broke dex merging as a duplicate
       # class (2026-10-06). Build intermediates never legitimately contain a space before a number.
       dupe_re='.*/[^/]* [0-9]+(\.[^/ ]+)?$'
+      mkdir -p "$ROOT/android/app/build"   # a fresh checkout has none, and `find` failing ends the script
       dupes=$(/usr/bin/find -E "$ROOT/android/app/build" -regex "$dupe_re" 2>/dev/null | wc -l | tr -d ' ')
       if [[ "${dupes:-0}" -gt 0 ]]; then
         /usr/bin/find -E "$ROOT/android/app/build" -depth -regex "$dupe_re" -exec rm -rf {} + 2>/dev/null || true

@@ -115,6 +115,22 @@ pub fn audio_mime(bytes: &[u8]) -> &'static str {
 }
 
 impl LocalMedia {
+    /// The file name a ref is stored under, or `None` when the ref is not a well-formed media ref
+    /// ([`mediaref::is_safe`]). Refs come from peers; nothing here builds a path from one that has
+    /// not passed this, so a malformed ref can never name a file outside the media directory.
+    fn file_name(reference: &str) -> Option<&str> {
+        mediaref::is_safe(reference).then(|| bare_id(reference))
+    }
+
+    /// A scratch-file stem for a ref: its file name when it is safe, else a digest of it (which can
+    /// never be a stored blob's name, and the adopt step refuses such a ref anyway).
+    fn scratch_stem(reference: &str) -> String {
+        match Self::file_name(reference) {
+            Some(n) => n.to_string(),
+            None => format!("invalid-{}", &sha256_hex(reference.as_bytes())[..32]),
+        }
+    }
+
     pub fn new(dir: PathBuf) -> Self {
         let _ = fs::create_dir_all(&dir);
         Self { dir, fetching: Default::default() }
@@ -233,7 +249,7 @@ impl LocalMedia {
     /// is USED, so tampering with the at-rest file is caught too, not just tampering in flight. The
     /// digest is a few ms against a decrypt of the same bytes we just did.
     pub fn load(&self, social: &Arc<HavenSocial>, circle_id: &str, reference: &str) -> Option<Vec<u8>> {
-        let f = self.dir.join(bare_id(reference));
+        let f = self.dir.join(Self::file_name(reference)?);
         let stored = fs::read(&f).ok()?;
         let opened = social
             .open_circle_media(circle_id.to_string(), stored.clone())
@@ -258,14 +274,14 @@ impl LocalMedia {
     }
 
     pub fn has(&self, reference: &str) -> bool {
-        fs::exists(self.dir.join(bare_id(reference)))
+        Self::file_name(reference).is_some_and(|n| fs::exists(self.dir.join(n)))
     }
 
     /// Load decrypted bytes trying every circle's key (for serving a media request). Verified too:
     /// we must never RE-SERVE a substituted blob onward as if it were the ref it claims — that would
     /// make every honest device a second-hop launderer for the relay's swap.
     pub fn load_any_circle(&self, social: &Arc<HavenSocial>, reference: &str) -> Option<Vec<u8>> {
-        let f = self.dir.join(bare_id(reference));
+        let f = self.dir.join(Self::file_name(reference)?);
         let stored = fs::read(&f).ok()?;
         for c in social.circles() {
             if let Some(open) = social.open_circle_media(c.id, stored.clone()) {
@@ -278,13 +294,13 @@ impl LocalMedia {
     /// The on-disk path of the at-rest SEALED blob for a ref, when we hold it. For callers that must
     /// work off the file rather than read it into RAM (a several-hundred-MB video).
     pub fn sealed_path(&self, reference: &str) -> Option<PathBuf> {
-        let p = self.dir.join(bare_id(reference));
+        let p = self.dir.join(Self::file_name(reference)?);
         if fs::exists(&p) { Some(p) } else { None }
     }
 
     /// The at-rest sealed blob for a ref — uploaded to the relay verbatim.
     pub fn raw_sealed(&self, reference: &str) -> Option<Vec<u8>> {
-        fs::read(self.dir.join(bare_id(reference))).ok()
+        fs::read(self.dir.join(Self::file_name(reference)?)).ok()
     }
 
     /// Write a sealed blob fetched from the relay to disk, ATOMICALLY. Returns false (and writes
@@ -301,10 +317,10 @@ impl LocalMedia {
     pub fn write_raw_sealed(&self, reference: &str, blob: &[u8]) -> bool {
         use std::sync::atomic::{AtomicU64, Ordering};
         static SEQ: AtomicU64 = AtomicU64::new(0);
+        let Some(name) = Self::file_name(reference) else { return false };
         if blob.is_empty() {
             return false;
         }
-        let name = bare_id(reference);
         let tmp = self.dir.join(format!(
             "incoming_{name}.{}-{}.raw.part",
             proc_tag(),
@@ -327,7 +343,7 @@ impl LocalMedia {
     /// `reference` — WITHOUT touching whatever partial is already there. The resumable relay
     /// restore appends to it across attempts; `new_sealed_part` is the start-fresh variant.
     pub fn sealed_part_path(&self, reference: &str) -> PathBuf {
-        self.dir.join(format!("incoming_{}.part", bare_id(reference)))
+        self.dir.join(format!("incoming_{}.part", Self::scratch_stem(reference)))
     }
 
     /// A fresh empty temp file to reassemble an incoming chunked (sealed) transfer for `reference`.
@@ -350,8 +366,11 @@ impl LocalMedia {
 
     /// Move a fully-reassembled sealed temp file into place under `reference`.
     pub fn adopt_sealed_part(&self, reference: &str, part: &Path) -> bool {
-        let dst = self.dir.join(bare_id(reference));
-        fs::rename(part, &dst).is_ok()
+        let Some(name) = Self::file_name(reference) else {
+            let _ = fs::remove_file(part);
+            return false;
+        };
+        fs::rename(part, self.dir.join(name)).is_ok()
     }
 
     // ---- Positional (peer-to-peer) reassembly ----------------------------------------------
@@ -371,7 +390,7 @@ impl LocalMedia {
     /// The scratch file name a peer reassembly of `reference` uses. Persisted (a NAME, not a path —
     /// the media dir differs per install) and matched by the orphan sweep's spare-list.
     pub fn part_name(reference: &str) -> String {
-        format!("incoming_p2p_{}.part", bare_id(reference))
+        format!("incoming_p2p_{}.part", Self::scratch_stem(reference))
     }
 
     pub fn part_path(&self, name: &str) -> PathBuf {
@@ -418,6 +437,10 @@ impl LocalMedia {
         reference: &str,
         part: &Path,
     ) -> bool {
+        let Some(name) = Self::file_name(reference) else {
+            let _ = fs::remove_file(part);
+            return false;
+        };
         if !mediaref::verify_file(reference, part) {
             eprintln!(
                 "media REJECTED {}: reassembled bytes do not match its content address",
@@ -426,7 +449,7 @@ impl LocalMedia {
             let _ = fs::remove_file(part);
             return false;
         }
-        let dst = self.dir.join(bare_id(reference));
+        let dst = self.dir.join(name);
         let sealed = social.seal_circle_media_file(
             circle_id.to_string(),
             part.to_string_lossy().into_owned(),
@@ -480,7 +503,7 @@ impl LocalMedia {
                 ids.push(t.clone());
             }
         }
-        let name = bare_id(reference);
+        let Some(name) = Self::file_name(reference) else { return false };
         let dst = self.dir.join(name);
         let Ok(md) = fs::metadata(&dst) else { return false };
         let n = SEQ.fetch_add(1, Ordering::Relaxed);
@@ -551,7 +574,8 @@ impl LocalMedia {
         if Self::is_synthetic(reference) {
             return 0;
         }
-        let p = self.dir.join(bare_id(reference));
+        let Some(name) = Self::file_name(reference) else { return 0 };
+        let p = self.dir.join(name);
         let len = fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
         if fs::remove_file(&p).is_ok() {
             len
@@ -861,6 +885,33 @@ mod tests {
     }
 
     #[test]
+    fn malformed_refs_never_name_a_path() {
+        // The media dir sits one level under a parent we can watch for escapes.
+        let (_, base) = tmp_media();
+        let media = LocalMedia::new(base.join("media"));
+        let outside = base.join("x");
+        let long = format!("img_{}", "a".repeat(200));
+        for bad in ["../x", "/etc/passwd", "a/../../b", "..\\x", "img_../x", "img_", "", long.as_str()] {
+            assert!(!media.write_raw_sealed(bad, b"sealed"), "{bad:?} must be refused");
+            assert!(!media.has(bad));
+            assert!(media.raw_sealed(bad).is_none());
+            assert!(media.sealed_path(bad).is_none());
+            assert_eq!(media.delete(bad), 0);
+            let part = media.new_sealed_part(bad);
+            assert_eq!(part.parent(), Some(base.join("media").as_path()), "scratch stays in the media dir");
+            assert!(!media.adopt_sealed_part(bad, &part));
+            assert!(!LocalMedia::part_name(bad).contains(['/', '\\']));
+        }
+        assert!(!outside.exists(), "nothing was written outside the media dir");
+        // A legitimate ref still round-trips.
+        let good = format!("img_{}", "ab".repeat(32));
+        assert!(media.write_raw_sealed(&good, b"sealed"));
+        assert!(media.has(&good));
+        assert_eq!(media.raw_sealed(&good).as_deref(), Some(&b"sealed"[..]));
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
     fn bare_id_strips_every_prefix() {
         assert_eq!(bare_id("v:deadbeef"), "deadbeef");
         assert_eq!(bare_id("a:deadbeef"), "deadbeef");
@@ -1029,7 +1080,7 @@ mod tests {
         write_aged(&dir, "aaaa", 1000, 100 * 86_400); // ancient, but caps off → untouched
         let (freed, files, evict) = m.perform_limit_sweep(0, 0, &HashSet::new(), &HashSet::new(), 0);
         assert_eq!((freed, files, evict.len()), (0, 0, 0));
-        assert!(m.has("aaaa"));
+        assert!(dir.join("aaaa").exists());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1046,9 +1097,9 @@ mod tests {
         let (freed, files, evict) = m.perform_limit_sweep(30, 0, &pinned, &in_use, 3600);
         assert_eq!(files, 2); // old_ref + old_orphan
         assert_eq!(freed, 2000);
-        assert!(!m.has("old_ref") && !m.has("old_orphan")); // both deleted
-        assert!(m.has("old_pinned")); // pinned never touched
-        assert!(m.has("fresh_ref")); // fresh never touched
+        assert!(!dir.join("old_ref").exists() && !dir.join("old_orphan").exists()); // both deleted
+        assert!(dir.join("old_pinned").exists()); // pinned never touched
+        assert!(dir.join("fresh_ref").exists()); // fresh never touched
         // Only the REFERENCED deletion is recorded evicted (→ "Download" placeholder); the orphan isn't.
         assert_eq!(evict.get("old_ref"), Some(&1000));
         assert!(!evict.contains_key("old_orphan"));
@@ -1071,8 +1122,8 @@ mod tests {
         let (freed, files, evict) = m.limit_sweep_raw(0, 1500, &pinned, &in_use, 3600);
         assert_eq!(files, 2);
         assert_eq!(freed, 2000);
-        assert!(m.has("middle_pinned")); // pinned never evicted
-        assert!(!m.has("oldest") && !m.has("newest_ref"));
+        assert!(dir.join("middle_pinned").exists()); // pinned never evicted
+        assert!(!dir.join("oldest").exists() && !dir.join("newest_ref").exists());
         assert_eq!(evict.get("oldest"), Some(&1000)); // referenced → recorded
         assert_eq!(evict.get("newest_ref"), Some(&1000));
         let _ = fs::remove_dir_all(&dir);
@@ -1086,7 +1137,7 @@ mod tests {
         // 5000-byte cap, 2000 bytes on disk → nothing over cap.
         let (freed, files, evict) = m.limit_sweep_raw(0, 5000, &HashSet::new(), &HashSet::new(), 3600);
         assert_eq!((freed, files, evict.len()), (0, 0, 0));
-        assert!(m.has("a") && m.has("b"));
+        assert!(dir.join("a").exists() && dir.join("b").exists());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1098,7 +1149,7 @@ mod tests {
         // Tiny cap but a 1-day grace window → both are too fresh to judge, nothing removed.
         let (freed, files, _e) = m.limit_sweep_raw(0, 1, &HashSet::new(), &HashSet::new(), 86_400);
         assert_eq!((freed, files), (0, 0));
-        assert!(m.has("a") && m.has("b"));
+        assert!(dir.join("a").exists() && dir.join("b").exists());
         let _ = fs::remove_dir_all(&dir);
     }
 

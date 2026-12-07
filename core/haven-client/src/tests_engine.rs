@@ -24,7 +24,7 @@ pub(crate) fn deliver(from: &Arc<Engine>, to: &Arc<Engine>, cid: &str) {
 /// Make `a` and `b` contacts of each other on the default circle via the real hello handlers.
 pub(crate) fn befriend(a: &Arc<Engine>, b: &Arc<Engine>) {
     // a scans b's invite, b's hello answers it (the initiator path), then b approves a's hello.
-    assert!(a.connect_by_link(b.invite_uri()));
+    assert!(a.connect_by_link(b.invite_uri(), true));
     let hb = b.hello_payload(DEFAULT_CIRCLE).unwrap();
     a.handle_hello(&hb);
     let ha = a.hello_payload(DEFAULT_CIRCLE).unwrap();
@@ -289,8 +289,60 @@ async fn blocking_removes_the_contact_and_drops_their_future_hellos() {
 #[tokio::test]
 async fn bad_links_do_not_connect() {
     let (e, _) = engine(19);
-    assert!(!e.connect_by_link("not a link".into()));
+    assert!(!e.connect_by_link("not a link".into(), true));
     assert!(e.dyn_state.lock().initiated.is_empty());
+}
+
+#[tokio::test]
+async fn a_link_connects_only_once_confirmed_and_never_to_a_blocked_account() {
+    let (a, _) = engine(240);
+    let (b, _) = engine(241);
+    let bhex = b.node_id_hex();
+    let link = b.invite_uri();
+
+    // Unconfirmed: nothing happens — no handshake started, nothing stored.
+    let prefs_before = std::fs::read(a.paths.root.join("prefs.json")).ok();
+    assert!(!a.connect_by_link(link.clone(), false));
+    assert!(a.dyn_state.lock().initiated.is_empty());
+    assert_eq!(std::fs::read(a.paths.root.join("prefs.json")).ok(), prefs_before);
+
+    // The preview names them, with the same safety words on both sides, and has no side effects.
+    let p = a.preview_link(link.clone()).expect("a reach-me link previews");
+    assert_eq!(p.id_hex, bhex);
+    assert_eq!(p.safety_words.len(), 4);
+    assert!(!p.is_self && !p.is_contact && !p.is_removed_or_blocked);
+    assert!(a.dyn_state.lock().initiated.is_empty());
+    assert!(a.preview_link("not a link".into()).is_none());
+    assert!(a.preview_link(a.invite_uri()).unwrap().is_self);
+    assert!(!a.connect_by_link(a.invite_uri(), true), "my own link connects to no one");
+
+    // A removed account: an unconfirmed link leaves the removal in place.
+    a.remove_from_circle(DEFAULT_CIRCLE.into(), bhex.clone());
+    assert!(a.is_removed_from_circle(DEFAULT_CIRCLE, &bhex));
+    assert!(a.preview_link(link.clone()).unwrap().is_removed);
+    assert!(!a.connect_by_link(link.clone(), false));
+    assert!(a.is_removed_from_circle(DEFAULT_CIRCLE, &bhex), "a link alone never lifts a removal");
+
+    // Blocked: refused even when confirmed, until the user unblocks.
+    a.block(bhex.clone());
+    let p = a.preview_link(link.clone()).unwrap();
+    assert!(p.is_blocked && p.is_removed_or_blocked);
+    assert!(!a.connect_by_link(link.clone(), true));
+    assert!(a.dyn_state.lock().initiated.is_empty());
+    assert!(a.blocked().contains(&bhex), "still blocked");
+    a.unblock(bhex.clone());
+
+    // Confirmed: the deliberate re-add lifts the removal and starts the handshake.
+    assert!(a.connect_by_link(link, true));
+    assert!(!a.is_removed_from_circle(DEFAULT_CIRCLE, &bhex));
+    assert!(a.dyn_state.lock().initiated.contains_key(&bhex));
+}
+
+#[test]
+fn safety_words_match_the_apple_list() {
+    // SafetyWords.words(fromHex: "00014b4c") on Apple: indices 0, 1, 75, 76 % 76 = 0.
+    assert_eq!(crate::engine::safety_words("00014b4cffff"), vec!["apple", "amber", "wren", "apple"]);
+    assert!(crate::engine::safety_words("").is_empty());
 }
 
 #[tokio::test]

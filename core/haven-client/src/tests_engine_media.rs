@@ -393,6 +393,46 @@ async fn a_merely_deactivated_relay_is_reactivated_by_its_owner_but_not_by_a_thi
     assert!(!b.prefs.lock().relay_is_active(R1));
 }
 
+/// `sealed` with its (unauthenticated) header sender rewritten to `as_hex` — what a circle member
+/// could produce by hand. Binary envelope: `HVE1`, then the 32-byte sender (postcard length 32).
+fn forge_sender(sealed: &[u8], as_hex: &str) -> Vec<u8> {
+    let mut f = sealed.to_vec();
+    assert_eq!((&f[..4], f[4]), (&b"HVE1"[..], 32u8), "binary envelope layout");
+    for (i, b) in f[5..37].iter_mut().enumerate() {
+        *b = u8::from_str_radix(&as_hex[i * 2..i * 2 + 2], 16).unwrap();
+    }
+    f
+}
+
+#[tokio::test]
+async fn a_member_cannot_pass_off_an_announce_as_the_relays_owner() {
+    // A owns a relay (its own node) that B deactivated. C, another member of B's circle, seals an
+    // announce of A's relay under the circle key and writes A into the envelope header.
+    let (a, b) = pair(124, 125);
+    let (c, _) = new_engine(126);
+    befriend(&c, &b);
+    c.post(DEFAULT_CIRCLE.into(), "from c".into(), vec![], None, false, None);
+    deliver(&c, &b, DEFAULT_CIRCLE);
+    deliver(&b, &c, DEFAULT_CIRCLE);
+    let owner_node = a.node_id_hex();
+    b.prefs.lock().ensure_relay_entry(&owner_node, None, false, true);
+    b.prefs.lock().relay_entries.get_mut(&owner_node).unwrap().active = false;
+    c.prefs.lock().ensure_relay_entry(&owner_node, None, false, true);
+    c.prefs.lock().relay_entries.get_mut(&owner_node).unwrap().added_at_ms = 0;
+
+    let genuine = c.social.seal_circle_media(DEFAULT_CIRCLE.into(), c.relay_announce_body(&owner_node)).unwrap();
+    let forged = forge_sender(&genuine, &owner_node);
+    // Whichever way it opens (or not), it names no proven sender.
+    if let Some(opened) = b.social.open_circle_media_sender(DEFAULT_CIRCLE.into(), forged.clone()) {
+        assert_eq!(opened.sender_hex, "", "an unproven header sender is never reported");
+    }
+    let real = b.social.open_circle_media_sender(DEFAULT_CIRCLE.into(), genuine).expect("opens");
+    assert_eq!(real.sender_hex, c.node_id_hex(), "a signed sender is reported");
+
+    assert!(b.ingest_relay_announce(&wire::event_payload(DEFAULT_CIRCLE, &forged)).is_none());
+    assert!(!b.prefs.lock().relay_is_active(&owner_node), "the forged owner did not revive the relay");
+}
+
 #[tokio::test]
 async fn handle_relay_node_applies_a_live_announce_and_ignores_junk() {
     let (a, b) = pair(119, 120);
@@ -857,8 +897,8 @@ async fn friend_ticket_links_mint_once_embed_and_are_accepted_by_the_other_side(
     assert_eq!(Engine::friend_invite_extract("https://x/#f?t=abc"), None);
 
     // B scans the link: connecting persists the acceptance exactly once.
-    assert!(b.connect_by_link(uri.clone()));
-    assert!(b.connect_by_link(uri));
+    assert!(b.connect_by_link(uri.clone(), true));
+    assert!(b.connect_by_link(uri, true));
     assert_eq!(b.prefs.lock().friend_invites_accepted.len(), 1);
     b.friend_invite_accept("garbage"); // an unparseable ticket is ignored
     assert_eq!(b.prefs.lock().friend_invites_accepted.len(), 1);

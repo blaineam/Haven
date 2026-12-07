@@ -634,7 +634,7 @@ impl Welcome {
 /// lost the hash tie-break, kept so events sealed under it before its author learned it
 /// lost still open. Bounded by KEEP_FORKS within the KEEP_EPOCHS window, enforced by
 /// [`PersistTree::prune`] (which wipes the sender keys it ages out, §6.3-2).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ForkCacheEntry {
     pub epoch: u64,
     /// blake3 of the losing commit's full signed bytes (the fork-cache lookup key).
@@ -660,7 +660,7 @@ pub struct ForkCacheEntry {
 /// ‖ u32 n_path ‖ path_secret(32)×n
 /// ‖ u32 n_forks ‖ (epoch(8) ‖ commit_hash(32) ‖ u32 n_keys ‖ (id(32) ‖ key(32))×n)×n_forks
 /// ‖ u32 n_epochs ‖ (epoch(8) ‖ epoch_secret(32))×n`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PersistTree {
     pub group_id: Vec<u8>,
     /// The last KEEP_EPOCHS confirmed commits, oldest→newest, as `(blake3 hash, full signed
@@ -681,6 +681,31 @@ pub struct PersistTree {
     /// Derived-epoch cache: `(epoch, epoch_secret)` for the retained window. Held to the same
     /// KEEP_EPOCHS depth as lib.rs's `my_epoch_keys`, enforced by [`PersistTree::prune`].
     pub epoch_secrets: Vec<(u64, [u8; 32])>,
+}
+
+/// Secrets never reach a log line: sender keys are left out.
+impl std::fmt::Debug for ForkCacheEntry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ForkCacheEntry")
+            .field("epoch", &self.epoch)
+            .field("commit_hash", &self.commit_hash)
+            .field("sender_keys", &self.sender_keys.len())
+            .finish()
+    }
+}
+
+/// Secrets never reach a log line: leaf/path/epoch secrets are left out.
+impl std::fmt::Debug for PersistTree {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PersistTree")
+            .field("group_id", &self.group_id)
+            .field("commit_chain", &self.commit_chain.len())
+            .field("tree_bytes", &self.tree_bytes.len())
+            .field("my_leaf_index", &self.my_leaf_index)
+            .field("fork_cache", &self.fork_cache)
+            .field("epochs", &self.epoch_secrets.iter().map(|(e, _)| *e).collect::<Vec<_>>())
+            .finish_non_exhaustive()
+    }
 }
 
 impl PersistTree {
@@ -1501,6 +1526,9 @@ pub fn seal_path_secret(
     let eph = XStaticSecret::random_from_rng(&mut rng);
     let eph_x = XPublicKey::from(&eph).to_bytes();
     let dh = eph.diffie_hellman(&XPublicKey::from(*recipient_x));
+    if !dh.was_contributory() {
+        return Err(CoreError::Crypto("treekem: x25519 shared secret is not contributory"));
+    }
     let ek_enc = Encoded::<EncapKey>::try_from(&recipient_pq[..])
         .map_err(|_| CoreError::Crypto("treekem: bad ml-kem encapsulation key"))?;
     let ek = EncapKey::from_bytes(&ek_enc);
@@ -1537,6 +1565,9 @@ pub fn open_path_secret(
     ct: &PathSecretCiphertext,
 ) -> Result<[u8; 32]> {
     let dh = kp.x_secret.diffie_hellman(&XPublicKey::from(ct.eph_x));
+    if !dh.was_contributory() {
+        return Err(CoreError::Crypto("treekem: x25519 shared secret is not contributory"));
+    }
     let pq_ct = ml_kem::Ciphertext::<MlKem768>::try_from(&ct.pq_ct[..])
         .map_err(|_| CoreError::Crypto("treekem: malformed ml-kem ciphertext"))?;
     let pq_ss = kp
@@ -2786,11 +2817,24 @@ pub fn tree_blob_ref(tree_bytes: &[u8]) -> [u8; 32] {
 /// the `seal_self_sync_key` rail, `device.rs:505`): the epoch's `joiner_secret` (§3.3 — with the
 /// public context this yields the shared `epoch_secret`), the joiner's own tree leaf secret (for
 /// participating in future path updates/removes), and its leaf index.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct WelcomeSecrets {
     pub joiner_secret: [u8; 32],
     pub leaf_secret: [u8; 32],
     pub leaf_index: u32,
+}
+
+impl std::fmt::Debug for WelcomeSecrets {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WelcomeSecrets").field("leaf_index", &self.leaf_index).finish_non_exhaustive()
+    }
+}
+
+impl Drop for WelcomeSecrets {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.joiner_secret);
+        zeroize::Zeroize::zeroize(&mut self.leaf_secret);
+    }
 }
 
 /// What a joiner gets from [`enter_via_welcome`]: the reconstructed public tree at the Welcome's

@@ -34,7 +34,7 @@ pub fn new_epoch_key() -> [u8; 32] {
 }
 
 /// The payload a KeyCommit carries (sealed to the member set via the hybrid KEM).
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct KeyCommitPayload {
     circle_id: String,
     epoch: u64,
@@ -46,13 +46,39 @@ struct KeyCommitPayload {
     circle_secret: [u8; 32],
 }
 
+impl std::fmt::Debug for KeyCommitPayload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KeyCommitPayload")
+            .field("circle_id", &self.circle_id)
+            .field("epoch", &self.epoch)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for KeyCommitPayload {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.epoch_key);
+        zeroize::Zeroize::zeroize(&mut self.circle_secret);
+    }
+}
+
 /// A KeyCommit opened by a recipient: the circle's epoch key + the committer's stable circle secret.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct OpenedKeyCommit {
     pub circle_id: String,
     pub epoch: u64,
     pub epoch_key: [u8; 32],
     pub circle_secret: [u8; 32],
+}
+
+/// Keys never reach a log line: the secret fields are left out.
+impl std::fmt::Debug for OpenedKeyCommit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OpenedKeyCommit")
+            .field("circle_id", &self.circle_id)
+            .field("epoch", &self.epoch)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A fresh stable per-member circle secret (used only to derive opaque storage-key prefixes, never
@@ -94,7 +120,7 @@ pub fn open_key_commit(
     let payload: KeyCommitPayload =
         serde_json::from_slice(&bytes).map_err(|_| CoreError::Encoding("keycommit decode"))?;
     Ok(OpenedKeyCommit {
-        circle_id: payload.circle_id,
+        circle_id: payload.circle_id.clone(),
         epoch: payload.epoch,
         epoch_key: payload.epoch_key,
         circle_secret: payload.circle_secret,
@@ -234,10 +260,10 @@ impl EpochEnvelope {
     /// first. Every envelope already sitting in a mailbox or a local store is JSON and stays
     /// readable forever.
     pub fn from_bytes(b: &[u8]) -> Result<Self> {
-        if let Some(rest) = b.strip_prefix(EPOCH_ENVELOPE_MAGIC) {
+        let env = if let Some(rest) = b.strip_prefix(EPOCH_ENVELOPE_MAGIC) {
             let w: EpochEnvelopeWire =
                 postcard::from_bytes(rest).map_err(|_| CoreError::Encoding("malformed epoch envelope"))?;
-            return Ok(Self {
+            Self {
                 circle_id: w.circle_id,
                 epoch: w.epoch,
                 salt: w.salt,
@@ -245,9 +271,15 @@ impl EpochEnvelope {
                 ciphertext: w.ciphertext,
                 signature: w.signature,
                 ratchet: w.ratchet,
-            });
+            }
+        } else {
+            serde_json::from_slice::<Self>(b).map_err(|_| CoreError::Encoding("malformed epoch envelope"))?
+        };
+        // A node id is 32 bytes; reject anything else at the door (see `SealedEnvelope::from_bytes`).
+        if env.sender.len() != 32 {
+            return Err(CoreError::Encoding("epoch envelope sender is not a node id"));
         }
-        serde_json::from_slice(b).map_err(|_| CoreError::Encoding("malformed epoch envelope"))
+        Ok(env)
     }
     /// Transcript the signature covers: binds circle + epoch + salt + sender + ciphertext.
     fn transcript(&self) -> [u8; 32] {
@@ -423,8 +455,10 @@ pub fn open_event_in_epoch(
     sender_pub.verify(&env.transcript(), &env.signature)?;
     let event_key = derive_event_key(epoch_key, &env.salt, &env.circle_id, env.epoch);
     let plaintext = open(&event_key, &env.ciphertext)?;
-    let event: Event =
+    let mut event: Event =
         serde_json::from_slice(&plaintext).map_err(|_| CoreError::Encoding("event decode"))?;
+    // Peer-supplied media refs become file names on every client: malformed ones go here.
+    event.strip_unsafe_media();
     // The author/sender bind stops a member re-attributing someone else's event. But OWN-DEVICE sync
     // legitimately FORWARDS events (mine + ones I received) re-sealed by MY OWN account, so author (the
     // original) differs from sender (me). The envelope signature is still verified, and only my own account
@@ -474,6 +508,20 @@ fn hex(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
     use crate::social::EventKind;
+
+    #[test]
+    fn epoch_envelope_with_a_short_sender_does_not_parse() {
+        let m = member(1);
+        let good = seal_event_in_epoch(&m, "c", 1, &[5u8; 32], &post(&m, 1, "x")).unwrap();
+        assert!(EpochEnvelope::from_bytes(&good.to_bytes()).is_ok());
+        for sender in [vec![], vec![1u8; 8], vec![1u8; 33]] {
+            let mut bad = good.clone();
+            bad.sender = sender;
+            assert!(EpochEnvelope::from_bytes(&bad.to_bytes()).is_err());
+            assert!(EpochEnvelope::from_bytes(&bad.to_bytes_compact()).is_err());
+            assert!(EpochEnvelope::from_bytes(&serde_json::to_vec(&bad).unwrap()).is_err());
+        }
+    }
 
     fn member(n: u8) -> Identity {
         Identity::from_seed(&[n; 32])

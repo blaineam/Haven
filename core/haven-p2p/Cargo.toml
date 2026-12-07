@@ -6,6 +6,7 @@ description = "Haven P2P core: hybrid post-quantum identity, encryption, and (la
 license = "AGPL-3.0-or-later"
 
 [dependencies]
+zeroize = "1"
 # Classical primitives
 ed25519-dalek = { version = "3", features = ["rand_core"] }
 x25519-dalek = { version = "2", features = ["static_secrets"] }

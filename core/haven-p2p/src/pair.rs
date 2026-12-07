@@ -57,7 +57,7 @@ const WIRE: WireTag = WireTag::new(
 );
 
 /// The decoded contents of a `haven-pair:` code.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PairCode {
     /// The new device's 32-byte transport id (the dial target for the offer).
     pub device_id: [u8; 32],
@@ -71,6 +71,18 @@ pub struct PairCode {
     /// browser is reachable only through the relay that served it, or, for a page served by an
     /// ordinary web site, through the rendezvous relay it came up on.
     pub relay: String,
+}
+
+/// The one-time secret never reaches a log line.
+impl std::fmt::Debug for PairCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PairCode")
+            .field("device_id", &self.device_id)
+            .field("verification", &self.verification)
+            .field("issued_at", &self.issued_at)
+            .field("relay", &self.relay)
+            .finish_non_exhaustive()
+    }
 }
 
 impl PairCode {
@@ -192,6 +204,20 @@ pub fn open_pair_offer(code: &PairCode, wire: &[u8], now: u64, max_age_secs: u64
 mod tests {
     use super::*;
     use crate::identity::Identity;
+
+    #[test]
+    fn debug_output_never_shows_secrets() {
+        let dev = Identity::from_seed(&[6u8; 32]).public();
+        let code = PairCode::issue(&dev, 1, "https://relay.example");
+        let shown = format!("{code:?}");
+        let secret_dec = format!("{:?}", code.secret);
+        assert!(!shown.contains(&secret_dec), "{shown}");
+        assert!(shown.contains("relay.example"));
+        let ws = crate::treekem::WelcomeSecrets { joiner_secret: [0xAB; 32], leaf_secret: [0xCD; 32], leaf_index: 3 };
+        assert!(!format!("{ws:?}").contains("171"), "no secret bytes: {ws:?}");
+        let okc = crate::groupkey::OpenedKeyCommit { circle_id: "c".into(), epoch: 1, epoch_key: [0xAB; 32], circle_secret: [0xCD; 32] };
+        assert!(!format!("{okc:?}").contains("171") && !format!("{okc:?}").contains("205"));
+    }
 
     fn device(seed: u8) -> HavenId {
         Identity::from_seed(&[seed; 32]).public()

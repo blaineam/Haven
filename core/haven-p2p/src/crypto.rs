@@ -53,6 +53,10 @@ pub fn encapsulate_to(recipient: &HavenId) -> Result<(Encapsulation, [u8; 32])> 
     let eph = EphemeralSecret::random_from_rng(&mut rng);
     let eph_pub = XPublicKey::from(&eph);
     let dh = eph.diffie_hellman(&recipient.kem_x);
+    // A low-order recipient key makes the classical half all-zero (no contribution from either side).
+    if !dh.was_contributory() {
+        return Err(CoreError::Crypto("x25519 shared secret is not contributory"));
+    }
 
     // Post-quantum: encapsulate against the recipient's ML-KEM key.
     let (ct, ss_pq) = recipient
@@ -79,6 +83,9 @@ pub fn encapsulate_to(recipient: &HavenId) -> Result<(Encapsulation, [u8; 32])> 
 pub fn decapsulate(identity: &Identity, enc: &Encapsulation) -> Result<[u8; 32]> {
     let eph_pub = XPublicKey::from(enc.eph_x_pub);
     let dh = identity.kem_x_secret().diffie_hellman(&eph_pub);
+    if !dh.was_contributory() {
+        return Err(CoreError::Crypto("x25519 shared secret is not contributory"));
+    }
 
     let ct = PqCiphertext::try_from(&enc.pq_ct[..])
         .map_err(|_| CoreError::Crypto("malformed ml-kem ciphertext"))?;
@@ -179,4 +186,24 @@ pub fn open(key: &[u8; 32], sealed: &[u8]) -> Result<Vec<u8>> {
     cipher
         .decrypt(Nonce::from_slice(nonce), ct)
         .map_err(|_| CoreError::Crypto("AEAD open failed (tampered or wrong key)"))
+}
+
+#[cfg(test)]
+mod hardening_tests {
+    use super::*;
+
+    #[test]
+    fn a_low_order_x25519_key_is_refused() {
+        let me = Identity::from_seed(&[4u8; 32]);
+        let mut them = me.public();
+        them.kem_x = XPublicKey::from([0u8; 32]);
+        assert!(encapsulate_to(&them).is_err(), "all-zero shared secret must not be used");
+        // An all-zero ephemeral key on the receive side is refused the same way.
+        let (enc, _) = encapsulate_to(&me.public()).unwrap();
+        let bad = Encapsulation { eph_x_pub: [0u8; 32], pq_ct: enc.pq_ct.clone() };
+        assert!(decapsulate(&me, &bad).is_err());
+        // The genuine pair still agrees.
+        let (enc, k) = encapsulate_to(&me.public()).unwrap();
+        assert_eq!(decapsulate(&me, &enc).unwrap(), k);
+    }
 }

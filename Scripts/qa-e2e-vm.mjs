@@ -68,7 +68,7 @@ function build() {
   log('building the Apple core'); run('bash', [join(ROOT, 'apple/build-rust-xcframework.sh')]);
   log('building the stub'); run('bash', [join(ROOT, 'Scripts/qa-e2e-build-stub.sh')]);
   log('building the iOS simulator app');
-  run('bash', ['-c', `source "${ROOT}/Scripts/lib/haven-dd.sh" && haven_dd_prune "${IOS_DD}"`]);
+  run('bash', ['-c', 'source "$1" && haven_dd_prune "$2"', 'bash', join(ROOT, 'Scripts/lib/haven-dd.sh'), IOS_DD]);
   run('xcodegen', ['generate'], { cwd: join(ROOT, 'apple'), stdio: 'ignore' });
   run('xcodebuild', ['-quiet', '-project', 'Haven.xcodeproj', '-scheme', 'Haven', '-configuration', 'Debug',
     '-destination', 'generic/platform=iOS Simulator', '-derivedDataPath', IOS_DD,
@@ -288,7 +288,8 @@ async function main() {
   guest('bash -s', { input: GUEST_SETUP, stdio: ['pipe', 'inherit', 'inherit'] });
 
   log('copying the fleet into the guest');
-  run('bash', ['-c', `set -o pipefail; COPYFILE_DISABLE=1 tar -C ${shq(STAGE)} -cf - . | ssh ${sshBaseArgs(cfg).map(shq).join(' ')} ${shq(target(cfg))} 'tar -C "$HOME/haven-e2e" -xf -'`]);
+  run('bash', ['-c', `set -o pipefail; COPYFILE_DISABLE=1 tar -C "$1" -cf - . | ssh "\${@:2}" 'tar -C "$HOME/haven-e2e" -xf -'`,
+    'bash', STAGE, ...sshBaseArgs(cfg), target(cfg)]);
 
   const env = {
     ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('E2E_') && !k.startsWith('E2E_VM_'))),
@@ -316,7 +317,8 @@ async function main() {
   const r = spawnSync('ssh', [...ssh(forwards), RUN_IN_TERMINAL], { stdio: ['ignore', 'inherit', 'inherit'] });
 
   mkdirSync(outDir, { recursive: true });
-  const back = quiet('bash', ['-c', `set -o pipefail; ssh ${sshBaseArgs(cfg).map(shq).join(' ')} ${shq(target(cfg))} 'tar -C "$HOME/haven-e2e/out" -cf - .' | tar -C ${shq(outDir)} -xf -`]);
+  const back = quiet('bash', ['-c', `set -o pipefail; ssh "\${@:2}" 'tar -C "$HOME/haven-e2e/out" -cf - .' | tar -C "$1" -xf -`,
+    'bash', outDir, ...sshBaseArgs(cfg), target(cfg)]);
   if (back.status !== 0) log(`WARN could not copy the results back: ${back.stderr?.trim()}`);
   const guestHistory = quiet('ssh', [...ssh(), 'cat haven-e2e/repo/build/e2e-history.jsonl 2>/dev/null | tail -1']).stdout?.trim();
   if (guestHistory) {

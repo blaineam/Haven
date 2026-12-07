@@ -457,11 +457,16 @@ test('deep links: haven://c/<circle> switches circles; an unknown one toasts', a
   assert.equal(app.ev('state.activeCircle'), 'work', 'an unknown circle does not move the user');
 });
 
-test('deep links: anything else is offered to the engine as an invite', async () => {
-  const { app } = await boot({ be: { connect_by_link: ({ uri }) => uri.includes('good') } });
-  assert.equal(await app.ev('routeDeepLink("haven:invite-good")'), 'invite');
-  assert.equal(await app.ev('routeDeepLink("haven:invite-bad")'), null);
-  assert.equal(lastCall(app, 'connect_by_link').args.uri, 'haven:invite-bad');
+test('deep links: anything else is offered as an invite, and connects only after Connect', async () => {
+  const preview = ({ uri }) => (uri.includes('invite') ? { id_hex: HEX('c'), safety_words: ['fox', 'moss', 'tide', 'wren'], is_self: false, is_blocked: false, is_removed: false } : null);
+  const { app } = await boot({ be: { preview_link: preview, connect_by_link: ({ uri, confirmed }) => confirmed && uri.includes('good') } });
+  const pending = app.ev('routeDeepLink("haven:invite-good")');
+  await app.settle();
+  assert.equal(lastCall(app, 'connect_by_link'), undefined, 'nothing happens before the person confirms');
+  await click(app, [...app.qa('#modal-root .modal-foot button')].find((b) => /^Connect$/.test(b.textContent)));
+  assert.equal(await pending, 'invite');
+  assert.equal(lastCall(app, 'connect_by_link').args.confirmed, true);
+  assert.equal(await app.ev('routeDeepLink("not a link")'), null, 'not a reach-me link: nothing to confirm');
 });
 
 test('deep links: a story link shows the viewer for a live story and an expiry card otherwise', async () => {
@@ -822,22 +827,32 @@ test('connect: pending requests badge the tab and the banner opens the review sh
 
 test('connect: pasting an invite connects; junk is refused; copy buttons use the clipboard', async () => {
   const copied = [];
-  const { app } = await boot({ ...withDm(), be: { connect_by_link: ({ uri }) => uri.startsWith('haven:') } });
+  const { app } = await boot({ ...withDm(), be: {
+    preview_link: ({ uri }) => (uri.startsWith('haven:') ? { id_hex: HEX('c'), safety_words: ['a', 'b', 'c', 'd'] } : null),
+    connect_by_link: ({ uri, confirmed }) => confirmed && uri.startsWith('haven:'),
+  } });
   app.ctx.navigator.clipboard.writeText = async (t) => { copied.push(t); };
   await click(app, '#tb-right button.icon-btn');                      // circle sheet
   await click(app, [...app.qa('#modal-root button')].find((b) => /Invite someone/i.test(b.textContent)));
   const m = app.q('#modal-root');
+  // The sheet's own children: the confirm sheet below replaces what #modal-root holds.
+  const buttons = [...m.querySelectorAll('button')];
+  const connectBtn = [...m.querySelectorAll('button.primary')].find((b) => /Connect/i.test(b.textContent));
   const field = m.querySelector('input');
+  await click(app, buttons.find((b) => /Copy haven:\/\/ link/i.test(b.textContent)));
+  await click(app, buttons.find((b) => /Copy web link/i.test(b.textContent)));
+  assert.deepEqual(copied, ['haven:invite', 'https://haven.is/invite']);
+  field.value = 'nonsense';
+  await click(app, connectBtn);
+  assert.equal(field.value, 'nonsense', 'kept so the user can fix it');
+  assert.equal(lastCall(app, 'connect_by_link'), undefined);
   field.value = 'haven:abc.def';
-  await click(app, [...m.querySelectorAll('button.primary')].find((b) => /Connect/i.test(b.textContent)));
+  await click(app, connectBtn);
+  // The confirm sheet: safety words first, then Connect.
+  assert.match(app.q('#modal-root').textContent, /safety words/i);
+  await click(app, [...app.qa('#modal-root .modal-foot button')].find((b) => /^Connect$/.test(b.textContent)));
   assert.equal(lastCall(app, 'connect_by_link').args.uri, 'haven:abc.def');
   assert.equal(field.value, '', 'cleared after a successful connect');
-  field.value = 'nonsense';
-  await click(app, [...m.querySelectorAll('button.primary')].find((b) => /Connect/i.test(b.textContent)));
-  assert.equal(field.value, 'nonsense', 'kept so the user can fix it');
-  await click(app, [...m.querySelectorAll('button')].find((b) => /Copy haven:\/\/ link/i.test(b.textContent)));
-  await click(app, [...m.querySelectorAll('button')].find((b) => /Copy web link/i.test(b.textContent)));
-  assert.deepEqual(copied, ['haven:invite', 'https://haven.is/invite']);
 });
 
 test('connect: the contact list can message or block someone', async () => {
@@ -1908,13 +1923,12 @@ test('instagram: the walkthrough takes three steps and the last one picks the ar
   await click(app, modalBtn(app, /requested/i));
   assert.match(app.q('#modal-root').textContent, /wait|email|hours/i);
   await click(app, modalBtn(app, /have the file|have it/i));
-  app.ctx.__pick = null;
   await click(app, [...app.qa('#modal-root .btn.primary')][0]);
-  assert.equal(lastCall(app, 'instagram_read'), undefined, 'cancelling the picker reads nothing');
-  assert.deepEqual(J(app.dialogOpens.at(-1).filters), [{ name: 'Zip', extensions: ['zip'] }]);
-  app.ctx.__pick = '/Users/me/instagram-export.zip';
-  await click(app, [...app.qa('#modal-root .btn.primary')][0]);
-  assert.equal(lastCall(app, 'instagram_read').args.path, '/Users/me/instagram-export.zip');
+  // The backend runs the picker itself (so it reads only the file chosen there); the page never
+  // names a path, and never opens a dialog of its own.
+  assert.ok(lastCall(app, 'instagram_pick'), 'the last step asks the backend to pick the archive');
+  assert.equal(lastCall(app, 'instagram_read'), undefined, 'the page does not name a path');
+  assert.equal(app.dialogOpens.length, 0);
 });
 
 test('instagram: a previewed archive shows what is in it and imports into the active circle', async () => {
@@ -1991,9 +2005,9 @@ test('instagram: a failure shows its message and offers another file', async () 
   assert.ok(lastCall(app, 'instagram_reset'));
 });
 
-test('instagram: a missing file dialog is reported rather than failing silently', async () => {
-  const { app } = await igOpen({ phase: 'idle' });
-  delete app.ctx.__TAURI__.dialog;
+test('instagram: a picker that fails is reported rather than failing silently', async () => {
+  const { app, be } = await igOpen({ phase: 'idle' });
+  be.instagram_pick = () => { throw new Error('no picker'); };
   app.ev('IG.step = 2');
   await app.ev('instagramImportSheet()');
   await click(app, [...app.qa('#modal-root .btn.primary')][0]);
@@ -2403,8 +2417,10 @@ test('song picker: an empty search clears results, and no hits says so', async (
 
 test('songs: artwork and links tolerate every platform\'s encoding of the track fields', async () => {
   const { app } = await boot();
-  assert.equal(app.ev('musicArtwork({ artwork_url: "https://a/x.jpg" })'), 'https://a/x.jpg');
-  assert.equal(app.ev('musicArtwork({ artwork_url: "start:1500;https://a/x.jpg" })'), 'https://a/x.jpg', 'Apple packs the story section start in front');
+  const ART = 'https://is1-ssl.mzstatic.com/image/thumb/x.jpg';
+  assert.equal(app.ev(`musicArtwork({ artwork_url: "${ART}" })`), ART);
+  assert.equal(app.ev(`musicArtwork({ artwork_url: "start:1500;${ART}" })`), ART, 'Apple packs the story section start in front');
+  assert.equal(app.ev('musicArtwork({ artwork_url: "https://a/x.jpg" })'), '', 'art from anywhere but Apple\'s catalog is not loaded');
   assert.equal(app.ev('musicArtwork({ artwork_url: "start:1500" })'), '', 'a bare section marker is not a URL');
   assert.equal(app.ev('musicArtwork(null)'), '');
   assert.equal(app.ev('musicLink({ catalog_id: "https://music.apple.com/x", title: "t" })'), 'https://music.apple.com/x');

@@ -42,6 +42,7 @@ pub mod pair;
 pub mod pushbanner;
 pub mod selfsync;
 pub mod social;
+pub mod statebox;
 pub mod transport;
 pub mod treekem;
 pub mod webpolicy;

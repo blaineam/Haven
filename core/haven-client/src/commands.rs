@@ -1882,8 +1882,17 @@ pub fn send_dm(engine: Eng, circle_id: String, body: String, media: Vec<String>,
     engine.send_dm(circle_id, body, media, music.map(|m| m.into_ffi()), retention_secs);
 }
 
-pub fn connect_by_link(engine: Eng, uri: String) -> bool {
-    engine.connect_by_link(uri)
+/// What a reach-me link names, without acting on it — for the confirm sheet. `null` when the text
+/// is not a reach-me link. No side effects.
+pub fn preview_link(engine: Eng, uri: String) -> Option<crate::engine::LinkPreview> {
+    engine.preview_link(uri)
+}
+
+/// Connect to a reach-me link. Does nothing (returns false) unless `confirmed` is true — pass it
+/// only from the user's explicit "Connect" in the sheet `preview_link` fed. Blocked accounts are
+/// refused even when confirmed.
+pub fn connect_by_link(engine: Eng, uri: String, confirmed: Option<bool>) -> bool {
+    engine.connect_by_link(uri, confirmed.unwrap_or(false))
 }
 
 pub fn pending(engine: Eng) -> Vec<PendingDto> {

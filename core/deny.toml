@@ -1,0 +1,54 @@
+# cargo-deny policy for the Rust core workspace. Run from core/: `cargo deny check`.
+
+[graph]
+all-features = false
+
+[advisories]
+# Vulnerability advisories always fail the check; unmaintained/unsound/yanked notices are
+# reported for the crates this workspace depends on directly and reviewed when they appear.
+unmaintained = "workspace"
+unsound = "workspace"
+yanked = "warn"
+ignore = [
+    # curve25519-dalek AVX-512 scalar multiplication bug. The affected backend is only
+    # compiled on nightly with the `simd_avx512` cfg; the stable toolchains we build with
+    # (and every shipping target, including arm64 Apple/Android) never select it.
+    { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend is nightly-only; not compiled in any build we ship" },
+    # chrono is flagged unmaintained (no known vulnerability). haven-s3 uses it only to format
+    # the request timestamp for S3 SigV4; replacing it is tracked separately.
+    { id = "RUSTSEC-2026-0543", reason = "unmaintained notice only; used for S3 SigV4 date formatting" },
+]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
+
+[licenses]
+confidence-threshold = 0.8
+# Workspace crates are publish = false and covered by the repository LICENSE (AGPL-3.0-or-later).
+private = { ignore = true }
+allow = [
+    "AGPL-3.0-or-later",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0",
+    "NCSA",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]

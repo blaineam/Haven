@@ -338,6 +338,11 @@ export async function loadApp({ backend = {}, lang = 'en-US', ua = 'Mozilla/5.0 
     getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)),
     removeItem: (k) => store.delete(k), clear: () => store.clear(), get length() { return store.size; }, key: (i) => [...store.keys()][i] ?? null,
   };
+  const sstore = new Map();
+  const sessionStorage = {
+    getItem: (k) => (sstore.has(k) ? sstore.get(k) : null), setItem: (k, v) => sstore.set(k, String(v)),
+    removeItem: (k) => sstore.delete(k), clear: () => sstore.clear(), get length() { return sstore.size; }, key: (i) => [...sstore.keys()][i] ?? null,
+  };
   const invoke = async (cmd, args = {}) => {
     // The frontend reaches shared engine commands through `engine_invoke`; to a test that is the
     // same call as before, so it is recorded and answered under the command's own name.
@@ -371,7 +376,7 @@ export async function loadApp({ backend = {}, lang = 'en-US', ua = 'Mozilla/5.0 
     close() { this.closed = true; }
   }
   const sandbox = {
-    document, localStorage, console, URL, URLSearchParams, Blob, TextEncoder, TextDecoder, Uint8Array, Promise, JSON, Math, Date, Intl, atob, btoa,
+    document, localStorage, sessionStorage, console, URL, URLSearchParams, Blob, TextEncoder, TextDecoder, Uint8Array, Promise, JSON, Math, Date, Intl, atob, btoa,
     structuredClone, AbortController, Map, Set, WeakMap, WeakSet, Symbol, Proxy, Reflect, Array, Object, String, Number, Boolean, RegExp, Error,
     parseInt, parseFloat, isNaN, isFinite, encodeURIComponent, decodeURIComponent, queueMicrotask,
     setTimeout: timers.setTimeout, setInterval: timers.setInterval, clearTimeout: timers.clearTimeout, clearInterval: timers.clearInterval,
@@ -421,7 +426,7 @@ export async function loadApp({ backend = {}, lang = 'en-US', ua = 'Mozilla/5.0 
   run('vendor/qrcode.js');
   run('app.js');
   const api = {
-    ctx, document, timers, calls, dialogs, opened, dialogOpens, rtc, FakeTrack, FakeStream, localStorage, listeners,
+    ctx, document, timers, calls, dialogs, opened, dialogOpens, rtc, FakeTrack, FakeStream, localStorage, sessionStorage, listeners,
     /** Evaluate an expression inside the app's global scope (reaches app.js `const`/`let` bindings). */
     ev: (code) => vm.runInContext(code, ctx),
     /** Deliver a Tauri event to every listener the app registered for it. */

@@ -1,0 +1,4 @@
+# `cargo audit` settings for the desktop crate. Mirrors deny.toml next to this directory.
+[advisories]
+# curve25519-dalek 4.x AVX-512 backend: nightly-only, never compiled in Haven's stable builds.
+ignore = ["RUSTSEC-2026-0620"]

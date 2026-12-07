@@ -2,8 +2,11 @@
 # Download pinned cloudflared binaries for packaging (desktop externalBin + Apple Helpers + MSIX).
 #
 # ── Updating cloudflared ─────────────────────────────────────────────────────
-# Bump ONE string only:
-#   core/haven-net/src/cfquicktunnel.rs  →  CLOUDFLARED_VERSION
+# Bump TWO things together:
+#   1. core/haven-net/src/cfquicktunnel.rs  →  CLOUDFLARED_VERSION
+#   2. pinned_sha256() below                →  one line per asset for the new version, copied from
+#      the "SHA256 Checksums" list in Cloudflare's release notes AND checked against
+#      `shasum -a 256` of a fresh download. A version with no pinned hash refuses to install.
 # Then push. You never codesign by hand:
 #   • Xcode Cloud re-fetches every run and codesigns via embed-cloudflared.sh
 #   • MSIX embeds the exe; Microsoft Store re-signs the package on upload
@@ -59,6 +62,28 @@ mkdir -p "$OUT"
 
 BASE="https://github.com/cloudflare/cloudflared/releases/download/${VERSION}"
 
+# Pinned SHA-256 of every release asset we install, per version. A download whose hash does not
+# match (or a version/asset with no entry) is rejected before it is extracted or moved into place.
+pinned_sha256() {
+  # pinned_sha256 <version> <asset>
+  case "$1/$2" in
+    2026.10.4/cloudflared-darwin-arm64.tgz)  echo 68b6bc4080ac1330234db2a9002d07f98b000537a1bd531a687b660d4160fa7f ;;
+    2026.10.4/cloudflared-darwin-amd64.tgz)  echo f11fbef4207d715892331917dafd437f032cf4b7137ed64dea3008338c1c613d ;;
+    2026.10.4/cloudflared-windows-amd64.exe) echo 411b16d40c8d872243efeb52c550053d00af0a8a97fbb32e730fb8aba429eaa8 ;;
+    2026.10.4/cloudflared-linux-amd64)       echo ae5e8add7884b0531d66bbca4570d1de491ff6da51e4ebe7eb160cdf241d9e42 ;;
+    2026.10.4/cloudflared-linux-arm64)       echo 2b7203b4fb0ba28a0c1e12f8855ce2c25f76d266a8d5edafac5540b6812acff6 ;;
+    *) echo "" ;;
+  esac
+}
+
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | cut -d' ' -f1
+  else
+    shasum -a 256 "$1" | cut -d' ' -f1
+  fi
+}
+
 fetch() {
   # fetch <asset> <dest-name> [tgz]
   asset="$1"
@@ -72,6 +97,13 @@ fetch() {
   if [ "$FORCE" = 0 ] && [ -f "$dest" ] && [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$VERSION" ]; then
     echo "· ${dest_name} already at ${VERSION} (skip)"
     return 0
+  fi
+  expected="$(pinned_sha256 "$VERSION" "$asset")"
+  if [ -z "$expected" ]; then
+    echo "error: no pinned SHA-256 for ${asset} at ${VERSION} — add it to pinned_sha256()" >&2
+    # exit, not return: callers below tolerate a failed optional download with `|| true`, but an
+    # unverifiable binary must stop the whole run.
+    exit 1
   fi
   echo "▸ ${asset} → ${dest_name} (${VERSION})"
   # RETRY. A single un-retried curl is why Xcode Cloud run #407's macOS archive died: the download
@@ -91,6 +123,12 @@ fetch() {
     echo "  ↻ retry $attempt for ${asset}"
     sleep $((attempt * 5))
   done
+  actual="$(sha256_of "$tmp")"
+  if [ "$actual" != "$expected" ]; then
+    echo "error: SHA-256 mismatch for ${asset} (${VERSION}): got ${actual}, pinned ${expected}" >&2
+    rm -f "$tmp"
+    exit 1
+  fi
   if [ "$is_tgz" = "tgz" ]; then
     # Extract to a private dir so a pre-existing plain `cloudflared` in OUT isn't clobbered mid-run.
     ext="$(mktemp -d "${TMPDIR:-/tmp}/cfd-XXXXXX")"

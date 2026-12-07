@@ -128,6 +128,32 @@ fn init_logging() {
 /// make every subsequent link open panic instead of working.
 pub struct DeepLinks(pub parking_lot::Mutex<Vec<String>>);
 
+/// Files the person handed Haven in THIS session: dropped onto the window, or chosen in the
+/// archive picker. The commands that read a file by path (`read_media_file_b64`, `instagram_read`)
+/// read only these, so the webview cannot name an arbitrary file on disk and have it read back.
+/// Paths are stored canonicalized, so `..` and symlinks cannot reach outside a granted file.
+#[derive(Default)]
+pub struct GrantedPaths(pub parking_lot::Mutex<std::collections::HashSet<std::path::PathBuf>>);
+
+impl GrantedPaths {
+    /// Record a file the person chose. A path that does not resolve is ignored.
+    pub fn grant(&self, p: &std::path::Path) {
+        if let Ok(c) = std::fs::canonicalize(p) {
+            self.0.lock().insert(c);
+        }
+    }
+
+    /// The canonical form of `p`, if the person chose it this session.
+    pub fn check(&self, p: &str) -> Result<std::path::PathBuf, String> {
+        let c = std::fs::canonicalize(p).map_err(|e| format!("{p}: {e}"))?;
+        if self.0.lock().contains(&c) {
+            Ok(c)
+        } else {
+            Err("this file was not chosen in Haven".into())
+        }
+    }
+}
+
 /// Load the master seed from the secure store, or mint + persist a new identity.
 fn ensure_seed() -> Result<[u8; 32]> {
     if let Some(s) = store::load_seed()? {
@@ -387,14 +413,25 @@ pub fn run() {
         // that lookup returns None, and "Open Haven" silently does nothing forever — the window can
         // never be reopened and the only way back is to kill and relaunch the app. Quit goes through
         // the tray's Quit item (or Cmd-Q), which calls `app.exit` and bypasses this.
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
                 let _ = window.hide();
             }
+            // A drop onto the window is the person choosing those files: only these may be read
+            // back by path (see `GrantedPaths`).
+            tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
+                if let Some(g) = window.try_state::<GrantedPaths>() {
+                    for p in paths {
+                        g.grant(p);
+                    }
+                }
+            }
+            _ => {}
         })
         // Managed before the identity check so `take_deep_links` answers even on the welcome screen.
-        .manage(DeepLinks::default());
+        .manage(DeepLinks::default())
+        .manage(GrantedPaths::default());
 
     let builder = match existing {
         Some(startup) => {
@@ -534,6 +571,7 @@ pub fn run() {
             commands::read_media_file_b64,
             commands::switch_identity,
             commands::instagram_read,
+            commands::instagram_pick,
             commands::instagram_status,
             commands::instagram_run,
             commands::instagram_cancel,

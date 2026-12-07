@@ -105,6 +105,20 @@ HAVEN_CSP="$csp" HAVEN_RDV="${HAVEN_SITE_RENDEZVOUS:-}" awk '
   { print }
 ' "$dist/index.html" > "$site/index.html"
 grep -q 'name="haven-host" content="site"' "$site/index.html" || { echo "dist-site/index.html: site marker not injected" >&2; exit 1; }
+# Response headers for a host that reads a `_headers` file (Cloudflare Pages, Netlify), so serving
+# the client from an origin of its own is a deploy setting rather than a code change. They carry
+# what a page cannot: frame-ancestors (no framing), the window's cross-origin isolation, and the
+# policy as a real header. Hosts that ignore the file (GitHub Pages) serve the page as before.
+cat > "$site/_headers" <<HEADERS
+/*
+  Content-Security-Policy: $csp; frame-ancestors 'none'
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Resource-Policy: same-origin
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=(), usb=()
+HEADERS
 # Every build's code lives in a folder named after its own bytes (r/<id>/). The project's site
 # keeps scripts and styles cached for a year; under fixed names a browser would go on running an
 # old build, or half of each. Only index.html (kept briefly) names the folder. What the page asks

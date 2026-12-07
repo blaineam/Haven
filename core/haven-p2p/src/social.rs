@@ -116,6 +116,21 @@ impl Event {
         let id = hex(&h.finalize().as_bytes()[..16]);
         Self { id, author, created_at, kind }
     }
+
+    /// Drop every entry of this event's `media` list that is not a well-formed media ref or a known
+    /// synthetic attachment ([`crate::mediaref::is_acceptable_entry`]). Refs arrive from peers and
+    /// every client turns them into file names, so a malformed one is removed at the door rather
+    /// than trusted downstream; the rest of the event (its text, its other media) is kept. Returns
+    /// how many entries were removed. The id is left as received — it names the event as signed.
+    pub fn strip_unsafe_media(&mut self) -> usize {
+        let media = match &mut self.kind {
+            EventKind::Post { media, .. } | EventKind::Comment { media, .. } | EventKind::Edit { media, .. } => media,
+            _ => return 0,
+        };
+        let before = media.len();
+        media.retain(|r| crate::mediaref::is_acceptable_entry(r));
+        before - media.len()
+    }
 }
 
 /// A group of members (their public identities). 1:1 is just two members.
@@ -162,6 +177,14 @@ impl SealedEnvelope {
     /// Sender node id (hex) — lets the recipient pick the right verifying key.
     pub fn sender_hex(&self) -> String {
         hex(&self.sender)
+    }
+
+    /// Did `sender_pub` sign this envelope, and is it the sender the header names? The header's
+    /// `sender` field alone is NOT authenticated: an open through the epoch entry or a content key
+    /// never checks the signature, so only a `true` here makes [`Self::sender_hex`] trustworthy.
+    pub fn is_signed_by(&self, sender_pub: &HavenId) -> bool {
+        sender_pub.node_id_bytes()[..] == self.sender[..]
+            && sender_pub.verify(&self.transcript(), &self.signature).is_ok()
     }
 
     /// Serialize for transport / storage.
@@ -562,8 +585,9 @@ pub fn open_event(me: &Identity, sender_pub: &HavenId, env: &SealedEnvelope) -> 
         .map_err(|_| CoreError::Crypto("bad content key"))?;
     let plaintext = open(&content_key, &env.ciphertext)?;
 
-    let event: Event =
+    let mut event: Event =
         serde_json::from_slice(&plaintext).map_err(|_| CoreError::Encoding("event decode"))?;
+    event.strip_unsafe_media();
 
     // 4. The signed sender must match the event's claimed author.
     if event.author != hex(&env.sender) {

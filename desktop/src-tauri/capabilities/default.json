@@ -3,8 +3,7 @@
   "identifier": "default",
   "description": "Core capabilities for the Haven desktop window.",
   "windows": [
-    "main",
-    "*"
+    "main"
   ],
   "permissions": [
     "core:default",

@@ -24,8 +24,34 @@ class NearbyPeerNames {
     companion object {
         private const val ID_CHARS = 12
 
+        private const val TAG_PREFIX = "t1:"
+
+        /**
+         * What a device advertises: a fresh random [nonce] and a tag only someone who already knows the
+         * account id can recompute. A bystander sees a name that changes every time the mesh restarts
+         * and tells them nothing; a contact who has the account id matches it in [matches].
+         */
+        fun beaconName(accountHex: String, nonce: ByteArray): String {
+            val n = nonce.joinToString("") { "%02x".format(it) }
+            return TAG_PREFIX + n + ":" + tag(accountHex, n)
+        }
+
+        private fun tag(accountHex: String, nonceHex: String): String {
+            val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+            mac.init(javax.crypto.spec.SecretKeySpec(accountHex.lowercase().toByteArray(), "HmacSHA256"))
+            val out = mac.doFinal(("haven-nearby-v1:$nonceHex").toByteArray())
+            return out.take(6).joinToString("") { "%02x".format(it) }
+        }
+
         fun matches(name: String, accountHex: String): Boolean {
             if (accountHex.length < ID_CHARS) return false
+            if (name.startsWith(TAG_PREFIX)) {
+                val rest = name.substring(TAG_PREFIX.length).split(':')
+                if (rest.size != 2 || rest[0].length != 8 || rest[1].length != 12) return false
+                val expect = tag(accountHex, rest[0].lowercase())
+                // Constant-time compare; the tag is not secret but there is no reason to leak timing.
+                return java.security.MessageDigest.isEqual(expect.toByteArray(), rest[1].lowercase().toByteArray())
+            }
             val colon = name.indexOf(':')
             return colon == ID_CHARS && name.regionMatches(0, accountHex, 0, ID_CHARS, ignoreCase = true)
         }

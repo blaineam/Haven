@@ -218,4 +218,17 @@ class NearbyFramingTest {
         l.release("e", "pat")
         assertTrue(l.claim("e", "pat"))
     }
+
+    @Test fun the_advertised_beacon_hides_the_account_and_still_routes() {
+        val acct = "0123456789abcdef".repeat(4)
+        val a = NearbyPeerNames.beaconName(acct, byteArrayOf(1, 2, 3, 4))
+        val b = NearbyPeerNames.beaconName(acct, byteArrayOf(9, 9, 9, 9))
+        assertFalse(a.contains(acct.take(12)))
+        assertTrue(a != b)
+        assertTrue(NearbyPeerNames.matches(a, acct))
+        assertTrue(NearbyPeerNames.matches(b, acct.uppercase()))
+        assertFalse(NearbyPeerNames.matches(a, "f".repeat(64)))
+        assertFalse(NearbyPeerNames.matches("t1:01020304:000000000000", acct))
+        assertFalse(NearbyPeerNames.matches("t1:0102:zz", acct))
+    }
 }

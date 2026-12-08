@@ -455,10 +455,9 @@ pub fn open_event_in_epoch(
     sender_pub.verify(&env.transcript(), &env.signature)?;
     let event_key = derive_event_key(epoch_key, &env.salt, &env.circle_id, env.epoch);
     let plaintext = open(&event_key, &env.ciphertext)?;
-    let mut event: Event =
-        serde_json::from_slice(&plaintext).map_err(|_| CoreError::Encoding("event decode"))?;
-    // Peer-supplied media refs become file names on every client: malformed ones go here.
-    event.strip_unsafe_media();
+    // Peer-supplied media refs become file names on every client: malformed ones go here, and the
+    // event id is bound to the event's content.
+    let event = Event::from_plaintext(&plaintext)?;
     // The author/sender bind stops a member re-attributing someone else's event. But OWN-DEVICE sync
     // legitimately FORWARDS events (mine + ones I received) re-sealed by MY OWN account, so author (the
     // original) differs from sender (me). The envelope signature is still verified, and only my own account

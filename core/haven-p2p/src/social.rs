@@ -123,6 +123,14 @@ impl Event {
     /// than trusted downstream; the rest of the event (its text, its other media) is kept. Returns
     /// how many entries were removed. The id is left as received — it names the event as signed.
     pub fn strip_unsafe_media(&mut self) -> usize {
+        if let EventKind::EmojiAdd { content_ref, .. } = &mut self.kind {
+            // The image ref of a custom emoji becomes a file name too.
+            let file_safe = content_ref.len() <= 80 && content_ref.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+            if !content_ref.is_empty() && !file_safe {
+                content_ref.clear();
+                return 1;
+            }
+        }
         let media = match &mut self.kind {
             EventKind::Post { media, .. } | EventKind::Comment { media, .. } | EventKind::Edit { media, .. } => media,
             _ => return 0,
@@ -131,6 +139,48 @@ impl Event {
         media.retain(|r| crate::mediaref::is_acceptable_entry(r));
         before - media.len()
     }
+}
+
+impl Event {
+    /// Decode an opened event from its plaintext and bind its id to its content.
+    ///
+    /// The id names the event for dedupe and for every later reaction/comment/edit that targets it,
+    /// so a member must not be able to send an event that carries somebody else's id. When the
+    /// plaintext parsed without losing anything (no fields this build does not know), the id must be
+    /// the one [`Event::new`] computes for the author, time and kind. An event from a newer build
+    /// with extra fields cannot be recomputed here, so it is accepted on a bounded, well-formed id
+    /// only. Media refs are stripped as in [`Event::strip_unsafe_media`].
+    pub fn from_plaintext(plaintext: &[u8]) -> Result<Event> {
+        let raw: serde_json::Value =
+            serde_json::from_slice(plaintext).map_err(|_| CoreError::Encoding("event decode"))?;
+        let mut event: Event =
+            serde_json::from_value(raw.clone()).map_err(|_| CoreError::Encoding("event decode"))?;
+        if event.id.is_empty() || event.id.len() > 64 || !event.id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+            return Err(CoreError::Encoding("event id"));
+        }
+        let faithful = serde_json::to_value(&event.kind).map(|k| Some(&k) == raw.get("kind")).unwrap_or(false);
+        if faithful {
+            let author = hex_to_32(&event.author);
+            if let Some(a) = author {
+                if Event::new(&a, event.created_at, event.kind.clone()).id != event.id {
+                    return Err(CoreError::Crypto("event id mismatch"));
+                }
+            }
+        }
+        event.strip_unsafe_media();
+        Ok(event)
+    }
+}
+
+fn hex_to_32(s: &str) -> Option<[u8; 32]> {
+    if s.len() != 64 {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for i in 0..32 {
+        out[i] = u8::from_str_radix(s.get(2 * i..2 * i + 2)?, 16).ok()?;
+    }
+    Some(out)
 }
 
 /// A group of members (their public identities). 1:1 is just two members.
@@ -592,9 +642,7 @@ pub fn open_event(me: &Identity, sender_pub: &HavenId, env: &SealedEnvelope) -> 
         .map_err(|_| CoreError::Crypto("bad content key"))?;
     let plaintext = open(&content_key, &env.ciphertext)?;
 
-    let mut event: Event =
-        serde_json::from_slice(&plaintext).map_err(|_| CoreError::Encoding("event decode"))?;
-    event.strip_unsafe_media();
+    let event = Event::from_plaintext(&plaintext)?;
 
     // 4. The signed sender must match the event's claimed author.
     if event.author != hex(&env.sender) {

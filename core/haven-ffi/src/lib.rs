@@ -745,7 +745,7 @@ pub fn open_sealed_with_seed(seed: Vec<u8>, sealed: Vec<u8>) -> Option<Vec<u8>> 
     }
     let eph_x_pub: [u8; 32] = sealed[0..32].try_into().ok()?;
     let pq_len = u32::from_le_bytes(sealed[32..36].try_into().ok()?) as usize;
-    if sealed.len() < 36 + pq_len {
+    if pq_len > sealed.len() - 36 {
         return None;
     }
     let pq_ct = sealed[36..36 + pq_len].to_vec();
@@ -8017,7 +8017,7 @@ impl HavenSocial {
             return None;
         }
         let sig_len = u32::from_le_bytes([blob[0], blob[1], blob[2], blob[3]]) as usize;
-        if blob.len() < 4 + sig_len {
+        if sig_len > blob.len() - 4 {
             return None;
         }
         let sig = &blob[4..4 + sig_len];
@@ -8063,7 +8063,7 @@ impl HavenSocial {
             return 0;
         }
         let sig_len = u32::from_le_bytes([blob[0], blob[1], blob[2], blob[3]]) as usize;
-        if blob.len() < 4 + sig_len {
+        if sig_len > blob.len() - 4 {
             return 0;
         }
         let sig = &blob[4..4 + sig_len];
@@ -9157,12 +9157,12 @@ impl HavenSocial {
             return None;
         }
         let blen = u32::from_le_bytes(blob[0..4].try_into().ok()?) as usize;
-        if blob.len() < 8 + blen {
+        if blen > blob.len().saturating_sub(8) || blob.len() < 8 {
             return None;
         }
         let bundle = &blob[4..4 + blen];
         let slen = u32::from_le_bytes(blob[4 + blen..8 + blen].try_into().ok()?) as usize;
-        if blob.len() < 8 + blen + slen {
+        if slen > blob.len() - 8 - blen {
             return None;
         }
         let sig = &blob[8 + blen..8 + blen + slen];
@@ -9299,14 +9299,14 @@ impl HavenSocial {
         let Some(blen) = blob[0..4].try_into().ok().map(u32::from_le_bytes).map(|v| v as usize) else {
             return "malformed:len".into();
         };
-        if blob.len() < 8 + blen {
+        if blen > blob.len().saturating_sub(8) || blob.len() < 8 {
             return "malformed:bundle".into();
         }
         let bundle = &blob[4..4 + blen];
         let Some(slen) = blob[4 + blen..8 + blen].try_into().ok().map(u32::from_le_bytes).map(|v| v as usize) else {
             return "malformed:siglen".into();
         };
-        if blob.len() < 8 + blen + slen {
+        if slen > blob.len() - 8 - blen {
             return "malformed:sig".into();
         }
         let sig = &blob[8 + blen..8 + blen + slen];
@@ -9347,7 +9347,7 @@ impl HavenSocial {
         }
         let eph_x_pub: [u8; 32] = sealed[0..32].try_into().ok()?;
         let pq_len = u32::from_le_bytes(sealed[32..36].try_into().ok()?) as usize;
-        if sealed.len() < 36 + pq_len {
+        if pq_len > sealed.len() - 36 {
             return None;
         }
         let pq_ct = sealed[36..36 + pq_len].to_vec();

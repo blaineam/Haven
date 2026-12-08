@@ -6677,6 +6677,19 @@ impl Engine {
                 }
             }
         }
+        // Stranger gate. The sender id below is the transport-authenticated one; a frame that makes
+        // this device DO work for a named requester (serve history or media, forward a relay frame)
+        // must come from that requester itself or from someone this device already knows. Frames that
+        // carry their own proof (hello, signed call frames, ticket-bound enrollment, sealed events)
+        // are not gated here.
+        if matches!(t, wire::MEDIA_REQ | wire::MEDIA_RESUME_REQ | wire::HISTORY_REQ) {
+            if body.len() < 64 || !self.sender_is_requester(sender_device.as_deref(), &body[..64]) {
+                return;
+            }
+        }
+        if t == wire::RELAY && !sender_device.as_deref().is_some_and(|d| self.sender_is_known(d) || self.is_my_relay(d)) {
+            return;
+        }
         let me = self.clone();
         crate::rt::spawn(async move {
             me.dyn_state.lock().internet_active = true;
@@ -6828,24 +6841,41 @@ impl Engine {
         if self.is_removed_from_circle(&hello.circle_id, &id_hex) {
             return;
         }
-        self.social.create_circle(hello.circle_id.clone(), hello.circle_name.clone());
-        if hello.circle_id.starts_with("dm:") {
-            self.pin_dm_authority(&hello.circle_id); // §5 live-lane + §2 deterministic creator pin
-        }
-
+        // A hello is unsigned, so what it names (a circle id, a circle name) is only acted on for
+        // someone this device already has a relationship with, and an unfamiliar circle id only when
+        // the frame arrived on the sender's own connection. A stranger's hello creates nothing.
+        let hello_circle_ok = {
+            let c = hello.circle_id.as_str();
+            c == DEFAULT_CIRCLE
+                || c.starts_with("dm:")
+                || sender_device.is_some_and(|d| self.account_of_sender(d).eq_ignore_ascii_case(&id_hex))
+        };
+        let setup_circle = |me: &Arc<Self>| {
+            if !hello_circle_ok {
+                return false;
+            }
+            me.social.create_circle(hello.circle_id.clone(), hello.circle_name.chars().take(120).collect());
+            if hello.circle_id.starts_with("dm:") {
+                me.pin_dm_authority(&hello.circle_id); // §5 live-lane + §2 deterministic creator pin
+            }
+            true
+        };
         let expected = self.dyn_state.lock().initiated.get(&id_hex).cloned();
         if let Some(expected) = expected {
             if !expected.is_empty() && expected != actual_verify {
                 log::warn!("verify mismatch for {id_hex} — dropping (possible MITM)");
                 return;
             }
-            self.accept_contact(&hello.circle_id, &hello.bundle, &id_hex, &name, &actual_verify, true);
+            let circle = if setup_circle(self) { hello.circle_id.clone() } else { DEFAULT_CIRCLE.to_string() };
+            self.accept_contact(&circle, &hello.bundle, &id_hex, &name, &actual_verify, true);
             self.apply_profile_card(&id_hex, &hello.bundle, &hello.signed_profile);
             self.dyn_state.lock().initiated.remove(&id_hex);
             return;
         }
         if self.prefs.lock().contacts.iter().any(|c| c.id_hex == id_hex) {
-            let _ = self.social.add_contact_bundle(hello.circle_id.clone(), hello.bundle.clone());
+            if setup_circle(self) {
+                let _ = self.social.add_contact_bundle(hello.circle_id.clone(), hello.bundle.clone());
+            }
             self.apply_profile_card(&id_hex, &hello.bundle, &hello.signed_profile);
             return;
         }
@@ -6891,7 +6921,9 @@ impl Engine {
                     .any(|m| m.eq_ignore_ascii_case(&id_hex))
             });
         if engine_knows {
-            let _ = self.social.add_contact_bundle(hello.circle_id.clone(), hello.bundle.clone());
+            if setup_circle(self) {
+                let _ = self.social.add_contact_bundle(hello.circle_id.clone(), hello.bundle.clone());
+            }
             {
                 let mut p = self.prefs.lock();
                 if !p.contacts.iter().any(|c| c.id_hex == id_hex) {
@@ -6917,7 +6949,7 @@ impl Engine {
         }
         if !hello.circle_id.starts_with("dm:") {
             let mut st = self.dyn_state.lock();
-            if !st.pending.iter().any(|p| p.id_hex == id_hex) {
+            if !st.pending.iter().any(|p| p.id_hex == id_hex) && st.pending.len() < 200 {
                 st.pending.push(PendingRequest { id_hex, name, verify_hex: actual_verify, bundle: hello.bundle });
             }
         }
@@ -7021,6 +7053,17 @@ impl Engine {
     /// The bool is "news": the relay was new for this circle, reactivated, or its HTTP interface
     /// changed — the only cases worth a backfill (see [`relay_announce_is_news`]).
     fn ingest_relay_announce(&self, body: &[u8]) -> Option<(String, bool)> {
+        fn url_host_is_remote_ok(url: &str) -> bool {
+            let rest = url.split("://").nth(1).unwrap_or("");
+            let auth = rest.split(['/', '?', '#']).next().unwrap_or("");
+            let auth = auth.rsplit('@').next().unwrap_or("");
+            let host = if let Some(v6) = auth.strip_prefix('[') { v6.split(']').next().unwrap_or("") } else { auth.split(':').next().unwrap_or("") };
+            let h = host.to_ascii_lowercase();
+            if h.is_empty() || h == "localhost" || h.ends_with(".localhost") || h == "0.0.0.0" || h == "::1" || h == "::" || h.starts_with("127.") || h.starts_with("169.254.") || h.starts_with("fe80:") {
+                return false;
+            }
+            true
+        }
         let mut r = wire::Reader::new(body);
         let cid = r.lp()?;
         let circle_id = String::from_utf8_lossy(&cid).into_owned();
@@ -7106,6 +7149,23 @@ impl Engine {
                     .iter()
                     .any(|d| d.to_lowercase() == node_hex));
             let mut p = self.prefs.lock();
+            // `addedAt` is peer JSON: it only counts when the relay's owner sent it (proven by the
+            // signature). Anyone else's stamp is ignored, so no member can force a re-add with a huge one.
+            if !announcer_owns_relay {
+                announced_added_at = 0;
+            }
+            // A member's announce may INTRODUCE a relay, but may never change the endpoints of one
+            // this device already holds (that is how traffic would be redirected). Those come from the
+            // relay's owner, the relay itself, or the account's own signed interface frame.
+            let relay_known = p.relay_entries.contains_key(&node_hex) || p.relays.values().flatten().any(|h| *h == node_hex);
+            let may_set_endpoints = announcer_owns_relay || !relay_known;
+            if !announcer_owns_relay {
+                // A new relay from a non-owner: never a loopback / link-local / metadata address.
+                announced_urls.retain(|u| url_host_is_remote_ok(u));
+                if announced_derp.as_deref().is_some_and(|d| !url_host_is_remote_ok(d)) {
+                    announced_derp = None;
+                }
+            }
             let is_forgotten = p.suppressed_relays.contains(&node_hex);
             let is_inactive = !p.relay_is_active(&node_hex);
             let mut was_reactivated = false;
@@ -7142,17 +7202,18 @@ impl Engine {
                 list.push(node_hex.clone());
             }
             // Record the relay's announced HTTP media interface (the reliable cross-NAT path).
-            let iface_changed = !announced_urls.is_empty()
+            let iface_changed = may_set_endpoints
+                && !announced_urls.is_empty()
                 && !announced_token.is_empty()
                 && p.set_relay_http(&node_hex, announced_urls.clone(), announced_token.clone());
             if iface_changed {
                 self.roster_on_new_interface(&node_hex);
             }
             news = relay_announce_is_news(new_for_circle, was_reactivated, iface_changed);
-            if let Some(derp) = announced_derp {
+            if let Some(derp) = announced_derp.filter(|_| may_set_endpoints) {
                 p.set_relay_derp(&node_hex, &derp);
             }
-            if !announced_turn.is_empty() {
+            if may_set_endpoints && !announced_turn.is_empty() {
                 p.set_relay_turn(
                     &node_hex,
                     announced_turn,
@@ -13903,6 +13964,31 @@ impl Engine {
         Some((declared, body))
     }
 
+    /// The account a transport id belongs to (itself when no roster names it).
+    fn account_of_sender(&self, dev: &str) -> String {
+        self.social.account_for_device(dev.to_string()).unwrap_or_else(|| dev.to_lowercase()).to_lowercase()
+    }
+
+    /// The authenticated transport id is this device's own account, one of its devices, or a contact.
+    fn sender_is_known(&self, dev: &str) -> bool {
+        let acct = self.account_of_sender(dev);
+        acct == self.social.my_node_hex().to_lowercase() || dev.eq_ignore_ascii_case(&self.social.my_device_node_hex()) || self.is_contact(&acct)
+    }
+
+    fn is_my_relay(&self, dev: &str) -> bool {
+        self.prefs.lock().relays.values().flatten().any(|r| r.eq_ignore_ascii_case(dev))
+    }
+
+    /// The 64-hex requester a frame names is the account (or device) of the connection it arrived on,
+    /// and is somebody this device knows.
+    fn sender_is_requester(&self, sender: Option<&str>, requester_bytes: &[u8]) -> bool {
+        let Some(dev) = sender else { return false };
+        let Ok(req) = std::str::from_utf8(requester_bytes) else { return false };
+        let req = req.to_lowercase();
+        let acct = self.account_of_sender(dev);
+        (req == acct || req == dev.to_lowercase()) && self.sender_is_known(dev)
+    }
+
     /// Whether `hex` is a known contact — gates unsealed call control frames.
     fn is_contact(&self, hex: &str) -> bool {
         self.prefs.lock().contacts.iter().any(|c| c.id_hex == hex)
@@ -14105,6 +14191,11 @@ impl Engine {
         }
         let ttl = body[16];
         let dest_count = body[17] as usize;
+        // Call signaling is small and goes to a handful of devices: bound what one frame can fan out
+        // to and how big a payload this device will pass on.
+        if dest_count > 16 || body.len() > 256 * 1024 {
+            return;
+        }
         let mut off = 18;
         if body.len() < off + dest_count * 32 {
             return;

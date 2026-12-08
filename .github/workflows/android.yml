@@ -132,6 +132,9 @@ jobs:
       contents: write           # attaches APKs/AABs to the tag's GitHub Release
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # A pull request can change android/gradle/wrapper/gradle-wrapper.jar, which then runs with
+      # whatever the job holds. Refuse a wrapper that is not one Gradle published.
+      - uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
       - name: Set up JDK 17
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -164,17 +167,21 @@ jobs:
           workspaces: core
 
       - name: Install cargo-ndk
-        run: cargo install cargo-ndk --locked
+        run: cargo install cargo-ndk --version 4.1.2 --locked
 
       - name: Build Rust core (.so per ABI) + UniFFI Kotlin bindings
         env:
           ABIS: "arm64-v8a armeabi-v7a x86_64 x86"
         run: ./android/build-rust.sh
 
+      # SECRETS NEVER REACH A PULL REQUEST RUN. A branch in this repo can edit build.gradle.kts,
+      # build-rust.sh and this file, so a pull_request run builds a DEBUG apk with every signing
+      # and FCM value blanked (the `github.event_name != 'pull_request' && secrets.X || ''`
+      # expressions below); only main, tags and manual runs hold them.
       - name: Decode release keystore (if configured)
         id: keystore
         env:
-          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_B64: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
         run: |
           if [ -n "$KEYSTORE_B64" ]; then
             echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/haven-release.keystore"
@@ -306,14 +313,14 @@ jobs:
         working-directory: android
         env:
           HAVEN_KEYSTORE_FILE: ${{ runner.temp }}/haven-release.keystore
-          HAVEN_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          HAVEN_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          HAVEN_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          HAVEN_KEYSTORE_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          HAVEN_KEY_ALIAS: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEY_ALIAS || '' }}
+          HAVEN_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEY_PASSWORD || '' }}
           # Optional FCM wake-up (content-free, opt-in in Settings) — empty/absent secrets just leave it off.
-          HAVEN_FCM_PROJECT_ID: ${{ secrets.HAVEN_FCM_PROJECT_ID }}
-          HAVEN_FCM_APP_ID: ${{ secrets.HAVEN_FCM_APP_ID }}
-          HAVEN_FCM_API_KEY: ${{ secrets.HAVEN_FCM_API_KEY }}
-          HAVEN_FCM_SENDER_ID: ${{ secrets.HAVEN_FCM_SENDER_ID }}
+          HAVEN_FCM_PROJECT_ID: ${{ github.event_name != 'pull_request' && secrets.HAVEN_FCM_PROJECT_ID || '' }}
+          HAVEN_FCM_APP_ID: ${{ github.event_name != 'pull_request' && secrets.HAVEN_FCM_APP_ID || '' }}
+          HAVEN_FCM_API_KEY: ${{ github.event_name != 'pull_request' && secrets.HAVEN_FCM_API_KEY || '' }}
+          HAVEN_FCM_SENDER_ID: ${{ github.event_name != 'pull_request' && secrets.HAVEN_FCM_SENDER_ID || '' }}
         run: ./gradlew assembleRelease
 
       - name: Build debug APK (beta fallback, no secrets)
@@ -321,10 +328,10 @@ jobs:
         working-directory: android
         env:
           # Optional FCM wake-up (content-free, opt-in in Settings) — empty/absent secrets just leave it off.
-          HAVEN_FCM_PROJECT_ID: ${{ secrets.HAVEN_FCM_PROJECT_ID }}
-          HAVEN_FCM_APP_ID: ${{ secrets.HAVEN_FCM_APP_ID }}
-          HAVEN_FCM_API_KEY: ${{ secrets.HAVEN_FCM_API_KEY }}
-          HAVEN_FCM_SENDER_ID: ${{ secrets.HAVEN_FCM_SENDER_ID }}
+          HAVEN_FCM_PROJECT_ID: ${{ github.event_name != 'pull_request' && secrets.HAVEN_FCM_PROJECT_ID || '' }}
+          HAVEN_FCM_APP_ID: ${{ github.event_name != 'pull_request' && secrets.HAVEN_FCM_APP_ID || '' }}
+          HAVEN_FCM_API_KEY: ${{ github.event_name != 'pull_request' && secrets.HAVEN_FCM_API_KEY || '' }}
+          HAVEN_FCM_SENDER_ID: ${{ github.event_name != 'pull_request' && secrets.HAVEN_FCM_SENDER_ID || '' }}
         run: ./gradlew assembleDebug
 
       - name: Collect APKs
@@ -375,14 +382,14 @@ jobs:
         working-directory: android
         env:
           HAVEN_KEYSTORE_FILE: ${{ runner.temp }}/haven-release.keystore
-          HAVEN_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          HAVEN_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          HAVEN_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          HAVEN_KEYSTORE_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          HAVEN_KEY_ALIAS: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEY_ALIAS || '' }}
+          HAVEN_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEY_PASSWORD || '' }}
           # Optional FCM wake-up (content-free, opt-in in Settings) — empty/absent secrets just leave it off.
-          HAVEN_FCM_PROJECT_ID: ${{ secrets.HAVEN_FCM_PROJECT_ID }}
-          HAVEN_FCM_APP_ID: ${{ secrets.HAVEN_FCM_APP_ID }}
-          HAVEN_FCM_API_KEY: ${{ secrets.HAVEN_FCM_API_KEY }}
-          HAVEN_FCM_SENDER_ID: ${{ secrets.HAVEN_FCM_SENDER_ID }}
+          HAVEN_FCM_PROJECT_ID: ${{ github.event_name != 'pull_request' && secrets.HAVEN_FCM_PROJECT_ID || '' }}
+          HAVEN_FCM_APP_ID: ${{ github.event_name != 'pull_request' && secrets.HAVEN_FCM_APP_ID || '' }}
+          HAVEN_FCM_API_KEY: ${{ github.event_name != 'pull_request' && secrets.HAVEN_FCM_API_KEY || '' }}
+          HAVEN_FCM_SENDER_ID: ${{ github.event_name != 'pull_request' && secrets.HAVEN_FCM_SENDER_ID || '' }}
           VN: ${{ steps.cfg.outputs.version_name }}
           # The templated Android Auto car app (Calls / Messages screens) is a Google BETA: Play accepts it on
           # internal + closed testing and REJECTS bundles that declare it on open testing / production. Only
@@ -539,7 +546,7 @@ jobs:
           STATUS: ${{ steps.cfg.outputs.status }}
         run: |
           set -euo pipefail
-          command -v fastlane >/dev/null || sudo gem install fastlane --no-document
+          command -v fastlane >/dev/null || sudo gem install fastlane -v 2.242.0 --no-document
           fastlane supply \
             --json_key_data "$SUPPLY_JSON_KEY_DATA" \
             --package_name com.blaineam.haven \
@@ -592,7 +599,7 @@ jobs:
           TRACK: ${{ steps.cfg.outputs.track }}
         run: |
           set -euo pipefail
-          sudo gem install fastlane --no-document
+          sudo gem install fastlane -v 2.242.0 --no-document
           fastlane supply \
             --json_key_data "$SUPPLY_JSON_KEY_DATA" \
             --package_name com.blaineam.haven \
@@ -615,7 +622,7 @@ jobs:
           VC: ${{ inputs.listing_only_version_code }}
         run: |
           set -euo pipefail
-          command -v fastlane >/dev/null || sudo gem install fastlane --no-document
+          command -v fastlane >/dev/null || sudo gem install fastlane -v 2.242.0 --no-document
           # default.txt is the per-locale what's-new; supply keys changelogs to the versionCode,
           # so stage each default.txt as <versionCode>.txt for the release being edited.
           for d in android/fastlane/metadata/android/*/changelogs; do

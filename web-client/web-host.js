@@ -12,6 +12,61 @@
 (function () {
   "use strict";
 
+  // ── Hardening that must run before anything else ────────────────────────────────────────────
+  // This page is never framed: a frame is how a page is dressed up to click for someone else. (The
+  // header CSP's frame-ancestors says the same where the host can send headers; this covers a host
+  // that cannot.) Nothing of Haven's is drawn or started inside one.
+  if (window.top !== window.self) {
+    document.documentElement.replaceChildren();
+    throw new Error("Haven does not run inside a frame");
+  }
+  // A page that opened this one keeps no handle on it.
+  try { window.opener = null; } catch (_) { /* read-only in some engines */ }
+
+  // Trusted Types (the page's CSP says `require-trusted-types-for 'script'` where the host
+  // enforces it; elsewhere this is inert). app.js writes `innerHTML` and starts a Worker with plain
+  // strings, so ONE default policy answers for them: markup is sanitised (inert parse, no script,
+  // frames, objects, event handlers, or links that are not http(s)/mailto), a script URL must be this
+  // origin's own imgworker.js or sw.js, and there is no way to make a script from a string at all.
+  // Nothing else on the page can mint a trusted value: the policy list is `default` and
+  // `haven-parse`, an internal one that only passes a string to the inert parser.
+  const TT = window.trustedTypes;
+  if (TT && TT.createPolicy) {
+    const parser = TT.createPolicy("haven-parse", { createHTML: (s) => s });
+    const DROP_ELEMENTS = new Set(["SCRIPT", "IFRAME", "FRAME", "FRAMESET", "OBJECT", "EMBED", "LINK", "META", "BASE", "STYLE", "NOSCRIPT", "TEMPLATE", "FORM", "FOREIGNOBJECT", "ANIMATE", "ANIMATEMOTION", "ANIMATETRANSFORM", "SET", "USE"]);
+    const URL_ATTRS = new Set(["href", "xlink:href", "src", "action", "formaction", "poster", "data", "srcset", "ping"]);
+    const safeUrl = (v) => /^\s*(https?:|mailto:|#|\/|\.\/|\.\.\/|blob:|data:image\/(png|jpe?g|gif|webp|svg\+xml);)/i.test(v) || !/^\s*[a-z][a-z0-9+.-]*:/i.test(v);
+    const clean = (root) => {
+      for (const node of [...root.querySelectorAll("*")]) {
+        if (DROP_ELEMENTS.has(node.tagName.toUpperCase())) { node.remove(); continue; }
+        for (const attr of [...node.attributes]) {
+          const name = attr.name.toLowerCase();
+          if (name.startsWith("on") || name === "srcdoc" || name === "style" && /expression|url\s*\(|@import|javascript:/i.test(attr.value)) node.removeAttribute(attr.name);
+          else if (URL_ATTRS.has(name) && !safeUrl(attr.value)) node.removeAttribute(attr.name);
+        }
+      }
+    };
+    const sanitize = (html) => {
+      const doc = new DOMParser().parseFromString(parser.createHTML("<!doctype html><body>" + html), "text/html");
+      clean(doc.body);
+      return doc.body.innerHTML;
+    };
+    const ownScript = (url) => {
+      const u = new URL(String(url), document.baseURI);
+      if (u.origin !== location.origin || u.username || u.password || u.search || u.hash) throw new TypeError("script URL refused");
+      if (!/\/(imgworker|sw)\.js$/.test(u.pathname)) throw new TypeError("script URL refused");
+      return u.href;
+    };
+    try {
+      TT.createPolicy("default", {
+        createHTML: sanitize,
+        createScriptURL: ownScript,
+        createScript: () => { throw new TypeError("script from a string refused"); },
+      });
+    } catch (_) { /* a policy of that name already exists: the page's own, keep it */ }
+    window.__HAVEN_TT__ = { sanitize, ownScript };   // for the tests
+  }
+
   // Who served this page. A circle's relay serves it under its own address, and then that relay
   // is, by construction, one this browser can reach. An ordinary web site can serve the very same
   // files (web-client/build.sh writes that variant to dist-site/, marked with the meta tag read
@@ -20,6 +75,10 @@
   // and learns the circle's relays from the account once it is linked.
   const meta = (name) => (document.querySelector(`meta[name="${name}"]`) || {}).content || "";
   const SITE_HOSTED = meta("haven-host") === "site";
+  // Hosts that serve ONLY this client, and once served an earlier one: whatever link an unmarked
+  // "my computer" store there holds is left over from that earlier client and is erased once
+  // (storage.js STORAGE_GENERATION).
+  const FRESH_ORIGIN_HOSTS = ["haven.wemiller.com"];
   const RENDEZVOUS = meta("haven-rendezvous").split(",").map((u) => u.trim().replace(/\/+$/, "")).filter((u) => /^https?:\/\//.test(u));
 
   /** A browser is only ever a linked device; app.js reads this to offer nothing else. `site` is
@@ -40,6 +99,22 @@
   // then could not reach the phone that answered it. Chromium and Firefox do not mind. Every
   // connection the page opens goes through WebSocket or fetch, so the dot is dropped here, in
   // the one place none can get past. The dotless name is the same server.
+  // What a connection may look like. The page's CSP already limits it to https/wss (and its own
+  // origin); this refuses what the CSP cannot say: credentials in the address, and a plain-http or
+  // plain-ws address anywhere but this machine or the origin that served the page (so a relay
+  // listed over http by someone is not reached unencrypted from an https page by accident).
+  // It is a guard against engine and relay bugs, NOT a boundary: script that already runs in this
+  // page can use the browser's own functions. Which relays are "the circle's" is the engine's
+  // business and is not narrowed here.
+  const connectable = (url) => {
+    let u;
+    try { u = new URL(String(url), location.href); } catch (_) { return false; }
+    if (u.username || u.password) return false;
+    if (u.origin === location.origin) return true;
+    if (u.protocol === "https:" || u.protocol === "wss:") return true;
+    return (u.protocol === "http:" || u.protocol === "ws:") && ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
+  };
+  window.__HAVEN_CONNECTABLE__ = connectable;   // for the tests
   const undot = (url) => {
     try {
       const u = new URL(url, location.href);
@@ -52,6 +127,7 @@
   const NativeWebSocket = window.WebSocket;
   if (NativeWebSocket) {
     const Patched = function WebSocket(url, protocols) {
+      if (!connectable(url)) throw new DOMException("Haven will not open that connection", "SecurityError");
       return protocols === undefined ? new NativeWebSocket(undot(String(url))) : new NativeWebSocket(undot(String(url)), protocols);
     };
     Patched.prototype = NativeWebSocket.prototype;
@@ -60,6 +136,7 @@
   }
   const nativeFetch = window.fetch.bind(window);
   window.fetch = (input, init) => {
+    if (!connectable(input instanceof Request ? input.url : input)) return Promise.reject(new TypeError("Haven will not open that connection"));
     if (typeof input === "string" || input instanceof URL) return nativeFetch(undot(String(input)), init);
     if (input instanceof Request) {
       const fixed = undot(input.url);
@@ -98,8 +175,11 @@
     storageModule = await import("./storage.js");
     // Continue whatever this browser already has ("my computer", or this tab's own session);
     // a browser that has not linked yet stores nothing until the person chooses, when linking.
-    const mode = await storageModule.resumeMode();
+    const mode = await storageModule.resumeMode({ eraseUnmarked: FRESH_ORIGIN_HOSTS.includes(location.hostname) });
     if (mode) storage = await storageModule.attachStorage(haven, { mode });
+    // In a browser that stays linked, hold this page's own scope with our (inert) service worker,
+    // on every visit and not only once push is on: see holdScope().
+    if (storage && storage.mode === "persist") holdScope().catch(() => {});
     app = new haven.WebApp((name, json) => emit(name, JSON.parse(json)));
     // The relay that served this page is, by construction, one this device can reach. A page
     // from a web site has none of its own: only the rendezvous relays its host named, if any.
@@ -123,6 +203,7 @@
   async function eraseEverything() {
     forgetPlayable();
     await pushDisable().catch(() => {});   // an unlinked browser must not go on being rung
+    await releaseScope().catch(() => {});  // and leaves no worker behind
     if (storage) storage.stop();
     storage = null;
     await storageModule.eraseStorage();
@@ -152,13 +233,36 @@
     return { supported: true, kept, permission: Notification.permission, enabled: !!(await pushSubscription()) };
   }
 
+  /** Register our no-op worker for THIS page's own scope. It never answers a request (sw.js has no
+   *  `fetch` handler), but a worker registered for a narrower scope than another script's wins
+   *  navigation control there, and a registration made by us replaces any other script's at the
+   *  same scope: a page or a script elsewhere on a shared origin cannot park a worker over this
+   *  one's loads. Only in "my computer" mode (a borrowed browser keeps no worker), and only when the
+   *  browser reports exactly the scope asked for. */
+  async function holdScope() {
+    if (!window.isSecureContext || !("serviceWorker" in navigator)) return null;
+    const scope = new URL("./", location.href).href;
+    const reg = await navigator.serviceWorker.register("sw.js", { scope: "./" });
+    if (reg.scope !== scope) { await reg.unregister().catch(() => {}); return null; }
+    return reg;
+  }
+  window.__HAVEN_HOLD_SCOPE__ = holdScope;   // for the tests
+
+  /** Unregister whatever worker holds this scope (unlinking, or a browser that is not kept). */
+  async function releaseScope() {
+    if (!("serviceWorker" in navigator)) return;
+    const reg = await navigator.serviceWorker.getRegistration("./");
+    if (reg) await reg.unregister();
+  }
+
   async function pushEnable() {
     if (!pushSupported()) throw "unsupported";
     if (!storage || storage.mode !== "persist") throw "session";
     const key = await engineCall("web_push_key");
     if (!key) throw "unavailable";
     if ((await Notification.requestPermission()) !== "granted") throw "blocked";
-    const reg = await navigator.serviceWorker.register("sw.js", { scope: "./" });
+    const reg = await holdScope();
+    if (!reg) throw "unavailable";
     await navigator.serviceWorker.ready;
     const want = keyBytes(key);
     let sub = await reg.pushManager.getSubscription();
@@ -181,7 +285,9 @@
     if (!reg) return;
     const sub = await reg.pushManager.getSubscription();
     if (sub) await sub.unsubscribe().catch(() => {});
-    await reg.unregister().catch(() => {});
+    // In "my computer" mode the worker stays (it holds this page's scope); anywhere else, or when
+    // unlinking (eraseEverything), it goes.
+    if (!storage || storage.mode !== "persist") await reg.unregister().catch(() => {});
   }
 
   /** On every visit: a registration lapses after about thirty days, and the push service may have

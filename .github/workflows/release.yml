@@ -196,11 +196,15 @@ jobs:
         run: |
           ZIG_VER=0.13.0
           curl -fsSL "https://ziglang.org/download/${ZIG_VER}/zig-linux-x86_64-${ZIG_VER}.tar.xz" -o /tmp/zig.tar.xz
+          # The compiler builds the binaries that get signed: refuse one that is not the published one.
+          echo "d45312e61ebcc48032b77bc4cf7fd6915c11fa16e4aad116b66c9468211230ea  /tmp/zig.tar.xz" | sha256sum -c -
           mkdir -p /tmp/zig && tar -xJf /tmp/zig.tar.xz -C /tmp/zig --strip-components=1
           echo "/tmp/zig" >> "$GITHUB_PATH"
       - name: Install cargo-zigbuild + cargo-deb
         if: runner.os == 'Linux'
-        run: cargo install cargo-zigbuild cargo-deb --locked
+        run: |
+          cargo install cargo-zigbuild --version 0.24.1 --locked
+          cargo install cargo-deb --version 3.8.0 --locked
       - name: Build (Linux, musl)
         if: runner.os == 'Linux'
         working-directory: core
@@ -330,7 +334,7 @@ jobs:
         run: |
           node -e "const f='desktop/src-tauri/tauri.conf.json';const c=require('fs');const j=JSON.parse(c.readFileSync(f));j.version='${{ needs.meta.outputs.version }}'.split('-')[0];c.writeFileSync(f,JSON.stringify(j,null,2));"
       - name: Install Tauri CLI
-        run: cargo install tauri-cli --version "^2" --locked
+        run: cargo install tauri-cli --version 2.13.0 --locked
       # Cloudflare Quick Tunnel helper — bundled as Tauri externalBin so hosted relays get a free
       # HTTPS front door without a user-installed cloudflared. Version is CLOUDFLARED_VERSION in
       # cfquicktunnel.rs (fetch script reads it). Always --force so a pin bump never reuses a stale
@@ -589,7 +593,7 @@ jobs:
     needs: [meta, desktop]
     runs-on: ubuntu-latest
     container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51@sha256:c9ef2bd7f2458a5c9066ad991017f3b7545f8ba6cffdac262f0785f952ff682f
       options: --privileged
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -865,7 +869,7 @@ jobs:
     # tag, so pointing them at an rc would make the AUR package a moving target.
     if: startsWith(github.ref, 'refs/tags/') && !contains(github.ref, '-rc')
     runs-on: ubuntu-latest
-    container: archlinux:base-devel
+    container: archlinux:base-devel@sha256:4ae23828f35c51930f5c86bb48832100e371907cd9762bd1a1ff5dcee6dae062
     strategy:
       fail-fast: false
       matrix:
@@ -897,10 +901,22 @@ jobs:
         env:
           VERSION: ${{ needs.meta.outputs.version }}
           PKG: ${{ matrix.pkg }}
+          TAG_COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail
           cd "packaging/aur/$PKG"
           sed -i -E "s/^pkgver=.*/pkgver=$VERSION/; s/^pkgrel=.*/pkgrel=1/" PKGBUILD
+          # Pin the package to the exact commit this tag points at, so a tag that is later moved
+          # or re-created cannot change what Arch users build. github.sha IS that commit on a tag
+          # push; cross-check it against the tag when the checkout carries it.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          COMMIT="$TAG_COMMIT"
+          if TAGGED=$(git rev-parse --verify --quiet "refs/tags/v$VERSION^{commit}"); then
+            [ "$TAGGED" = "$COMMIT" ] || { echo "::error::tag v$VERSION does not point at the commit being released"; exit 1; }
+          fi
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::not a full commit id: $COMMIT"; exit 1; }
+          sed -i -E "s/^_commit=.*/_commit=$COMMIT/" PKGBUILD
+          grep -qx "_commit=$COMMIT" PKGBUILD
           # .SRCINFO is mandatory on the AUR and must agree with the PKGBUILD, so generate it
           # rather than hand-maintain it. makepkg refuses to run as root.
           useradd -m builder

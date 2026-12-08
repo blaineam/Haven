@@ -579,8 +579,12 @@ var DOWNLOADS = {
     .then(function (rel) {
       // The desktop app only: the relay's own .deb packages share the release and sort first.
       var assets = (rel.assets || []).filter(function (a) { return !/^haven-relay/i.test(a.name); });
-      var pick = function (re) { for (var i = 0; i < assets.length; i++) if (re.test(assets[i].name)) return assets[i].browser_download_url; return null; };
-      var page = rel.html_url || DOWNLOADS.GITHUB_RELEASE_URL;
+      // Only addresses on this project's own release path are ever linked: whatever the API
+      // answers, a download button never leaves github.com/<repo>/releases/.
+      var PREFIX = "https://github.com/" + REPO + "/releases/";
+      var ours = function (u) { return typeof u === "string" && u.toLowerCase().indexOf(PREFIX.toLowerCase()) === 0 && u.indexOf("..") < 0 ? u : null; };
+      var pick = function (re) { for (var i = 0; i < assets.length; i++) if (re.test(assets[i].name)) return ours(assets[i].browser_download_url); return null; };
+      var page = ours(rel.html_url) || DOWNLOADS.GITHUB_RELEASE_URL;
       // Debian/Ubuntu first, then the AppImage that runs anywhere, then Fedora's .rpm; the
       // release page itself when a build is missing, never a dead link.
       linuxUrl = pick(/_amd64\.deb$/i) || pick(/\.deb$/i) || pick(/\.AppImage$/i) || pick(/\.rpm$/i) || page;

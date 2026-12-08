@@ -92,7 +92,11 @@ echo "built $dist ($(find "$dist" -type f | wc -l | tr -d ' ') files)"
 site="$here/dist-site"
 rm -rf "$site"
 cp -R "$dist" "$site"
-csp="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https://*.mzstatic.com; media-src 'self' blob: https://*.itunes.apple.com https://*.mzstatic.com; font-src 'self'; connect-src 'self' https: wss:; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+# The policy lives in csp.txt (one line), so the page, the `_headers` file and the tests read ONE
+# string. The header version (`_headers`) adds what a page cannot carry itself: frame-ancestors, and
+# upgrade-insecure-requests (a site is always https). The latter stays out of the page's own copy so
+# a local http server (the smokes, Scripts/web-dev.mjs) and a relay's plain-http copy keep working.
+csp="$(tr -d '\n' < "$here/csp.txt")"
 HAVEN_CSP="$csp" HAVEN_RDV="${HAVEN_SITE_RENDEZVOUS:-}" awk '
   /<meta name="viewport"/ && !done {
     print
@@ -109,16 +113,39 @@ grep -q 'name="haven-host" content="site"' "$site/index.html" || { echo "dist-si
 # the client from an origin of its own is a deploy setting rather than a code change. They carry
 # what a page cannot: frame-ancestors (no framing), the window's cross-origin isolation, and the
 # policy as a real header. Hosts that ignore the file (GitHub Pages) serve the page as before.
+# `! Access-Control-Allow-Origin` detaches the wildcard CORS header some static hosts add, so no
+# other site can read the client's files with fetch(). No report-uri/report-to: reporting would
+# send page addresses somewhere. HSTS has no includeSubDomains/preload: that is a decision for the
+# whole domain, not this host. No COEP: `require-corp` would block Apple's artwork and previews.
 cat > "$site/_headers" <<HEADERS
 /*
-  Content-Security-Policy: $csp; frame-ancestors 'none'
+  Content-Security-Policy: $csp; upgrade-insecure-requests; frame-ancestors 'none'
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Resource-Policy: same-origin
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
   Referrer-Policy: no-referrer
-  Permissions-Policy: camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=(), usb=()
+  Permissions-Policy: camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), hid=(), midi=(), browsing-topics=(), interest-cohort=()
+  Strict-Transport-Security: max-age=31536000
+  X-Permitted-Cross-Domain-Policies: none
+  ! Access-Control-Allow-Origin
+/
+  Cache-Control: no-cache
+/index.html
+  Cache-Control: no-cache
+/sw.js
+  Cache-Control: no-cache
+/r/*
+  Cache-Control: public, max-age=31536000, immutable
 HEADERS
+# Old links keep working without a script on this origin: an HTTP redirect keeps the #fragment, so
+# an invite's secret survives. (Cloudflare Pages / Netlify read this file; others ignore it.)
+cat > "$site/_redirects" <<REDIRECTS
+/open       https://wemiller.com/apps/haven/open/         302
+/open/*     https://wemiller.com/apps/haven/open/:splat   302
+/app        /                                             302
+/app/*      /                                             302
+REDIRECTS
 # Every build's code lives in a folder named after its own bytes (r/<id>/). The project's site
 # keeps scripts and styles cached for a year; under fixed names a browser would go on running an
 # old build, or half of each. Only index.html (kept briefly) names the folder. What the page asks
@@ -137,4 +164,19 @@ awk -v r="r/$id/" '
 if grep -E '(src|href)="(styles\.css|responsive\.css|web-host\.js|strings\.js|app\.js|vendor/)' "$site/index.html"; then
   echo "dist-site/index.html still names a file outside r/$id/" >&2; exit 1
 fi
+# Subresource integrity for what index.html loads by tag. It guards a half-finished deploy or a stale
+# edge serving some files of another build; a host that controls index.html controls everything, and
+# dynamic imports (the wasm glue, storage.js) take no integrity attribute, so this is tamper
+# detection for the tag-loaded files, not a boundary. A host that rewrites files (minifiers, "Rocket
+# Loader") would make the page refuse to run: the deploy runbook turns those off.
+sri() {
+  if command -v openssl >/dev/null 2>&1; then openssl dgst -sha384 -binary "$1" | openssl base64 -A
+  else shasum -a 384 "$1" | cut -d' ' -f1 | xxd -r -p | base64 | tr -d '\n'; fi
+}
+for ref in $(grep -oE '(src|href)="r/[^"]+"' "$site/index.html" | sed -E 's/^(src|href)="//; s/"$//'); do
+  [ -f "$site/$ref" ] || { echo "dist-site/index.html names $ref, which is not in the build" >&2; exit 1; }
+  hash="sha384-$(sri "$site/$ref")"
+  sed -E "s#((src|href)=\"$ref\")#\1 integrity=\"$hash\"#" "$site/index.html" > "$site/index.html.tmp" && mv "$site/index.html.tmp" "$site/index.html"
+done
+[ "$(grep -c 'integrity="sha384-' "$site/index.html")" -ge 4 ] || { echo "dist-site/index.html: integrity attributes not injected" >&2; exit 1; }
 echo "built $site"

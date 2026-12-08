@@ -92,3 +92,5 @@ web-client/dist-site/
 
 # The built web client unpacked into the desktop app resources by CI (see web-client.yml)
 desktop/src-tauri/web-client/
+__pycache__/
+*.pyc

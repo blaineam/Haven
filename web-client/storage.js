@@ -28,6 +28,9 @@ const KEYS = "keys";
 const MODE_KEY = "haven.web.mode";          // localStorage: "persist" once chosen
 const SESSION_KEY = "haven.web.session";    // sessionStorage: { db, key (base64) }
 const REGISTRY_KEY = "haven.web.sessions";  // localStorage: names of session databases ever made
+const GEN_KEY = "haven.web.gen";            // localStorage: which storage generation the stored link was made by
+/** Bumped when a stored link must not be carried over (a new origin, a new storage layout). */
+export const STORAGE_GENERATION = "2";
 
 const b64 = (bytes) => btoa(String.fromCharCode(...bytes));
 const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
@@ -112,7 +115,14 @@ function arrivedByReload() {
  * the person has not linked this browser yet). Also the housekeeping every visit does: a session
  * left behind by a closed tab is discarded, and so is one this tab did not arrive at by reload.
  */
-export async function resumeMode() {
+export async function resumeMode({ eraseUnmarked = false } = {}) {
+  // An origin that served an EARLIER client (this hostname once did) can still hold that client's
+  // link and key. They were not made by this generation, and nothing here vouches for them: erase
+  // them once and start clean. Only where the page says so (web-host.js), because a relay's own copy
+  // of the client has always been its own origin and has nothing stale to erase.
+  if (eraseUnmarked && localStorage.getItem(MODE_KEY) === "persist" && localStorage.getItem(GEN_KEY) !== STORAGE_GENERATION) {
+    await eraseStorage();
+  }
   let session = readSession();
   if (session && !arrivedByReload()) {
     sessionStorage.removeItem(SESSION_KEY);
@@ -143,6 +153,7 @@ async function openMode(mode) {
       await done(tx);
     }
     localStorage.setItem(MODE_KEY, "persist");
+    localStorage.setItem(GEN_KEY, STORAGE_GENERATION);
     return { db, key };
   }
   let session = readSession();
@@ -227,6 +238,10 @@ export async function attachStorage(haven, { mode, intervalMs = 400 } = {}) {
   const onHide = () => { if (document.visibilityState === "hidden") flush(); };
   document.addEventListener("visibilitychange", onHide);
   addEventListener("pagehide", flush);
+  // A borrowed computer must not keep the person's notes in long-lived storage once the tab is
+  // gone: not only "on the next visit" (resumeMode), but now. Only "my computer" mode keeps them.
+  const onGone = () => { try { forgetPersonalNotes(); } catch { /* storage off */ } };
+  if (mode === "session") addEventListener("pagehide", onGone);
 
   return {
     mode,
@@ -235,6 +250,7 @@ export async function attachStorage(haven, { mode, intervalMs = 400 } = {}) {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", onHide);
       removeEventListener("pagehide", flush);
+      removeEventListener("pagehide", onGone);
       db.close();
     },
   };

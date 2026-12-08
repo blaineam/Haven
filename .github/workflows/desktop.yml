@@ -92,7 +92,7 @@ jobs:
           # and release.yml carries its own third list. Grep them ALL when adding a dep.
 
       - name: Install Tauri CLI
-        run: cargo install tauri-cli --version "^2" --locked
+        run: cargo install tauri-cli --version 2.13.0 --locked
 
       # externalBin: binaries/cloudflared — not committed; must fetch before `cargo tauri build`.
       - name: Fetch cloudflared for this runner
@@ -146,7 +146,7 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51@sha256:c9ef2bd7f2458a5c9066ad991017f3b7545f8ba6cffdac262f0785f952ff682f
       options: --privileged
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

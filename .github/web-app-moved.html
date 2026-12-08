@@ -20,11 +20,26 @@
   (function () {
     var to = "https://wemiller.com/apps/haven/app/" + location.search + location.hash;
     document.getElementById("go").href = to;
-    var left = navigator.serviceWorker
-      ? navigator.serviceWorker.getRegistrations().then(function (all) { return Promise.all(all.map(function (r) { return r.unregister(); })); })
-      : Promise.resolve();
+    // Clear what the client left in THIS origin (push, worker, databases, keys) before moving on.
+    // The same erase as web-client/forwarder/forward.js; this page is retired with this host.
+    function del(name) { return new Promise(function (ok) { var q = indexedDB.deleteDatabase(name); q.onsuccess = q.onerror = q.onblocked = ok; }); }
+    function keys(store) { var out = []; for (var i = 0; i < store.length; i++) { var k = store.key(i); if (/^haven[-.]/.test(k)) out.push(k); } out.forEach(function (k) { store.removeItem(k); }); }
+    var work = Promise.resolve()
+      .then(function () { return navigator.serviceWorker ? navigator.serviceWorker.getRegistrations() : []; })
+      .then(function (all) { return Promise.all(all.map(function (r) {
+        return r.pushManager.getSubscription().then(function (s) { return s && s.unsubscribe(); }).catch(function () {}).then(function () { return r.unregister(); }); })); })
+      .then(function () {
+        var names = ["haven"];
+        try { names = names.concat(JSON.parse(localStorage.getItem("haven.web.sessions") || "[]")); } catch (e) {}
+        var listed = indexedDB.databases ? indexedDB.databases() : Promise.resolve([]);
+        return listed.catch(function () { return []; }).then(function (dbs) {
+          dbs.forEach(function (d) { if (/^haven(-session-.*)?$/.test(d.name) && names.indexOf(d.name) < 0) names.push(d.name); });
+          return Promise.all(names.map(del));
+        });
+      })
+      .then(function () { keys(localStorage); keys(sessionStorage); });
     // Time to read the line about linking again.
-    left.catch(function () {}).then(function () { setTimeout(function () { location.replace(to); }, 6000); });
+    work.catch(function () {}).then(function () { setTimeout(function () { location.replace(to); }, 6000); });
   })();
 </script>
 </body>

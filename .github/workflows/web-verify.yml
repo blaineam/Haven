@@ -1,0 +1,42 @@
+name: web-verify
+
+# Does the web client's own host still serve exactly the newest published web release? Runs weekly
+# and on demand, so a change made on the host side (a dashboard edit, an injected file, a header
+# someone loosened) is noticed instead of living on unnoticed. Needs no secrets. Skipped until a
+# deploy is configured (the PAGES_PROJECT variable, docs/WEB-HOSTING.md).
+
+on:
+  schedule:
+    - cron: "41 5 * * 3"   # Wednesdays 05:41 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: vars.PAGES_PROJECT != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Newest web release, with its provenance checked
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName,publishedAt \
+                  --jq '[.[] | select(.tagName | startswith("web-v"))] | sort_by(.publishedAt) | last | .tagName // ""')
+          [ -n "$tag" ] || { echo "::notice::no web release yet"; exit 0; }
+          echo "newest web release: $tag"
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern haven-web-site.tar.gz --pattern SHA256SUMS
+          sha256sum -c --ignore-missing SHA256SUMS
+          gh attestation verify haven-web-site.tar.gz --repo "$GITHUB_REPOSITORY"
+          mkdir site && tar -C site -xzf haven-web-site.tar.gz
+      - name: What the host serves
+        run: node Scripts/verify-web-site.mjs site https://haven.wemiller.com/

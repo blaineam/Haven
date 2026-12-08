@@ -59,6 +59,9 @@ jobs:
           # ring's C needs a clang that can target wasm32 (Ubuntu's can), and its archiver.
           sudo apt-get update
           sudo apt-get install -y clang llvm binaryen
+          # The module is built from these: record them, so a build can be reproduced from the log
+          # (same inputs, not byte-identical: the runner image's compiler versions float).
+          clang --version | head -1; wasm-opt --version; rustc --version; cargo --version
           # The CLI and the crate must be the same version: read it from the lockfile.
           want=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/version = |"/, ""); print; exit }' core/Cargo.lock)
           cargo install wasm-bindgen-cli --version "$want" --locked
@@ -120,10 +123,10 @@ jobs:
           node-version: 22
       - name: Install Chromium
         run: |
-          npm install --no-save --prefix "$RUNNER_TEMP/pw" playwright
+          npm install --no-save --prefix "$RUNNER_TEMP/pw" playwright@1.65.2
           "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium webkit
-      - name: Service worker and push worker tests
-        run: node --test web-client/sw.test.mjs push/worker.test.mjs
+      - name: Page guards, storage, service worker, push worker, old-address forwarder, site verifier
+        run: node --test web-client/storage.test.mjs web-client/sw.test.mjs web-client/hardening.test.mjs web-client/forwarder/forward.test.mjs push/worker.test.mjs Scripts/verify-web-site.test.mjs
       - name: Browser smoke
         env:
           NODE_PATH: ${{ runner.temp }}/pw/node_modules

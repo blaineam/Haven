@@ -76,6 +76,32 @@ pub fn origin_allowed(origin: &str, host: Option<&str>) -> bool {
     false
 }
 
+/// May a relay put this URL in the interface and announce data it hands to members? `https` always;
+/// plain `http` only when the host is local-only (loopback, private or link-local address, `.local`,
+/// or a bare single-label name): a public address must never be advertised over plain http.
+pub fn advertisable_url(url: &str) -> bool {
+    let u = url.trim();
+    let lower = u.to_ascii_lowercase();
+    if lower.starts_with("https://") {
+        return true;
+    }
+    if !lower.starts_with("http://") {
+        return false;
+    }
+    let Some(host) = origin_host(&lower) else { return false };
+    if is_loopback_host(&host) || host.ends_with(".local") || host.ends_with(".lan") || !host.contains('.') && !host.contains(':') {
+        return true;
+    }
+    let h = host.trim_start_matches('[').trim_end_matches(']');
+    match h.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(v4)) => v4.is_private() || v4.is_loopback() || v4.is_link_local(),
+        Ok(std::net::IpAddr::V6(v6)) => {
+            v6.is_loopback() || (v6.segments()[0] & 0xfe00) == 0xfc00 || (v6.segments()[0] & 0xffc0) == 0xfe80
+        }
+        Err(_) => false,
+    }
+}
+
 /// First value of header `name` in a raw request head.
 pub fn head_header(head: &[u8], name: &str) -> Option<String> {
     let text = std::str::from_utf8(head).ok()?;
@@ -119,6 +145,21 @@ mod tests {
         assert!(origin_allowed("tauri://localhost", None));
         assert!(!origin_allowed("https://localhost.evil.example", None));
         assert!(!origin_allowed("https://haven.wemiller.com.evil.example", None));
+    }
+
+    #[test]
+    fn plain_http_is_advertised_only_for_local_hosts() {
+        assert!(advertisable_url("https://relay.example.com"));
+        assert!(advertisable_url("https://203.0.113.9:8674"));
+        assert!(advertisable_url("http://192.168.1.50:8674"));
+        assert!(advertisable_url("http://10.0.0.5:8674"));
+        assert!(advertisable_url("http://127.0.0.1:8674"));
+        assert!(advertisable_url("http://nas.local:8674"));
+        assert!(advertisable_url("http://nas:8674"));
+        assert!(!advertisable_url("http://relay.example.com"));
+        assert!(!advertisable_url("http://203.0.113.9:8674"));
+        assert!(!advertisable_url("http://8.8.8.8"));
+        assert!(!advertisable_url("ftp://x"));
     }
 
     #[test]

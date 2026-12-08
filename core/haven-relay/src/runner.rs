@@ -577,10 +577,23 @@ pub async fn run(cfg: Config, probation: bool) -> Result<bool> {
                 // Inside a container `primary_lan_ip()` returns the bridge address (172.x), which
                 // is useless to anyone else, so a containerized deployment must state its host
                 // address explicitly via HAVEN_RELAY_LAN_URLS (comma-separated).
-                let mut urls: Vec<String> = public.as_ref().map(|u| vec![u.clone()]).unwrap_or_default();
+                // https everywhere: a plain-http URL is advertised only when it is local-only (LAN or
+                // loopback). A public address given as http is NOT handed to members; say so.
+                let mut dropped_http = false;
+                let mut urls: Vec<String> = public
+                    .as_ref()
+                    .filter(|u| {
+                        let ok = haven_net::origin::advertisable_url(u);
+                        dropped_http |= !ok;
+                        ok
+                    })
+                    .map(|u| vec![u.clone()])
+                    .unwrap_or_default();
                 for extra in std::env::var("HAVEN_RELAY_LAN_URLS").unwrap_or_default().split(',') {
                     let e = extra.trim();
-                    if !e.is_empty() && !urls.iter().any(|u| u == e) {
+                    if !e.is_empty() && !haven_net::origin::advertisable_url(e) {
+                        dropped_http = true;
+                    } else if !e.is_empty() && !urls.iter().any(|u| u == e) {
                         urls.push(e.to_string());
                     }
                 }
@@ -590,6 +603,12 @@ pub async fn run(cfg: Config, probation: bool) -> Result<bool> {
                         if !urls.iter().any(|u| u == &lan) { urls.push(lan); }
                     }
                 }
+                if dropped_http {
+                    println!(
+                        "⚠ a plain-http public URL was NOT advertised (https only, except LAN/loopback). \
+                         Put a TLS front in front of it (tunnel or proxy) and use its https URL."
+                    );
+                }
                 if urls.len() > 1 {
                     println!("  also on LAN : {}", urls[1..].join(", "));
                 }
@@ -597,7 +616,10 @@ pub async fn run(cfg: Config, probation: bool) -> Result<bool> {
                     "node": my_hex,
                     "urls": urls,
                     "token": cfg.http_token,
-                    "derp": derp_public.clone().unwrap_or_default(),
+                    "derp": derp_public
+                        .clone()
+                        .filter(|u| haven_net::origin::advertisable_url(u))
+                        .unwrap_or_default(),
                 });
                 if !turn_public.is_empty() {
                     interface["turn"] = serde_json::json!(turn_public);

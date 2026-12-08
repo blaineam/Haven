@@ -86,7 +86,8 @@ object FileAttachments {
             out = File(slot, name)
             java.util.zip.ZipInputStream(blob.inputStream()).use { zin ->
                 zin.nextEntry ?: return@runCatching null
-                out.outputStream().use { zin.copyTo(it) }
+                val ok = out.outputStream().use { copyBounded(zin, it, MAX_UNZIPPED_BYTES) }
+                if (!ok) { slot.deleteRecursively(); return@runCatching null }
             }
         } else {
             out = File(slot, "attachment.zip")
@@ -107,10 +108,20 @@ object FileAttachments {
         var name: String? = null
         java.util.zip.ZipInputStream(blob.inputStream()).use { zin ->
             var entry = zin.nextEntry ?: return@runCatching null
+            var entries = 0
+            var inflated = 0L
             while (true) {
+                if (++entries > MAX_ENTRIES) return@runCatching null
                 if (entry.isDirectory) return@runCatching null
                 if (name != null) return@runCatching null   // more than one file
                 name = entry.name
+                // Reading the entry out is what the next call would do anyway; do it under a cap so a
+                // small archive cannot make the scan itself inflate gigabytes.
+                val counted = object : java.io.OutputStream() {
+                    override fun write(b: Int) {}
+                    override fun write(b: ByteArray, off: Int, len: Int) {}
+                }
+                if (!copyBounded(zin, counted, MAX_UNZIPPED_BYTES - inflated, { inflated += it })) return@runCatching null
                 entry = zin.nextEntry ?: break
             }
         }
@@ -119,6 +130,29 @@ object FileAttachments {
         name?.substringAfterLast('/')?.substringAfterLast('\\')
             ?.takeIf { it.isNotBlank() && MediaRefSafety.isSafeFileName(it) }
     }.getOrNull()
+
+    /**
+     * Copy [input] to [out], giving up (false) once more than [max] bytes have come out. A tiny
+     * archive can expand without limit, so what is written is bounded by what came out, not by what
+     * went in.
+     */
+    internal fun copyBounded(input: java.io.InputStream, out: java.io.OutputStream, max: Long,
+                             onBytes: (Int) -> Unit = {}): Boolean {
+        val buf = ByteArray(64 * 1024)
+        var total = 0L
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) return true
+            total += n
+            if (total > max) return false
+            onBytes(n)
+            out.write(buf, 0, n)
+        }
+    }
+
+    /** Ceiling for one unwrapped attachment, the same as the largest file Haven will send. */
+    internal const val MAX_UNZIPPED_BYTES = 512L * 1024 * 1024
+    internal const val MAX_ENTRIES = 1000
 
     private fun mimeOf(name: String): String {
         val ext = name.substringAfterLast('.', "").lowercase()

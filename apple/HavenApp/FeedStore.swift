@@ -8745,7 +8745,7 @@ final class FeedStore: ObservableObject {
            let obj = try? JSONSerialization.jsonObject(with: Data(hex.utf8)) as? [String: Any] {
             // A hand-pasted relay is the user's own choice, so a local relay on this machine (loopback) is fine.
             announcedUrls = (obj["urls"] as? [String] ?? []).filter {
-                RelayAnnounceTrust.acceptableHttpUrl($0, fromOwner: true, allowLoopback: true)
+                RelayAnnounceTrust.acceptableHttpUrl($0, userAdded: true)
             }
             announcedToken = obj["token"] as? String ?? ""
             if let d = obj["derp"] as? String, RelayAnnounceTrust.acceptableDerpUrl(d) {
@@ -9189,8 +9189,7 @@ final class FeedStore: ObservableObject {
             nodeHex = (obj["node"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         }
         guard nodeHex.count == 64 else { return }
-        let announcer = read.sender   // empty = the open could not attribute the envelope to a key
-        // A contact RE-ANNOUNCED a circle relay. Reactivating a deactivated/forgotten entry is allowed
+                // A contact RE-ANNOUNCED a circle relay. Reactivating a deactivated/forgotten entry is allowed
         // ONLY when the announce comes from the relay's OWNER — the announced id is one of the sender's
         // own authorized device ids (their in-app relay; that's what lets your Mac's relay come back on
         // your iPhone when the Mac itself re-announces it), or their account id (a legacy account-id
@@ -9237,15 +9236,13 @@ final class FeedStore: ObservableObject {
             guard let e = RelayMailboxStore.shared.entries[lower] else { return false }
             return !(e.httpUrls ?? []).isEmpty || !(e.derpUrl ?? "").isEmpty || !(e.turnUrls ?? []).isEmpty
         }()
-        let trustedAnnouncer = !announcer.isEmpty && (isOwnDeviceHex(announcer)
-            || RelayAnnounceTrust.senderOwnsRelay(senderHex: announcer, relayHex: lower, deviceIds: deviceIdsCache))
         // Parity with the core rule: an announce never re-points a relay we already hold endpoints for
         // (the relay's own published interface re-teaches a rotated address); it may only introduce a new one.
         let mayChangeEndpoints = !heldEndpoints
         if !mayChangeEndpoints {
             announcedUrls = []; announcedToken = ""; announcedDerp = nil; announcedTurn = []
         }
-        announcedUrls = announcedUrls.filter { RelayAnnounceTrust.acceptableHttpUrl($0, fromOwner: trustedAnnouncer) }
+        announcedUrls = announcedUrls.filter { RelayAnnounceTrust.acceptableHttpUrl($0) }
         if let d = announcedDerp, !RelayAnnounceTrust.acceptableDerpUrl(d) { announcedDerp = nil }
         announcedTurn = announcedTurn.filter { RelayAnnounceTrust.acceptableTurnUrl($0) }
         announcedRelayNodes.insert(lower)
@@ -9360,7 +9357,7 @@ final class FeedStore: ObservableObject {
                   // never adopt a doc whose node field disagrees with who we asked.
                   (obj["node"] as? String)?.lowercased() == lower,
                   // The relay describes itself, but its URLs still get the same vetting as an announce.
-                  let urls = (obj["urls"] as? [String])?.filter({ RelayAnnounceTrust.acceptableHttpUrl($0, fromOwner: true) }),
+                  let urls = (obj["urls"] as? [String])?.filter({ RelayAnnounceTrust.acceptableHttpUrl($0) }),
                   !urls.isEmpty,
                   let token = obj["token"] as? String, !token.isEmpty
             else { return }

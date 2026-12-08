@@ -37,6 +37,7 @@ final class HavenAppDelegate: NSObject, UIApplicationDelegate {
         // incoming call answered from the CallKit screen can connect without the user first
         // opening the app. (Previously configure() only ran when the SwiftUI view appeared.)
         Task { @MainActor in FeedStore.shared.configureForCurrentIdentity() }   // seeded or seedless (S4)
+        Task { @MainActor in await RelayMailboxStore.shared.migratePublicHttpUrls() }   // public http relay URLs -> https where it answers
         // PushKit REQUIRES its registry to exist by the end of didFinishLaunching: a VoIP push
         // that launches the killed app in the BACKGROUND never renders a view, so the old
         // `.onAppear`-only startVoip() meant no registry existed, the queued call push had
@@ -128,6 +129,7 @@ final class HavenAppDelegate: NSObject, NSApplicationDelegate {
         // behind, and make sure this run's connectors die with the app (quit or crash).
         MainActor.assumeIsolated { CloudflaredTunnel.shared.installLifecycleGuards() }
         Task { @MainActor in FeedStore.shared.configureForCurrentIdentity() }   // seeded or seedless (S4)
+        Task { @MainActor in await RelayMailboxStore.shared.migratePublicHttpUrls() }   // public http relay URLs -> https where it answers
         // Resume serving as a circle relay if the user left it on (mirrors iOS startIfEnabled).
         Task { @MainActor in RelayHost.shared.startIfEnabled() }
     }

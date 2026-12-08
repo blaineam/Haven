@@ -32,11 +32,31 @@ protocol StateKeyStoring {
     func create(_ key: Data) -> Bool
 }
 
-/// The sealing primitives (production: the core's `sealState` / `openState` / `stateIsSealed`).
+/// What the Keychain said about the sealing record ({sealedOnce, generation}).
+enum StateGenerationRead: Equatable {
+    case found(sealedOnce: Bool, generation: UInt64)
+    /// errSecItemNotFound: this device never recorded one (an install that predates generations).
+    case notFound
+    /// Locked / erroring: the answer is unknown, so the state is neither loaded nor written.
+    case unavailable
+}
+
+protocol StateGenerationStoring {
+    func read() -> StateGenerationRead
+    func write(sealedOnce: Bool, generation: UInt64) -> Bool
+}
+
+/// The sealing primitives (production: the core's `sealState` / `openState` / `stateIsSealed`, plus
+/// the generation-numbered `sealStateGen` / `openStateGen` / `stateLoadCheck`).
 struct StateSealer {
     var seal: (_ key: Data, _ plaintext: Data) throws -> Data
     var open: (_ key: Data, _ sealed: Data) -> Data?
     var isSealed: (_ bytes: Data) -> Bool
+    /// Anti-rollback form. All three present = the live state file uses it; absent = the original form only.
+    var sealGen: ((_ key: Data, _ plaintext: Data, _ generation: UInt64) throws -> Data)? = nil
+    var openGen: ((_ key: Data, _ sealed: Data) -> (generation: UInt64, plaintext: Data)?)? = nil
+    /// 0 use, 1 migrate plaintext, 2 refuse (downgrade), 3 refuse (rollback).
+    var check: ((_ fileIsSealed: Bool, _ openedGeneration: Int64, _ stored: UInt64, _ sealedOnce: Bool) -> UInt8)? = nil
 }
 
 enum StateLoad: Equatable {
@@ -53,6 +73,8 @@ enum StateLoad: Equatable {
 final class StateAtRest: @unchecked Sendable {
     let sealer: StateSealer
     let keys: StateKeyStoring
+    /// The {sealedOnce, generation} record; nil = no anti-rollback (the original behaviour).
+    var generations: StateGenerationStoring?
     var makeKey: () -> Data? = StateAtRest.randomKey
     /// Applied to every file written (backup exclusion etc.). Default: nothing.
     var afterWrite: (URL) -> Void = { _ in }
@@ -85,6 +107,13 @@ final class StateAtRest: @unchecked Sendable {
     /// Files moved aside because they could not be opened (kept for recovery; a factory reset removes them).
     static func isSetAsideFileName(_ name: String) -> Bool { name.hasPrefix("haven-feed.unreadable-") }
 
+    /// Only the live engine state carries a generation (the shelves and side files are written in
+    /// other orders, so a single counter would call their older copies "rolled back").
+    private func usesGenerations(_ url: URL) -> Bool {
+        generations != nil && sealer.sealGen != nil && sealer.openGen != nil && sealer.check != nil
+            && url.lastPathComponent == "haven-feed.json"
+    }
+
     // MARK: Load
 
     func load(_ url: URL) -> StateLoad {
@@ -93,9 +122,32 @@ final class StateAtRest: @unchecked Sendable {
         // A file that exists but won't read is protected data on a locked device (or an I/O error):
         // booting on "no state" would let the next export overwrite it.
         guard let raw = try? Data(contentsOf: url) else { return .unavailable }
-        guard sealer.isSealed(raw) else { return .plaintext(raw, wasSealed: false) }
+        let gen = usesGenerations(url)
+        var record: (once: Bool, generation: UInt64) = (false, 0)
+        if gen, let g = generations {
+            switch g.read() {
+            case .found(let once, let n): record = (once, n)
+            case .notFound: record = (false, 0)
+            case .unavailable: return .unavailable
+            }
+        }
+        guard sealer.isSealed(raw) else {
+            if gen, let check = sealer.check, check(false, -1, record.generation, record.once) != 1 {
+                return .unavailable   // plaintext where this device sealed before: a downgrade, never imported
+            }
+            return .plaintext(raw, wasSealed: false)
+        }
         switch keys.read() {
         case .found(let key):
+            if gen, let openGen = sealer.openGen, let check = sealer.check {
+                guard let opened = openGen(key, raw) else {
+                    return setAside(url).map { .setAside(movedTo: $0) } ?? .unavailable
+                }
+                if check(true, Int64(clamping: opened.generation), record.generation, record.once) != 0 {
+                    return .unavailable   // older than what this device last wrote: a rollback, never imported
+                }
+                return .plaintext(opened.plaintext, wasSealed: true)
+            }
             if let plain = sealer.open(key, raw) { return .plaintext(plain, wasSealed: true) }
             return setAside(url).map { .setAside(movedTo: $0) } ?? .unavailable
         case .notFound:
@@ -111,6 +163,7 @@ final class StateAtRest: @unchecked Sendable {
         guard let raw = try? Data(contentsOf: url) else { return nil }
         guard sealer.isSealed(raw) else { return raw }
         guard case .found(let key) = keys.read() else { return nil }
+        if let openGen = sealer.openGen, let o = openGen(key, raw) { return o.plaintext }
         return sealer.open(key, raw)
     }
 
@@ -121,7 +174,19 @@ final class StateAtRest: @unchecked Sendable {
     @discardableResult
     func write(_ plaintext: Data, to url: URL) -> Bool {
         guard let key = currentOrNewKey(in: url.deletingLastPathComponent()) else { return false }
-        guard let sealed = try? sealer.seal(key, plaintext) else { return false }
+        let gen = usesGenerations(url)
+        var nextGeneration: UInt64 = 0
+        if gen, let g = generations {
+            switch g.read() {
+            case .found(_, let n): nextGeneration = n &+ 1
+            case .notFound: nextGeneration = 1
+            case .unavailable: return false
+            }
+        }
+        let sealedOrNil: Data?
+        if gen, let sealGen = sealer.sealGen { sealedOrNil = try? sealGen(key, plaintext, nextGeneration) }
+        else { sealedOrNil = try? sealer.seal(key, plaintext) }
+        guard let sealed = sealedOrNil else { return false }
         let fm = FileManager.default
         let tmp = url.deletingLastPathComponent()
             .appendingPathComponent(".\(url.lastPathComponent).sealing-\(UUID().uuidString)")
@@ -135,7 +200,8 @@ final class StateAtRest: @unchecked Sendable {
         lock.lock(); let needsCheck = !verified.contains(destKey); lock.unlock()
         if needsCheck {
             guard let back = try? Data(contentsOf: tmp), sealer.isSealed(back),
-                  let opened = sealer.open(key, back), opened == plaintext else {
+                  let opened = (gen ? sealer.openGen?(key, back)?.plaintext : nil) ?? sealer.open(key, back),
+                  opened == plaintext else {
                 try? fm.removeItem(at: tmp)
                 return false
             }
@@ -145,6 +211,9 @@ final class StateAtRest: @unchecked Sendable {
             return false
         }
         if needsCheck { lock.lock(); verified.insert(destKey); lock.unlock() }
+        // Record what landed. If this fails the file is one generation ahead of the record, which the
+        // load rule accepts; the next save reuses that number.
+        if gen { _ = generations?.write(sealedOnce: true, generation: nextGeneration) }
         afterWrite(url)
         return true
     }

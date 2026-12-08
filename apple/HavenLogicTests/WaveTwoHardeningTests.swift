@@ -239,30 +239,37 @@ final class RelayAnnounceTrustTests: XCTestCase {
 
     func testAnnouncedHttpUrlsMustBeHttpsOnPublicHosts() {
         for ok in ["https://relay.example.com", "https://relay.example.com:8443/base", "https://93.184.216.34"] {
-            XCTAssertTrue(RelayAnnounceTrust.acceptableHttpUrl(ok, fromOwner: false), ok)
+            XCTAssertTrue(RelayAnnounceTrust.acceptableHttpUrl(ok), ok)
         }
-        for bad in ["http://relay.example.com", "http://93.184.216.34", "https://127.0.0.1", "https://localhost:8080",
+        for bad in ["http://relay.example.com", "http://93.184.216.34", "http://192.168.4.20:8765", "http://10.0.0.10:8765",
+                    "http://127.0.0.1:8765", "https://127.0.0.1", "https://localhost:8080",
                     "https://169.254.169.254/latest", "https://10.0.0.5", "https://192.168.1.2", "https://[::1]",
                     "https://[fe80::1]", "https://0.0.0.0", "https://2130706433", "file:///etc/passwd",
                     "ftp://example.com", "https://user:pw@example.com", "https://", "not a url", "https://printer.internal"] {
-            XCTAssertFalse(RelayAnnounceTrust.acceptableHttpUrl(bad, fromOwner: false), bad)
-            XCTAssertFalse(RelayAnnounceTrust.acceptableHttpUrl(bad, fromOwner: true) && !bad.hasPrefix("http://") , bad)
+            XCTAssertFalse(RelayAnnounceTrust.acceptableHttpUrl(bad), bad)
         }
     }
 
-    func testTheOwnerMayAnnouncePlainHttpOnlyOnAPrivateLanAddress() {
-        XCTAssertTrue(RelayAnnounceTrust.acceptableHttpUrl("http://192.168.4.20:8765", fromOwner: true))
-        XCTAssertTrue(RelayAnnounceTrust.acceptableHttpUrl("http://10.0.0.10:8765", fromOwner: true))
-        XCTAssertFalse(RelayAnnounceTrust.acceptableHttpUrl("http://192.168.4.20:8765", fromOwner: false))
-        XCTAssertFalse(RelayAnnounceTrust.acceptableHttpUrl("http://relay.example.com", fromOwner: true), "names are https only")
-        XCTAssertFalse(RelayAnnounceTrust.acceptableHttpUrl("http://169.254.169.254", fromOwner: true), "metadata is never a LAN relay")
-        XCTAssertFalse(RelayAnnounceTrust.acceptableHttpUrl("http://127.0.0.1:8765", fromOwner: true))
+    func testPlainHttpIsOnlyForARelayTheUserAddedDirectly() {
+        XCTAssertTrue(RelayAnnounceTrust.acceptableHttpUrl("http://192.168.4.20:8765", userAdded: true))
+        XCTAssertTrue(RelayAnnounceTrust.acceptableHttpUrl("http://10.0.0.10:8765", userAdded: true))
+        XCTAssertTrue(RelayAnnounceTrust.acceptableHttpUrl("http://127.0.0.1:8765", userAdded: true))
+        XCTAssertTrue(RelayAnnounceTrust.acceptableHttpUrl("http://localhost:8765", userAdded: true))
+        XCTAssertFalse(RelayAnnounceTrust.acceptableHttpUrl("http://relay.example.com", userAdded: true), "a public host is https only")
+        XCTAssertFalse(RelayAnnounceTrust.acceptableHttpUrl("http://169.254.169.254", userAdded: true), "metadata is never a relay")
     }
 
-    func testAHandPastedLocalRelayMayUseLoopback() {
-        XCTAssertTrue(RelayAnnounceTrust.acceptableHttpUrl("http://127.0.0.1:8765", fromOwner: true, allowLoopback: true))
-        XCTAssertTrue(RelayAnnounceTrust.acceptableHttpUrl("http://localhost:8765", fromOwner: true, allowLoopback: true))
-        XCTAssertFalse(RelayAnnounceTrust.acceptableHttpUrl("http://169.254.169.254", fromOwner: true, allowLoopback: true))
+    func testStoredPublicHttpUrlsUpgradeWhenHttpsAnswersAndNeverLoseTheRelay() {
+        XCTAssertEqual(RelayAnnounceTrust.httpsCandidate(for: "http://relay.example.com:8443/x"), "https://relay.example.com:8443/x")
+        XCTAssertEqual(RelayAnnounceTrust.httpsCandidate(for: "http://relay.example.com:80"), "https://relay.example.com")
+        XCTAssertNil(RelayAnnounceTrust.httpsCandidate(for: "https://relay.example.com"))
+        XCTAssertNil(RelayAnnounceTrust.httpsCandidate(for: "http://192.168.1.5:8765"), "private hosts are left alone")
+        XCTAssertNil(RelayAnnounceTrust.httpsCandidate(for: "http://127.0.0.1:8765"))
+        let stored = ["http://a.example.com", "http://b.example.com", "http://192.168.1.5:8765", "https://a.example.com"]
+        let out = RelayAnnounceTrust.migrateStoredUrls(stored) { $0 == "https://a.example.com" }
+        XCTAssertEqual(out, ["https://a.example.com", "http://b.example.com", "http://192.168.1.5:8765"],
+                       "a.example upgraded and deduped; b stays http (does not answer https); LAN untouched")
+        XCTAssertFalse(RelayAnnounceTrust.migrateStoredUrls(stored) { _ in false }.isEmpty, "never empties a relay")
     }
 
     func testDerpAndTurnNeedPublicHosts() {
@@ -274,5 +281,111 @@ final class RelayAnnounceTrustTests: XCTestCase {
         XCTAssertFalse(RelayAnnounceTrust.acceptableTurnUrl("turn:10.0.0.4:3478"))
         XCTAssertFalse(RelayAnnounceTrust.acceptableTurnUrl("turn:127.0.0.1"))
         XCTAssertFalse(RelayAnnounceTrust.acceptableTurnUrl("stun:turn.example.com:3478"))
+    }
+}
+
+/// Generation-numbered state (HSS2): rollback and downgrade are refused, old HSS1 files still migrate.
+final class StateGenerationTests: XCTestCase {
+    private var dir: URL!
+    private final class Keys: StateKeyStoring {
+        var stored: Data?
+        func read() -> StateKeyRead { stored.map { .found($0) } ?? .notFound }
+        func create(_ key: Data) -> Bool { stored = key; return true }
+    }
+    private final class Gens: StateGenerationStoring {
+        var rec: StateGenerationRead = .notFound
+        var unavailable = false
+        func read() -> StateGenerationRead { unavailable ? .unavailable : rec }
+        func write(sealedOnce: Bool, generation: UInt64) -> Bool { rec = .found(sealedOnce: sealedOnce, generation: generation); return true }
+    }
+    // HSS1: "H1" + xor; HSS2: "H2" + 8-byte gen + xor.
+    private static func x(_ p: Data, _ k: Data) -> Data { Data(p.enumerated().map { $0.element ^ k[$0.offset % k.count] }) }
+    private static let sealer = StateSealer(
+        seal: { k, p in Data("H1".utf8) + x(p, k) },
+        open: { k, s in s.starts(with: Data("H1".utf8)) ? x(s.dropFirst(2), k) : nil },
+        isSealed: { $0.starts(with: Data("H1".utf8)) || $0.starts(with: Data("H2".utf8)) },
+        sealGen: { k, p, g in Data("H2".utf8) + withUnsafeBytes(of: g.bigEndian) { Data($0) } + x(p, k) },
+        openGen: { k, s in
+            if s.starts(with: Data("H2".utf8)), s.count >= 10 {
+                let g = s.dropFirst(2).prefix(8).reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
+                return (g, x(s.dropFirst(10), k))
+            }
+            if s.starts(with: Data("H1".utf8)) { return (0, x(s.dropFirst(2), k)) }
+            return nil
+        },
+        check: { sealed, opened, stored, once in
+            if !sealed { return (once || stored > 0) ? 2 : 1 }
+            if opened < 0 { return 2 }
+            return UInt64(opened) < stored ? 3 : 0
+        })
+    override func setUpWithError() throws {
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent("gen-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+    override func tearDownWithError() throws { try? FileManager.default.removeItem(at: dir) }
+    private var live: URL { dir.appendingPathComponent("haven-feed.json") }
+    private func vault(_ k: Keys, _ g: Gens) -> StateAtRest {
+        let v = StateAtRest(sealer: Self.sealer, keys: k)
+        v.generations = g
+        v.makeKey = { Data((0..<32).map { UInt8($0 &+ 1) }) }
+        return v
+    }
+    private let plain = Data(#"{"v":3}"#.utf8)
+
+    func testEachSaveAdvancesTheGenerationAndLoadsBack() throws {
+        let k = Keys(), g = Gens(), v = vault(k, g)
+        XCTAssertTrue(v.write(plain, to: live))
+        XCTAssertEqual(g.rec, .found(sealedOnce: true, generation: 1))
+        XCTAssertTrue(v.write(plain, to: live))
+        XCTAssertEqual(g.rec, .found(sealedOnce: true, generation: 2))
+        XCTAssertEqual(v.load(live), .plaintext(plain, wasSealed: true))
+    }
+
+    func testOldHss1FileStillMigratesAndThenSealsAsHss2() throws {
+        let k = Keys(), g = Gens(), v = vault(k, g)
+        XCTAssertTrue(v.write(plain, to: live))
+        let key = try XCTUnwrap(k.stored)
+        try Self.sealer.seal(key, plain).write(to: live)         // an HSS1 file from an older build
+        g.rec = .notFound
+        XCTAssertEqual(v.load(live), .plaintext(plain, wasSealed: true))
+        XCTAssertTrue(v.write(plain, to: live))
+        XCTAssertTrue(try Data(contentsOf: live).starts(with: Data("H2".utf8)))
+    }
+
+    func testLegacyPlaintextMigratesOnlyBeforeTheFirstSealing() throws {
+        let k = Keys(), g = Gens(), v = vault(k, g)
+        try plain.write(to: live)
+        XCTAssertEqual(v.load(live), .plaintext(plain, wasSealed: false))
+        g.rec = .found(sealedOnce: true, generation: 3)
+        XCTAssertEqual(v.load(live), .unavailable, "plaintext after this device sealed = downgrade, refused")
+    }
+
+    func testAnOlderFileIsRefusedAsARollbackAndNeverOverwritten() throws {
+        let k = Keys(), g = Gens(), v = vault(k, g)
+        XCTAssertTrue(v.write(plain, to: live))
+        let old = try Data(contentsOf: live)                    // generation 1
+        XCTAssertTrue(v.write(Data(#"{"v":4}"#.utf8), to: live)) // generation 2
+        try old.write(to: live)                                 // attacker restores the old file
+        XCTAssertEqual(v.load(live), .unavailable)
+        XCTAssertEqual(try Data(contentsOf: live), old, "not moved aside or replaced")
+    }
+
+    func testUnknownGenerationRecordNeitherLoadsNorWrites() throws {
+        let k = Keys(), g = Gens(), v = vault(k, g)
+        XCTAssertTrue(v.write(plain, to: live))
+        let before = try Data(contentsOf: live)
+        g.unavailable = true
+        XCTAssertEqual(v.load(live), .unavailable)
+        XCTAssertFalse(v.write(plain, to: live))
+        XCTAssertEqual(try Data(contentsOf: live), before)
+    }
+
+    func testOtherFilesKeepTheOriginalFormAndNoGeneration() throws {
+        let k = Keys(), g = Gens(), v = vault(k, g)
+        let side = dir.appendingPathComponent("haven-scheduled.json")
+        XCTAssertTrue(v.write(plain, to: side))
+        XCTAssertEqual(g.rec, .notFound)
+        XCTAssertTrue(try Data(contentsOf: side).starts(with: Data("H1".utf8)))
+        XCTAssertEqual(v.readPlaintext(side), plain)
     }
 }

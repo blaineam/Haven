@@ -1611,6 +1611,33 @@ final class RelayMailboxStore: ObservableObject {
     }
 
     /// Record a relay's plain-HTTP media interface (from our own host start, or a sealed announce).
+    /// Launch-time migration: a public host stored with plain `http://` is moved to `https://` once that
+    /// host answers TLS, and the http entry is dropped. The relay entry itself is always kept; a URL
+    /// that does not answer https stays as stored. Private/loopback http (a relay the user added
+    /// directly) is never touched.
+    func migratePublicHttpUrls() async {
+        for (hex, e) in entries {
+            guard let urls = e.httpUrls, urls.contains(where: { RelayAnnounceTrust.httpsCandidate(for: $0) != nil }) else { continue }
+            var answers: [String: Bool] = [:]
+            for u in urls { if let h = RelayAnnounceTrust.httpsCandidate(for: u), answers[h] == nil { answers[h] = await Self.answersTLS(h) } }
+            let migrated = RelayAnnounceTrust.migrateStoredUrls(urls) { answers[$0] ?? false }
+            guard migrated != urls, !migrated.isEmpty, var cur = entries[hex], cur.httpUrls == urls else { continue }
+            cur.httpUrls = migrated
+            entries[hex] = cur
+            persistEntries()
+            objectWillChange.send()
+        }
+    }
+
+    /// True when `url` completes a TLS handshake and returns any HTTP answer (the status is irrelevant).
+    private static func answersTLS(_ url: String) async -> Bool {
+        guard !HavenNet.httpOffline, let u = URL(string: url) else { return false }
+        var req = URLRequest(url: u, timeoutInterval: 6)
+        req.httpMethod = "HEAD"
+        guard let (_, resp) = try? await HavenHTTP.session.data(for: req) else { return false }
+        return resp is HTTPURLResponse
+    }
+
     func setHttpInterface(_ hex: String, urls: [String], token: String) {
         ensureEntry(hex, activate: true)
         guard var e = entries[hex] else { return }

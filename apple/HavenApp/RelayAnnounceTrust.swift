@@ -11,8 +11,7 @@ import Darwin
 ///   * a relay whose endpoints we already hold is updated only by its OWNER (the announced id is the
 ///     sender's own id or one of the sender's own authorized devices) or by one of MY devices;
 ///   * announced HTTP media URLs must be `https://` on a host that is not a private/loopback/link-local
-///     IP literal; the OWNER may also announce plain `http://` on an RFC1918 LAN address (the in-app
-///     relay's same-network fast path);
+///     IP literal; plain `http://` is accepted only for a relay the user added directly;
 ///   * DERP must be `https://` and TURN `turn:`/`turns:` on such a host.
 /// A relay we have never held an interface for may be learned from any member (pooling), subject to
 /// the URL rules. Pasting a relay by hand (the user's own action) is checked by `acceptableHttpUrl`
@@ -67,24 +66,46 @@ enum RelayAnnounceTrust {
         return true
     }
 
-    /// Whether one announced (or pasted) HTTP media URL is acceptable.
-    static func acceptableHttpUrl(_ s: String, fromOwner: Bool, allowLoopback: Bool = false) -> Bool {
+    /// Whether one HTTP media URL is acceptable. Announced URLs (another member's frame 19, a relay's
+    /// own published interface) must be `https://` on a public host. Only a relay the USER added
+    /// directly (`userAdded`, e.g. pasted in Settings) may also use plain `http://` on a private LAN
+    /// address or loopback (a relay on this network or this machine).
+    static func acceptableHttpUrl(_ s: String, userAdded: Bool = false) -> Bool {
         guard let u = URL(string: s.trimmingCharacters(in: .whitespacesAndNewlines)),
               let scheme = u.scheme?.lowercased(), let host = u.host, !host.isEmpty,
               u.user == nil, u.password == nil else { return false }
-        if allowLoopback {
-            let h = host.lowercased()
-            if h == "localhost" || ipv4(h).map({ UInt32(bigEndian: $0.s_addr) >> 24 == 127 }) == true || h == "::1" || h == "[::1]" {
-                return scheme == "http" || scheme == "https"
-            }
+        let h = host.lowercased()
+        if scheme == "https" { return hostIsPublic(host) }
+        guard scheme == "http", userAdded else { return false }
+        if h == "localhost" || h == "::1" || h == "[::1]" { return true }
+        guard let a = ipv4(h) else { return false }
+        return UInt32(bigEndian: a.s_addr) >> 24 == 127 || isPrivateLAN(a)
+    }
+
+    // MARK: Migration of stored plain-http URLs
+
+    /// The `https://` form of a stored `http://` URL on a PUBLIC host (same host and port), or nil when
+    /// the URL is already https, is not http, or names a private/loopback/link-local host (those are
+    /// left exactly as stored: they can only be a relay the user added directly).
+    static func httpsCandidate(for s: String) -> String? {
+        guard var c = URLComponents(string: s.trimmingCharacters(in: .whitespacesAndNewlines)),
+              c.scheme?.lowercased() == "http", let host = c.host, !host.isEmpty, hostIsPublic(host) else { return nil }
+        c.scheme = "https"
+        if c.port == 80 { c.port = nil }
+        return c.string
+    }
+
+    /// Upgrade stored URLs: each public `http://` URL is replaced by its `https://` form once
+    /// `answersHttps` says that host answers, and the http entry is dropped. A URL that cannot be
+    /// upgraded stays as it was (a relay is never lost), and duplicates are removed.
+    static func migrateStoredUrls(_ urls: [String], answersHttps: (String) -> Bool) -> [String] {
+        var out: [String] = []
+        for u in urls {
+            var use = u
+            if let https = httpsCandidate(for: u), answersHttps(https) { use = https }
+            if !out.contains(use) { out.append(use) }
         }
-        switch scheme {
-        case "https": return hostIsPublic(host)
-        case "http":
-            guard fromOwner, let a = ipv4(host.lowercased()) else { return false }
-            return isPrivateLAN(a)
-        default: return false
-        }
+        return out
     }
 
     static func acceptableDerpUrl(_ s: String) -> Bool {

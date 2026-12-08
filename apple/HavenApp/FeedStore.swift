@@ -410,6 +410,10 @@ final class FeedStore: ObservableObject {
         if on {
             // Foregrounding is activity — you just came back to look at something.
             bumpActivity()
+            // Whatever landed while we were away (silent-push wake, BG refresh) may have been
+            // stored without a publish: re-read what is on screen now, not on the next navigation.
+            invalidateMessagesCache()
+            refresh()
             #if os(iOS)
             // Background launches never open Multipeer (see bringOnline). Give nearby a short
             // discovery window now that someone is actually looking — same 12s budget as cold start.
@@ -2169,6 +2173,31 @@ final class FeedStore: ObservableObject {
         } else {
             for k in messagesCache.keys { messagesStale.insert(k); messagesGeneration[k, default: 0] &+= 1 }
         }
+        scheduleWatchedMessagesReload()
+    }
+
+    /// Circles whose snapshot a view body read recently, with the read time (ms). Marking a
+    /// snapshot stale used to rely on the NEXT body evaluation to notice and re-read, but a view
+    /// only re-evaluates when something publishes, and several ingest paths invalidate without
+    /// publishing (a push-inbox ingest of a non-active circle, a sibling-device merge, a block).
+    /// The thread then sat stale until the user navigated away and back. A circle somebody is
+    /// looking at now re-reads itself on invalidation; unwatched circles stay lazy.
+    private var messagesWatchedAt: [String: UInt64] = [:]
+    private var watchedReloadPending = false
+    /// Coalesced (one pass per ~120 ms burst). `scheduleMessagesLoad` dedupes in-flight reads and
+    /// `storeMessages` publishes only on a real change, so an unchanged re-read costs no view
+    /// update and no scroll movement.
+    private func scheduleWatchedMessagesReload() {
+        guard !watchedReloadPending, engine != nil else { return }
+        watchedReloadPending = true
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            guard let self else { return }
+            self.watchedReloadPending = false
+            let due = WatchedReload.circlesToReload(stale: self.messagesStale, watchedAt: self.messagesWatchedAt,
+                                           activeCircleId: self.activeCircleId, nowMs: self.now())
+            for cid in due { self.scheduleMessagesLoad(cid) }
+        }
     }
     /// Store a freshly-read feed for a circle and publish when it changed. Bounded so many DM
     /// circles don't pin decoded feeds forever.
@@ -2272,6 +2301,7 @@ final class FeedStore: ObservableObject {
     func messages(in circleId: String) -> [FeedItemFfi] {
         maybePurgeExpiredMedia(circleId, retention: CircleSettingsStore.shared.retentionSecs(circleId))
         let hit = messagesCache[circleId]
+        messagesWatchedAt[circleId] = now()
         if hit == nil || messagesStale.contains(circleId) { scheduleMessagesLoad(circleId) }
         let all = hit?.items ?? []
         guard let cutoff = dmClearedBefore[circleId] else { return all }

@@ -908,6 +908,16 @@ object HavenNet : InboundListener {
         nextSyncDueMs = 0
         nextPollDueMs = 0
     }
+    /** Back on screen after a wake: whatever a background sync (FCM wake, worker) ingested may have
+     *  moved state while nothing was composed. One re-read of the feed + circle caches and a debounced
+     *  activity pull, so the visible screen shows it now instead of after a tab hop. Cheap: the
+     *  version bumps are state writes, the activity pull is already debounced and change-guarded. */
+    fun refreshVisibleViews() {
+        if (!::social.isInitialized || !started.value) return
+        bumpCircles()   // re-reads circlesCache, then bumps circlesVersion
+        scope.launch(Dispatchers.Main) { feedVersion.value++ }
+        ActivityStore.poke(social)
+    }
     /** Mark "a user is actively LOOKING" without forcing any work: the idle stretch resets, and
      *  an already-stretched due time is clamped down to the tight base — so the next pass runs at
      *  real active cadence, but nothing runs early. QA `dump` uses this (docs/QA.md "qa-cmd v2"):

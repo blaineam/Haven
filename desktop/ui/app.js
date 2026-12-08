@@ -10497,6 +10497,13 @@ async function boot() {
     try { await applyChanged(); } finally { changeRunning = false; }
   };
   const fireChanged = () => { changePending = null; onChanged(); };
+  // Back on screen (window restored, tab un-hidden, laptop woken): the engine kept ingesting
+  // while the webview was throttled or hidden, and a "changed" event fired into a suspended page
+  // can be dropped. Re-read once through the same coalesced path instead of waiting for the
+  // next event or a view switch.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && !changePending) changePending = setTimeout(fireChanged, 150);
+  });
   // This browser was removed from the account on another device (the engine saw the account's
   // roster without it). Nothing here will update again, so forget everything and say why on
   // the link screen it returns to. Before this the page sat on what it had, with no way out.

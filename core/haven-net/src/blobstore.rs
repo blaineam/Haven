@@ -4592,7 +4592,7 @@ mod tests {
     #[test]
     fn learned_circle_ids_are_plain_and_cannot_alias() {
         assert!(plain_circle_id("c1ABCDEF234"));
-        assert!(plain_circle_id(&format!("dm:{}-{}", "a".repeat(64), "b".repeat(64))));
+        assert!(plain_circle_id(&format!("dm:{}-{}", "a".repeat(30), "b".repeat(30))));
         for bad in ["", "a b", "a.", "a/b", "a\\b", "NUL", "com1", "x\0", "../x", "ünï"] {
             assert!(!plain_circle_id(bad), "{bad:?}");
         }

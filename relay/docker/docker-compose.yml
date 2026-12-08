@@ -56,6 +56,11 @@ services:
       - SETGID
     security_opt:
       - no-new-privileges:true
+    # The image's filesystem is read-only: the relay writes only to the /data volume and to a
+    # small in-memory /tmp (the quick-tunnel URL file and pipe).
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=32m
     # Same check as the image's HEALTHCHECK, spelled out so it's visible (and tweakable) here.
     healthcheck:
       test: ["CMD", "haven-relay", "health"]

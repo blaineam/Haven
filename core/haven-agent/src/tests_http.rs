@@ -318,7 +318,7 @@ async fn too_many_requests_get_429_with_retry_after() {
 }
 
 #[tokio::test]
-async fn guessing_tokens_is_slowed_and_the_right_token_is_refused_while_locked_out() {
+async fn guessing_tokens_is_slowed_but_the_right_token_is_never_locked_out() {
     let rig = start("guess").await;
     let mut statuses = Vec::new();
     for i in 0..12 {
@@ -327,8 +327,12 @@ async fn guessing_tokens_is_slowed_and_the_right_token_is_refused_while_locked_o
     }
     assert!(statuses.iter().take(8).all(|s| *s == 401));
     assert!(statuses.iter().skip(9).all(|s| *s == 429), "{statuses:?}");
-    // Even the right token waits: the peer is locked out, so guesses cannot be tested in bulk.
-    assert_eq!(get(&rig, "/v1/hello").await.status, 429);
+    // The right token still works: behind a loopback front every client shares one peer address, so
+    // someone else's wrong guesses must not lock the real user out (the token is 256 random bits).
+    assert_eq!(get(&rig, "/v1/hello").await.status, 200);
+    // …and more wrong guesses are still slowed.
+    let r = raw(rig.addr, req("GET", "/v1/hello", &[("Authorization", "Bearer nope")], b"")).await;
+    assert_eq!(r.status, 429);
 }
 
 #[tokio::test]

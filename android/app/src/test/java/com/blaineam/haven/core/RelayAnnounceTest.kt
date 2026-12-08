@@ -28,7 +28,7 @@ class RelayAnnounceTest {
             "token":"tok","addedAt":1700000000123,"derp":" https://derp.example/ ","turn":["turn:t.example:3478","stun:x","turns:t.example:5349"],
             "turnUser":"u","turnPass":"p"}""")!!
         assertEquals(node, a.nodeHex)
-        assertEquals(listOf("https://r.example", "http://10.0.0.2:8080"), a.urls)
+        assertEquals(listOf("https://r.example"), a.urls)   // an announced relay is https only
         assertEquals("tok", a.token)
         assertEquals(1700000000123L, a.addedAt)
         assertEquals("https://derp.example", a.derp)

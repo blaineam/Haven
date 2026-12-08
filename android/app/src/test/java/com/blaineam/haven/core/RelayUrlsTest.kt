@@ -96,4 +96,36 @@ class RelayUrlsTest {
         assertEquals(newDoor, held)
         assertEquals(1, flips)
     }
+
+    @Test fun an_announced_endpoint_must_be_https_and_not_loopback_or_link_local() {
+        assertTrue(RelayUrls.announcedOk("https://relay.example.org:8443"))
+        assertTrue(RelayUrls.announcedOk("https://192.168.1.5:8443"))
+        assertFalse(RelayUrls.announcedOk("http://relay.example.org"))
+        assertFalse(RelayUrls.announcedOk("http://192.168.1.5:8674"))
+        assertFalse(RelayUrls.announcedOk("ftp://relay.example.org"))
+        assertFalse(RelayUrls.announcedOk("https://127.0.0.1:8443"))
+        assertFalse(RelayUrls.announcedOk("https://localhost/x"))
+        assertFalse(RelayUrls.announcedOk("https://[::1]:8443"))
+        assertFalse(RelayUrls.announcedOk("https://169.254.10.20"))
+        assertFalse(RelayUrls.announcedOk("https://[fe80::1]/"))
+        assertFalse(RelayUrls.announcedOk("https://"))
+        assertEquals(listOf("https://a.example"), RelayUrls.announcedOnly(listOf("http://a.example", "https://a.example", "https://a.example")))
+    }
+
+    @Test fun cleartext_is_for_private_or_loopback_addresses_only() {
+        assertTrue(RelayUrls.cleartextAllowed("http://192.168.4.2:8674"))
+        assertTrue(RelayUrls.cleartextAllowed("http://127.0.0.1:8674"))
+        assertFalse(RelayUrls.cleartextAllowed("http://relay.example.org:8674"))
+        assertFalse(RelayUrls.cleartextAllowed("http://203.0.113.9:8674"))
+    }
+
+    @Test fun a_stored_public_http_address_upgrades_only_when_https_answers_and_the_relay_is_kept() {
+        val stored = listOf("http://relay.example.org:8674", "http://192.168.4.2:8674")
+        val up = RelayUrls.upgraded(stored) { it == "https://relay.example.org:8674" }
+        assertEquals(listOf("https://relay.example.org:8674", "http://192.168.4.2:8674"), up)
+        val viaDefaultPort = RelayUrls.upgraded(stored) { it == "https://relay.example.org" }
+        assertEquals(listOf("https://relay.example.org", "http://192.168.4.2:8674"), viaDefaultPort)
+        assertEquals("no answer: nothing is lost", stored, RelayUrls.upgraded(stored) { false })
+        assertEquals(emptyList<String>(), RelayUrls.httpsCandidates("http://10.0.0.5:1"))
+    }
 }

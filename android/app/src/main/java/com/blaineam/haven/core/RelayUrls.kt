@@ -72,4 +72,68 @@ object RelayUrls {
         if (nowMs < replaced.atMs || nowMs - replaced.atMs >= REVERT_GUARD_MS) return false
         return replaced.token == token && replaced.urls.toSet() == announced.toSet()
     }
+
+    // ---- https everywhere ----------------------------------------------------------------------
+
+    private fun hostOf(url: String): String? =
+        runCatching { java.net.URI(url).host }.getOrNull()?.lowercase()?.trim('[', ']')?.takeIf { it.isNotEmpty() }
+
+    private fun v4(host: String): List<Int>? =
+        host.split(".").mapNotNull { it.toIntOrNull() }.takeIf { it.size == 4 && host.split(".").size == 4 && it.all { n -> n in 0..255 } }
+
+    /** Loopback, link-local or unspecified: never a relay another member may point us at. */
+    fun isLoopbackOrLinkLocal(host: String): Boolean {
+        val h = host.lowercase().trim('[', ']')
+        if (h == "localhost" || h.endsWith(".localhost") || h == "::1" || h == "::" || h == "0:0:0:0:0:0:0:1") return true
+        if (h.startsWith("fe8") || h.startsWith("fe9") || h.startsWith("fea") || h.startsWith("feb")) return true   // fe80::/10
+        if (h.startsWith("::ffff:")) return isLoopbackOrLinkLocal(h.removePrefix("::ffff:"))
+        val q = v4(h) ?: return false
+        return q[0] == 127 || q[0] == 0 || (q[0] == 169 && q[1] == 254)
+    }
+
+    /** A private-network address (RFC 1918, unique-local IPv6, or a `.local` name). */
+    fun isPrivateHost(host: String): Boolean {
+        val h = host.lowercase().trim('[', ']')
+        if (h.endsWith(".local")) return true
+        if (h.startsWith("fc") || h.startsWith("fd")) return h.contains(":")
+        val q = v4(h) ?: return false
+        return q[0] == 10 || (q[0] == 172 && q[1] in 16..31) || (q[0] == 192 && q[1] == 168)
+    }
+
+    /** A relay endpoint ANOTHER member announced: https only, and never loopback or link-local. */
+    fun announcedOk(url: String): Boolean {
+        if (!url.startsWith("https://")) return false
+        val host = hostOf(url) ?: return false
+        return !isLoopbackOrLinkLocal(host)
+    }
+
+    fun announcedOnly(urls: List<String>): List<String> = urls.filter(::announcedOk).distinct()
+
+    /** Plain http may carry relay traffic only to a private-network or loopback address. */
+    fun cleartextAllowed(url: String): Boolean {
+        val host = hostOf(url) ?: return false
+        return isPrivateHost(host) || isLoopbackOrLinkLocal(host)
+    }
+
+    /** The https addresses to try for a stored public-host http URL: same authority, then the default port. */
+    fun httpsCandidates(url: String): List<String> {
+        if (!url.startsWith("http://")) return emptyList()
+        val u = runCatching { java.net.URI(url) }.getOrNull() ?: return emptyList()
+        val host = hostOf(url) ?: return emptyList()
+        if (cleartextAllowed(url)) return emptyList()
+        val path = (u.rawPath ?: "").trimEnd('/')
+        val hostPart = if (host.contains(":")) "[$host]" else host
+        val out = ArrayList<String>()
+        if (u.port != -1) out.add("https://$hostPart:${u.port}$path")
+        out.add("https://$hostPart$path")
+        return out.distinct()
+    }
+
+    /**
+     * Upgrade stored http URLs for public hosts to https when that host answers https ([answers] is
+     * the probe), dropping the http form it replaces. An address that does not answer is kept as it
+     * was (the relay is never lost); private and loopback addresses are left alone.
+     */
+    fun upgraded(urls: List<String>, answers: (String) -> Boolean): List<String> =
+        urls.map { u -> httpsCandidates(u).firstOrNull(answers) ?: u }.distinct()
 }

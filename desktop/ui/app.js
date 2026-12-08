@@ -8588,11 +8588,24 @@ function iceServers() {
 // public HTTPS origin (same host as DERP after path-proxy), open a WSS hairpin per peer so
 // media can bipipe over TCP/TLS. Binary frames are opaque; v1 uses a tiny PCM audio bridge
 // when WebRTC ICE fails for that peer.
+function isAnnouncedRelayUrl(u) {
+  let p;
+  try { p = new URL(u); } catch { return false; }
+  if (p.protocol !== "https:") return false;
+  const h = p.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (!h || h === "localhost" || h.endsWith(".localhost") || h === "::1" || h === "::") return false;
+  if (/^fe[89ab]/.test(h)) return false;
+  const q = h.split(".").map(Number);
+  if (q.length === 4 && q.every((n) => Number.isInteger(n))) {
+    if (q[0] === 127 || q[0] === 0 || (q[0] === 169 && q[1] === 254)) return false;
+  }
+  return true;
+}
 function fabricPublicBase() {
   const derp = (window.__havenFabricDerp && window.__havenFabricDerp[0]) || "";
   const u = (derp || "").trim().replace(/\/$/, "");
-  if (u.startsWith("https://") || u.startsWith("http://")) return u;
-  return "";
+  // A relay endpoint announced by another member is https only; never a plain-http or loopback one.
+  return isAnnouncedRelayUrl(u) ? u : "";
 }
 function hairpinWsUrl() {
   const base = fabricPublicBase();

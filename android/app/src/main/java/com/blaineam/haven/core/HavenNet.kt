@@ -5468,7 +5468,8 @@ object HavenNet : InboundListener {
     private fun relayAnnounceJson(nodeHex: String): org.json.JSONObject? {
         val e = relayEntries[nodeHex]
         val addedAt = e?.addedAtMs ?: 0L
-        val hasHttp = e != null && e.httpUrls.isNotEmpty() && e.httpToken.isNotEmpty()
+        val announceUrls = e?.httpUrls?.let { RelayUrls.announcedOnly(it) }.orEmpty()
+        val hasHttp = e != null && announceUrls.isNotEmpty() && e.httpToken.isNotEmpty()
         // Always carry the adoption timestamp so receivers can LWW a stale tombstone. Use the JSON form
         // whenever we have EITHER an HTTP interface or a non-zero adoption stamp; a legacy receiver
         // ignores JSON it can't read as a bare hex (wrong length), so mixed versions stay compatible.
@@ -5476,7 +5477,7 @@ object HavenNet : InboundListener {
         val hasTurn = e != null && e.turnUrls.isNotEmpty()
         if (!(hasHttp || addedAt > 0 || hasDerp || hasTurn)) return null
         return org.json.JSONObject().put("node", nodeHex).put("addedAt", addedAt).apply {
-            if (hasHttp) { put("urls", JSONArray(e.httpUrls)); put("token", e.httpToken) }
+            if (hasHttp) { put("urls", JSONArray(announceUrls)); put("token", e.httpToken) }
             if (hasDerp) put("derp", e.derpUrl)
             if (hasTurn) {
                 put("turn", JSONArray(e.turnUrls))
@@ -5741,7 +5742,7 @@ object HavenNet : InboundListener {
             // never adopt a doc whose node field disagrees with who we asked.
             if (o.optString("node", "").trim().lowercase() != lower) return@launch
             val urls = o.optJSONArray("urls")?.let { a ->
-                (0 until a.length()).mapNotNull { i -> a.optString(i).takeIf { u -> u.startsWith("http") } }
+                (0 until a.length()).mapNotNull { i -> a.optString(i).takeIf { u -> RelayUrls.announcedOk(u) } }
             } ?: emptyList()
             val token = o.optString("token", "")
             if (urls.isEmpty() || token.isEmpty()) return@launch
@@ -5760,7 +5761,7 @@ object HavenNet : InboundListener {
             // Rotated hostname — stop skipping the old cool-down window.
             for (u in urls) httpUrlBad.remove(u)
             val derp = o.optString("derp", "").trim()
-            if (derp.startsWith("http")) {
+            if (RelayUrls.announcedOk(derp)) {
                 relayEntries[lower]?.let { relayEntries[lower] = it.copy(derpUrl = derp.trimEnd('/')) }
             }
             val turn = o.optJSONArray("turn")?.let { a ->
@@ -6103,6 +6104,34 @@ object HavenNet : InboundListener {
             changed = true
         }
         if (changed) saveRelayNodes()
+    }
+
+    /**
+     * Relays stored with a plain-http address for a PUBLIC host move to https when that host answers
+     * https; the http form is dropped, the relay entry stays. An address that does not answer is left
+     * as it was, so no relay is lost. Private and loopback addresses are never touched (a relay the
+     * user added on their own network stays http). Runs off the main thread, once per launch.
+     */
+    private fun upgradeRelayUrlsToHttps() {
+        val pending = relayEntries.values.filter { e -> e.httpUrls.any { RelayUrls.httpsCandidates(it).isNotEmpty() } }
+        if (pending.isEmpty()) return
+        scope.launch(Dispatchers.IO) {
+            val client = okhttp3.OkHttpClient.Builder()
+                .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS).readTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+                .followRedirects(false).followSslRedirects(false).build()
+            val answers = { url: String ->
+                runCatching { client.newCall(okhttp3.Request.Builder().url(url).head().build()).execute().use { true } }.getOrDefault(false)
+            }
+            for (e in pending) {
+                val now = relayEntries[e.hex] ?: continue
+                val next = RelayUrls.upgraded(now.httpUrls, answers)
+                if (next == now.httpUrls) continue
+                relayEntries[e.hex] = (relayEntries[e.hex] ?: continue).copy(httpUrls = next)
+                for (u in next) httpUrlBad.remove(u)
+                saveRelayNodes()
+                Log.i(TAG, "relay ${e.hex.take(8)}: http address upgraded to https")
+            }
+        }
     }
 
     /** ERASE only entries that are BOTH inactive AND unseen > 7 days. Called on launch + the sync timer. */
@@ -10851,6 +10880,7 @@ object HavenNet : InboundListener {
         }
         // Migrate any relay that only exists in relayNodes/the default into a RelayEntry.
         migrateRelayEntries()
+        upgradeRelayUrlsToHttps()
         refreshHavenFabric()
         noteRelayJoins()   // seeds the join snapshot: what we load was introduced in an earlier run
     }

@@ -2279,14 +2279,16 @@ test('calls: hairpin frames are byte-compatible with the phones (7-byte header, 
   assert.equal(app.ev('unpackHairpin(new Uint8Array([9, 0, 0, 0, 0, 0, 0, 1]).buffer)'), null, 'unknown frame type');
 });
 
-test('calls: the hairpin URL is derived from the fabric origin and only for http(s)', async () => {
+test('calls: the hairpin URL is derived from the fabric origin and only for https', async () => {
   const { app } = await boot();
   assert.equal(app.ev('hairpinWsUrl()'), '');
   app.ctx.__havenFabricDerp = ['https://relay.example.com/'];
   assert.equal(app.ev('fabricPublicBase()'), 'https://relay.example.com');
   assert.equal(app.ev('hairpinWsUrl()'), 'wss://relay.example.com/webrtc/hairpin');
   app.ctx.__havenFabricDerp = ['http://10.0.0.5:8080'];
-  assert.equal(app.ev('hairpinWsUrl()'), 'ws://10.0.0.5:8080/webrtc/hairpin');
+  assert.equal(app.ev('hairpinWsUrl()'), '', 'an announced endpoint over plain http is refused');
+  app.ctx.__havenFabricDerp = ['https://10.0.0.5:8080'];
+  assert.equal(app.ev('hairpinWsUrl()'), 'wss://10.0.0.5:8080/webrtc/hairpin');
   app.ctx.__havenFabricDerp = ['ftp://nope'];
   assert.equal(app.ev('hairpinWsUrl()'), '');
 });

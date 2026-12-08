@@ -95,6 +95,8 @@ class HavenNetLocalRulesTest {
         assertTrue("32 lowercase hex chars", Regex("[0-9a-f]{32}").matches(t))
         assertEquals(t, call<String>("relayHttpToken"))
         assertEquals(t, ctx.prefs("haven.contacts").getString("relayHttpToken", null))
+        // an older build's plaintext value is still read (the in-memory copy is dropped first)
+        net.getDeclaredField("relayHttpTokenMem").apply { isAccessible = true }.set(HavenNet, null)
         ctx.prefs("haven.contacts").data["relayHttpToken"] = "fixed"
         assertEquals("fixed", call<String>("relayHttpToken"))
     }

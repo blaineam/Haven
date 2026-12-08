@@ -23,7 +23,11 @@ class ActivityStoreTest {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         ctx = FakeContext()
     }
-    @After fun tearDown() { Dispatchers.resetMain() }
+    @After fun tearDown() {
+        Dispatchers.resetMain()
+        // CircleLock is a singleton other tests expect to start unopened.
+        CircleLock::class.java.getDeclaredField("prefs").apply { isAccessible = true }.set(CircleLock, null)
+    }
 
     /** ActivityStore is a one-shot singleton (`init` ignores a second call); reset it by reflection. */
     private fun boot(prefsInit: FakePrefs.() -> Unit = {}) {
@@ -33,6 +37,7 @@ class ActivityStoreTest {
         // otherwise land in a LATER test and rewrite `rows` under it. Tests call refresh() directly.
         c.getDeclaredField("refreshPending").apply { isAccessible = true }.setBoolean(ActivityStore, true)
         ctx.prefs("haven.activity").prefsInit()
+        CircleLock.init(ctx)   // an unopened lock reads as locked, which hides every row
         ActivityStore.init(ctx)
     }
 

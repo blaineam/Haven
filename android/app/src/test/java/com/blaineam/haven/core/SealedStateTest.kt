@@ -162,13 +162,12 @@ class SealedStateTest {
     }
 
     @Test fun the_load_rule_matches_the_core() {
-        val V = SealedState.Verdict
-        assertEquals(V.MIGRATE_PLAINTEXT, SealedState.checkLoad(false, null, 0, false))
-        assertEquals(V.REFUSE_DOWNGRADE, SealedState.checkLoad(false, null, 3, true))
-        assertEquals(V.REFUSE_DOWNGRADE, SealedState.checkLoad(true, null, 0, false))
-        assertEquals(V.REFUSE_ROLLBACK, SealedState.checkLoad(true, 2, 3, true))
-        assertEquals(V.USE_SEALED, SealedState.checkLoad(true, 3, 3, true))
-        assertEquals(V.USE_SEALED, SealedState.checkLoad(true, 0, 0, false))
+        assertEquals(SealedState.Verdict.MIGRATE_PLAINTEXT, SealedState.checkLoad(false, null, 0, false))
+        assertEquals(SealedState.Verdict.REFUSE_DOWNGRADE, SealedState.checkLoad(false, null, 3, true))
+        assertEquals(SealedState.Verdict.REFUSE_DOWNGRADE, SealedState.checkLoad(true, null, 0, false))
+        assertEquals(SealedState.Verdict.REFUSE_ROLLBACK, SealedState.checkLoad(true, 2, 3, true))
+        assertEquals(SealedState.Verdict.USE_SEALED, SealedState.checkLoad(true, 3, 3, true))
+        assertEquals(SealedState.Verdict.USE_SEALED, SealedState.checkLoad(true, 0, 0, false))
     }
 
     @Test fun each_save_advances_the_generation_and_an_older_file_is_refused() {

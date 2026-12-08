@@ -531,9 +531,13 @@ fn unwrap_entry(me: &Identity, entry: &RecipientKey) -> Option<[u8; 32]> {
 /// opens a given ciphertext is settled when that ciphertext is opened (AEAD again).
 pub fn content_key_from_tail(me: &Identity, tail: &[u8]) -> Option<[u8; 32]> {
     let mine = me.public().node_id_bytes();
+    // A legacy envelope is JSON, read whole. A tail is the middle of a ciphertext, so its first byte
+    // is random and is `{` once in 256 times: only bytes that really parse as an envelope are
+    // taken for one, and anything else is searched for the binary entry like every other tail.
     if tail.first() == Some(&b'{') {
-        let env = SealedEnvelope::from_bytes(tail).ok()?;
-        return env.recipients.iter().filter(|r| r.member == mine).find_map(|r| unwrap_entry(me, r));
+        if let Ok(env) = SealedEnvelope::from_bytes(tail) {
+            return env.recipients.iter().filter(|r| r.member == mine).find_map(|r| unwrap_entry(me, r));
+        }
     }
     // postcard writes a 32-byte `member` as the length 32 and then the bytes.
     let mut needle = [0u8; 33];
@@ -1613,6 +1617,22 @@ mod item_key_tests {
         // The tail and the whole blob name it alike, so the two devices agree on the key's name.
         assert_eq!(sealed_blob_id(tail), sealed_blob_id(&blob));
         assert_eq!(content_key_from_tail(&me, &blob), Some(key));
+    }
+
+    #[test]
+    fn a_tail_that_happens_to_begin_with_a_brace_is_still_read_as_a_tail() {
+        let (friend, me) = (id(1), id(2));
+        let others: Vec<Identity> = (10..30).map(id).collect();
+        let mut members: Vec<&Identity> = vec![&friend, &me];
+        members.extend(others.iter());
+        let plain = vec![7u8; 600_000];
+        let blob = old_blob(&friend, &members, &plain);
+        let mut tail = blob[blob.len() - 64 * 1024..].to_vec();
+        let key = content_key_from_tail(&me, &tail).expect("my entry is within the tail");
+        // Cut from the middle of a ciphertext, the first byte is whatever it is: one tail in 256
+        // starts with `{`, and that is no reason to read the whole blob.
+        tail[0] = b'{';
+        assert_eq!(content_key_from_tail(&me, &tail), Some(key));
     }
 
     #[test]

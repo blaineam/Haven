@@ -94,5 +94,3 @@ web-client/dist-site/
 desktop/src-tauri/web-client/
 __pycache__/
 *.pyc
-__pycache__/
-*.pyc

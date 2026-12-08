@@ -196,11 +196,15 @@ jobs:
         run: |
           ZIG_VER=0.13.0
           curl -fsSL "https://ziglang.org/download/${ZIG_VER}/zig-linux-x86_64-${ZIG_VER}.tar.xz" -o /tmp/zig.tar.xz
+          # The compiler builds the binaries that get signed: refuse one that is not the published one.
+          echo "d45312e61ebcc48032b77bc4cf7fd6915c11fa16e4aad116b66c9468211230ea  /tmp/zig.tar.xz" | sha256sum -c -
           mkdir -p /tmp/zig && tar -xJf /tmp/zig.tar.xz -C /tmp/zig --strip-components=1
           echo "/tmp/zig" >> "$GITHUB_PATH"
       - name: Install cargo-zigbuild + cargo-deb
         if: runner.os == 'Linux'
-        run: cargo install cargo-zigbuild cargo-deb --locked
+        run: |
+          cargo install cargo-zigbuild --version 0.24.1 --locked
+          cargo install cargo-deb --version 3.8.0 --locked
       - name: Build (Linux, musl)
         if: runner.os == 'Linux'
         working-directory: core
@@ -330,7 +334,7 @@ jobs:
         run: |
           node -e "const f='desktop/src-tauri/tauri.conf.json';const c=require('fs');const j=JSON.parse(c.readFileSync(f));j.version='${{ needs.meta.outputs.version }}'.split('-')[0];c.writeFileSync(f,JSON.stringify(j,null,2));"
       - name: Install Tauri CLI
-        run: cargo install tauri-cli --version "^2" --locked
+        run: cargo install tauri-cli --version 2.13.0 --locked
       # Cloudflare Quick Tunnel helper — bundled as Tauri externalBin so hosted relays get a free
       # HTTPS front door without a user-installed cloudflared. Version is CLOUDFLARED_VERSION in
       # cfquicktunnel.rs (fetch script reads it). Always --force so a pin bump never reuses a stale

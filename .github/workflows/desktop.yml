@@ -92,7 +92,7 @@ jobs:
           # and release.yml carries its own third list. Grep them ALL when adding a dep.
 
       - name: Install Tauri CLI
-        run: cargo install tauri-cli --version "^2" --locked
+        run: cargo install tauri-cli --version 2.13.0 --locked
 
       # externalBin: binaries/cloudflared — not committed; must fetch before `cargo tauri build`.
       - name: Fetch cloudflared for this runner

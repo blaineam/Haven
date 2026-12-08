@@ -287,7 +287,7 @@ async fn a_relay_announce_teaches_a_member_the_relay_and_its_interface() {
         let mut p = a.prefs.lock();
         p.ensure_relay_entry(R1, Some("Home"), false, true);
         p.set_relay_added_at(R1, 0);
-        p.set_relay_http(R1, vec!["http://10.0.0.5:8080".into(), "ftp://skip".into()], "tok".into());
+        p.set_relay_http(R1, vec!["https://relay.example:8443".into(), "http://relay.example".into(), "http://10.0.0.5:8080".into(), "https://127.0.0.1:9".into(), "ftp://skip".into()], "tok".into());
         p.set_relay_derp(R1, "https://derp.example/");
         p.set_relay_turn(R1, vec!["turn:t.example:3478".into()], "u", "pw");
     }
@@ -305,7 +305,7 @@ async fn a_relay_announce_teaches_a_member_the_relay_and_its_interface() {
         let p = b.prefs.lock();
         assert!(p.relays[DEFAULT_CIRCLE].contains(&R1.to_string()));
         let e = &p.relay_entries[R1];
-        assert_eq!(e.http_urls, vec!["http://10.0.0.5:8080".to_string()], "only http(s) urls");
+        assert_eq!(e.http_urls, vec!["https://relay.example:8443".to_string()], "an announce teaches https endpoints only (no http, LAN, loopback or other scheme)");
         assert_eq!(e.http_token, "tok");
         assert_eq!(e.derp_url, "https://derp.example");
         assert_eq!((e.turn_urls.clone(), e.turn_user.as_str(), e.turn_pass.as_str()), (vec!["turn:t.example:3478".to_string()], "u", "pw"));
@@ -320,7 +320,7 @@ async fn a_relay_announce_teaches_a_member_the_relay_and_its_interface() {
     {
         let p = b.prefs.lock();
         let e = &p.relay_entries[R1];
-        assert_eq!(e.http_urls, vec!["http://10.0.0.5:8080".to_string()]);
+        assert_eq!(e.http_urls, vec!["https://relay.example:8443".to_string()]);
         assert_eq!(e.http_token, "tok");
         assert_eq!(e.derp_url, "https://derp.example");
     }
@@ -1515,4 +1515,48 @@ fn a_browser_leaves_large_media_on_the_relay_until_it_is_asked_for() {
     e.media_delete_selected(vec!["vid_big".into()]);
     assert!(!e.dyn_state.lock().web_large_asked.contains("vid_big"));
     assert!(!e.media_present("vid_big"));
+}
+
+#[test]
+fn cleartext_public_urls_are_not_active_but_lan_http_added_directly_is() {
+    let (a, _) = pair(130, 131);
+    {
+        let mut p = a.prefs.lock();
+        p.ensure_relay_entry(R1, None, false, true);
+        p.set_relay_http(R1, vec!["http://relay.example".into(), "http://192.168.1.5:8080".into(), "https://relay.example".into()], "t".into());
+    }
+    let (urls, _) = a.prefs.lock().relay_http(R1).unwrap();
+    assert_eq!(urls, vec!["http://192.168.1.5:8080".to_string(), "https://relay.example".to_string()]);
+    // Only a public cleartext URL: the relay has no active HTTP interface (iroh path only), entry kept.
+    a.prefs.lock().set_relay_http(R2, vec!["http://relay.example".into()], "t".into());
+    assert!(a.prefs.lock().relay_http(R2).is_none());
+    assert!(a.prefs.lock().relay_entries.contains_key(R2));
+    assert_eq!(crate::store::https_form("http://h.example:80/x").as_deref(), Some("https://h.example/x"));
+    assert_eq!(crate::store::https_form("http://h.example:8080").as_deref(), Some("https://h.example:8080"));
+}
+
+#[tokio::test]
+async fn the_https_upgrade_keeps_the_entry_drops_a_redundant_http_url_and_is_idempotent() {
+    let (a, _) = pair(132, 133);
+    {
+        let mut p = a.prefs.lock();
+        p.ensure_relay_entry(R1, None, false, true);
+        // https already held for the same host: the cleartext one is simply dropped.
+        p.set_relay_http(R1, vec!["http://relay.example".into(), "https://relay.example".into()], "t".into());
+        p.ensure_relay_entry(R2, None, false, true);
+        // https unreachable (name does not resolve): nothing is lost or changed.
+        p.set_relay_http(R2, vec!["http://nope.invalid".into()], "t".into());
+    }
+    a.upgrade_relay_http().await;
+    {
+        let p = a.prefs.lock();
+        assert_eq!(p.relay_entries[R1].http_urls, vec!["https://relay.example".to_string()]);
+        assert_eq!(p.relay_entries[R2].http_urls, vec!["http://nope.invalid".to_string()], "unverified: kept as it was");
+        assert!(p.relay_entries.contains_key(R2) && p.relay_http(R2).is_none(), "entry kept, cleartext not active");
+    }
+    a.relay_interface_refresh_ms.lock().clear();
+    a.upgrade_relay_http().await; // second pass changes nothing
+    let p = a.prefs.lock();
+    assert_eq!(p.relay_entries[R1].http_urls, vec!["https://relay.example".to_string()]);
+    assert_eq!(p.relay_entries[R2].http_urls, vec!["http://nope.invalid".to_string()]);
 }

@@ -7053,17 +7053,6 @@ impl Engine {
     /// The bool is "news": the relay was new for this circle, reactivated, or its HTTP interface
     /// changed — the only cases worth a backfill (see [`relay_announce_is_news`]).
     fn ingest_relay_announce(&self, body: &[u8]) -> Option<(String, bool)> {
-        fn url_host_is_remote_ok(url: &str) -> bool {
-            let rest = url.split("://").nth(1).unwrap_or("");
-            let auth = rest.split(['/', '?', '#']).next().unwrap_or("");
-            let auth = auth.rsplit('@').next().unwrap_or("");
-            let host = if let Some(v6) = auth.strip_prefix('[') { v6.split(']').next().unwrap_or("") } else { auth.split(':').next().unwrap_or("") };
-            let h = host.to_ascii_lowercase();
-            if h.is_empty() || h == "localhost" || h.ends_with(".localhost") || h == "0.0.0.0" || h == "::1" || h == "::" || h.starts_with("127.") || h.starts_with("169.254.") || h.starts_with("fe80:") {
-                return false;
-            }
-            true
-        }
         let mut r = wire::Reader::new(body);
         let cid = r.lp()?;
         let circle_id = String::from_utf8_lossy(&cid).into_owned();
@@ -7159,12 +7148,17 @@ impl Engine {
             // relay's owner, the relay itself, or the account's own signed interface frame.
             let relay_known = p.relay_entries.contains_key(&node_hex) || p.relays.values().flatten().any(|h| *h == node_hex);
             let may_set_endpoints = announcer_owns_relay || !relay_known;
-            if !announcer_owns_relay {
-                // A new relay from a non-owner: never a loopback / link-local / metadata address.
-                announced_urls.retain(|u| url_host_is_remote_ok(u));
-                if announced_derp.as_deref().is_some_and(|d| !url_host_is_remote_ok(d)) {
-                    announced_derp = None;
-                }
+            // An announce is not how this device learns a cleartext or local address. Only https
+            // endpoints on a non-loopback, non-link-local host are taken from one, whoever sent it;
+            // a relay reached over plain http (a home LAN relay) is added directly by the person
+            // on that network, and every other device reaches it over the iroh path.
+            announced_urls.retain(|u| {
+                u.len() >= 8 && u[..8].eq_ignore_ascii_case("https://") && !crate::store::host_is_loopback_or_linklocal(&crate::store::url_host(u))
+            });
+            if announced_derp.as_deref().is_some_and(|d| {
+                !(d.len() >= 8 && d[..8].eq_ignore_ascii_case("https://")) || crate::store::host_is_loopback_or_linklocal(&crate::store::url_host(d))
+            }) {
+                announced_derp = None;
             }
             let is_forgotten = p.suppressed_relays.contains(&node_hex);
             let is_inactive = !p.relay_is_active(&node_hex);
@@ -10402,7 +10396,75 @@ impl Engine {
         None
     }
 
+    /// Upgrade stored cleartext relay URLs on public hosts to https, silently and idempotently.
+    ///
+    /// For each relay holding an `http://` URL on a public host, the `https://` form of the same host
+    /// is tried with the usual signed request. Only a verified answer (a certificate the system
+    /// trusts, and the relay's own reply) replaces the http URL; otherwise the entry is left exactly
+    /// as it was (it keeps working over the iroh path, and the http URL is not in the active set,
+    /// see `Prefs::relay_http`). A relay entry is never removed. Rate-limited to once per ten minutes.
+    pub async fn upgrade_relay_http(self: &Arc<Self>) {
+        let work: Vec<(String, Vec<String>, String)> = {
+            let now = now_ms();
+            let mut m = self.relay_interface_refresh_ms.lock();
+            if m.get("https-upgrade").is_some_and(|t| now.saturating_sub(*t) < 600_000) {
+                return;
+            }
+            m.insert("https-upgrade".into(), now);
+            drop(m);
+            let p = self.prefs.lock();
+            p.relay_entries
+                .values()
+                .filter(|e| !e.is_s3 && !e.http_token.is_empty() && e.http_urls.iter().any(|u| crate::store::is_cleartext_public(u)))
+                .map(|e| (e.hex.clone(), e.http_urls.clone(), e.http_token.clone()))
+                .collect()
+        };
+        for (hex, urls, token) in work {
+            let mut next: Vec<String> = Vec::new();
+            let mut changed = false;
+            for u in &urls {
+                if !crate::store::is_cleartext_public(u) {
+                    next.push(u.clone());
+                    continue;
+                }
+                let Some(https) = crate::store::https_form(u) else {
+                    next.push(u.clone());
+                    continue;
+                };
+                if next.contains(&https) || urls.contains(&https) {
+                    changed = true; // the https form is already held: just drop the cleartext one
+                    continue;
+                }
+                let verified = matches!(
+                    self.http_get(https.trim_end_matches('/'), &token, crate::net::blobstore::RELAY_INTERFACE_KEY).await,
+                    Ok(_)
+                );
+                if verified {
+                    next.push(https);
+                    changed = true;
+                } else {
+                    next.push(u.clone());
+                }
+            }
+            if changed {
+                next.dedup();
+                let mut p = self.prefs.lock();
+                // Re-check under the lock: the relay may have been re-announced meanwhile.
+                if p.relay_entries.get(&hex).is_some_and(|e| e.http_urls == urls) {
+                    if let Some(e) = p.relay_entries.get_mut(&hex) {
+                        e.http_urls = next;
+                    }
+                    let _ = p.save(&self.paths);
+                }
+            }
+        }
+    }
+
     pub async fn poll_mailbox(self: &Arc<Self>) {
+        {
+            let me = self.clone();
+            crate::rt::spawn(async move { me.upgrade_relay_http().await });
+        }
         // Before the first listing: a linked browser's backlog comes from my other devices.
         self.ensure_history_want();
         // THE EPOCH MOVED -> re-seal my history under it (see `take_epoch_moved`). Asked directly

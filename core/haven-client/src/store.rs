@@ -1238,13 +1238,17 @@ impl Prefs {
         (urls, user, pass)
     }
 
-    /// The relay's HTTP interface (urls, token), or None for an iroh-only relay.
+    /// The relay's HTTP interface (urls, token), or None for an iroh-only relay. Plain `http://` to a
+    /// PUBLIC host is not part of the active set (it is upgraded to https once the host answers it, see
+    /// the engine's `upgrade_relay_http`); private-LAN / loopback `http://` stays for relays the user
+    /// added on their own network.
     pub fn relay_http(&self, hex: &str) -> Option<(Vec<String>, String)> {
         let e = self.relay_entries.get(hex)?;
-        if e.http_urls.is_empty() || e.http_token.is_empty() {
+        let urls: Vec<String> = e.http_urls.iter().filter(|u| !is_cleartext_public(u)).cloned().collect();
+        if urls.is_empty() || e.http_token.is_empty() {
             return None;
         }
-        Some((e.http_urls.clone(), e.http_token.clone()))
+        Some((urls, e.http_token.clone()))
     }
 
     /// Which relay announced `base` as one of its HTTP URLs? The HTTP primitives only see the base
@@ -2330,4 +2334,45 @@ mod at_rest_tests {
         assert_eq!(std::fs::metadata(&nested).unwrap().permissions().mode() & 0o777, 0o700);
         let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+/// The host part of a URL (no scheme, credentials, port or path); brackets removed from IPv6.
+pub(crate) fn url_host(url: &str) -> String {
+    let rest = url.split("://").nth(1).unwrap_or("");
+    let auth = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let auth = auth.rsplit('@').next().unwrap_or("");
+    let host = if let Some(v6) = auth.strip_prefix('[') { v6.split(']').next().unwrap_or("") } else { auth.split(':').next().unwrap_or("") };
+    host.to_ascii_lowercase()
+}
+
+/// Loopback, link-local, unspecified: never an address an announce may teach.
+pub(crate) fn host_is_loopback_or_linklocal(h: &str) -> bool {
+    h.is_empty() || h == "localhost" || h.ends_with(".localhost") || h == "0.0.0.0" || h == "::1" || h == "::" || h.starts_with("127.") || h.starts_with("169.254.") || h.starts_with("fe80:")
+}
+
+/// A host only reachable on a local network: loopback / link-local, RFC 1918, `.local` / `.lan`.
+pub(crate) fn host_is_local(h: &str) -> bool {
+    if host_is_loopback_or_linklocal(h) || h.ends_with(".local") || h.ends_with(".lan") || h.ends_with(".home.arpa") {
+        return true;
+    }
+    let p: Vec<u8> = h.split('.').filter_map(|x| x.parse::<u8>().ok()).collect();
+    p.len() == 4 && h.split('.').count() == 4 && (p[0] == 10 || (p[0] == 172 && (16..=31).contains(&p[1])) || (p[0] == 192 && p[1] == 168))
+        || h.starts_with("fc") && h.contains(':')
+        || h.starts_with("fd") && h.contains(':')
+}
+
+/// `http://` (cleartext) to a host that is not on a local network.
+pub(crate) fn is_cleartext_public(url: &str) -> bool {
+    url.len() >= 7 && url[..7].eq_ignore_ascii_case("http://") && !host_is_local(&url_host(url))
+}
+
+/// The `https://` form of a cleartext URL (an explicit `:80` is dropped).
+pub(crate) fn https_form(url: &str) -> Option<String> {
+    let rest = url.get(7..).filter(|_| url.len() >= 7 && url[..7].eq_ignore_ascii_case("http://"))?;
+    let (auth, path) = match rest.find('/') {
+        Some(i) => (&rest[..i], &rest[i..]),
+        None => (rest, ""),
+    };
+    let auth = auth.strip_suffix(":80").unwrap_or(auth);
+    Some(format!("https://{auth}{path}"))
 }

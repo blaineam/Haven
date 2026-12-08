@@ -184,7 +184,72 @@ pub(crate) fn max_put_len(key: &str) -> u64 {
     if media_scope_marker(key).is_some() {
         return 1024;
     }
+    if self_sync_account(key).is_some() {
+        return MAX_SELF_BLOB;
+    }
     MAX_BLOB
+}
+
+/// Largest single self-sync slot (`haven/self/<acct>/…`). A slot is a small sealed account-state
+/// snapshot; the cap only has to stop the lane from being a free large-blob store.
+pub(crate) const MAX_SELF_BLOB: u64 = 8 * 1024 * 1024;
+/// Per-account self-sync budget for an account the relay serves (a member's fleet), and for one it
+/// does not (self-sync is open to any account's own devices, so a stranger gets a small shelf).
+const SELF_KNOWN_KEYS: usize = 256;
+const SELF_KNOWN_BYTES: u64 = 64 * 1024 * 1024;
+const SELF_STRANGER_KEYS: usize = 32;
+const SELF_STRANGER_BYTES: u64 = 4 * 1024 * 1024;
+/// Whole-relay ceilings: all self-sync slots, and the part held for accounts the relay does not serve.
+const SELF_TOTAL_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+const SELF_STRANGER_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
+/// A self-sync slot nobody has re-written for this long is dropped by the hourly sweep (the owning
+/// device simply re-publishes on its next sync).
+pub(crate) const SELF_SLOT_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(90 * 24 * 3600);
+
+/// Room for a self-sync write of `new_len` bytes at `key`? A re-write of a slot already held only
+/// has to respect the per-slot cap; a NEW slot must fit the account's budget (large for a member's
+/// fleet, small for a stranger's) and the relay-wide ceilings. `serves_acct(acct)` says whether the
+/// relay serves that account or any of its devices (the writing peer included).
+pub(crate) fn self_room(root: &Path, key: &str, new_len: u64, serves_acct: &dyn Fn(&str) -> bool) -> bool {
+    let Some(acct) = self_sync_account(key) else { return true };
+    if new_len > MAX_SELF_BLOB {
+        return false;
+    }
+    if safe_path(root, key).map(|p| p.is_file()).unwrap_or(false) {
+        return true;
+    }
+    let (mut acct_keys, mut acct_bytes, mut total, mut stranger_total) = (0usize, 0u64, 0u64, 0u64);
+    let mut served: HashMap<String, bool> = HashMap::new();
+    if let Ok(dir) = safe_path(root, "haven/self") {
+        walk_keys(root, &dir, &mut |k, path| {
+            let len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+            let owner = self_sync_account(&k).unwrap_or("").to_string();
+            total += len;
+            if !*served.entry(owner.clone()).or_insert_with(|| serves_acct(&owner)) {
+                stranger_total += len;
+            }
+            if owner == acct {
+                acct_keys += 1;
+                acct_bytes += len;
+            }
+        });
+    }
+    let is_served = serves_acct(acct);
+    let (max_keys, max_bytes) =
+        if is_served { (SELF_KNOWN_KEYS, SELF_KNOWN_BYTES) } else { (SELF_STRANGER_KEYS, SELF_STRANGER_BYTES) };
+    acct_keys < max_keys
+        && acct_bytes + new_len <= max_bytes
+        && total + new_len <= SELF_TOTAL_BYTES
+        && (is_served || stranger_total + new_len <= SELF_STRANGER_TOTAL_BYTES)
+}
+
+/// Does the relay serve `acct` — is the account id, or any device of it, a member of a circle it
+/// serves? (`peer` is the writer, whose own membership also counts.)
+pub(crate) fn serves_self_account(auth: &Arc<Mutex<RelayAuth>>, acct: &str, peer: &str) -> bool {
+    let a = plock(auth);
+    a.is_known(peer)
+        || a.is_known(acct)
+        || a.account_devices.get(&acct.to_lowercase()).map(|d| d.iter().any(|x| a.is_known(x))).unwrap_or(false)
 }
 
 /// Largest device-roster blob a relay stores: a hybrid account bundle plus a signed device list.
@@ -742,6 +807,19 @@ pub(crate) fn decode_comp(name: &str) -> String {
     name.replace("%3A", ":").replace("%25", "%")
 }
 
+/// A temp file beside `path` that no other write shares: `<name>.<random>.part`. The old
+/// `with_extension("part")` mapped keys with a common stem (`a.b`, `a.c`) onto one temp file, so two
+/// in-flight writes could swap contents. Keys ending in `.part` are refused by [`safe_path`], so a
+/// key can never name another write's temp either.
+pub(crate) fn unique_tmp(path: &Path) -> PathBuf {
+    use rand::TryRng;
+    let mut r = [0u8; 8];
+    rand::rngs::SysRng.try_fill_bytes(&mut r).expect("OS CSPRNG unavailable");
+    let mut name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+    name.push(format!(".{}.part", hex(&r)));
+    path.with_file_name(name)
+}
+
 pub(crate) fn safe_path(root: &Path, key: &str) -> Result<PathBuf> {
     if key.is_empty() || key.len() > MAX_KEY {
         bail!("bad key length");
@@ -760,6 +838,11 @@ pub(crate) fn safe_path(root: &Path, key: &str) -> Result<PathBuf> {
         // Store components escaped (`:`/`%` → percent form) so keys like `dm:<a>-<b>` are
         // representable on every filesystem, Windows included.
         out.push(encode_comp(comp));
+    }
+    // `.part` is the temp-file suffix: a key may not name one (it would be hidden from listings
+    // and could collide with an in-flight write).
+    if key.ends_with(".part") {
+        bail!("illegal key suffix");
     }
     // Final guard: the resolved path must remain under root once we strip non-existent
     // tail components (we can't canonicalize a not-yet-created file).
@@ -1370,9 +1453,11 @@ pub(crate) fn local_put(root: &Path, key: &str, data: &[u8]) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).ok();
     }
-    let tmp = path.with_extension("part");
-    std::fs::write(&tmp, data)?;
-    std::fs::rename(&tmp, &path)?;
+    let tmp = unique_tmp(&path);
+    if let Err(e) = std::fs::write(&tmp, data).and_then(|_| std::fs::rename(&tmp, &path)) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.into());
+    }
     Ok(())
 }
 
@@ -2205,7 +2290,7 @@ pub(crate) async fn pull_missing_from_peer(
         if let Some(parent) = local.parent() {
             std::fs::create_dir_all(parent).ok();
         }
-        let tmp = local.with_extension("part");
+        let tmp = unique_tmp(&local);
         if std::fs::write(&tmp, &blob).and_then(|_| std::fs::rename(&tmp, &local)).is_ok() {
             backdate(&local, age);
             pulled += 1;
@@ -2246,7 +2331,7 @@ fn is_broad_prefix(key: &str) -> bool {
 /// actually write (core `selfsync::slot_key` + the clients' `"haven/" + …` prefix, so the slots
 /// ride relay mesh replication like every other `haven/` key). The namespace roots return None,
 /// keeping them behind the broad-prefix / catch-all deny (F3: no cross-account enumeration).
-fn self_sync_account(key: &str) -> Option<&str> {
+pub(crate) fn self_sync_account(key: &str) -> Option<&str> {
     let rest = key.strip_prefix("haven/self/")?;
     let acct = rest.split('/').next().unwrap_or("");
     (!acct.is_empty()).then_some(acct)
@@ -2401,6 +2486,16 @@ pub(crate) fn sweep_expiring(root: &Path, now_secs: u64) -> usize {
             let expired =
                 std::fs::read(&path).ok().and_then(|b| invite_expiry(&b)).map(|e| e <= now_secs).unwrap_or(true);
             if old || expired {
+                doomed.push(path);
+            }
+        });
+        remove(doomed);
+        prune_empty_dirs(&dir);
+    }
+    if let Ok(dir) = safe_path(root, "haven/self") {
+        let mut doomed = Vec::new();
+        walk_keys(root, &dir, &mut |_, path| {
+            if idle_age_secs(&path) >= SELF_SLOT_MAX_AGE.as_secs() {
                 doomed.push(path);
             }
         });
@@ -3278,6 +3373,20 @@ pub(crate) async fn handle_request(
                 let _ = send.finish();
                 return Ok(());
             }
+            if self_sync_account(&key).is_some() {
+                let (a2, p2) = (auth.clone(), peer.clone());
+                let (r2, k2) = (root.clone(), key.clone());
+                let ok = tokio::task::spawn_blocking(move || {
+                    self_room(&r2, &k2, blen, &|owner| serves_self_account(&a2, owner, &p2))
+                })
+                .await
+                .unwrap_or(false);
+                if !ok {
+                    let _ = send.write_all(b"ERR insufficient storage").await;
+                    let _ = send.finish();
+                    return Ok(());
+                }
+            }
             if !put_allowed(&root, blen) {
                 // Disk guard: refused before the body is read, so a full disk costs nothing.
                 let _ = send.write_all(b"ERR insufficient storage").await;
@@ -3386,7 +3495,7 @@ pub(crate) async fn handle_request(
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent).ok();
             }
-            let tmp = path.with_extension("part");
+            let tmp = unique_tmp(&path);
             let write_res = (|| -> std::io::Result<()> {
                 std::fs::write(&tmp, &body)?;
                 std::fs::rename(&tmp, &path)?;
@@ -4292,6 +4401,44 @@ mod tests {
         assert!(!media.join("old.part").exists());
         assert!(media.join("new.part").exists() && media.join("blob").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn self_sync_lane_is_quota_bound_and_swept() {
+        let dir = std::env::temp_dir().join(format!("self-room-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let acct = "ab".repeat(32);
+        let key = |i: usize| format!("haven/self/{acct}/state/{i}");
+        let stranger = |_: &str| false;
+        // One slot may not be a large blob.
+        assert_eq!(max_put_len(&key(0)), MAX_SELF_BLOB);
+        assert!(!self_room(&dir, &key(0), MAX_SELF_BLOB + 1, &stranger));
+        // A stranger's account holds only a few keys, then is refused.
+        for i in 0..SELF_STRANGER_KEYS {
+            assert!(self_room(&dir, &key(i), 10, &stranger), "{i}");
+            local_put(&dir, &key(i), b"0123456789").unwrap();
+        }
+        assert!(!self_room(&dir, &key(SELF_STRANGER_KEYS), 10, &stranger), "stranger key cap");
+        assert!(self_room(&dir, &key(0), 10, &stranger), "a held slot may be re-written");
+        // An account the relay serves gets the larger shelf.
+        assert!(self_room(&dir, &key(SELF_STRANGER_KEYS), 10, &|_: &str| true));
+        // The byte budget binds too.
+        assert!(!self_room(&dir, &key(999), SELF_STRANGER_BYTES, &stranger));
+        // Idle slots are swept.
+        backdate(&safe_path(&dir, &key(0)).unwrap(), SELF_SLOT_MAX_AGE.as_secs() + 10);
+        assert!(sweep_expiring(&dir, 0) >= 1);
+        assert!(!safe_path(&dir, &key(0)).unwrap().exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn temp_names_are_unique_and_part_keys_refused() {
+        let root = Path::new("/r");
+        let p = safe_path(root, "haven/mailbox/c/a.b").unwrap();
+        assert_ne!(unique_tmp(&p), unique_tmp(&p));
+        assert_ne!(unique_tmp(&safe_path(root, "haven/mailbox/c/a.c").unwrap()), unique_tmp(&p));
+        assert!(safe_path(root, "haven/mailbox/c/a.part").is_err());
     }
 
     #[test]

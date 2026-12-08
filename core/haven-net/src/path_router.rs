@@ -273,6 +273,11 @@ async fn handle_client(mut client: TcpStream, state: &ProxyState) -> Result<()> 
         return write_simple(&mut client, 400, "bad request", b"unparseable request\n").await;
     };
     let kind = classify_path(path);
+    // A browser page from an origin this relay does not allow may not open a WebSocket here (the
+    // fabric and call-media upgrades). Native clients send no Origin and pass.
+    if matches!(kind, RouteKind::Fabric | RouteKind::Hairpin) && !crate::origin::head_origin_ok(&head) {
+        return write_simple(&mut client, 403, "forbidden", b"origin not allowed\n").await;
+    }
     // No request log, and no switch that turns one on: the relay's "no logs are written" is a
     // promise to the circle's members, not to its operator, and a path is metadata (a mailbox
     // prefix names a circle; a timestamp says when someone fetched). Diagnose from the client side.

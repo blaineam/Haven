@@ -113,25 +113,49 @@ use haven_p2p::httpauth::{body_digest, transcript};
 /// the last-seen value turns an unchanged LIST into a bodiless `204` (the radio saver).
 pub const LIST_DIGEST_HEADER: &str = "X-Haven-List-Digest";
 
-/// Sent with every answer, so a web page from another origin may read it. This is what lets the
-/// web client run from an ordinary web site, or from one relay while it talks to another.
+/// CORS for the request being answered. A browser page gets a grant only when its `Origin` is one
+/// this relay allows (see [`crate::origin`]): the operator's web origins, the relay's own origin,
+/// or a loopback dev origin. A request with no `Origin` (every native client) gets no CORS headers
+/// at all, and a page from anywhere else gets none either, so it cannot read answers.
 ///
-/// It grants nothing. Every request here is authorized by a signature over the request itself
-/// ([`verify_header`]); there is no cookie, no session and no ambient credential a browser could
-/// attach on a page's behalf, so a page from anywhere can do exactly what any other program on
-/// the internet can: ask, and be refused unless it holds a member's key. The wildcard also means
-/// the relay never has to look at, compare or remember which site asked.
-const CORS_ANSWER: &str = "Access-Control-Allow-Origin: *\r\nAccess-Control-Expose-Headers: X-Haven-List-Digest\r\n";
+/// Nothing here is a credential check: every request is still authorized by a signature over the
+/// request itself ([`verify_header`]); there is no cookie or ambient credential to ride on.
+fn cors_answer() -> String {
+    REQ_ORIGIN.try_with(|o| o.borrow().clone()).unwrap_or_default()
+}
+
+tokio::task_local! {
+    /// The CORS grant (header lines, possibly empty) for the request now being answered on this
+    /// connection's task.
+    static REQ_ORIGIN: std::cell::RefCell<String>;
+}
+
+/// The CORS grant lines for a request carrying `origin` (empty = no grant).
+fn cors_lines(origin: Option<&str>, host: Option<&str>) -> String {
+    match origin {
+        Some(o) if crate::origin::origin_allowed(o, host) => format!(
+            "Access-Control-Allow-Origin: {}\r\nVary: Origin\r\nAccess-Control-Expose-Headers: X-Haven-List-Digest\r\n",
+            o.trim()
+        ),
+        _ => String::new(),
+    }
+}
 
 /// The answer to a browser's preflight (`OPTIONS`): which methods and request headers a page may
-/// use. The headers are the two the client sends (the signature and the list digest) plus the
-/// content type; the private-network line lets a page from a public site reach a relay on the
-/// home network over TLS. Cached for a day so the preflight is paid once per page, not per call.
-const CORS_PREFLIGHT: &str = "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: *\r\n\
-Access-Control-Allow-Methods: GET, HEAD, PUT, POST\r\n\
+/// use, granted only to an allowed origin. The private-network line (a public site reaching a
+/// relay on the home network) is likewise only for an allowed origin. Cached for a day.
+fn cors_preflight() -> String {
+    let grant = cors_answer();
+    if grant.is_empty() {
+        return "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n".to_string();
+    }
+    format!(
+        "HTTP/1.1 204 No Content\r\n{grant}Access-Control-Allow-Methods: GET, HEAD, PUT, POST\r\n\
 Access-Control-Allow-Headers: authorization, content-type, x-haven-list-digest\r\n\
 Access-Control-Allow-Private-Network: true\r\nAccess-Control-Max-Age: 86400\r\n\
-Content-Length: 0\r\n";
+Content-Length: 0\r\n"
+    )
+}
 /// Accepted clock skew, and therefore how long a nonce must be remembered to make a signed
 /// request one-shot. Wide enough for a phone with a lazy clock, short enough to bound the cache.
 const SKEW: u64 = 300;
@@ -318,7 +342,9 @@ pub async fn serve(root: PathBuf, bind: &str, token: String, auth: Arc<Mutex<Rel
             conns.spawn(async move {
                 let _slot = slot;
                 // Serial requests per connection (keep-alive); any parse error drops it.
-                let _ = handle_conn(stream, &root, &token, &auth, &nonces).await;
+                let _ = REQ_ORIGIN
+                    .scope(std::cell::RefCell::new(String::new()), handle_conn(stream, &root, &token, &auth, &nonces))
+                    .await;
             });
         }
     });
@@ -451,6 +477,8 @@ async fn handle_conn(
             Ok(None) => return Ok(()), // clean close between requests
             Err(_) => return Ok(()),
         };
+        let grant = cors_lines(header(&headers, "origin"), header(&headers, "host"));
+        let _ = REQ_ORIGIN.try_with(|o| *o.borrow_mut() = grant);
         let clen: u64 = header(&headers, "content-length").and_then(|v| v.parse().ok()).unwrap_or(0);
         // Honor `Connection: close` — a client that reads to EOF (rather than by Content-Length)
         // waits for us to close, so we MUST close the socket after answering it, or it hangs. Also
@@ -465,7 +493,7 @@ async fn handle_conn(
         if method == "OPTIONS" {
             discard(&mut r, clen.min(MAX_TOUCH_BODY)).await?;
             let conn = if keep_alive { "keep-alive" } else { "close" };
-            w.write_all(format!("{CORS_PREFLIGHT}Connection: {conn}\r\n\r\n").as_bytes()).await?;
+            w.write_all(format!("{}Connection: {conn}\r\n\r\n", cors_preflight()).as_bytes()).await?;
             w.flush().await?;
             if !keep_alive {
                 return Ok(());
@@ -666,6 +694,17 @@ async fn handle_conn(
                             respond(&mut w, 403, "forbidden", keep_alive, b"").await?
                         }
                     }
+                } else if crate::blobstore::self_sync_account(&key).is_some() && {
+                    let (r2, k2, a2, p2, n) = (root.to_path_buf(), key.clone(), auth.clone(), peer.clone(), body.len() as u64);
+                    !tokio::task::spawn_blocking(move || {
+                        crate::blobstore::self_room(&r2, &k2, n, &|owner| {
+                            crate::blobstore::serves_self_account(&a2, owner, &p2)
+                        })
+                    })
+                    .await
+                    .unwrap_or(false)
+                } {
+                    respond(&mut w, 507, "insufficient storage", keep_alive, b"").await?
                 } else {
                     match local_put(root, &key, &body) {
                         Ok(()) => respond(&mut w, 200, "OK", keep_alive, b"OK").await?,
@@ -911,8 +950,9 @@ const BODY_STALL: std::time::Duration = std::time::Duration::from_secs(60);
 
 async fn respond<W: tokio::io::AsyncWrite + Unpin>(w: &mut W, code: u16, reason: &str, keep_alive: bool, body: &[u8]) -> Result<()> {
     let conn = if keep_alive { "keep-alive" } else { "close" };
+    let cors = cors_answer();
     let head = format!(
-        "HTTP/1.1 {code} {reason}\r\nContent-Length: {}\r\nContent-Type: application/octet-stream\r\n{CORS_ANSWER}Connection: {conn}\r\n\r\n",
+        "HTTP/1.1 {code} {reason}\r\nContent-Length: {}\r\nContent-Type: application/octet-stream\r\n{cors}Connection: {conn}\r\n\r\n",
         body.len()
     );
     w.write_all(head.as_bytes()).await?;
@@ -941,10 +981,11 @@ async fn stream_respond<W: tokio::io::AsyncWrite + Unpin>(
 ) -> Result<()> {
     use tokio::io::AsyncSeekExt;
     let conn = if keep_alive { "keep-alive" } else { "close" };
+    let cors = cors_answer();
     let (head, start) = match from {
         Some(from) if from < len => (
             format!(
-                "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {from}-{}/{len}\r\nContent-Type: application/octet-stream\r\n{CORS_ANSWER}Connection: {conn}\r\n\r\n",
+                "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {from}-{}/{len}\r\nContent-Type: application/octet-stream\r\n{cors}Connection: {conn}\r\n\r\n",
                 len - from,
                 len - 1
             ),
@@ -952,7 +993,7 @@ async fn stream_respond<W: tokio::io::AsyncWrite + Unpin>(
         ),
         _ => (
             format!(
-                "HTTP/1.1 200 OK\r\nContent-Length: {len}\r\nContent-Type: application/octet-stream\r\n{CORS_ANSWER}Connection: {conn}\r\n\r\n"
+                "HTTP/1.1 200 OK\r\nContent-Length: {len}\r\nContent-Type: application/octet-stream\r\n{cors}Connection: {conn}\r\n\r\n"
             ),
             0,
         ),
@@ -990,8 +1031,9 @@ async fn digest_respond<W: tokio::io::AsyncWrite + Unpin>(
     body: &[u8],
 ) -> Result<()> {
     let conn = if keep_alive { "keep-alive" } else { "close" };
+    let cors = cors_answer();
     let head = format!(
-        "HTTP/1.1 {code} {reason}\r\nContent-Length: {}\r\nContent-Type: application/octet-stream\r\n{LIST_DIGEST_HEADER}: {digest}\r\n{CORS_ANSWER}Connection: {conn}\r\n\r\n",
+        "HTTP/1.1 {code} {reason}\r\nContent-Length: {}\r\nContent-Type: application/octet-stream\r\n{LIST_DIGEST_HEADER}: {digest}\r\n{cors}Connection: {conn}\r\n\r\n",
         body.len()
     );
     w.write_all(head.as_bytes()).await?;
@@ -1002,7 +1044,8 @@ async fn digest_respond<W: tokio::io::AsyncWrite + Unpin>(
 
 async fn head_respond<W: tokio::io::AsyncWrite + Unpin>(w: &mut W, code: u16, keep_alive: bool) -> Result<()> {
     let conn = if keep_alive { "keep-alive" } else { "close" };
-    let head = format!("HTTP/1.1 {code} X\r\nContent-Length: 0\r\n{CORS_ANSWER}Connection: {conn}\r\n\r\n");
+    let cors = cors_answer();
+    let head = format!("HTTP/1.1 {code} X\r\nContent-Length: 0\r\n{cors}Connection: {conn}\r\n\r\n");
     w.write_all(head.as_bytes()).await?;
     w.flush().await?;
     Ok(())
@@ -1296,6 +1339,46 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A page from an origin the relay does not allow gets no CORS grant (and no private-network
+    /// grant), and a client with no Origin header gets no CORS headers at all.
+    #[tokio::test]
+    async fn a_disallowed_origin_gets_no_cors_grant() {
+        let dir = std::env::temp_dir().join(format!("httprelay-cors2-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let auth = Arc::new(Mutex::new(RelayAuth::default()));
+        let srv = serve(dir.clone(), "127.0.0.1:0", "tok".into(), auth).await.unwrap();
+        let base = format!("127.0.0.1:{}", srv.port());
+        let out = tokio::task::spawn_blocking(move || {
+            let req = |origin: &str| {
+                use std::io::{Read, Write};
+                let mut s = std::net::TcpStream::connect(&base).unwrap();
+                let head = format!(
+                    "OPTIONS /k/haven/mailbox/fam/aa HTTP/1.1\r\nHost: relay.example\r\n{origin}Content-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                s.write_all(head.as_bytes()).unwrap();
+                let mut resp = Vec::new();
+                s.read_to_end(&mut resp).unwrap();
+                String::from_utf8_lossy(&resp).to_lowercase()
+            };
+            (
+                req("Origin: https://evil.example\r\n"),
+                req(""),
+                req("Origin: http://localhost:5173\r\n"),
+                req("Origin: https://relay.example\r\n"),
+            )
+        })
+        .await
+        .unwrap();
+        for r in [&out.0, &out.1] {
+            assert!(r.starts_with("http/1.1 204"), "{r}");
+            assert!(!r.contains("access-control-"), "{r}");
+        }
+        assert!(out.2.contains("access-control-allow-origin: http://localhost:5173"), "{}", out.2);
+        assert!(out.3.contains("access-control-allow-origin: https://relay.example"), "{}", out.3);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A web page from another origin (the client hosted on an ordinary site, or served by a
     /// different relay) may ask and may read the answer — and is held to exactly the same
     /// signature as everyone else. Being readable cross-origin must never become being allowed.
@@ -1318,7 +1401,7 @@ mod tests {
                 use std::io::{Read, Write};
                 let mut s = std::net::TcpStream::connect(&base).unwrap();
                 let head = format!(
-                    "{verb} {path} HTTP/1.1\r\nHost: x\r\nOrigin: https://site.example\r\n{hdr}Content-Length: {}\r\nConnection: close\r\n\r\n",
+                    "{verb} {path} HTTP/1.1\r\nHost: x\r\nOrigin: https://haven.wemiller.com\r\n{hdr}Content-Length: {}\r\nConnection: close\r\n\r\n",
                     body.len()
                 );
                 s.write_all(head.as_bytes()).unwrap();
@@ -1331,7 +1414,7 @@ mod tests {
                 let key = path.splitn(3, '/').nth(2).unwrap_or("");
                 format!("Authorization: {}\r\n", auth_header(&member_sk, "tok", verb, key, body))
             };
-            let allowed = |r: &str| r.to_lowercase().contains("access-control-allow-origin: *");
+            let allowed = |r: &str| r.to_lowercase().contains("access-control-allow-origin: https://haven.wemiller.com");
 
             // The preflight: unsigned by nature, answered, and it names what a page may send.
             let pre = req(

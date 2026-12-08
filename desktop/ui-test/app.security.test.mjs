@@ -125,3 +125,29 @@ test('your own link says so and opens nothing', async () => {
 });
 
 function lastCallOf(app, cmd) { return app.calls.filter((c) => c.cmd === cmd).at(-1); }
+
+test('songs: a song link opens only a music service over https, never a local or look-alike address', async () => {
+  const { app } = await boot();
+  const link = (id) => app.ev(`musicLink({ catalog_id: ${JSON.stringify(id)}, title: "Hello", artist: "Adele" })`);
+  assert.equal(link('https://music.apple.com/us/song/x/1'), 'https://music.apple.com/us/song/x/1');
+  assert.equal(link('https://open.spotify.com/track/abc'), 'https://open.spotify.com/track/abc');
+  for (const bad of ['http://localhost:8080/admin', 'http://127.0.0.1:8674/x', 'https://evil.example/phish',
+    'https://music.apple.com.evil.example/x', 'https://user@music.apple.com/x', 'https://music.apple.com:8443/x',
+    'http://music.apple.com/x', 'javascript:alert(1)']) {
+    assert.equal(link(bad), 'https://music.apple.com/search?term=Hello%20Adele', bad);
+  }
+});
+
+test('relays: an announced endpoint is https and never loopback or link-local', async () => {
+  const { app } = await boot();
+  const ok = (u) => app.ev(`isAnnouncedRelayUrl(${JSON.stringify(u)})`);
+  assert.equal(ok('https://relay.example.org:8443'), true);
+  for (const bad of ['http://relay.example.org', 'http://192.168.1.5:8674', 'ftp://x.example', 'https://127.0.0.1:1', 'https://localhost/',
+    'https://[::1]:1', 'https://169.254.1.1/', 'https://[fe80::1]/', 'not a url', '']) {
+    assert.equal(ok(bad), false, bad);
+  }
+  app.ev('window.__havenFabricDerp = ["http://derp.example.org"]');
+  assert.equal(app.ev('fabricPublicBase()'), '');
+  app.ev('window.__havenFabricDerp = ["https://derp.example.org/"]');
+  assert.equal(app.ev('fabricPublicBase()'), 'https://derp.example.org');
+});

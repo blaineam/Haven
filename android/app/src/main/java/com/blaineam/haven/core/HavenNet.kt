@@ -486,7 +486,10 @@ object HavenNet : InboundListener {
             KeystoreKeyWrapper(allowCreate = { !File(files, STATE_KEY_FILE).exists() }),
             sealedDataExists = { files.listFiles()?.any { it.name.startsWith("haven_social_state_") && it.name.endsWith(".sealed") } == true },
         )
-        return SealedStateFile(sealedStateFile, stateFile, key).also { stateStoreFor = id to it }
+        val record = PrefsGenerationRecord(
+            appContext.getSharedPreferences("haven.statecheck", Context.MODE_PRIVATE), sealedStateFile.name,
+        )
+        return SealedStateFile(sealedStateFile, stateFile, key, record).also { stateStoreFor = id to it }
     }
     private const val STATE_KEY_FILE = "haven_state_key.wrapped"
     /** The engine state as last saved (opened from the sealed copy of record), for tests. */
@@ -2846,13 +2849,14 @@ object HavenNet : InboundListener {
         DeviceRosterManager.enable(social, core.seed, core.bundle, nodeIdHex)
     }
 
-    /** Ask the primary (over nearby + iroh) to authorize this device with its own revocable key. */
+    /** Ask the primary (over nearby + iroh) to authorize this device with its own revocable key.
+     *  Same-seed devices only: the request is bound to the account seed, so nobody else can make one. */
     fun requestDeviceEnrollment() {
-        val out = ArrayList<Byte>()
-        Wire.lpAppend(out, DeviceKeyStore.deviceBundle())
-        Wire.lpAppend(out, DeviceKeyStore.deviceName.toByteArray(Charsets.UTF_8))
-        Wire.lpAppend(out, DeviceKeyStore.deviceNodeHex().toByteArray(Charsets.UTF_8))
-        val payload = out.toByteArray()
+        if (core.seedless) return   // a seedless device links through a ticket (frames 28/29)
+        val now = System.currentTimeMillis() / 1000
+        legacyAskedAt = now
+        val payload = LegacyLink.buildRequest(
+            core.seed, now, DeviceKeyStore.deviceBundle(), DeviceKeyStore.deviceName, DeviceKeyStore.deviceNodeHex())
         NearbyTransport.broadcast(Wire.frame(Wire.DEVICE_ENROLL, payload))
         runCatching { sendFrame(Wire.DEVICE_ENROLL, payload, nodeIdHex) }   // also the iroh path to my own devices
     }
@@ -2882,33 +2886,90 @@ object HavenNet : InboundListener {
         DeviceRosterManager.stepDown()
     }
 
-    /** I hold the master seed → authorize the requesting device: issue its credential, add it to my
-     *  signed roster, send the grant back, and push my state so it backfills. */
-    private fun handleEnrollmentRequest(payload: ByteArray) {
-        if (core.seedless) return   // only a seed-holding primary answers enrollment (legacy 24/25 path)
-        val r = Wire.Reader(payload)
-        val bundle = r.lp() ?: return
-        val name = r.lp()?.toString(Charsets.UTF_8) ?: "Device"
-        val hex = r.lp()?.toString(Charsets.UTF_8) ?: return
-        if (hex.isEmpty() || hex == DeviceKeyStore.deviceNodeHex()) return   // not my own device's request
+    // ---- Legacy same-seed link (frames 24 / 25) --------------------------------------------------
+    //   A seed-holding device acts on a frame-24 request only while the person has the "link a device"
+    //   session open, only if the request carries a fresh MAC under this account's seed, and only after
+    //   the person confirms that device on this screen. Nothing is issued or added to the roster before.
+
+    /** When this device last asked to be linked (unix seconds, 0 = never): a grant is stored only then. */
+    @Volatile private var legacyAskedAt = 0L
+    /** The link session accepts requests until this unix second (0 = closed). */
+    @Volatile private var legacyOpenUntil = 0L
+
+    class LegacyLinkRequest(val deviceHex: String, val name: String, val bundle: ByteArray)
+    /** Requests waiting for the person's confirmation (empty unless a session is open). */
+    val legacyLinkPending = mutableStateOf<List<LegacyLinkRequest>>(emptyList())
+    /** True while the link session is open. */
+    val legacyLinkOpen = mutableStateOf(false)
+
+    /** The person opened "link a device": accept seed-bound requests for the next ten minutes. */
+    fun legacyLinkStart(): Boolean {
+        if (core.seedless) return false
+        legacyOpenUntil = System.currentTimeMillis() / 1000 + LegacyLink.TTL_SECS
+        scope.launch(Dispatchers.Main) { legacyLinkPending.value = emptyList(); legacyLinkOpen.value = true }
+        return true
+    }
+
+    fun legacyLinkClose() {
+        legacyOpenUntil = 0L
+        scope.launch(Dispatchers.Main) { legacyLinkPending.value = emptyList(); legacyLinkOpen.value = false }
+    }
+
+    /** Close the session once its time is up (called by the screen while it shows the session). */
+    fun legacyLinkExpireIfDue() {
+        if (legacyOpenUntil != 0L && System.currentTimeMillis() / 1000 >= legacyOpenUntil) legacyLinkClose()
+    }
+
+    /** The person confirmed this device: issue its credential, add it to the signed roster, send the grant. */
+    fun legacyLinkApprove(deviceHex: String): Boolean {
+        if (core.seedless) return false
+        if (System.currentTimeMillis() / 1000 >= legacyOpenUntil) return false
+        val req = legacyLinkPending.value.firstOrNull { it.deviceHex.equals(deviceHex, ignoreCase = true) } ?: return false
+        scope.launch(Dispatchers.Main) { legacyLinkPending.value = legacyLinkPending.value.filter { it !== req } }
         DeviceRosterManager.enable(social, core.seed, core.bundle, nodeIdHex)
-        val cred = DeviceRosterManager.addLinkedDevice(bundle, hex, name, social, core.seed) ?: return
+        val cred = DeviceRosterManager.addLinkedDevice(req.bundle, req.deviceHex, req.name, social, core.seed) ?: return false
         val out = ArrayList<Byte>()
-        Wire.lpAppend(out, hex.toByteArray(Charsets.UTF_8))
+        Wire.lpAppend(out, req.deviceHex.toByteArray(Charsets.UTF_8))
         Wire.lpAppend(out, cred)
         val grant = out.toByteArray()
         NearbyTransport.broadcast(Wire.frame(Wire.DEVICE_GRANT, grant))
         runCatching { sendFrame(Wire.DEVICE_GRANT, grant, nodeIdHex) }
         scope.launch { runCatching { SelfSyncCoordinator.sync(social) } }   // push my profile + posts
+        return true
     }
 
-    /** I'm the requesting device → store the credential the primary issued for my key. */
+    fun legacyLinkReject(deviceHex: String) {
+        scope.launch(Dispatchers.Main) {
+            legacyLinkPending.value = legacyLinkPending.value.filter { !it.deviceHex.equals(deviceHex, ignoreCase = true) }
+        }
+    }
+
+    /** A legacy (type 24) request arrived. It is only QUEUED, and only inside an open session. */
+    private fun handleEnrollmentRequest(payload: ByteArray) {
+        if (core.seedless) return   // only a seed-holding primary answers enrollment (legacy 24/25 path)
+        val now = System.currentTimeMillis() / 1000
+        if (legacyOpenUntil == 0L || now >= legacyOpenUntil) return   // no link session open
+        val req = LegacyLink.verify(payload, core.seed, now, DeviceKeyStore.deviceNodeHex(), ::nodeHex) ?: return
+        scope.launch(Dispatchers.Main) {
+            val cur = legacyLinkPending.value
+            if (cur.none { it.deviceHex == req.deviceHex } && cur.size < LegacyLink.MAX_PENDING) {
+                legacyLinkPending.value = cur + LegacyLinkRequest(req.deviceHex, req.name, req.bundle)
+            }
+        }
+    }
+
+    /** I'm the requesting device → store the credential the primary issued for my key, but only one I
+     *  asked for and only if my account really signed it for my key. */
     private fun handleDeviceGrant(payload: ByteArray) {
         val r = Wire.Reader(payload)
         val hex = r.lp()?.toString(Charsets.UTF_8) ?: return
         val cred = r.lp() ?: return
+        if (!LegacyLink.grantWasAskedFor(legacyAskedAt, System.currentTimeMillis() / 1000)) return   // I did not ask
         if (hex != DeviceKeyStore.deviceNodeHex()) return   // not for me
+        val signedFor = runCatching { uniffi.haven_ffi.verifyDeviceCredential(core.bundle, cred) }.getOrNull() ?: return
+        if (!signedFor.equals(hex, ignoreCase = true)) return   // not signed by my account for my key
         DeviceCredentialStore.save(cred)
+        legacyAskedAt = 0L
         scope.launch(Dispatchers.Main) { feedVersion.value++ }
     }
 
@@ -5407,7 +5468,8 @@ object HavenNet : InboundListener {
     private fun relayAnnounceJson(nodeHex: String): org.json.JSONObject? {
         val e = relayEntries[nodeHex]
         val addedAt = e?.addedAtMs ?: 0L
-        val hasHttp = e != null && e.httpUrls.isNotEmpty() && e.httpToken.isNotEmpty()
+        val announceUrls = e?.httpUrls?.let { RelayUrls.announcedOnly(it) }.orEmpty()
+        val hasHttp = e != null && announceUrls.isNotEmpty() && e.httpToken.isNotEmpty()
         // Always carry the adoption timestamp so receivers can LWW a stale tombstone. Use the JSON form
         // whenever we have EITHER an HTTP interface or a non-zero adoption stamp; a legacy receiver
         // ignores JSON it can't read as a bare hex (wrong length), so mixed versions stay compatible.
@@ -5415,7 +5477,7 @@ object HavenNet : InboundListener {
         val hasTurn = e != null && e.turnUrls.isNotEmpty()
         if (!(hasHttp || addedAt > 0 || hasDerp || hasTurn)) return null
         return org.json.JSONObject().put("node", nodeHex).put("addedAt", addedAt).apply {
-            if (hasHttp) { put("urls", JSONArray(e.httpUrls)); put("token", e.httpToken) }
+            if (hasHttp) { put("urls", JSONArray(announceUrls)); put("token", e.httpToken) }
             if (hasDerp) put("derp", e.derpUrl)
             if (hasTurn) {
                 put("turn", JSONArray(e.turnUrls))
@@ -5680,7 +5742,7 @@ object HavenNet : InboundListener {
             // never adopt a doc whose node field disagrees with who we asked.
             if (o.optString("node", "").trim().lowercase() != lower) return@launch
             val urls = o.optJSONArray("urls")?.let { a ->
-                (0 until a.length()).mapNotNull { i -> a.optString(i).takeIf { u -> u.startsWith("http") } }
+                (0 until a.length()).mapNotNull { i -> a.optString(i).takeIf { u -> RelayUrls.announcedOk(u) } }
             } ?: emptyList()
             val token = o.optString("token", "")
             if (urls.isEmpty() || token.isEmpty()) return@launch
@@ -5699,7 +5761,7 @@ object HavenNet : InboundListener {
             // Rotated hostname — stop skipping the old cool-down window.
             for (u in urls) httpUrlBad.remove(u)
             val derp = o.optString("derp", "").trim()
-            if (derp.startsWith("http")) {
+            if (RelayUrls.announcedOk(derp)) {
                 relayEntries[lower]?.let { relayEntries[lower] = it.copy(derpUrl = derp.trimEnd('/')) }
             }
             val turn = o.optJSONArray("turn")?.let { a ->
@@ -6044,6 +6106,34 @@ object HavenNet : InboundListener {
         if (changed) saveRelayNodes()
     }
 
+    /**
+     * Relays stored with a plain-http address for a PUBLIC host move to https when that host answers
+     * https; the http form is dropped, the relay entry stays. An address that does not answer is left
+     * as it was, so no relay is lost. Private and loopback addresses are never touched (a relay the
+     * user added on their own network stays http). Runs off the main thread, once per launch.
+     */
+    private fun upgradeRelayUrlsToHttps() {
+        val pending = relayEntries.values.filter { e -> e.httpUrls.any { RelayUrls.httpsCandidates(it).isNotEmpty() } }
+        if (pending.isEmpty()) return
+        scope.launch(Dispatchers.IO) {
+            val client = okhttp3.OkHttpClient.Builder()
+                .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS).readTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+                .followRedirects(false).followSslRedirects(false).build()
+            val answers = { url: String ->
+                runCatching { client.newCall(okhttp3.Request.Builder().url(url).head().build()).execute().use { true } }.getOrDefault(false)
+            }
+            for (e in pending) {
+                val now = relayEntries[e.hex] ?: continue
+                val next = RelayUrls.upgraded(now.httpUrls, answers)
+                if (next == now.httpUrls) continue
+                relayEntries[e.hex] = (relayEntries[e.hex] ?: continue).copy(httpUrls = next)
+                for (u in next) httpUrlBad.remove(u)
+                saveRelayNodes()
+                Log.i(TAG, "relay ${e.hex.take(8)}: http address upgraded to https")
+            }
+        }
+    }
+
     /** ERASE only entries that are BOTH inactive AND unseen > 7 days. Called on launch + the sync timer. */
     fun purgeStaleRelays() {
         val cutoff = relayNow()
@@ -6315,12 +6405,17 @@ object HavenNet : InboundListener {
 
     private val RELAY_HTTP_PORT = 8674
 
-    /** The persisted bearer token for OUR hosted relay's HTTP interface (generated once). */
+    @Volatile private var relayHttpTokenMem: String? = null
+
+    /** The persisted bearer token for OUR hosted relay's HTTP interface (generated once, sealed at rest). */
     private fun relayHttpToken(): String {
-        prefs.getString("relayHttpToken", null)?.takeIf { it.isNotEmpty() }?.let { return it }
+        relayHttpTokenMem?.let { return it }
+        SecretPrefs.migrate(prefs, "contacts", "relayHttpToken")
+        SecretPrefs.get(prefs, "contacts", "relayHttpToken")?.takeIf { it.isNotEmpty() }?.let { relayHttpTokenMem = it; return it }
         val bytes = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
         val tok = bytes.joinToString("") { "%02x".format(it) }
-        prefs.edit().putString("relayHttpToken", tok).apply()
+        SecretPrefs.put(prefs, "contacts", "relayHttpToken", tok)
+        relayHttpTokenMem = tok
         return tok
     }
 
@@ -10743,7 +10838,9 @@ object HavenNet : InboundListener {
             }
         }
         // Load persisted per-relay RelayEntry records (deactivate-not-erase metadata).
-        prefs.getString("relayEntries", null)?.let { raw ->
+        SecretPrefs.migrate(prefs, "contacts", "relayEntries")
+        SecretPrefs.migrate(prefs, "contacts", "relaysErased")
+        SecretPrefs.get(prefs, "contacts", "relayEntries")?.let { raw ->
             runCatching {
                 val a = JSONArray(raw)
                 for (i in 0 until a.length()) {
@@ -10752,7 +10849,7 @@ object HavenNet : InboundListener {
                 }
             }
         }
-        prefs.getString("relaysErased", null)?.let { raw ->
+        SecretPrefs.get(prefs, "contacts", "relaysErased")?.let { raw ->
             runCatching {
                 val a = JSONArray(raw)
                 for (i in 0 until a.length()) {
@@ -10783,6 +10880,7 @@ object HavenNet : InboundListener {
         }
         // Migrate any relay that only exists in relayNodes/the default into a RelayEntry.
         migrateRelayEntries()
+        upgradeRelayUrlsToHttps()
         refreshHavenFabric()
         noteRelayJoins()   // seeds the join snapshot: what we load was introduced in an earlier run
     }
@@ -10806,13 +10904,13 @@ object HavenNet : InboundListener {
                 turnPass = e.turnPass
             }
         }
-        appContext.getSharedPreferences("haven.fabric", android.content.Context.MODE_PRIVATE)
-            .edit()
+        val fabricPrefs = appContext.getSharedPreferences("haven.fabric", android.content.Context.MODE_PRIVATE)
+        fabricPrefs.edit()
             .putStringSet("derpUrls", urls.toSet())
             .putStringSet("turnUrls", turnUrls)
             .putString("turnUser", turnUser)
-            .putString("turnPass", turnPass)
             .apply()
+        SecretPrefs.put(fabricPrefs, "fabric", "turnPass", turnPass)
         // Sorted list for stable policy; empty → n0 only.
         runCatching { uniffi.haven_ffi.applyDerpUrls(urls) }
         scheduleFabricRebindIfNeeded(urls)
@@ -11042,10 +11140,11 @@ object HavenNet : InboundListener {
             .putString("relaysSuppressed", suppressedJson)
             .putString("relaysForgotAt", forgotAtJson.toString())
             .putString("relaysClearedForgot", clearedForgotJson.toString())
-            .putString("relayEntries", entriesArr.toString())
-            .putString("relaysErased", erasedArr.toString())
             .putString("relayDefault", defaultRelayHex)
             .remove("relayNodes").apply()
+        // Both carry relay tokens and TURN passwords, so they are stored sealed.
+        SecretPrefs.put(prefs, "contacts", "relayEntries", entriesArr.toString())
+        SecretPrefs.put(prefs, "contacts", "relaysErased", erasedArr.toString())
     }
 
     /** Whether any circle has a mailbox configured — Haven relay node or S3 pool (UI indicator). */

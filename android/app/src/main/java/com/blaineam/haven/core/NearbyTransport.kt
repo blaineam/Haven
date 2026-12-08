@@ -155,6 +155,7 @@ object NearbyTransport : NearbyLink {
 
     private fun advertise(c: ConnectionsClient) {
         advertiseFailed = false
+        rotateBeacon()
         c.startAdvertising(endpointName, SERVICE_ID, lifecycle, AdvertisingOptions.Builder().setStrategy(strategy).build())
             .addOnFailureListener { advertiseFailed = true; Log.w(TAG, "advertise failed: ${it.message}") }
     }
@@ -192,8 +193,15 @@ object NearbyTransport : NearbyLink {
 
     /** Per-DEVICE endpoint name (account id + this device's id) so two of the user's own seed-copies
      *  don't advertise an identical name on the mesh and fail to disambiguate / connect. */
+    @Volatile private var beacon: String = ""
     private val endpointName: String
-        get() = HavenNet.nodeIdHex.take(12) + ":" + SelfSyncCoordinator.deviceHex.take(12)
+        get() = beacon.ifEmpty { rotateBeacon() }
+
+    /** A new random advertised name; the account id never goes out in the clear. */
+    private fun rotateBeacon(): String {
+        val nonce = ByteArray(4).also { java.security.SecureRandom().nextBytes(it) }
+        return NearbyPeerNames.beaconName(HavenNet.nodeIdHex, nonce).also { beacon = it }
+    }
 
     private val discovery = object : EndpointDiscoveryCallback() {
         override fun onEndpointFound(endpointId: String, info: DiscoveredEndpointInfo) {

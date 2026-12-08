@@ -10,6 +10,11 @@
   mailbox payload is END-TO-END SEALED before it touches the wire, so a relay link only ever carries
   ciphertext. (The Rust core's own networking does not consult this file at all.)
 
+  Relay endpoints announced by another member are https only, and loopback and link-local
+  addresses are refused (RelayUrls.announcedOk). Plain http stays only for a relay the user added
+  directly on a private network, plus a stored public-host http address that has not yet been
+  upgraded (HavenNet.upgradeRelayUrlsToHttps moves it to https as soon as that host answers https).
+
   Everything else is held to HTTPS in code instead, where the rule CAN be expressed:
   ui/LinkSafety.vetSyntax accepts https only, and every fetch whose URL somebody else chose (link
   previews, poster images, song artwork) goes through it; song previews reach the player only via

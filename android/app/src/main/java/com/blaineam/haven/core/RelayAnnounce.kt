@@ -34,7 +34,7 @@ internal data class RelayAnnounce(
             }
             val o = runCatching { JSONObject(text) }.getOrNull() ?: return null
             val urls = o.optJSONArray("urls")?.let { a ->
-                (0 until a.length()).mapNotNull { i -> a.optString(i).takeIf { u -> u.startsWith("http") } }
+                (0 until a.length()).mapNotNull { i -> a.optString(i).takeIf { u -> RelayUrls.announcedOk(u) } }
             } ?: emptyList()
             val token = o.optString("token", "")
             val d = o.optString("derp", "").trim()
@@ -48,7 +48,7 @@ internal data class RelayAnnounce(
             val hex = o.optString("node", "").trim().lowercase()
             if (hex.length != 64) return null
             return RelayAnnounce(hex, urls, token, o.optLong("addedAt", 0L),
-                if (d.startsWith("http")) d.trimEnd('/') else null, turn, turnUser, turnPass)
+                if (RelayUrls.announcedOk(d)) d.trimEnd('/') else null, turn, turnUser, turnPass)
         }
 
         /**

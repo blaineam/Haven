@@ -389,6 +389,49 @@ fn startup_identity() -> Result<Option<Startup>> {
     active_identity_if_exists()
 }
 
+/// An exclusive advisory lock on `<data base>/instance.lock`, held for the life of the process.
+///
+/// Two engines on one data directory would both write the sealed state and the prefs (last writer
+/// wins) and fight over the relay port, so a second process must never get as far as building one.
+/// The lock is released by the OS when the process ends, however it ends. A relaunch (the app's own
+/// restart) can overlap its predecessor for a moment, so a held lock is retried for a few seconds.
+struct InstanceLock(#[allow(dead_code)] std::fs::File);
+
+fn acquire_instance_lock(paths: &store::Paths, wait: std::time::Duration) -> Option<InstanceLock> {
+    let _ = std::fs::create_dir_all(&paths.base);
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(paths.base.join("instance.lock"))
+        .ok()?;
+    let deadline = std::time::Instant::now() + wait;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Some(InstanceLock(file)),
+            Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            Err(std::fs::TryLockError::WouldBlock) => return None,
+            // The filesystem cannot lock (some network mounts): do not stop the app from starting.
+            Err(std::fs::TryLockError::Error(_)) => return Some(InstanceLock(file)),
+        }
+    }
+}
+
+/// A second launch. On Windows/Linux the single-instance plugin passes this process's arguments
+/// (including a `haven://` URL) to the running app and exits; elsewhere there is nothing to pass to.
+fn forward_to_running_instance() {
+    #[cfg(any(target_os = "linux", windows))]
+    {
+        let _ = tauri::Builder::default()
+            .plugin(tauri_plugin_single_instance::init(|_, _, _| {}))
+            .plugin(tauri_plugin_deep_link::init())
+            .build(tauri::generate_context!())
+            .map(|app| app.run(|_, _| {}));
+    }
+}
+
 /// Run the full GUI app.
 pub fn run() {
     // The shared client layer spawns its background work here — on Tauri's runtime, exactly where
@@ -397,8 +440,28 @@ pub fn run() {
     init_logging();
     // Fresh install → no engine; the frontend shows the welcome screen and `onboard_*` relaunches.
     let existing = startup_identity().expect("resolve identity");
+    // One process per data directory. The guard lives until `run` returns.
+    let _instance = match existing.as_ref() {
+        Some(Startup::Seeded { paths, .. }) | Some(Startup::Seedless { paths }) => {
+            match acquire_instance_lock(paths, std::time::Duration::from_secs(5)) {
+                Some(l) => Some(l),
+                None => {
+                    forward_to_running_instance();
+                    return;
+                }
+            }
+        }
+        None => None,
+    };
 
-    let builder = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Registered FIRST (the plugin's rule): a second launch forwards its arguments here, and the
+    // `deep-link` feature turns a `haven://` argument into the same event an OS-delivered URL makes.
+    #[cfg(any(target_os = "linux", windows))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+        restore_window(app);
+    }));
+    let builder = builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
@@ -609,6 +672,14 @@ pub fn run_headless() {
     haven_client::rt::set_runtime(rt.handle().clone());
     rt.block_on(async {
         let (seed, paths) = ensure_active_identity().expect("load or create identity");
+        // One process per data directory (the GUI holds the same lock while it runs).
+        let _instance = match acquire_instance_lock(&paths, std::time::Duration::ZERO) {
+            Some(l) => l,
+            None => {
+                eprintln!("Haven is already running on this data directory; not starting a second copy.");
+                std::process::exit(1);
+            }
+        };
 
         let dir = paths.relay_dir();
         std::fs::create_dir_all(&dir).ok();
@@ -628,18 +699,13 @@ pub fn run_headless() {
         let members: Vec<String> = prefs.contacts.iter().map(|c| c.id_hex.clone()).collect();
         let link = haven_ffi::make_relay_link(node_hex.clone(), members);
         let pending = engine.list_scheduled().len();
-        let (http_urls, http_token, derp, turn_urls, turn_user, turn_pass) = {
+        let (http_urls, derp, turn_urls, turn_user) = {
             let e = prefs.relay_entries.get(&node_hex);
             let urls = e.map(|r| r.http_urls.clone()).unwrap_or_default();
-            let token = e
-                .map(|r| r.http_token.clone())
-                .filter(|t| !t.is_empty())
-                .unwrap_or_else(|| prefs.relay_http_token.clone());
             let derp = e.map(|r| r.derp_url.clone()).unwrap_or_default();
             let turn_urls = e.map(|r| r.turn_urls.clone()).unwrap_or_default();
             let turn_user = e.map(|r| r.turn_user.clone()).unwrap_or_default();
-            let turn_pass = e.map(|r| r.turn_pass.clone()).unwrap_or_default();
-            (urls, token, derp, turn_urls, turn_user, turn_pass)
+            (urls, derp, turn_urls, turn_user)
         };
         let interface_path = dir.join("interface.json");
 
@@ -663,23 +729,10 @@ pub fn run_headless() {
             println!("  turn          : not announced — check UDP 3478 / port-forward");
         }
         println!("  scheduled     : {pending} message(s) queued — they'll send while this runs");
-        // Same paste blob as `haven-relay run` (also on disk from start_hosting).
-        let mut interface = serde_json::json!({
-            "node": node_hex,
-            "urls": http_urls,
-            "token": http_token,
-            "derp": derp,
-        });
-        if !turn_urls.is_empty() {
-            interface["turn"] = serde_json::json!(turn_urls);
-            interface["turnUser"] = serde_json::json!(turn_user);
-            interface["turnPass"] = serde_json::json!(turn_pass);
-        }
-        if let Ok(line) = serde_json::to_string(&interface) {
-            println!("\n  ── paste this into Haven (Storage → Connect external relay) ──");
-            println!("  {line}");
-            println!("  (also written to {})", interface_path.display());
-        }
+        // The paste blob carries the relay token and the TURN password, so it is NOT printed (service
+        // logs and CI captures keep stdout); it is already on disk, owner-only, from `start_hosting`.
+        println!("\n  Connection details for other devices (Storage → Connect external relay):");
+        println!("  {}  (owner-only file; copy it from there)", interface_path.display());
         println!("Share the relay link with your circle, then leave this running. Ctrl-C to stop.");
 
         let _ = tokio::signal::ctrl_c().await;

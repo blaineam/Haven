@@ -106,6 +106,25 @@ object CircleLock {
         runCatching { prompt.authenticate(info) }
     }
 
+    /**
+     * One-shot device-credential check for sensitive screens that are not a circle (the seed QR, the
+     * link-a-device QR). Never marks anything unlocked. Fails closed: when the device cannot
+     * authenticate (no screen lock set), [onSuccess] is not called.
+     */
+    fun authenticateDevice(activity: FragmentActivity, title: String, subtitle: String, onSuccess: () -> Unit) {
+        if (!canAuth(activity)) return
+        val prompt = BiometricPrompt(activity, ContextCompat.getMainExecutor(activity),
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { onSuccess() }
+            })
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle(title)
+            .setSubtitle(subtitle)
+            .setAllowedAuthenticators(authenticators())
+            .build()
+        runCatching { prompt.authenticate(info) }
+    }
+
     fun reset() {
         synchronized(unlocked) { unlocked.clear() }
         if (this::prefs.isInitialized) prefs.edit().clear().commit()

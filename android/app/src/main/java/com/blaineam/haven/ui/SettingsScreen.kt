@@ -456,7 +456,15 @@ fun SettingsScreen(onBack: () -> Unit) {
                 // A seedless device holds no seed to move — hide the seed-export path there.
                 if (!core.seedless) {
                     Text(stringResource(R.string.settings_move_to_another_device_link), color = HavenTheme.pink, fontSize = 14.sp, fontWeight = FontWeight.Medium,
-                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { showTransfer = true }.padding(vertical = 8.dp))
+                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable {
+                            // The seed IS the identity: ask for the device credential every time.
+                            (context as? androidx.fragment.app.FragmentActivity)?.let { act ->
+                                com.blaineam.haven.core.CircleLock.authenticateDevice(
+                                    act, act.getString(R.string.settings_move_to_another_device_title),
+                                    act.getString(R.string.settings_your_identity_header),
+                                ) { showTransfer = true }
+                            }
+                        }.padding(vertical = 8.dp))
                 }
                 Text(stringResource(R.string.settings_restore_identity_here), color = HavenTheme.pink, fontSize = 14.sp, fontWeight = FontWeight.Medium,
                     modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { showRestore = true }.padding(vertical = 8.dp))
@@ -478,7 +486,10 @@ fun SettingsScreen(onBack: () -> Unit) {
 
     // Transfer: show this identity's seed QR for the new device to scan.
     if (showTransfer) {
-        FullScreenOverlay(onDismiss = { showTransfer = false }) {
+        // Hidden from screenshots/recording/Recents while shown, and closed on its own after a minute.
+        SecureWhile(true, "seed-qr")
+        LaunchedEffect(Unit) { kotlinx.coroutines.delay(60_000); showTransfer = false }
+        FullScreenOverlay(onDismiss = { showTransfer = false }, secure = true) {
             val core = remember { com.blaineam.haven.core.HavenCore.get(context) }
             val qr = rememberQr(core.exportSeedUri())
             Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1281,6 +1292,7 @@ private fun SettingSwitch(label: String, checked: Boolean, onChange: (Boolean) -
  *  step-down / request-enrollment. The credential crypto lives in the shared core. */
 @Composable
 private fun AuthorizedDevicesCard() {
+    val context = LocalContext.current
     val devices = DeviceRosterManager.devices
     var enabled by remember { mutableStateOf(DeviceRosterManager.isEnabled()) }
     val authorized by DeviceCredentialStore.authorized
@@ -1374,7 +1386,14 @@ private fun AuthorizedDevicesCard() {
             Text(
                 stringResource(R.string.settings_link_new_device_arrow), color = HavenTheme.pink, fontSize = 14.sp, fontWeight = FontWeight.Medium,
                 modifier = Modifier.clip(RoundedCornerShape(8.dp))
-                    .clickable { HavenNet.enrollMintTicket() }.padding(vertical = 8.dp),
+                    .clickable {
+                        (context as? androidx.fragment.app.FragmentActivity)?.let { act ->
+                            com.blaineam.haven.core.CircleLock.authenticateDevice(
+                                act, act.getString(R.string.settings_link_new_device_title),
+                                act.getString(R.string.settings_your_identity_header),
+                            ) { HavenNet.enrollMintTicket() }
+                        }
+                    }.padding(vertical = 8.dp),
             )
             // Scan-to-link, the other way round: a device that cannot scan or be typed into (a
             // browser on a borrowed computer) shows a code of its own and THIS device answers it.
@@ -1384,6 +1403,33 @@ private fun AuthorizedDevicesCard() {
                     .clickable { pairNote = null; showPairEntry = true }.padding(vertical = 8.dp),
             )
             pairNote?.let { Text(stringResource(it), color = HavenTheme.textSecondary, fontSize = 12.sp) }
+            // Another device that already holds this identity: open a 10-minute session, then confirm it here.
+            val linkOpen by HavenNet.legacyLinkOpen
+            val linkPending by HavenNet.legacyLinkPending
+            LaunchedEffect(linkOpen) { while (linkOpen) { kotlinx.coroutines.delay(1_000); HavenNet.legacyLinkExpireIfDue() } }
+            if (!linkOpen) {
+                Text(
+                    stringResource(R.string.settings_legacy_link_start), color = HavenTheme.pink, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { HavenNet.legacyLinkStart() }.padding(vertical = 8.dp),
+                )
+            } else {
+                Text(stringResource(R.string.settings_legacy_link_waiting), color = HavenTheme.textSecondary, fontSize = 12.sp)
+                for (req in linkPending) {
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.settings_legacy_link_pending_fmt, req.name, req.deviceHex.take(8)),
+                            color = HavenTheme.textPrimary, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        Text(stringResource(R.string.settings_legacy_link_approve), color = HavenTheme.pink, fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { HavenNet.legacyLinkApprove(req.deviceHex) }.padding(8.dp))
+                        Text(stringResource(R.string.settings_legacy_link_reject), color = Color(0xFFF87171), fontSize = 13.sp,
+                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { HavenNet.legacyLinkReject(req.deviceHex) }.padding(8.dp))
+                    }
+                }
+                Text(
+                    stringResource(R.string.settings_legacy_link_stop), color = HavenTheme.textSecondary, fontSize = 13.sp,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { HavenNet.legacyLinkClose() }.padding(vertical = 8.dp),
+                )
+            }
             Text(
                 stringResource(R.string.settings_not_primary_device), color = Color(0xFFF87171), fontSize = 14.sp, fontWeight = FontWeight.Medium,
                 modifier = Modifier.clip(RoundedCornerShape(8.dp))
@@ -1395,7 +1441,8 @@ private fun AuthorizedDevicesCard() {
     // PRIMARY: the `haven-enroll:` QR for a new device to scan (single-use, short expiry — treat like an
     // authorization credential). Sits over the card while a ticket is live.
     if (ticketUri.isNotEmpty()) {
-        FullScreenOverlay(onDismiss = { HavenNet.cancelSeedlessTicket() }) {
+        SecureWhile(true, "enroll-qr")
+        FullScreenOverlay(onDismiss = { HavenNet.cancelSeedlessTicket() }, secure = true) {
             val qr = rememberQr(ticketUri)
             Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(stringResource(R.string.common_done), color = HavenTheme.textSecondary,

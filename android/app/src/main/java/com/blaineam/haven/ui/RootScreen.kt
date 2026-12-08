@@ -146,8 +146,12 @@ private fun MainScaffold() {
     // its lock screen (CircleScreen gates itself on CircleLock), never past it.
     LaunchedEffect(com.blaineam.haven.core.CircleLinkInbox.pending) {
         com.blaineam.haven.core.CircleLinkInbox.consume()?.let { c ->
-            HavenNet.setActiveCircle(c.circleId)
-            tab = Tab.Circle
+            // The id comes from outside the app: only a circle this device is actually in, and never a
+            // DM thread (those open through the Messages tab and its own lock).
+            if (!c.circleId.startsWith("dm:") && HavenNet.circlesSnapshot().any { it.id == c.circleId }) {
+                HavenNet.setActiveCircle(c.circleId)
+                tab = Tab.Circle
+            }
         }
     }
 
@@ -334,6 +338,7 @@ private fun MainScaffold() {
                 // Activity bell: reactions/comments on MY posts, new posts/stories/DMs, connections
                 // — badge = rows newer than the (self-synced) read watermark.
                 com.blaineam.haven.core.ActivityStore.version.intValue
+                com.blaineam.haven.core.CircleLock.version.value
                 val unseen = com.blaineam.haven.core.ActivityStore.unseenCount()
                 NavigationBarItem(
                     selected = false,

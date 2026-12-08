@@ -139,4 +139,59 @@ class SealedStateTest {
         try { block() } catch (_: Throwable) { return }
         fail("expected a failure")
     }
+
+    private class MemRecord : GenerationRecord {
+        var gen = 0L
+        override fun generation() = gen
+        override fun sealedOnce() = gen > 0
+        override fun store(generation: Long) { gen = generation }
+    }
+    private fun gstore(r: GenerationRecord) =
+        SealedStateFile(File(dir, "haven_social_state_me.sealed"), File(dir, "haven_social_state_me.bin"), key(), r)
+
+    @Test fun hss2_binds_the_generation_and_reads_old_hss1_as_generation_zero() {
+        val k = ByteArray(32) { 7 }
+        val s = SealedState.sealGen(k, legacyBytes, 5)
+        assertArrayEquals("HSS2".toByteArray(), s.copyOfRange(0, 4))
+        assertTrue(SealedState.isSealed(s))
+        val o = SealedState.openGen(k, s)
+        assertEquals(5L, o.generation); assertArrayEquals(legacyBytes, o.plain)
+        assertFails { SealedState.openGen(k, s.copyOf().also { it[11] = (it[11].toInt() xor 1).toByte() }) }
+        assertFails { SealedState.open(k, s) }
+        assertEquals(0L, SealedState.openGen(k, SealedState.seal(k, legacyBytes)).generation)
+    }
+
+    @Test fun the_load_rule_matches_the_core() {
+        assertEquals(SealedState.Verdict.MIGRATE_PLAINTEXT, SealedState.checkLoad(false, null, 0, false))
+        assertEquals(SealedState.Verdict.REFUSE_DOWNGRADE, SealedState.checkLoad(false, null, 3, true))
+        assertEquals(SealedState.Verdict.REFUSE_DOWNGRADE, SealedState.checkLoad(true, null, 0, false))
+        assertEquals(SealedState.Verdict.REFUSE_ROLLBACK, SealedState.checkLoad(true, 2, 3, true))
+        assertEquals(SealedState.Verdict.USE_SEALED, SealedState.checkLoad(true, 3, 3, true))
+        assertEquals(SealedState.Verdict.USE_SEALED, SealedState.checkLoad(true, 0, 0, false))
+    }
+
+    @Test fun each_save_advances_the_generation_and_an_older_file_is_refused() {
+        val r = MemRecord()
+        val st = gstore(r)
+        st.save { "one".toByteArray() }
+        val first = st.sealedFile.readBytes()
+        st.save { "two".toByteArray() }
+        assertEquals(2L, r.gen)
+        // An attacker puts the older sealed file back.
+        st.sealedFile.writeBytes(first)
+        val again = gstore(r)
+        assertEquals(SealedStateFile.Load.Unreadable, again.load())
+        assertTrue(again.writesBlocked)
+    }
+
+    @Test fun plaintext_dropped_in_after_sealing_is_refused_but_a_first_migration_works() {
+        val r = MemRecord()
+        val st = gstore(r)
+        st.legacyFile.writeBytes(legacyBytes)
+        assertTrue((st.load() as SealedStateFile.Load.Loaded).fromLegacy)   // never sealed: migrate
+        st.save { legacyBytes }
+        st.sealedFile.delete()
+        st.legacyFile.writeBytes("{\"evil\":1}".toByteArray())
+        assertEquals(SealedStateFile.Load.Unreadable, gstore(r).load())
+    }
 }

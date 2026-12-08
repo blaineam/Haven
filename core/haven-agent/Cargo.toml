@@ -15,7 +15,7 @@ name = "haven-agent"
 path = "src/main.rs"
 
 [dependencies]
-haven-client = { path = "../haven-client" }
+haven-client = { path = "../haven-client", features = ["qa-env"] }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

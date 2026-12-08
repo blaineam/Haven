@@ -72,7 +72,18 @@ object ActivityStore {
 
     fun seenAt(): Long = seenAtMs
 
-    fun unseenCount(): Int = rows.count { it.createdAt > seenAtMs }
+    fun unseenCount(): Int = visible(rows).count { it.createdAt > seenAtMs }
+
+    /**
+     * Rows the user may see right now. Activity carries message, comment and post text, so a row from a
+     * locked circle (or any DM while the Messages tab is locked) is left out until that lock is opened,
+     * the same rule notifications and search follow. Re-evaluate on [CircleLock.version].
+     */
+    fun visible(all: List<Row>, needsUnlock: (String) -> Boolean = CircleLock::needsUnlock): List<Row> =
+        all.filter { !hiddenByLock(it.circleId, needsUnlock) }
+
+    internal fun hiddenByLock(circleId: String, needsUnlock: (String) -> Boolean): Boolean =
+        if (circleId.startsWith("dm:")) needsUnlock(DEFAULT_CIRCLE) else circleId.isNotEmpty() && needsUnlock(circleId)
 
     /** The user looked at the list — everything currently shown is read. Self-syncs (MAX merge). */
     fun markSeen() {

@@ -276,7 +276,7 @@ object CallManager {
             derp = prefs.getStringSet("derpUrls", emptySet()).orEmpty(),
             turn = prefs.getStringSet("turnUrls", emptySet()).orEmpty(),
             user = prefs.getString("turnUser", "") ?: "",
-            pass = prefs.getString("turnPass", "") ?: "",
+            pass = SecretPrefs.get(prefs, "fabric", "turnPass") ?: "",
         )
         val servers = mutableListOf<PeerConnection.IceServer>()
         if (plan.turnUrls.isNotEmpty()) {

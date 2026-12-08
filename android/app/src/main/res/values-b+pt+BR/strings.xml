@@ -978,4 +978,10 @@ O que já tentei:
     <string name="motion_tap">Toque para reproduzir</string>
     <string name="motion_never">Nunca</string>
     <string name="motion_footer">As animações tocam por alguns segundos e depois param. Reduzir movimento, Economia de bateria e Economia de dados mudam Automaticamente para Toque para reproduzir.</string>
+    <string name="settings_legacy_link_start">Vincular um dispositivo que tem esta identidade →</string>
+    <string name="settings_legacy_link_waiting">Abra agora “Tornar este um dispositivo vinculado seguro” no seu outro dispositivo. Fica aberto por 10 minutos.</string>
+    <string name="settings_legacy_link_pending_fmt">%1$s quer vincular (%2$s)</string>
+    <string name="settings_legacy_link_approve">Vincular</string>
+    <string name="settings_legacy_link_reject">Recusar</string>
+    <string name="settings_legacy_link_stop">Parar</string>
 </resources>

@@ -167,10 +167,10 @@ class HavenNetHandlersTest {
     private fun relayNodes() = NetEnv.field("relayNodes").get(HavenNet) as MutableMap<String, MutableList<String>>
 
     @Test fun a_brand_new_relay_is_pooled_for_the_circle_with_its_http_interface() {
-        announce(announceJson(extra = ""","urls":["http://relay.example:8080"],"token":"tok","addedAt":1234"""))
+        announce(announceJson(extra = ""","urls":["https://relay.example:8080"],"token":"tok","addedAt":1234"""))
         assertEquals(listOf(newRelay), relayNodes()[circle])
         val e = env.entries().getValue(newRelay)
-        assertEquals(listOf("http://relay.example:8080"), e.httpUrls)
+        assertEquals(listOf("https://relay.example:8080"), e.httpUrls)
         assertEquals("tok", e.httpToken)
         assertTrue((NetEnv.field("announcedRelayNodes").get(HavenNet) as Set<*>).contains(newRelay))
     }
@@ -181,7 +181,7 @@ class HavenNetHandlersTest {
     }
 
     @Test fun the_fabric_roles_a_relay_announces_are_recorded() {
-        announce(announceJson(extra = ""","derp":"https://derp.example/","turn":["turn:t.example:3478"],"turnUser":"u","turnPass":"p","urls":["http://relay.example:1"],"token":"t""""))
+        announce(announceJson(extra = ""","derp":"https://derp.example/","turn":["turn:t.example:3478"],"turnUser":"u","turnPass":"p","urls":["https://relay.example:1"],"token":"t""""))
         val e = env.entries().getValue(newRelay)
         assertEquals("https://derp.example", e.derpUrl)
         assertEquals(listOf("turn:t.example:3478"), e.turnUrls)
@@ -189,11 +189,11 @@ class HavenNetHandlersTest {
     }
 
     @Test fun an_announce_that_moves_a_relays_interface_replaces_it_and_a_stale_echo_does_not_move_it_back() {
-        announce(announceJson(extra = ""","urls":["http://old.example:1"],"token":"t1""""))
-        announce(announceJson(extra = ""","urls":["http://new.example:2"],"token":"t2""""))
-        assertEquals(listOf("http://new.example:2"), env.entries().getValue(newRelay).httpUrls)
-        announce(announceJson(extra = ""","urls":["http://old.example:1"],"token":"t1""""))
-        assertEquals("a late copy of the old interface is not re-adopted", listOf("http://new.example:2"), env.entries().getValue(newRelay).httpUrls)
+        announce(announceJson(extra = ""","urls":["https://old.example:1"],"token":"t1""""))
+        announce(announceJson(extra = ""","urls":["https://new.example:2"],"token":"t2""""))
+        assertEquals(listOf("https://new.example:2"), env.entries().getValue(newRelay).httpUrls)
+        announce(announceJson(extra = ""","urls":["https://old.example:1"],"token":"t1""""))
+        assertEquals("a late copy of the old interface is not re-adopted", listOf("https://new.example:2"), env.entries().getValue(newRelay).httpUrls)
     }
 
     @Test fun an_announce_naming_a_relay_already_in_the_circle_adds_nothing() {

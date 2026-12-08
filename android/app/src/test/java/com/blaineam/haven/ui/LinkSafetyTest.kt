@@ -115,4 +115,16 @@ class LinkSafetyTest {
         assertArrayEquals(body, LinkSafety.readCapped(ByteArrayInputStream(body), 1024))
         assertArrayEquals("hello".toByteArray(), LinkSafety.readCapped(ByteArrayInputStream(body), 5))
     }
+
+    @Test fun the_dialled_addresses_are_the_vetted_ones() {
+        fun dns(vararg ips: String) = LinkSafety.VettedDns(object : okhttp3.Dns {
+            override fun lookup(hostname: String) = ips.map { InetAddress.getByName(it) }
+        })
+        assertEquals(1, dns("93.184.216.34").lookup("example.test").size)
+        for (bad in listOf(arrayOf("127.0.0.1"), arrayOf("192.168.1.5"), arrayOf("169.254.169.254"),
+                           arrayOf("93.184.216.34", "10.0.0.1"))) {
+            val threw = runCatching { dns(*bad).lookup("rebind.test") }.isFailure
+            assertTrue("must refuse ${bad.toList()}", threw)
+        }
+    }
 }

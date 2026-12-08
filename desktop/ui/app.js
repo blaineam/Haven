@@ -5975,9 +5975,22 @@ function safeArtworkUrl(raw) {
   } catch (_) { return ""; }
 }
 
+// Where a song's own link may point. The link is chosen by whoever posted the song, so it is trusted
+// only when it names a music service over https; anything else falls back to a catalog search.
+const MUSIC_LINK_HOSTS = new Set(["music.apple.com", "itunes.apple.com", "open.spotify.com",
+  "music.youtube.com", "www.youtube.com", "youtube.com", "youtu.be"]);
+function safeMusicUrl(raw) {
+  if (typeof raw !== "string") return null;
+  let u;
+  try { u = new URL(raw.trim()); } catch (_) { return null; }
+  if (u.protocol !== "https:" || u.port || u.username || u.password) return null;
+  return MUSIC_LINK_HOSTS.has(u.hostname.toLowerCase()) ? u.toString() : null;
+}
+
 function musicLink(m) {
   if (!m) return null;
-  if (m.catalog_id && /^https?:/.test(m.catalog_id)) return m.catalog_id;
+  const own = safeMusicUrl(m.catalog_id);
+  if (own) return own;
   const q = encodeURIComponent(`${m.title || ""} ${m.artist || ""}`.trim());
   return q ? `https://music.apple.com/search?term=${q}` : null;
 }
@@ -8335,6 +8348,8 @@ async function identitiesSheet() {
 }
 
 // ---- Authorized devices (revocable multi-device roster — parity with iOS/Android) ----
+let legacyLinkOpenUntil = 0;
+let legacyLinkPoll = 0;
 async function devicesSheet() {
   const roster = await invoke("device_roster").catch(() => ({ enabled: false, this_device_authorized: false, devices: [] }));
   const roleTitle = roster.enabled ? t("primary_device_title")
@@ -8369,6 +8384,36 @@ async function devicesSheet() {
   if (roster.enabled && !seedless.seedless) {
     devicesCard.append(el("div", { class: "row wrap", style: "margin-top:6px" },
       el("button", { class: "btn small primary", onclick: () => enrollDeviceSheet() }, t("add_device_secure"))));
+  }
+
+  // Another device that already holds this identity (the older, same-seed way): the person opens a
+  // ten-minute session here, asks from the other device, and confirms that specific device below.
+  if (roster.enabled && !seedless.seedless) {
+    const legacy = await invoke("legacy_link_pending").catch(() => null);
+    const open = legacyLinkOpenUntil > Date.now();
+    if (!open) {
+      devicesCard.append(el("div", { class: "row wrap", style: "margin-top:6px" },
+        el("button", { class: "btn small", onclick: async () => {
+          if (await invoke("legacy_link_open").catch(() => false)) { legacyLinkOpenUntil = Date.now() + 600000; }
+          devicesSheet();
+        } }, t("legacy_link_start"))));
+    } else {
+      devicesCard.append(el("div", { class: "muted small", style: "margin-top:6px" }, t("legacy_link_waiting")));
+      for (const [hex, name] of (legacy || [])) {
+        devicesCard.append(el("div", { class: "list-item" },
+          el("div", {}, "🔗"),
+          el("div", { style: "flex:1" },
+            el("div", { class: "name" }, name || t("new_device")),
+            el("div", { class: "muted small" }, t("legacy_link_wants") + " · " + String(hex).slice(0, 8))),
+          el("button", { class: "btn small primary", onclick: async () => { try { await invoke("legacy_link_approve", { deviceHex: hex }); toast(t("device_approved")); } catch (e) { toast("" + e); } devicesSheet(); } }, t("approve")),
+          el("button", { class: "btn small ghost", onclick: async () => { devicesSheet(); } }, t("dismiss"))));
+      }
+      devicesCard.append(el("div", { class: "row wrap" },
+        el("button", { class: "btn small ghost", onclick: async () => { await invoke("legacy_link_close").catch(() => {}); legacyLinkOpenUntil = 0; devicesSheet(); } }, t("legacy_link_stop"))));
+      // Poll while the session is open so a request that arrives shows up without reopening the sheet.
+      clearTimeout(legacyLinkPoll);
+      legacyLinkPoll = setTimeout(() => { if (legacyLinkOpenUntil > Date.now() && devicesCard.isConnected) devicesSheet(); }, 3000);
+    }
   }
 
   // Any pending link requests waiting on this primary's approval.
@@ -8543,11 +8588,24 @@ function iceServers() {
 // public HTTPS origin (same host as DERP after path-proxy), open a WSS hairpin per peer so
 // media can bipipe over TCP/TLS. Binary frames are opaque; v1 uses a tiny PCM audio bridge
 // when WebRTC ICE fails for that peer.
+function isAnnouncedRelayUrl(u) {
+  let p;
+  try { p = new URL(u); } catch { return false; }
+  if (p.protocol !== "https:") return false;
+  const h = p.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (!h || h === "localhost" || h.endsWith(".localhost") || h === "::1" || h === "::") return false;
+  if (/^fe[89ab]/.test(h)) return false;
+  const q = h.split(".").map(Number);
+  if (q.length === 4 && q.every((n) => Number.isInteger(n))) {
+    if (q[0] === 127 || q[0] === 0 || (q[0] === 169 && q[1] === 254)) return false;
+  }
+  return true;
+}
 function fabricPublicBase() {
   const derp = (window.__havenFabricDerp && window.__havenFabricDerp[0]) || "";
   const u = (derp || "").trim().replace(/\/$/, "");
-  if (u.startsWith("https://") || u.startsWith("http://")) return u;
-  return "";
+  // A relay endpoint announced by another member is https only; never a plain-http or loopback one.
+  return isAnnouncedRelayUrl(u) ? u : "";
 }
 function hairpinWsUrl() {
   const base = fabricPublicBase();

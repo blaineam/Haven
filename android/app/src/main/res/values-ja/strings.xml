@@ -943,4 +943,10 @@
     <string name="motion_tap">タップで再生</string>
     <string name="motion_never">しない</string>
     <string name="motion_footer">アニメーションは数秒再生されてから停止します。視差効果の軽減、バッテリーセーバー、データセーバーが有効なときは、自動は常にタップで再生になります。</string>
+    <string name="settings_legacy_link_start">このIDを持つデバイスをリンク →</string>
+    <string name="settings_legacy_link_waiting">もう一方のデバイスで「このデバイスを安全なリンク済みデバイスにする」を今すぐ開いてください。10分間有効です。</string>
+    <string name="settings_legacy_link_pending_fmt">%1$s がリンクを希望しています（%2$s）</string>
+    <string name="settings_legacy_link_approve">リンクする</string>
+    <string name="settings_legacy_link_reject">拒否</string>
+    <string name="settings_legacy_link_stop">停止</string>
 </resources>

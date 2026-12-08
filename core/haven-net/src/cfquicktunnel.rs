@@ -51,17 +51,57 @@ pub const CLOUDFLARED_SHA256: &[(&str, &str)] = &[
     ("cloudflared-windows-386.exe", "6d38146a071184959adde89c299e87132d89777ee5318dcb066e6fac861ec63c"),
 ];
 
-/// Does the file at `path` hash to the pinned digest for `asset`? Unknown asset → false.
-fn asset_matches_pin(asset: &str, path: &Path) -> Result<bool> {
+/// Lower-case hex SHA-256 of the file at `path`.
+fn file_sha256_hex(path: &Path) -> Result<String> {
     use sha2::{Digest, Sha256};
-    let Some((_, want)) = CLOUDFLARED_SHA256.iter().find(|(a, _)| *a == asset) else {
-        return Ok(false);
-    };
     let bytes = std::fs::read(path).with_context(|| format!("open {}", path.display()))?;
     let mut h = Sha256::new();
     h.update(&bytes);
-    let got: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
-    Ok(got == *want)
+    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Does the file at `path` hash to the pinned digest for `asset`? Unknown asset → false.
+fn asset_matches_pin(asset: &str, path: &Path) -> Result<bool> {
+    let Some((_, want)) = CLOUDFLARED_SHA256.iter().find(|(a, _)| *a == asset) else {
+        return Ok(false);
+    };
+    Ok(file_sha256_hex(path)? == *want)
+}
+
+/// Name of the file recording the digest of the `cloudflared` this app unpacked itself (macOS, where
+/// the pinned digest covers the archive, not the binary inside it).
+#[cfg(target_os = "macos")]
+fn sidecar_for(bin: &Path) -> PathBuf {
+    bin.with_extension("sha256")
+}
+
+/// Is this the `cloudflared` this app expects to run? Checked on EVERY launch, because the file sits
+/// where a local process may be able to write, and it is started with the tunnel token in its
+/// environment.
+///
+/// Linux and Windows ship the release asset itself, so the file must match the pinned digest. On macOS
+/// the bundled copy is covered by the app's own code signature (accepted when it lives inside the app
+/// bundle), and a copy this app unpacked is checked against the digest recorded when the verified
+/// archive was extracted.
+fn is_trusted_cloudflared(path: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let p = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let s = p.to_string_lossy();
+        if s.contains(".app/Contents/") {
+            return true;
+        }
+        let recorded = std::fs::read_to_string(sidecar_for(path)).unwrap_or_default();
+        let recorded = recorded.trim();
+        return !recorded.is_empty() && file_sha256_hex(path).map(|h| h == recorded).unwrap_or(false);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        match download_asset() {
+            Ok((asset, _)) => asset_matches_pin(asset, path).unwrap_or(false),
+            Err(_) => false,
+        }
+    }
 }
 
 /// How to run the bundled `cloudflared` connector.
@@ -534,7 +574,7 @@ pub fn extract_trycloudflare_url(line: &str) -> Option<String> {
 /// Ensure a cloudflared binary exists, searching `search_dirs` then optionally downloading
 /// into `install_dir` (first-launch path for the CLI).
 ///
-/// Search order:
+/// Search order (a candidate is used only if [`is_trusted_cloudflared`] accepts it):
 /// 1. Each dir in `search_dirs` for `cloudflared` / `cloudflared.exe`
 /// 2. `PATH`
 /// 3. Download into `install_dir` when `allow_download` is true
@@ -546,19 +586,19 @@ pub fn ensure_cloudflared(
     let name = cloudflared_filename();
     for dir in search_dirs {
         let p = dir.join(name);
-        if p.is_file() {
+        if p.is_file() && is_trusted_cloudflared(&p) {
             return Ok(p);
         }
         // Tauri externalBin layout: cloudflared-<target-triple>
         if let Some(triple) = target_triple_hint() {
             let p2 = dir.join(format!("cloudflared-{triple}"));
-            if p2.is_file() {
+            if p2.is_file() && is_trusted_cloudflared(&p2) {
                 return Ok(p2);
             }
             #[cfg(windows)]
             {
                 let p3 = dir.join(format!("cloudflared-{triple}.exe"));
-                if p3.is_file() {
+                if p3.is_file() && is_trusted_cloudflared(&p3) {
                     return Ok(p3);
                 }
             }
@@ -566,7 +606,9 @@ pub fn ensure_cloudflared(
     }
     // PATH
     if let Ok(path) = which_in_path(name) {
-        return Ok(path);
+        if is_trusted_cloudflared(&path) {
+            return Ok(path);
+        }
     }
     if !allow_download {
         bail!(
@@ -581,9 +623,11 @@ pub fn ensure_cloudflared(
     std::fs::create_dir_all(install_dir)
         .with_context(|| format!("create {}", install_dir.display()))?;
     let dest = install_dir.join(name);
-    if dest.is_file() {
+    if dest.is_file() && is_trusted_cloudflared(&dest) {
         return Ok(dest);
     }
+    // Missing, or not what we expect (replaced, or left by an older build): fetch the pinned one over it.
+    let _ = std::fs::remove_file(&dest);
     download_cloudflared(&dest)?;
     Ok(dest)
 }
@@ -701,6 +745,11 @@ fn download_cloudflared(dest: &Path) -> Result<()> {
         perms.set_mode(0o755);
         std::fs::set_permissions(dest, perms)?;
     }
+    #[cfg(target_os = "macos")]
+    {
+        // Record what was unpacked from the verified archive, so a later launch can tell it is unchanged.
+        std::fs::write(sidecar_for(dest), file_sha256_hex(dest)?).context("record cloudflared digest")?;
+    }
     eprintln!("✓ cloudflared installed at {}", dest.display());
     Ok(())
 }
@@ -810,6 +859,20 @@ mod tests {
         assert!(!asset_matches_pin("cloudflared-linux-amd64", &p).unwrap());
         assert!(!asset_matches_pin("no-such-asset", &p).unwrap());
         let _ = std::fs::remove_file(&p);
+    }
+
+    /// A `cloudflared` that is not the pinned one is never handed back, wherever it was found.
+    #[test]
+    fn an_unverified_binary_in_a_search_dir_is_not_used() {
+        let dir = std::env::temp_dir().join(format!("cf-search-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let fake = dir.join(cloudflared_filename());
+        std::fs::write(&fake, b"#!/bin/sh\nexit 0\n").unwrap();
+        assert!(!is_trusted_cloudflared(&fake));
+        let got = ensure_cloudflared(&[dir.clone()], &dir.join("install"), false);
+        assert!(got.as_ref().map(|p| p != &fake).unwrap_or(true), "the planted file must not be returned");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// cloudflared keeps logging for as long as it runs. Its output must be read for just as long:

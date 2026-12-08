@@ -944,4 +944,10 @@ Tout ce que vous publiez est chiffré de bout en bout pour votre cercle.</string
     <string name="motion_tap">Toucher pour lire</string>
     <string name="motion_never">Jamais</string>
     <string name="motion_footer">Les animations jouent quelques secondes puis se figent. « Réduire les animations », l\'économie de batterie et l\'économiseur de données passent toujours Automatiquement sur Toucher pour lire.</string>
+    <string name="settings_legacy_link_start">Associer un appareil qui a cette identité →</string>
+    <string name="settings_legacy_link_waiting">Ouvrez maintenant « Faire de cet appareil un appareil associé sécurisé » sur votre autre appareil. Reste ouvert 10 minutes.</string>
+    <string name="settings_legacy_link_pending_fmt">%1$s veut s’associer (%2$s)</string>
+    <string name="settings_legacy_link_approve">Associer</string>
+    <string name="settings_legacy_link_reject">Refuser</string>
+    <string name="settings_legacy_link_stop">Arrêter</string>
 </resources>

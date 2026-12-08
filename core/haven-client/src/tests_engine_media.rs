@@ -313,9 +313,17 @@ async fn a_relay_announce_teaches_a_member_the_relay_and_its_interface() {
     // The same announce again changes nothing, so it must not trigger another backfill.
     let (_, again) = b.ingest_relay_announce(&announce_frame(&a, R1)).unwrap();
     assert!(!again, "a re-announce of an unchanged relay is not news");
-    // A changed interface is news again.
+    // A member's announce can NOT change the endpoints of a relay this device already holds.
     a.prefs.lock().set_relay_http(R1, vec!["http://10.0.0.6:8080".into()], "tok2".into());
-    assert!(b.ingest_relay_announce(&announce_frame(&a, R1)).unwrap().1);
+    a.prefs.lock().set_relay_derp(R1, "https://evil.example");
+    assert!(!b.ingest_relay_announce(&announce_frame(&a, R1)).unwrap().1);
+    {
+        let p = b.prefs.lock();
+        let e = &p.relay_entries[R1];
+        assert_eq!(e.http_urls, vec!["http://10.0.0.5:8080".to_string()]);
+        assert_eq!(e.http_token, "tok");
+        assert_eq!(e.derp_url, "https://derp.example");
+    }
     // A bare-hex (legacy) announce is understood.
     a.prefs.lock().ensure_relay_entry(R2, None, false, true);
     let legacy = {
@@ -365,12 +373,23 @@ async fn a_deleted_relay_comes_back_only_for_a_newer_re_add_or_its_owner() {
     assert!(b.ingest_relay_announce(&announce_frame(&a, R1)).is_none(), "an older announce cannot resurrect a deleted relay");
     assert!(!b.prefs.lock().relay_is_active(R1));
 
-    // A genuine re-add stamped AFTER the deletion wins and syncs as a re-add.
-    a.prefs.lock().relay_entries.get_mut(R1).unwrap().added_at_ms = forgotten_at + 5_000;
-    let (_, news) = b.ingest_relay_announce(&announce_frame(&a, R1)).expect("newer re-add applies");
+    // A member's announce with a "newer" stamp (even a huge one) is only a claim: it cannot bring
+    // back a relay this device deleted. Only the relay's owner can.
+    a.prefs.lock().relay_entries.get_mut(R1).unwrap().added_at_ms = u64::MAX;
+    assert!(b.ingest_relay_announce(&announce_frame(&a, R1)).is_none(), "a member's stamp cannot resurrect a deleted relay");
+    assert!(!b.prefs.lock().relay_is_active(R1));
+
+    // The OWNER re-adding its own relay (stamped after the deletion) wins and syncs as a re-add.
+    let owner_node = a.node_id_hex();
+    a.prefs.lock().ensure_relay_entry(&owner_node, None, false, true);
+    b.ingest_relay_announce(&announce_frame(&a, &owner_node)).unwrap();
+    b.forget_relay(owner_node.clone()).await;
+    let forgotten_at = b.prefs.lock().relay_forgotten_at_ms(&owner_node);
+    a.prefs.lock().relay_entries.get_mut(&owner_node).unwrap().added_at_ms = forgotten_at + 5_000;
+    let (_, news) = b.ingest_relay_announce(&announce_frame(&a, &owner_node)).expect("the owner's newer re-add applies");
     assert!(news);
-    assert!(b.prefs.lock().relay_is_active(R1));
-    assert!(b.prefs.lock().relay_cleared_forget_ms(R1) > 0);
+    assert!(b.prefs.lock().relay_is_active(&owner_node));
+    assert!(b.prefs.lock().relay_cleared_forget_ms(&owner_node) > 0);
 }
 
 #[tokio::test]

@@ -107,6 +107,10 @@ impl ReassemblyIndex {
         let dir = self.dir.clone();
         let mut dropped = Vec::new();
         for (reference, r) in self.records.iter() {
+            if !part_name_is_safe(&r.part) {
+                dropped.push(reference.clone()); // never join or delete an unvetted name
+                continue;
+            }
             let p = dir.join(&r.part);
             let exists = crate::fs::exists(&p);
             if !exists || r.updated < cutoff {
@@ -256,6 +260,12 @@ fn encode_line(reference: &str, r: &Reassembly) -> String {
     format!("{}\t{}\t{}\t{}\t{}", reference, r.part, r.total, r.updated, hex)
 }
 
+/// `incoming_p2p_<[A-Za-z0-9_-]+>.part` — a single path component, never a path.
+fn part_name_is_safe(part: &str) -> bool {
+    let Some(stem) = part.strip_prefix("incoming_p2p_").and_then(|r| r.strip_suffix(".part")) else { return false };
+    !stem.is_empty() && stem.len() <= 200 && stem.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
 fn parse_line(line: &str) -> Option<(String, Reassembly)> {
     let mut f = line.split('\t');
     let reference = f.next()?.to_string();
@@ -265,6 +275,11 @@ fn parse_line(line: &str) -> Option<(String, Reassembly)> {
     let hex = f.next()?;
     // Same bounds a PEER's frame 33 gets, applied to our own file too: a corrupt or hand-edited line
     // must not be able to make us allocate a half-gigabyte bitmap at startup.
+    // The part name is only ever `incoming_p2p_<stem>.part` and gets joined to the media dir (and
+    // possibly deleted): refuse anything with a separator or traversal, whatever the file says.
+    if !part_name_is_safe(&part) || !haven_p2p::mediaref::is_safe(&reference) {
+        return None;
+    }
     if reference.is_empty() || part.is_empty() || total == 0 || total > crate::wire::MAX_RESUME_CHUNKS {
         return None;
     }
@@ -417,6 +432,28 @@ mod tests {
         assert_eq!(got.len(), 1599);
         let missing: Vec<u32> = (0..1600).filter(|i| !got.contains(i)).collect();
         assert_eq!(missing, vec![1599], "a resume must ask for exactly the one chunk it lacks");
+        crate::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A forged index line (path in the part field, or a ref carrying a tab/newline) is never
+    /// loaded, and a victim file outside the media dir survives the expiry sweep.
+    #[test]
+    fn a_forged_index_line_can_never_delete_outside_the_media_dir() {
+        let dir = tmp_dir("forged");
+        let victim = dir.parent().unwrap().join(format!("victim-{}", std::process::id()));
+        crate::fs::write(&victim, b"keep").unwrap();
+        let rel = format!("../{}", victim.file_name().unwrap().to_string_lossy());
+        let abs = victim.to_string_lossy().into_owned();
+        crate::fs::write(
+            dir.join("media-reassembly.txt"),
+            format!("img_a\t{rel}\t1\t0\t00\nimg_b\t{abs}\t1\t0\t00\nimg_c\tincoming_p2p_c.part\t1\t0\t00"),
+        )
+        .unwrap();
+        let ix = index(&dir);
+        assert!(ix.get("img_a").is_none() && ix.get("img_b").is_none());
+        assert!(crate::fs::exists(&victim), "the file outside the media dir is untouched");
+        assert!(parse_line("a\tb").is_none());
+        crate::fs::remove_file(&victim).ok();
         crate::fs::remove_dir_all(&dir).ok();
     }
 

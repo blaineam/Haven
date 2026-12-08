@@ -988,42 +988,94 @@ async fn a_seedless_device_is_linked_by_a_ticket_primes_its_state_from_the_relay
     assert!(!p.device_roster_dto().2.iter().any(|d| d.node_hex == dev_hex), "revoked devices leave the list");
 }
 
-#[tokio::test]
-async fn the_legacy_device_enrollment_hands_a_credential_to_a_second_device_of_the_account() {
-    let (p, _) = new_engine(253);
-    let (d, _) = new_engine(253); // same seed: another device of the same account
-    p.enable_device_roster();
+/// The frame-24 body a same-seed device would send (`d` asking), built with the real code path.
+fn legacy_request_body(d: &Arc<Engine>, seed: &[u8], ts: u64) -> (Vec<u8>, String) {
     let (bundle, name, hex) = {
         let r = d.roster.lock();
         (r.device_bundle(), crate::roster::DeviceRoster::device_name(), r.device_node_hex())
     };
+    let mac = crate::engine::legacy_link_mac_for_test(seed, ts, &bundle, name.as_bytes(), hex.as_bytes());
     let mut payload = Vec::new();
     wire::lp_append(&mut payload, &bundle);
     wire::lp_append(&mut payload, name.as_bytes());
     wire::lp_append(&mut payload, hex.as_bytes());
+    wire::lp_append(&mut payload, &ts.to_be_bytes());
+    wire::lp_append(&mut payload, &mac);
+    (payload, hex)
+}
+
+#[tokio::test]
+async fn the_legacy_device_enrollment_needs_a_session_a_seed_bound_request_and_a_confirm() {
+    let (p, _) = new_engine(253);
+    let (d, _) = new_engine(253); // same seed: another device of the same account
+    p.enable_device_roster();
+    let now = now_ms() / 1000;
+    let seed_bytes = p.seed.expect("seed");
+    let (payload, hex) = legacy_request_body(&d, &seed_bytes, now);
     d.request_device_enrollment(); // no node: builds the frame and drops it
 
-    p.handle_enrollment_request(b"\x00");
+    // No session open: a request, even a genuine one, changes nothing.
     p.handle_enrollment_request(&payload);
-    assert!(p.device_roster_dto().2.iter().any(|x| x.node_hex == hex), "the primary authorized the requester");
-    // The grant, as it would arrive on the requester.
+    assert!(!p.device_roster_dto().2.iter().any(|x| x.node_hex == hex), "no session: nothing authorized");
+    assert!(p.legacy_link_pending().is_empty());
+
+    // Session open, but a stranger's request (wrong secret, or the old unauthenticated shape).
+    assert!(p.legacy_link_open());
+    let (stranger, _) = new_engine(7);
+    let (bad, bad_hex) = legacy_request_body(&stranger, &[7u8; 32], now);
+    p.handle_enrollment_request(&bad);
+    let mut old = Vec::new();
+    {
+        let r = stranger.roster.lock();
+        wire::lp_append(&mut old, &r.device_bundle());
+        wire::lp_append(&mut old, b"x");
+        wire::lp_append(&mut old, r.device_node_hex().as_bytes());
+    }
+    p.handle_enrollment_request(&old);
+    p.handle_enrollment_request(b"\x00");
+    assert!(p.legacy_link_pending().is_empty(), "wrong secret / unauthenticated: refused");
+    assert!(!p.device_roster_dto().2.iter().any(|x| x.node_hex == bad_hex));
+    // Stale timestamp is refused too.
+    let (stale, _) = legacy_request_body(&d, &seed_bytes, now - 10_000);
+    p.handle_enrollment_request(&stale);
+    assert!(p.legacy_link_pending().is_empty());
+
+    // The genuine request is only QUEUED; nothing is authorized until the person confirms.
+    p.handle_enrollment_request(&payload);
+    assert_eq!(p.legacy_link_pending().len(), 1);
+    assert!(!p.device_roster_dto().2.iter().any(|x| x.node_hex == hex), "queued, not authorized");
+    assert!(!p.legacy_link_approve("ab".repeat(32)), "unknown device cannot be approved");
+    assert!(p.legacy_link_approve(hex.clone()));
+    assert!(p.device_roster_dto().2.iter().any(|x| x.node_hex == hex), "confirmed: authorized");
+
+    // The grant: only stored by a device that asked, and only if the account signed it for its key.
+    let cred = haven_ffi::multidevice::issue_device_credential(seed_bytes.to_vec(), d.roster.lock().device_bundle(), "d".into(), now).unwrap();
     let mut grant = Vec::new();
     wire::lp_append(&mut grant, hex.as_bytes());
-    wire::lp_append(&mut grant, b"credential-bytes");
+    wire::lp_append(&mut grant, &cred);
+    let (fresh, _) = new_engine(253);
+    fresh.handle_device_grant(&grant);
+    assert!(fresh.roster.lock().credential.is_none(), "never asked: grant ignored");
     d.handle_device_grant(&grant);
-    assert_eq!(d.roster.lock().credential.as_deref(), Some(&b"credential-bytes"[..]));
-    let mut other = Vec::new();
-    wire::lp_append(&mut other, "ab".repeat(32).as_bytes());
-    wire::lp_append(&mut other, b"not-mine");
-    d.handle_device_grant(&other);
-    assert_eq!(d.roster.lock().credential.as_deref(), Some(&b"credential-bytes"[..]), "a grant for another device is ignored");
-    // A device never authorizes itself, and a seedless one authorizes nobody.
-    let mut own = Vec::new();
-    wire::lp_append(&mut own, &p.roster.lock().device_bundle());
-    wire::lp_append(&mut own, b"me");
-    wire::lp_append(&mut own, p.roster.lock().device_node_hex().as_bytes());
-    p.handle_enrollment_request(&own);
+    assert_eq!(d.roster.lock().credential.as_deref(), Some(&cred[..]));
+    // Garbage and wrong-account credentials are refused.
+    let (d2, _) = new_engine(253);
+    d2.request_device_enrollment();
+    let hex2 = d2.roster.lock().device_node_hex();
+    let mut junk = Vec::new();
+    wire::lp_append(&mut junk, hex2.as_bytes());
+    wire::lp_append(&mut junk, b"credential-bytes");
+    d2.handle_device_grant(&junk);
+    assert!(d2.roster.lock().credential.is_none(), "garbage credential refused");
+    let foreign = haven_ffi::multidevice::issue_device_credential([9u8; 32].to_vec(), d2.roster.lock().device_bundle(), "d".into(), now).unwrap();
+    let mut g2 = Vec::new();
+    wire::lp_append(&mut g2, hex2.as_bytes());
+    wire::lp_append(&mut g2, &foreign);
+    d2.handle_device_grant(&g2);
+    assert!(d2.roster.lock().credential.is_none(), "another account's credential refused");
+    // A seedless device authorizes nobody and opens no session.
     let s = Engine::new_seedless(crate::covtest_util::tmp_paths()).unwrap();
+    assert!(!s.legacy_link_open());
     s.handle_enrollment_request(&payload);
     assert!(!s.device_roster_dto().2.iter().any(|x| x.node_hex == hex), "a seedless device authorizes nobody");
     p.step_down_as_primary();

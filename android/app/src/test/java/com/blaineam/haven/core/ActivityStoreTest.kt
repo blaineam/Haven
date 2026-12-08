@@ -131,4 +131,15 @@ class ActivityStoreTest {
         ActivityStore.markSeen()
         assertFalse(ctx.prefs("haven.activity").data.containsKey("appRows"))
     }
+
+    private fun r(id: String, cid: String) = ActivityStore.Row(id, "comment", cid, "ab", "ab", null, "secret", 1L, null)
+
+    @Test fun locked_circle_and_dm_rows_are_hidden_until_unlocked() {
+        val rows = listOf(r("1", "open"), r("2", "locked"), r("3", "dm:xyz"), r("4", ""))
+        val onlyCircleLocked: (String) -> Boolean = { it == "locked" }
+        assertEquals(listOf("1", "3", "4"), ActivityStore.visible(rows, onlyCircleLocked).map { it.id })
+        val messagesLocked: (String) -> Boolean = { it == DEFAULT_CIRCLE }
+        assertEquals(listOf("1", "2", "4"), ActivityStore.visible(rows, messagesLocked).map { it.id })
+        assertEquals(4, ActivityStore.visible(rows) { false }.size)
+    }
 }

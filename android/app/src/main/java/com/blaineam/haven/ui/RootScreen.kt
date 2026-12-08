@@ -334,6 +334,7 @@ private fun MainScaffold() {
                 // Activity bell: reactions/comments on MY posts, new posts/stories/DMs, connections
                 // — badge = rows newer than the (self-synced) read watermark.
                 com.blaineam.haven.core.ActivityStore.version.intValue
+                com.blaineam.haven.core.CircleLock.version.value
                 val unseen = com.blaineam.haven.core.ActivityStore.unseenCount()
                 NavigationBarItem(
                     selected = false,

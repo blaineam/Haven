@@ -61,7 +61,8 @@ import com.blaineam.haven.core.PostLinkInbox
 @Composable
 fun ActivityScreen(onDone: () -> Unit, onConnect: () -> Unit) {
     ActivityStore.version.intValue
-    val rows = ActivityStore.rows
+    com.blaineam.haven.core.CircleLock.version.value
+    val rows = ActivityStore.visible(ActivityStore.rows)
     // Capture the watermark AS OPENED so unseen rows stay highlighted while you look at them,
     // then mark everything seen (clears the bell badge here and — via self-sync — everywhere).
     val openedSeenAt = remember { ActivityStore.seenAt() }

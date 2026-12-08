@@ -799,7 +799,7 @@ private fun disappearLabel(secs: ULong, context: android.content.Context): Strin
  *  (settings, the story viewer, the media viewer, the camera, the people list…) gets Android's back
  *  behaviour for free — back closes the cover and returns you to what was underneath it. */
 @Composable
-fun FullScreenOverlay(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+fun FullScreenOverlay(onDismiss: () -> Unit, secure: Boolean = false, content: @Composable () -> Unit) {
     androidx.compose.ui.window.Dialog(
         onDismissRequest = onDismiss,
         properties = androidx.compose.ui.window.DialogProperties(
@@ -810,6 +810,8 @@ fun FullScreenOverlay(onDismiss: () -> Unit, content: @Composable () -> Unit) {
             // reply row sat under the gesture pill and could never lift above the keyboard. Content
             // here already asks for the insets it wants; this is what lets those requests be heard.
             decorFitsSystemWindows = false,
+            securePolicy = if (secure) androidx.compose.ui.window.SecureFlagPolicy.SecureOn
+                else androidx.compose.ui.window.SecureFlagPolicy.Inherit,
         ),
     ) {
         // Anything hosted here COVERS the feed (viewer, story camera, story player). A post's song was

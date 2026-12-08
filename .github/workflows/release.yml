@@ -901,10 +901,22 @@ jobs:
         env:
           VERSION: ${{ needs.meta.outputs.version }}
           PKG: ${{ matrix.pkg }}
+          TAG_COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail
           cd "packaging/aur/$PKG"
           sed -i -E "s/^pkgver=.*/pkgver=$VERSION/; s/^pkgrel=.*/pkgrel=1/" PKGBUILD
+          # Pin the package to the exact commit this tag points at, so a tag that is later moved
+          # or re-created cannot change what Arch users build. github.sha IS that commit on a tag
+          # push; cross-check it against the tag when the checkout carries it.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          COMMIT="$TAG_COMMIT"
+          if TAGGED=$(git rev-parse --verify --quiet "refs/tags/v$VERSION^{commit}"); then
+            [ "$TAGGED" = "$COMMIT" ] || { echo "::error::tag v$VERSION does not point at the commit being released"; exit 1; }
+          fi
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::not a full commit id: $COMMIT"; exit 1; }
+          sed -i -E "s/^_commit=.*/_commit=$COMMIT/" PKGBUILD
+          grep -qx "_commit=$COMMIT" PKGBUILD
           # .SRCINFO is mandatory on the AUR and must agree with the PKGBUILD, so generate it
           # rather than hand-maintain it. makepkg refuses to run as root.
           useradd -m builder

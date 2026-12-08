@@ -41,8 +41,50 @@ object SealedState {
     private const val TAG_BYTES = 16
     const val KEY_BYTES = 32
 
+    private val MAGIC2 = "HSS2".toByteArray(Charsets.US_ASCII)
+    private val AAD2 = "haven-engine-state-at-rest-v2".toByteArray(Charsets.US_ASCII)
+
+    private fun startsWith(b: ByteArray, m: ByteArray) = b.size >= m.size && m.indices.all { b[it] == m[it] }
+
     fun isSealed(b: ByteArray): Boolean =
-        b.size >= MAGIC.size + IV_BYTES + TAG_BYTES && MAGIC.indices.all { b[it] == MAGIC[it] }
+        (b.size >= MAGIC.size + IV_BYTES + TAG_BYTES && startsWith(b, MAGIC)) ||
+            (b.size >= MAGIC2.size + 8 + IV_BYTES + TAG_BYTES && startsWith(b, MAGIC2))
+
+    private fun aad2(generation: Long): ByteArray =
+        AAD2 + java.nio.ByteBuffer.allocate(8).putLong(generation).array()
+
+    /** Seal at [generation] (`HSS2`: the generation is part of what the seal authenticates). Same bytes as the core's `seal_state_gen`. */
+    fun sealGen(key: ByteArray, plain: ByteArray, generation: Long): ByteArray {
+        val iv = ByteArray(IV_BYTES).also { SecureRandom().nextBytes(it) }
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG_BYTES * 8, iv))
+        c.updateAAD(aad2(generation))
+        return MAGIC2 + java.nio.ByteBuffer.allocate(8).putLong(generation).array() + iv + c.doFinal(plain)
+    }
+
+    class Opened(val generation: Long, val plain: ByteArray)
+
+    /** Open either form (an `HSS1` blob is generation 0). THROWS when it does not open. */
+    fun openGen(key: ByteArray, sealed: ByteArray): Opened {
+        if (startsWith(sealed, MAGIC2) && isSealed(sealed)) {
+            val generation = java.nio.ByteBuffer.wrap(sealed, MAGIC2.size, 8).long
+            val off = MAGIC2.size + 8
+            val c = Cipher.getInstance("AES/GCM/NoPadding")
+            c.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG_BYTES * 8, sealed, off, IV_BYTES))
+            c.updateAAD(aad2(generation))
+            return Opened(generation, c.doFinal(sealed, off + IV_BYTES, sealed.size - off - IV_BYTES))
+        }
+        return Opened(0L, open(key, sealed))
+    }
+
+    enum class Verdict { USE_SEALED, MIGRATE_PLAINTEXT, REFUSE_DOWNGRADE, REFUSE_ROLLBACK }
+
+    /** The core's single load rule (`state_load_check`), mirrored. */
+    fun checkLoad(fileIsSealed: Boolean, openedGeneration: Long?, storedGeneration: Long, sealedOnce: Boolean): Verdict {
+        if (!fileIsSealed) return if (sealedOnce || storedGeneration > 0) Verdict.REFUSE_DOWNGRADE else Verdict.MIGRATE_PLAINTEXT
+        if (openedGeneration == null) return Verdict.REFUSE_DOWNGRADE
+        return if (openedGeneration < storedGeneration) Verdict.REFUSE_ROLLBACK else Verdict.USE_SEALED
+    }
 
     fun seal(key: ByteArray, plain: ByteArray): ByteArray {
         val iv = ByteArray(IV_BYTES).also { SecureRandom().nextBytes(it) }
@@ -54,7 +96,7 @@ object SealedState {
 
     /** Open a sealed blob. THROWS when it is not sealed, was sealed under another key, or was altered. */
     fun open(key: ByteArray, sealed: ByteArray): ByteArray {
-        require(isSealed(sealed)) { "not a sealed state blob" }
+        require(sealed.size >= MAGIC.size + IV_BYTES + TAG_BYTES && startsWith(sealed, MAGIC)) { "not a sealed state blob" }
         val c = Cipher.getInstance("AES/GCM/NoPadding")
         c.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG_BYTES * 8, sealed, MAGIC.size, IV_BYTES))
         c.updateAAD(AAD)
@@ -146,12 +188,41 @@ internal class StateKey(
 }
 
 /**
+ * What this device last wrote: the highest sealed generation and whether it ever sealed. Kept where
+ * whoever can replace the state file cannot write it (sealed under the Keystore).
+ */
+internal interface GenerationRecord {
+    fun generation(): Long
+    fun sealedOnce(): Boolean
+    fun store(generation: Long)
+}
+
+/** No record kept: rollback/downgrade checks are inert (tests of the file mechanics only). */
+internal object NoGenerationRecord : GenerationRecord {
+    override fun generation() = 0L
+    override fun sealedOnce() = false
+    override fun store(generation: Long) {}
+}
+
+/** The record in sealed preferences ([SecretPrefs]); a missing or unreadable record reads as "never sealed". */
+internal class PrefsGenerationRecord(
+    private val prefs: android.content.SharedPreferences,
+    private val name: String,
+) : GenerationRecord {
+    private fun read(): Long = SecretPrefs.get(prefs, "state", name)?.toLongOrNull() ?: 0L
+    override fun generation() = read()
+    override fun sealedOnce() = read() > 0L
+    override fun store(generation: Long) { SecretPrefs.put(prefs, "state", name, generation.toString()) }
+}
+
+/**
  * One state file, sealed at [sealedFile], with [legacyFile] the plaintext it replaces.
  */
 internal class SealedStateFile(
     val sealedFile: File,
     val legacyFile: File,
     private val key: StateKey,
+    private val record: GenerationRecord = NoGenerationRecord,
 ) {
     sealed interface Load {
         data object Absent : Load
@@ -168,12 +239,21 @@ internal class SealedStateFile(
     fun load(): Load {
         if (sealedFile.exists()) {
             val k = key.get()
-            val opened = if (k == null) null else runCatching { SealedState.open(k, sealedFile.readBytes()) }.getOrNull()
-            if (opened != null) return Load.Loaded(opened, fromLegacy = false)
+            val opened = if (k == null) null else runCatching { SealedState.openGen(k, sealedFile.readBytes()) }.getOrNull()
+            val verdict = SealedState.checkLoad(true, opened?.generation, record.generation(), record.sealedOnce())
+            if (opened != null && verdict == SealedState.Verdict.USE_SEALED) return Load.Loaded(opened.plain, fromLegacy = false)
+            // Unopenable, or older than what this device last wrote: never fall back, never overwrite.
             writesBlocked = true
             return Load.Unreadable
         }
-        if (legacyFile.exists()) return Load.Loaded(legacyFile.readBytes(), fromLegacy = true)
+        if (legacyFile.exists()) {
+            // A plaintext file after this device has sealed is a downgrade (or damage), not a migration.
+            if (SealedState.checkLoad(false, null, record.generation(), record.sealedOnce()) != SealedState.Verdict.MIGRATE_PLAINTEXT) {
+                writesBlocked = true
+                return Load.Unreadable
+            }
+            return Load.Loaded(legacyFile.readBytes(), fromLegacy = true)
+        }
         return Load.Absent
     }
 
@@ -193,16 +273,20 @@ internal class SealedStateFile(
         }
         val migrating = legacyFile.exists()
         var plain: ByteArray? = null
+        val generation = maxOf(record.generation(), 0L) + 1
         StateFiles.writeAtomicVerifiedFrom(sealedFile, {
-            produce().also { plain = it }.let { SealedState.seal(k, it) }
+            produce().also { plain = it }.let { SealedState.sealGen(k, it, generation) }
         }) { tmp ->
             // Every write that is about to retire the plaintext proves the sealed copy opens first.
-            !migrating || SealedState.open(k, tmp.readBytes()).contentEquals(plain)
+            !migrating || SealedState.openGen(k, tmp.readBytes()).plain.contentEquals(plain)
         }
+        // Only after the file write landed: a crash in between leaves the record at most one behind.
+        record.store(generation)
         if (migrating) runCatching { legacyFile.delete() }
     }
 
     fun delete() {
+        record.store(0L)
         runCatching { sealedFile.delete() }
         runCatching { legacyFile.delete() }
     }

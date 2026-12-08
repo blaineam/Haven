@@ -486,7 +486,10 @@ object HavenNet : InboundListener {
             KeystoreKeyWrapper(allowCreate = { !File(files, STATE_KEY_FILE).exists() }),
             sealedDataExists = { files.listFiles()?.any { it.name.startsWith("haven_social_state_") && it.name.endsWith(".sealed") } == true },
         )
-        return SealedStateFile(sealedStateFile, stateFile, key).also { stateStoreFor = id to it }
+        val record = PrefsGenerationRecord(
+            appContext.getSharedPreferences("haven.statecheck", Context.MODE_PRIVATE), sealedStateFile.name,
+        )
+        return SealedStateFile(sealedStateFile, stateFile, key, record).also { stateStoreFor = id to it }
     }
     private const val STATE_KEY_FILE = "haven_state_key.wrapped"
     /** The engine state as last saved (opened from the sealed copy of record), for tests. */

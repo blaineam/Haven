@@ -234,6 +234,7 @@ private fun MainScaffold() {
                 Lifecycle.Event.ON_RESUME -> {
                     HavenNet.bumpActivity()   // back to foreground → snap sync cadence tight
                     HavenNet.isForeground = true; HavenNet.syncWithContacts(); HavenNet.requestMissingMedia()
+                    HavenNet.refreshVisibleViews()   // a push-wake ingest while paused must show without a tab hop
                     com.blaineam.haven.core.ScheduledStore.fireDue()   // post anything now due
                     // Republish the share sheet's Direct Share row. Messages that arrived while
                     // Haven was closed are exactly the ones the user is most likely to reply to,

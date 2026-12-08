@@ -242,6 +242,8 @@ impl ProxyState {
 /// Most simultaneous connections the path proxy serves (proxied requests, DERP streams and call
 /// hairpins together); more are closed on accept.
 const MAX_PROXY_CONNS: usize = 2048;
+/// A proxied connection that moves no bytes in either direction for this long is closed.
+const PROXY_IDLE: std::time::Duration = std::time::Duration::from_secs(300);
 /// How long a client may take to send a complete request head.
 const PROXY_HEAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -512,6 +514,11 @@ async fn proxy_to(client: &mut TcpStream, head: &[u8], backend: &str) -> Result<
 
     let (mut cr, mut cw) = client.split();
     let (mut ur, mut uw) = upstream.split();
+    // Activity clock shared by both directions: a connection that moves no bytes either way for
+    // PROXY_IDLE is torn down, so an open socket cannot pin a slot forever (see below).
+    let started = std::time::Instant::now();
+    let last = std::sync::atomic::AtomicU64::new(0);
+    let touch = || last.store(started.elapsed().as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
     let c2u = async {
         let mut buf = [0u8; 16 * 1024];
         loop {
@@ -520,6 +527,7 @@ async fn proxy_to(client: &mut TcpStream, head: &[u8], backend: &str) -> Result<
                 let _ = uw.shutdown().await;
                 break;
             }
+            touch();
             uw.write_all(&buf[..n]).await?;
         }
         Ok::<(), std::io::Error>(())
@@ -545,6 +553,7 @@ async fn proxy_to(client: &mut TcpStream, head: &[u8], backend: &str) -> Result<
         let mut head_done = false;
         loop {
             let n = ur.read(&mut buf).await?;
+            touch();
             if n == 0 {
                 if !head_done && !head.is_empty() {
                     cw.write_all(&head).await?;   // headerless/partial response — pass it through
@@ -577,8 +586,29 @@ async fn proxy_to(client: &mut TcpStream, head: &[u8], backend: &str) -> Result<
         }
         Ok::<(), std::io::Error>(())
     };
-    // Finish both directions; Connection: close on the rewritten head limits keep-alive reuse.
-    let _ = tokio::join!(c2u, u2c);
+    let idle = async {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+            let quiet = started.elapsed().as_millis() as u64 - last.load(std::sync::atomic::Ordering::Relaxed);
+            if quiet >= PROXY_IDLE.as_millis() as u64 {
+                break;
+            }
+        }
+    };
+    tokio::pin!(c2u, u2c, idle);
+    // Whichever side ends first decides: the backend finishing (its response is complete or it
+    // hung up) gives the client a few seconds to take the tail and then closes, rather than
+    // waiting on a client that keeps its half open; the client finishing just waits for the
+    // backend. In every case the idle clock bounds the whole exchange.
+    tokio::select! {
+        _ = &mut c2u => {
+            tokio::select! { _ = &mut u2c => {}, _ = &mut idle => {} }
+        }
+        _ = &mut u2c => {
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(5), &mut c2u).await;
+        }
+        _ = &mut idle => {}
+    }
     Ok(())
 }
 

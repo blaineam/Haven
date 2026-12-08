@@ -885,3 +885,31 @@ test('revoking a browser that never registered still bars it, and an account wit
   await register(env, phone, TOKEN_A);
   assert.deepEqual(Object.keys(await env.TOKENS.get(phone.nodeId, 'json')), ['tokens']);
 });
+
+// ── second-pass hardening ───────────────────────────────────────────────────────────────────────
+
+test('/notify answers identically for a registered node, an unregistered node and a failed delivery', async () => {
+  const env = fakeEnv();
+  const id = identity();
+  await register(env, id, TOKEN_A, { platform: 'macos' });
+  const stranger = identity();
+  const apns = stubApns(500);
+  try {
+  const a = await worker.fetch(post('/notify', { nodeId: id.nodeId, ciphertext: 'YQ==' }), env);
+  const b = await worker.fetch(post('/notify', { nodeId: stranger.nodeId, ciphertext: 'YQ==' }), env);
+  assert.equal(a.status, b.status);
+  assert.deepEqual(await a.json(), await b.json());
+  } finally { apns.restore(); }
+});
+
+test('/notify and /call refuse a nodeId that is not a plain node id, and oversized blobs', async () => {
+  const env = fakeEnv();
+  const id = identity();
+  for (const bad of [`owner:${id.nodeId}`, `voip:${id.nodeId}`, id.nodeId.toUpperCase(), 'abc', 42]) {
+    assert.equal((await worker.fetch(post('/notify', { nodeId: bad, ciphertext: 'YQ==' }), env)).status, 400);
+    assert.equal((await worker.fetch(post('/call', { nodeId: bad, ciphertext: 'YQ==' }), env)).status, 400);
+  }
+  const big = 'A'.repeat(100000);
+  assert.equal((await worker.fetch(post('/notify', { nodeId: id.nodeId, ciphertext: big }), env)).status, 413);
+  assert.equal((await worker.fetch(post('/call', { nodeId: id.nodeId, ciphertext: big }), env)).status, 413);
+});

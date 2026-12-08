@@ -646,7 +646,10 @@ pub async fn run(cfg: Config, probation: bool) -> Result<bool> {
                     // and make both flap unreachable. Deterministic (seed-derived), so the printed
                     // volunteer_node_id is stable across restarts.
                     let s3_id = Identity::from_seed(&derive_subseed(&cfg.seed, b"haven-relay/s3/1"));
-                    let s3 = S3Server::spawn(s3_id.node_secret_bytes(), s3_local)
+                    // Only the circles' members may use the tunnel (a raw splice to rclone).
+                    let s3_members: std::collections::HashSet<String> =
+                        all_members.iter().map(|m| m.to_lowercase()).collect();
+                    let s3 = S3Server::spawn(s3_id.node_secret_bytes(), s3_local, move |p| s3_members.contains(p))
                         .await
                         .map_err(|e| anyhow!("start s3-over-iroh: {e}"))?;
                     match &cfg.backend {

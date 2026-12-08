@@ -93,7 +93,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 
 use crate::blobstore::{
-    blob_forbidden, body_budget, body_permits, devroster_room, discovery_room, invite_room, listing_retain, local_list,
+    blob_forbidden, devroster_room, discovery_room, invite_room, listing_retain, local_list,
     local_put, local_touch, max_put_len, note_media_read, plock, put_allowed, record_devroster, safe_path,
     verify_devroster_put, DevrosterPut, RelayAuth, DEVROSTER_PREFIX, VERB_GET, VERB_HAS, VERB_LIST, VERB_PUT,
     VERB_TOUCH,
@@ -206,8 +206,8 @@ fn verify_header(
     token: &str,
     method: &str,
     key: &str,
-    nonces: &Mutex<HashMap<String, u64>>,
-) -> Option<(String, String)> {
+    _nonces: &Mutex<NonceCache>,
+) -> Option<(String, String, u64, String)> {
     use ed25519_dalek::{Signature, Verifier, VerifyingKey};
     let rest = value.trim().strip_prefix("Haven ")?;
     let mut parts = rest.trim().split('.');
@@ -238,20 +238,68 @@ fn verify_header(
     let sig = Signature::from_slice(&unhex(sig)?).ok()?;
     vk.verify(&transcript(token, method, key, ts, nonce, digest), &sig).ok()?;
 
-    // Signature is good — burn the nonce so this exact request can't be replayed inside the
-    // skew window. Recorded per signer, keyed on the PARSED key (re-encoded), so no spelling of the
-    // same key can dodge it and one node can't invalidate another's nonces. (The nonce itself is
-    // covered by the signature, so its spelling is already fixed.)
-    let mut seen = crate::blobstore::plock(nonces);
-    seen.retain(|_, t| now.saturating_sub(*t) <= SKEW);
-    if seen.len() >= MAX_NONCES {
-        return None; // fail closed under a flood rather than grow without bound
-    }
-    if seen.insert(format!("{}.{nonce}", hex(&node_bytes)), ts).is_some() {
-        return None;
-    }
-    Some((hex(&node_bytes), digest.to_string()))
+    // The signature is good, but the nonce is NOT burnt here: it is burnt by [`burn_nonce`] only
+    // once the request has passed the membership gate, so a flood of freshly minted (valid but
+    // unauthorized) signers cannot fill the replay cache.
+    Some((hex(&node_bytes), digest.to_string(), ts, nonce.to_string()))
 }
+
+/// The replay cache: one entry per accepted signed request inside the skew window, split into a
+/// member tier and a stranger tier (strangers may only use the self-authenticating open lanes), each
+/// with its own ceiling and a per-signer ceiling. A flood of stranger traffic can fill only the
+/// stranger tier; members never see it.
+#[derive(Default)]
+pub(crate) struct NonceCache {
+    seen: HashMap<String, (u64, bool)>,
+    per_signer: HashMap<String, u32>,
+    members: usize,
+    strangers: usize,
+    swept: u64,
+}
+
+impl NonceCache {
+    fn sweep(&mut self, now: u64) {
+        self.seen.retain(|_, (t, _)| now.saturating_sub(*t) <= SKEW);
+        self.members = self.seen.values().filter(|(_, m)| *m).count();
+        self.strangers = self.seen.len() - self.members;
+        self.per_signer.clear();
+        for k in self.seen.keys() {
+            if let Some((who, _)) = k.split_once('.') {
+                *self.per_signer.entry(who.to_string()).or_insert(0) += 1;
+            }
+        }
+        self.swept = now;
+    }
+}
+
+/// Record `nonce` of `signer` as used. False for a replay, or when that tier or that signer is at
+/// its ceiling (fail closed for the flooder's tier only).
+fn burn_nonce(nonces: &Mutex<NonceCache>, signer: &str, nonce: &str, ts: u64, member: bool) -> bool {
+    let now = now();
+    let mut c = crate::blobstore::plock(nonces);
+    // Expiry is a full pass, so it runs at most once a second instead of on every request.
+    if now > c.swept {
+        c.sweep(now);
+    }
+    let (tier_n, tier_max, signer_max) =
+        if member { (c.members, MAX_NONCES, 4096u32) } else { (c.strangers, MAX_STRANGER_NONCES, 64u32) };
+    if tier_n >= tier_max || c.per_signer.get(signer).copied().unwrap_or(0) >= signer_max {
+        return false;
+    }
+    if c.seen.insert(format!("{signer}.{nonce}"), (ts, member)).is_some() {
+        return false;
+    }
+    *c.per_signer.entry(signer.to_string()).or_insert(0) += 1;
+    if member {
+        c.members += 1;
+    } else {
+        c.strangers += 1;
+    }
+    true
+}
+
+/// Most nonces the stranger tier remembers at once.
+const MAX_STRANGER_NONCES: usize = 20_000;
 
 /// Exactly 64 lowercase hex digits.
 fn is_lower_hex64(s: &str) -> bool {
@@ -317,7 +365,7 @@ pub async fn serve(root: PathBuf, bind: &str, token: String, auth: Arc<Mutex<Rel
     let token = Arc::new(token);
     let root = Arc::new(root);
     // Replay window, shared across connections (a nonce burnt on one socket must be burnt on all).
-    let nonces: Arc<Mutex<HashMap<String, u64>>> = Arc::new(Mutex::new(HashMap::new()));
+    let nonces: Arc<Mutex<NonceCache>> = Arc::new(Mutex::new(NonceCache::default()));
     // Open connections per remote address (see `MAX_CONNS_PER_IP`).
     let per_ip: Arc<Mutex<HashMap<std::net::IpAddr, usize>>> = Arc::new(Mutex::new(HashMap::new()));
     let handle = tokio::spawn(async move {
@@ -437,6 +485,14 @@ impl IpSlot {
     /// tunnel or reverse proxy every connection arrives from 127.0.0.1, and the global cap still
     /// applies to it.
     fn take(map: &Arc<Mutex<HashMap<std::net::IpAddr, usize>>>, ip: std::net::IpAddr) -> Option<Self> {
+        // An IPv6 customer holds a whole /64, so rotating the low 64 bits must not buy a fresh
+        // allowance: count the prefix, not the address.
+        let ip = match ip {
+            std::net::IpAddr::V6(v6) if v6.to_ipv4_mapped().is_none() => {
+                std::net::IpAddr::V6(std::net::Ipv6Addr::from(u128::from(v6) & !((1u128 << 64) - 1)))
+            }
+            other => other,
+        };
         let mut m = plock(map);
         let n = m.entry(ip).or_insert(0);
         if *n >= MAX_CONNS_PER_IP && !ip.is_loopback() {
@@ -464,7 +520,7 @@ async fn handle_conn(
     root: &PathBuf,
     token: &str,
     auth: &Arc<Mutex<RelayAuth>>,
-    nonces: &Mutex<HashMap<String, u64>>,
+    nonces: &Mutex<NonceCache>,
 ) -> Result<()> {
     let (r, mut w) = stream.into_split();
     let mut r = BufReader::new(r);
@@ -479,7 +535,19 @@ async fn handle_conn(
         };
         let grant = cors_lines(header(&headers, "origin"), header(&headers, "host"));
         let _ = REQ_ORIGIN.try_with(|o| *o.borrow_mut() = grant);
-        let clen: u64 = header(&headers, "content-length").and_then(|v| v.parse().ok()).unwrap_or(0);
+        // Strict framing: a request with a Transfer-Encoding, a repeated Content-Length or a
+        // Content-Length that is not plain digits is refused and the connection closed, so a front
+        // proxy and this server can never disagree about where a body ends.
+        let cl_values: Vec<&str> =
+            headers.iter().filter(|(k, _)| k.eq_ignore_ascii_case("content-length")).map(|(_, v)| v.trim()).collect();
+        let bad_framing = header(&headers, "transfer-encoding").is_some()
+            || cl_values.len() > 1
+            || cl_values.first().is_some_and(|v| v.is_empty() || !v.bytes().all(|b| b.is_ascii_digit()));
+        if bad_framing {
+            respond(&mut w, 400, "bad request", false, b"").await?;
+            return Ok(());
+        }
+        let clen: u64 = cl_values.first().and_then(|v| v.parse().ok()).unwrap_or(0);
         // Honor `Connection: close` — a client that reads to EOF (rather than by Content-Length)
         // waits for us to close, so we MUST close the socket after answering it, or it hangs. Also
         // HTTP/1.0 defaults to close. Otherwise keep the connection alive for the next request.
@@ -545,8 +613,9 @@ async fn handle_conn(
         // cannot make us allocate a 256 MiB buffer.
         let signed = header(&headers, "authorization")
             .and_then(|v| verify_header(v, token, &method, route_key(&route), nonces));
-        let Some((peer, digest)) = signed else {
-            discard(&mut r, clen).await?;
+        let Some((peer, digest, ts, nonce)) = signed else {
+            // An unsigned body is never drained beyond a token amount: the connection is closed.
+            discard(&mut r, clen.min(MAX_TOUCH_BODY)).await.ok();
             // Prefer close so reverse proxies (path proxy / cloudflared) never reuse a half-spent
             // connection and hand the next browser GET / a 401 octet-stream empty body.
             respond(&mut w, 401, "unauthorized", false, b"").await?;
@@ -558,11 +627,22 @@ async fn handle_conn(
         let key = checked(root, route_key(&route))
             .filter(|k| !blob_forbidden(auth, &peer, verb_of(&route), k));
         let Some(key) = key else {
+            if clen > MAX_TOUCH_BODY {
+                respond(&mut w, 403, "forbidden", false, b"").await?;
+                return Ok(());
+            }
             discard(&mut r, clen).await?;
             respond(&mut w, 403, "forbidden", keep_alive, b"").await?;
             if !keep_alive { return Ok(()); }
             continue;
         };
+        // Authorized: now (and only now) burn the nonce, so this exact request cannot be replayed.
+        let member = plock(auth).is_known(&peer);
+        if !burn_nonce(nonces, &peer, &nonce, ts, member) {
+            discard(&mut r, clen.min(MAX_TOUCH_BODY)).await.ok();
+            respond(&mut w, 401, "unauthorized", false, b"").await?;
+            return Ok(());
+        }
 
         // Disk guard (see `blobstore::set_put_limit`): the host is below its free-space floor.
         // Refused before the body is read — and the connection closed rather than drained — so a
@@ -574,12 +654,16 @@ async fn handle_conn(
 
         // Now that we know the sender is a member, take the body — and hold them to the digest
         // they signed, so the authorized head and the stored bytes are one indivisible request.
-        let _mem = body_budget()
-            .acquire_many(body_permits(clen))
-            .await
-            .map_err(|_| anyhow!("http interface shutting down"))?;
+        let Some(_mem) = crate::blobstore::acquire_body(&peer, clen).await else {
+            respond(&mut w, 503, "busy", false, b"").await?;
+            return Ok(());
+        };
         let mut body = vec![0u8; clen as usize];
-        read_body(&mut r, &mut body).await?;
+        // Total deadline for the body, on top of the per-read stall timeout: a one-byte trickle
+        // cannot keep resetting its way to a permanent hold on the budget.
+        tokio::time::timeout(crate::blobstore::body_deadline(clen), read_body(&mut r, &mut body))
+            .await
+            .map_err(|_| anyhow!("body too slow"))??;
         if body_digest(&body) != digest {
             respond(&mut w, 400, "body mismatch", keep_alive, b"").await?;
             if !keep_alive { return Ok(()); }
@@ -1076,6 +1160,7 @@ fn percent_decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::blobstore::body_permits;
 
     #[test]
     fn decode() {
@@ -1095,15 +1180,34 @@ mod tests {
     #[test]
     fn node_id_has_one_spelling_and_nonces_key_on_the_parsed_key() {
         let secret = [7u8; 32];
-        let nonces: Mutex<HashMap<String, u64>> = Mutex::new(HashMap::new());
+        let nonces: Mutex<NonceCache> = Mutex::new(NonceCache::default());
         let h = auth_header(&secret, "tok", "GET", "haven/mailbox/fam/x", b"");
         let rest = h.strip_prefix("Haven ").unwrap();
         let (node, tail) = rest.split_once('.').unwrap();
         let upper = format!("Haven {}.{tail}", node.to_uppercase());
         assert!(verify_header(&upper, "tok", "GET", "haven/mailbox/fam/x", &nonces).is_none());
-        let (who, _) = verify_header(&h, "tok", "GET", "haven/mailbox/fam/x", &nonces).expect("valid");
+        let (who, _, ts, nonce) = verify_header(&h, "tok", "GET", "haven/mailbox/fam/x", &nonces).expect("valid");
         assert_eq!(who, node);
-        assert!(verify_header(&h, "tok", "GET", "haven/mailbox/fam/x", &nonces).is_none(), "replay");
+        assert!(burn_nonce(&nonces, &who, &nonce, ts, true));
+        assert!(!burn_nonce(&nonces, &who, &nonce, ts, true), "replay");
+    }
+
+    /// A flood of fresh unauthorized signers fills nothing (nothing is burnt before the gate), and a
+    /// stranger-tier flood cannot lock members out.
+    #[test]
+    fn nonce_flood_by_strangers_cannot_lock_out_members() {
+        let nonces: Mutex<NonceCache> = Mutex::new(NonceCache::default());
+        let t = now();
+        for i in 0..(MAX_STRANGER_NONCES + 10) {
+            let signer = format!("{i:064x}");
+            let _ = burn_nonce(&nonces, &signer, &format!("{i:032x}"), t, false);
+        }
+        assert!(!burn_nonce(&nonces, &"f".repeat(64), &"1".repeat(32), t, false), "stranger tier full");
+        assert!(burn_nonce(&nonces, &"e".repeat(64), &"2".repeat(32), t, true), "members unaffected");
+        // One stranger signer is capped well below the tier.
+        let s = "d".repeat(64);
+        let n = (0..200).filter(|i| burn_nonce(&nonces, &s, &format!("{i:032x}"), t, false)).count();
+        assert!(n <= 64, "{n}");
     }
 
     /// Two relays on one host must never both come up on the same port. Darwin lets a

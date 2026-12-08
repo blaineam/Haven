@@ -105,7 +105,8 @@ export default {
         // reportNewIncomingCall. The worker is NOT in the call: signaling rides sealed iroh,
         // media is P2P DTLS-SRTP. This is a one-shot doorbell.
         const { nodeId, ciphertext } = await request.json();
-        if (!nodeId) return json({ error: "nodeId required" }, 400);
+        if (!isNodeId(nodeId)) return json({ error: "nodeId required" }, 400);
+        if (String(ciphertext || "").length > MAX_CIPHERTEXT) return json({ error: "too large" }, 413);
         if (rateLimited(env, request, "call") || rateLimited(env, request, "call-to", PER_TARGET_CALL, nodeId))
           return json({ ok: true }, 200);
         // A call push that lands after the caller gave up (~30s) must NOT ring a ghost call —
@@ -218,7 +219,15 @@ export default {
         // The 5-min window in verifyReg plus the ts-derived key below make a replay a no-op write.
         if (!(await verifyReg(actor, flagMaterial(subject, action, category), ts, sig)))
           return json({ error: "unauthorized" }, 401);
-        if (await rateLimited(env, request, "flag")) return json({ ok: true }, 200);
+        // Reports are rare, so the per-source cap is tight (a fresh key costs nothing to mint, so the
+        // limit is on the SOURCE, never on the actor). When the deployment binds a Cloudflare rate
+        // limiter as FLAG_LIMITER (see wrangler.toml), it is a hard, global per-IP limit on top.
+        if (rateLimited(env, request, "flag", 6)) return json({ ok: true }, 200);
+        if (env.FLAG_LIMITER) {
+          const ip = request.headers.get("cf-connecting-ip") || "unknown";
+          const { success } = await env.FLAG_LIMITER.limit({ key: ip });
+          if (!success) return json({ ok: true }, 200);
+        }
         // Key is derived from the SIGNED ts + the signature, never a fresh uuid: re-POSTing a captured
         // flag inside the freshness window rewrites the identical row instead of inflating the count.
         const key = `ledger:${new Date(Number(ts) * 1000).toISOString()}:${await sigTag(sig)}`;
@@ -234,7 +243,10 @@ export default {
         //          event to the sender's OWN other devices, so it doesn't self-notify).
         // The relay reads neither `e` nor `ev` (both ciphertext).
         const { nodeId, ciphertext, event, silent } = await request.json();
-        if (!nodeId || (!silent && !ciphertext)) return json({ error: "nodeId required" }, 400);
+        // nodeId is used as a KV key, so it must be exactly a node id (never `owner:…` / `voip:…`).
+        if (!isNodeId(nodeId) || (!silent && !ciphertext)) return json({ error: "nodeId required" }, 400);
+        if (String(ciphertext || "").length > MAX_CIPHERTEXT || String(event || "").length > MAX_EVENT)
+          return json({ error: "too large" }, 413);
         if (rateLimited(env, request, "notify") || rateLimited(env, request, "notify-to", PER_TARGET_NOTIFY, nodeId))
           return json({ ok: true }, 200);
         const rec = await env.TOKENS.get(nodeId, "json");
@@ -260,7 +272,9 @@ export default {
           if (dead.length) await pruneTokens(env, nodeId, dead);
         }
         const apnsTokens = tokens.filter((t) => t.platform !== "android" && t.platform !== "web");
-        if (!apnsTokens.length) return json({ ok: droidOk, devices: tokens.length }, droidOk ? 200 : 502);
+        // The answer is the SAME for every outcome (registered or not, delivered or not): a
+        // distinguishable status or device count would tell anyone which node ids are real users.
+        if (!apnsTokens.length) return json({ ok: true }, 200);
         const jwt = await providerToken(env);
         // Payload is per-token: macOS has no Notification Service Extension, so instead of an
         // alert+mutable-content push (which the iOS NSE rewrites in place), we send macOS a
@@ -320,12 +334,14 @@ export default {
           const keep = [...survivors, ...(cur?.tokens || []).filter((t) => t.platform === "android" || t.platform === "web")];
           await putOrDelete(env, nodeId, keep, cur?.revokedWeb);
         }
-        return json({ ok: anyOk, devices: tokens.length }, anyOk ? 200 : 502);
+        return json({ ok: true }, 200);
       }
 
       return json({ error: "not found" }, 404);
     } catch (e) {
       console.error(`request failed: ${String(e).slice(0, 200)}`);
+      // A delivery error on /notify must look like every other answer (no registration oracle).
+      if (url.pathname === "/notify" || url.pathname === "/call") return json({ ok: true }, 200);
       return json({ error: "internal error" }, 500);
     }
   },
@@ -361,6 +377,12 @@ export default {
     })());
   },
 };
+
+/// A node id is the identity's Ed25519 public key: exactly 64 lowercase hex digits.
+const isNodeId = (s) => typeof s === "string" && /^[0-9a-f]{64}$/.test(s);
+/// Size ceilings for the sealed blobs a doorbell may carry (APNs itself caps a payload at 4 KB).
+const MAX_CIPHERTEXT = 8192;
+const MAX_EVENT = 8192;
 
 const CORS_PREFLIGHT = {
   "access-control-allow-origin": "*",
@@ -404,6 +426,7 @@ async function sigTag(sigB64) {
 /// Also used by /flag with `token` = flagMaterial(...).
 async function verifyReg(nodeId, token, ts, sigB64) {
   try {
+    if (!isNodeId(nodeId) && !/^[0-9a-f]{8,64}$/.test(String(nodeId))) return false;
     if (!ts || !sigB64) return false;
     const now = Math.floor(Date.now() / 1000);
     if (Math.abs(now - Number(ts)) > 300) return false;

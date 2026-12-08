@@ -646,8 +646,7 @@ fn load_or_create_hex_secret(data_dir: &(impl AsRef<Path> + ?Sized), filename: &
     let mut bytes = [0u8; 16];
     SysRng.try_fill_bytes(&mut bytes).expect("OS CSPRNG unavailable");
     let tok: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    std::fs::write(&path, &tok).map_err(|e| anyhow!("write {filename}: {e}"))?;
-    set_owner_only(&path);
+    write_owner_only(&path, tok.as_bytes()).map_err(|e| anyhow!("write {filename}: {e}"))?;
     Ok(tok)
 }
 
@@ -666,8 +665,7 @@ pub fn save_link(data_dir: &Path, link: &RelayLink) -> Result<()> {
     std::fs::create_dir_all(data_dir).map_err(|e| anyhow!("create {}: {e}", data_dir.display()))?;
     let path = link_path(data_dir);
     let lf = LinkFile { link: link.to_uri() };
-    std::fs::write(&path, serde_json::to_vec_pretty(&lf)?).map_err(|e| anyhow!("write link: {e}"))?;
-    set_owner_only(&path);
+    write_owner_only(&path, &serde_json::to_vec_pretty(&lf)?).map_err(|e| anyhow!("write link: {e}"))?;
     Ok(())
 }
 
@@ -740,10 +738,23 @@ pub fn load_or_create_seed(data_dir: &(impl AsRef<Path> + ?Sized)) -> Result<[u8
     let mut seed = [0u8; 32];
     SysRng.try_fill_bytes(&mut seed).expect("OS CSPRNG unavailable");
     let sf = SeedFile { seed_hex: hex32(&seed) };
-    std::fs::write(&seed_path, serde_json::to_vec_pretty(&sf)?)
-        .map_err(|e| anyhow!("write seed: {e}"))?;
-    set_owner_only(&seed_path);
+    write_owner_only(&seed_path, &serde_json::to_vec_pretty(&sf)?).map_err(|e| anyhow!("write seed: {e}"))?;
     Ok(seed)
+}
+
+/// Create `path` with owner-only permissions from the start (no window where it is world-readable).
+fn write_owner_only(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts.open(path)?.write_all(bytes)?;
+    set_owner_only(path);
+    Ok(())
 }
 
 #[cfg(unix)]

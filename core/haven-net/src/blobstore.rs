@@ -163,6 +163,76 @@ pub(crate) fn body_budget() -> &'static tokio::sync::Semaphore {
     B.get_or_init(|| tokio::sync::Semaphore::new(BODY_BUDGET_MIB as usize))
 }
 
+/// Most of the body budget one peer may hold at once (a quarter), so a single member cannot
+/// starve everyone else's uploads.
+const PEER_BODY_PERMITS: u32 = BODY_BUDGET_MIB / 4;
+/// How long a PUT waits for budget before being told to retry later.
+const BODY_ACQUIRE_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+/// A body may not arrive slower than this on average (bytes per second), after a fixed head start.
+/// This is a TOTAL deadline, not an idle timer: a trickle of single bytes cannot keep resetting it.
+const BODY_MIN_RATE: u64 = 128 * 1024;
+const BODY_BASE_ALLOWANCE: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The most time a body of `len` bytes may take to arrive in full.
+pub(crate) fn body_deadline(len: u64) -> std::time::Duration {
+    BODY_BASE_ALLOWANCE + std::time::Duration::from_secs(len / BODY_MIN_RATE)
+}
+
+fn peer_body_use() -> &'static Mutex<HashMap<String, u32>> {
+    static M: std::sync::OnceLock<Mutex<HashMap<String, u32>>> = std::sync::OnceLock::new();
+    M.get_or_init(Default::default)
+}
+
+/// Budget held while one request body is buffered; released on drop.
+pub(crate) struct BodyGuard {
+    _permit: tokio::sync::SemaphorePermit<'static>,
+    peer: String,
+    n: u32,
+}
+
+impl Drop for BodyGuard {
+    fn drop(&mut self) {
+        let mut m = plock(peer_body_use());
+        if let Some(v) = m.get_mut(&self.peer) {
+            *v = v.saturating_sub(self.n);
+            if *v == 0 {
+                m.remove(&self.peer);
+            }
+        }
+    }
+}
+
+/// Take the buffering budget for a `len`-byte body from `peer`: refused at once when the peer
+/// already holds its share, and after a bounded wait when the whole budget is busy.
+pub(crate) async fn acquire_body(peer: &str, len: u64) -> Option<BodyGuard> {
+    let n = body_permits(len);
+    {
+        let mut m = plock(peer_body_use());
+        let held = m.entry(peer.to_lowercase()).or_insert(0);
+        if *held + n > PEER_BODY_PERMITS {
+            return None;
+        }
+        *held += n;
+    }
+    let peer = peer.to_lowercase();
+    let release = |peer: &str| {
+        let mut m = plock(peer_body_use());
+        if let Some(v) = m.get_mut(peer) {
+            *v = v.saturating_sub(n);
+            if *v == 0 {
+                m.remove(peer);
+            }
+        }
+    };
+    match tokio::time::timeout(BODY_ACQUIRE_WAIT, body_budget().acquire_many(n)).await {
+        Ok(Ok(permit)) => Some(BodyGuard { _permit: permit, peer, n }),
+        _ => {
+            release(&peer);
+            None
+        }
+    }
+}
+
 /// Semaphore permits (1 MiB each, at least one) a body of `len` bytes holds while buffered.
 pub(crate) fn body_permits(len: u64) -> u32 {
     len.div_ceil(1 << 20).clamp(1, BODY_BUDGET_MIB as u64) as u32
@@ -1309,6 +1379,19 @@ impl RelayAuth {
             if self.circle_count() >= MAX_LEARNED_CIRCLES {
                 return None;
             }
+            // A new circle id must be a plain label, and must not be a case-variant of one already
+            // served: a case-insensitive filesystem (macOS, Windows) maps both onto one mailbox
+            // directory, so an alias would reach another circle's files.
+            if !plain_circle_id(circle_id)
+                || self.members.keys().any(|c| c.eq_ignore_ascii_case(circle_id))
+            {
+                return None;
+            }
+            // One member may not mint circles without limit (squatting ids, filling the table).
+            let p = peer.to_lowercase();
+            if self.members.values().filter(|m| m.contains(&p)).count() >= MAX_CIRCLES_PER_MEMBER {
+                return None;
+            }
         }
         // A member the circle's creator removed stays removed: an ordinary member's (possibly
         // stale) view can't re-add them. The creator naming them again IS a re-add, and lifts it.
@@ -1440,6 +1523,26 @@ impl RelayAuth {
 const MAX_CIRCLE_ID: usize = 128;
 /// Most member ids one ENROLL may carry.
 const MAX_ENROLL_MEMBERS: usize = 256;
+/// Most circles one peer may already belong to before it can teach this relay another NEW one.
+const MAX_CIRCLES_PER_MEMBER: usize = 128;
+
+/// A circle id the relay will learn from the wire: ASCII letters, digits, `-`, `_` and `:` only (owned
+/// ids are `c1` + base32, DMs `dm:<a>-<b>`), and not a Windows device name. No dots, spaces or
+/// separators, so it names exactly one directory on every filesystem.
+pub(crate) fn plain_circle_id(id: &str) -> bool {
+    if id.is_empty() || id.len() > MAX_CIRCLE_ID {
+        return false;
+    }
+    if !id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b':')) {
+        return false;
+    }
+    let stem = id.split(':').next().unwrap_or("").to_ascii_lowercase();
+    let reserved = ["con", "prn", "aux", "nul"];
+    let com_lpt = (stem.starts_with("com") || stem.starts_with("lpt"))
+        && stem.len() == 4
+        && stem.as_bytes()[3].is_ascii_digit();
+    !(reserved.contains(&stem.as_str()) || com_lpt)
+}
 /// Most members one learned circle may accumulate across many ENROLLs.
 const MAX_CIRCLE_MEMBERS: usize = 1024;
 /// Most circles a relay will hold in its auth map at all (link grants included). A relay serving a
@@ -2209,6 +2312,9 @@ pub(crate) fn pull_allowed(key: &str, trusted: bool) -> bool {
     trusted || key.starts_with(MAILBOX_PREFIX) || key.starts_with(MEDIA_PREFIX)
 }
 
+/// Most bytes one mesh pass takes from a sibling a member taught (not one the operator named).
+const UNTRUSTED_PULL_BYTES_PER_PASS: u64 = 1024 * 1024 * 1024;
+
 pub(crate) async fn pull_missing_from_peer(
     root: &Path,
     client: &BlobClient,
@@ -2251,6 +2357,7 @@ pub(crate) async fn pull_missing_from_peer(
     want.retain(|(k, _)| pull_allowed(k, trusted));
     let peer_scopes = peer_media_scopes(&peer_keys);
     let mut pulled = 0usize;
+    let mut pulled_bytes = 0u64;
     for (key, age) in mesh_pass_selection(want) {
         let Ok(local) = safe_path(root, &key) else { continue };
         // Prefer mailbox / small keys first for liveness; still allow media within the cap.
@@ -2258,6 +2365,19 @@ pub(crate) async fn pull_missing_from_peer(
         let Ok(Some(blob)) = client.get(&key).await else { continue };
         if blob.is_empty() {
             continue;
+        }
+        // A pulled blob obeys the same rules as a written one: the namespace's size cap, the disk
+        // guard, and (for a sibling a member taught, not the operator's own) a byte budget per
+        // pass, so a hostile sibling cannot fill the disk through replication.
+        let len = blob.len() as u64;
+        if len > max_put_len(&key) || !put_allowed(root, len) {
+            continue;
+        }
+        if !trusted {
+            if pulled_bytes + len > UNTRUSTED_PULL_BYTES_PER_PASS {
+                continue;
+            }
+            pulled_bytes += len;
         }
         // A chunked blob's manifest is only useful once its windows are local. Storing one over a
         // partial chunk set is worse than storing nothing: readers treat a manifest as authoritative,
@@ -2456,14 +2576,16 @@ const MAX_DISCOVERY_RECORDS: usize = 8192;
 /// Room for a discovery record at `key`? Always for a record already held (a refresh) and for a
 /// node this relay serves; otherwise only while the shelf is under [`MAX_DISCOVERY_RECORDS`].
 pub(crate) fn discovery_room(root: &Path, key: &str, publisher_known: bool) -> bool {
-    if publisher_known || safe_path(root, key).map(|p| p.is_file()).unwrap_or(false) {
+    if safe_path(root, key).map(|p| p.is_file()).unwrap_or(false) {
         return true;
     }
     let mut n = 0usize;
     if let Ok(dir) = safe_path(root, crate::discovery::DISCOVERY_PREFIX) {
         walk_keys(root, &dir, &mut |_, _| n += 1);
     }
-    n < MAX_DISCOVERY_RECORDS
+    // A served publisher gets more headroom than a stranger, but not an unbounded shelf (a member
+    // can mint any number of self-signed records for ids of its own making).
+    n < if publisher_known { MAX_DISCOVERY_RECORDS * 4 } else { MAX_DISCOVERY_RECORDS }
 }
 
 /// Delete invite blobs past their declared expiry or older than [`INVITE_MAX_AGE`], and discovery
@@ -3405,12 +3527,18 @@ pub(crate) async fn handle_request(
             // rename so a concurrent GET never sees a half-written blob. The buffer is taken from
             // the process-wide body budget first, so many large uploads at once queue rather than
             // exhaust memory.
-            let _mem = body_budget()
-                .acquire_many(body_permits(blen))
-                .await
-                .map_err(|_| anyhow!("relay shutting down"))?;
+            let Some(_mem) = acquire_body(&peer, blen).await else {
+                let _ = send.write_all(b"ERR busy").await;
+                let _ = send.finish();
+                return Ok(());
+            };
             let mut body = vec![0u8; blen as usize];
-            recv.read_exact(&mut body).await.ah()?;
+            // A total deadline for the whole body (see `body_deadline`): a slow trickle cannot
+            // hold the budget indefinitely.
+            tokio::time::timeout(body_deadline(blen), recv.read_exact(&mut body))
+                .await
+                .map_err(|_| anyhow!("body too slow"))?
+                .ah()?;
 
             // A devroster PUT is un-gated by `blob_forbidden` (any signed peer may publish, so a
             // never-seen device can enroll), so the ACCOUNT SIGNATURE — not the write gate — is the
@@ -3531,16 +3659,33 @@ pub(crate) async fn handle_request(
                 }
             };
             let read_key = key.clone();
+            // Streamed from disk in small chunks (as the HTTP path does): many parallel GETs of
+            // large blobs cost a small buffer each instead of the whole blob each.
             match tokio::task::spawn_blocking(move || {
-                let bytes = std::fs::read(&path)?;
+                let f = std::fs::File::open(&path)?;
+                if !f.metadata()?.is_file() {
+                    return Err(std::io::Error::other("not a file"));
+                }
                 note_media_read(&path, &read_key);
-                Ok(bytes)
+                Ok(f)
             })
             .await
             .unwrap_or_else(|e| Err(std::io::Error::other(e)))
             {
-                Ok(bytes) => {
-                    let _ = send.write_all(&bytes).await;
+                Ok(f) => {
+                    let mut f = tokio::fs::File::from_std(f);
+                    let mut buf = vec![0u8; 256 * 1024];
+                    loop {
+                        match f.read(&mut buf).await {
+                            Ok(0) => break,
+                            Ok(n) => {
+                                if send.write_all(&buf[..n]).await.is_err() {
+                                    break;
+                                }
+                            }
+                            Err(_) => break,
+                        }
+                    }
                 }
                 Err(_) => {
                     let _ = send.write_all(MISS).await;
@@ -4430,6 +4575,34 @@ mod tests {
         assert!(sweep_expiring(&dir, 0) >= 1);
         assert!(!safe_path(&dir, &key(0)).unwrap().exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn one_peer_cannot_hold_more_than_its_share_of_the_body_budget() {
+        let a = "aa".repeat(32);
+        let g1 = acquire_body(&a, 200 << 20).await.expect("first fits");
+        assert!(acquire_body(&a, 100 << 20).await.is_none(), "over the per-peer share");
+        let other = "bb".repeat(32);
+        assert!(acquire_body(&other, 10 << 20).await.is_some(), "another peer is unaffected");
+        drop(g1);
+        assert!(acquire_body(&a, 100 << 20).await.is_some(), "share returns on drop");
+        assert!(body_deadline(256 << 20) < std::time::Duration::from_secs(3600));
+    }
+
+    #[test]
+    fn learned_circle_ids_are_plain_and_cannot_alias() {
+        assert!(plain_circle_id("c1ABCDEF234"));
+        assert!(plain_circle_id(&format!("dm:{}-{}", "a".repeat(64), "b".repeat(64))));
+        for bad in ["", "a b", "a.", "a/b", "a\\b", "NUL", "com1", "x\0", "../x", "ünï"] {
+            assert!(!plain_circle_id(bad), "{bad:?}");
+        }
+        let member = "11".repeat(32);
+        let mut auth = RelayAuth::default();
+        auth.authorize("c1VICTIMCIRCLE", vec![member.clone()], vec![]);
+        // A case-variant of a served circle is refused, even from a member.
+        assert!(auth.learn("c1victimcircle", &member, &[member.clone()]).is_none());
+        // A fresh plain id is accepted.
+        assert!(auth.learn("c1OTHER", &member, &[member.clone()]).is_some());
     }
 
     #[test]

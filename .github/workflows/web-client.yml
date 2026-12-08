@@ -122,8 +122,8 @@ jobs:
         run: |
           npm install --no-save --prefix "$RUNNER_TEMP/pw" playwright@1.65.2
           "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium webkit
-      - name: Service worker and push worker tests
-        run: node --test web-client/sw.test.mjs push/worker.test.mjs
+      - name: Page guards, storage, service worker, push worker, old-address forwarder, site verifier
+        run: node --test web-client/storage.test.mjs web-client/sw.test.mjs web-client/hardening.test.mjs web-client/forwarder/forward.test.mjs push/worker.test.mjs Scripts/verify-web-site.test.mjs
       - name: Browser smoke
         env:
           NODE_PATH: ${{ runner.temp }}/pw/node_modules

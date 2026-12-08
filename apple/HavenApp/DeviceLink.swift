@@ -10,7 +10,8 @@ import AppKit
 /// only behind a confirmation and meant to be scanned by *your* other device.
 struct TransferIdentityView: View {
     let accountStore: AccountStore
-    @State private var revealed = false
+    @StateObject private var reveal = SecretReveal()
+    @Environment(\.scenePhase) private var scenePhase
     @State private var copied = false
 
     var body: some View {
@@ -24,7 +25,7 @@ struct TransferIdentityView: View {
                     Text("Scan this with **Restore identity** on your other device — you'll be the same you there.")
                         .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
 
-                    if revealed {
+                    if reveal.revealed {
                         let code = accountStore.transferCode()
                         if let img = QRCode.image(from: code) {
                             Image(platformImage: img).interpolation(.none).resizable().scaledToFit()
@@ -44,7 +45,7 @@ struct TransferIdentityView: View {
                             .font(.caption).foregroundStyle(.orange).multilineTextAlignment(.center)
                             .padding(.horizontal)
                     } else {
-                        Button { revealed = true } label: {
+                        Button { reveal.request(reason: "Show your transfer code") } label: {
                             Label("Reveal transfer code", systemImage: "eye.fill")
                         }
                         .buttonStyle(BrandButtonStyle())
@@ -59,6 +60,8 @@ struct TransferIdentityView: View {
         }
         .navigationTitle("Transfer")
         .havenInlineNavTitle()
+        .onChange(of: scenePhase) { _, p in if p != .active { reveal.hide(); copied = false } }
+        .onDisappear { reveal.hide() }
     }
 }
 
@@ -68,7 +71,9 @@ struct TransferIdentityView: View {
 /// code, framed for keeping both devices.
 struct LinkDeviceView: View {
     let accountStore: AccountStore
-    @State private var revealed = false
+    @ObservedObject private var store = FeedStore.shared
+    @StateObject private var reveal = SecretReveal()
+    @Environment(\.scenePhase) private var scenePhase
     @State private var copied = false
 
     var body: some View {
@@ -82,7 +87,7 @@ struct LinkDeviceView: View {
                     Text("Scan this with **“Link this as another of my devices”** on your other device — both then act as you.")
                         .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
 
-                    if revealed {
+                    if reveal.revealed {
                         let code = accountStore.transferCode()
                         if let img = QRCode.image(from: code) {
                             Image(platformImage: img).interpolation(.none).resizable().scaledToFit()
@@ -101,8 +106,23 @@ struct LinkDeviceView: View {
                               systemImage: "exclamationmark.triangle.fill")
                             .font(.caption).foregroundStyle(.orange).multilineTextAlignment(.center)
                             .padding(.horizontal)
+                        // A device that used the code asks to be authorized: nothing happens until you confirm it here.
+                        ForEach(store.legacyLinkPending, id: \.nodeHex) { req in
+                            VStack(spacing: 8) {
+                                Text("“\(req.name)” (\(String(req.nodeHex.prefix(8)))) wants to join your account.")
+                                    .font(.subheadline).multilineTextAlignment(.center)
+                                HStack {
+                                    Button("Link this device") { store.approveLegacyLink(req.nodeHex) }
+                                        .buttonStyle(.borderedProminent).tint(HavenTheme.pink)
+                                    Button("Not now", role: .cancel) { store.rejectLegacyLink(req.nodeHex) }
+                                        .buttonStyle(.bordered)
+                                }
+                            }
+                            .padding(12)
+                            .havenGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        }
                     } else {
-                        Button { revealed = true } label: {
+                        Button { reveal.request(reason: "Show your link code") { store.openLegacyLinkSession() } } label: {
                             Label("Show link code", systemImage: "qrcode")
                         }
                         .buttonStyle(BrandButtonStyle())
@@ -117,6 +137,9 @@ struct LinkDeviceView: View {
         }
         .navigationTitle("Link device")
         .havenInlineNavTitle()
+        .onChange(of: scenePhase) { _, p in if p != .active { reveal.hide(); copied = false; store.closeLegacyLinkSession() } }
+        .onChange(of: reveal.revealed) { _, shown in if !shown { store.closeLegacyLinkSession() } }
+        .onDisappear { reveal.hide(); store.closeLegacyLinkSession() }
     }
 }
 
@@ -128,6 +151,8 @@ struct LinkDeviceView: View {
 /// Only a seed-holding primary can mint the ticket (it must issue the credential + seal the grant).
 struct EnrollDeviceView: View {
     @ObservedObject private var store = FeedStore.shared
+    @StateObject private var reveal = SecretReveal()
+    @Environment(\.scenePhase) private var scenePhase
     @State private var ticket: EnrollTicketFfi?
     @State private var code = ""
     @State private var copied = false
@@ -151,6 +176,16 @@ struct EnrollDeviceView: View {
                         // A seedless (linked) device can't authorize others — the primary is the sole authority.
                         Text("This is a linked device. Link new devices from your **primary device** (the one that holds your master key).")
                             .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    } else if !reveal.revealed {
+                        // Minting a ticket authorizes a new device on this identity: ask the owner first.
+                        Text("Linking a device needs your Face ID, Touch ID or passcode first.")
+                            .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        Button { reveal.request(reason: "Link a new device") { mint() } } label: {
+                            Label("Show link code", systemImage: "qrcode")
+                        }
+                        .buttonStyle(BrandButtonStyle())
+                        Text("Only do this with your own second device in front of you.")
+                            .font(.caption).foregroundStyle(.secondary)
                     } else {
                         Text("Your new device scans this from **“Link a device”** and gets its own revocable key — **never your master key**.")
                             .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
@@ -208,7 +243,8 @@ struct EnrollDeviceView: View {
             }
         }
         .navigationTitle("Link device").havenInlineNavTitle()
-        .onAppear { mint() }
+        .onChange(of: scenePhase) { _, p in if p != .active { lock() } }
+        .onDisappear { lock() }
         .sheet(isPresented: $scanningTheirs) {
             VStack(spacing: 14) {
                 Text("Scan its code").font(.headline).padding(.top, 16)
@@ -237,8 +273,17 @@ struct EnrollDeviceView: View {
         }
     }
 
+    /// Take the code off screen and require the owner again.
+    private func lock() {
+        reveal.hide()
+        code = ""
+        ticket = nil
+        copied = false
+        theirCode = ""
+    }
+
     private func mint() {
-        guard canPrimary, let t = store.mintEnrollTicket() else { return }
+        guard canPrimary, reveal.revealed, let t = store.mintEnrollTicket() else { return }
         ticket = t
         code = (try? enrollTicketEncode(ticket: t)) ?? ""
     }

@@ -100,6 +100,9 @@ final class ScheduledStore: ObservableObject {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("haven-scheduled.json")
     }
+    /// True while the file on disk exists but could not be read (locked device): never write over it.
+    private var diskUnread = false
+
     private func load() {
         // One-time migration off the old unencrypted UserDefaults store.
         if let d = UserDefaults.standard.data(forKey: key) {
@@ -110,14 +113,36 @@ final class ScheduledStore: ObservableObject {
                 return
             }
         }
-        guard let d = try? Data(contentsOf: fileURL),
-              let arr = try? JSONDecoder().decode([ScheduledItem].self, from: d) else { return }
-        items = arr.sorted { $0.fireAt < $1.fireAt }
+        switch SealedSidecar.read(fileURL, vault: StateVault.shared) {
+        case .absent: diskUnread = false
+        case .blocked: diskUnread = true
+        case .data(let d):
+            diskUnread = false
+            guard let arr = try? JSONDecoder().decode([ScheduledItem].self, from: d) else { return }
+            items = arr.sorted { $0.fireAt < $1.fireAt }
+        }
     }
     private func save() {
+        if diskUnread {
+            // Retry the read; merge what was on disk with what changed in memory.
+            if case .data(let d) = SealedSidecar.read(fileURL, vault: StateVault.shared),
+               let arr = try? JSONDecoder().decode([ScheduledItem].self, from: d) {
+                let have = Set(items.map(\.id))
+                items = (items + arr.filter { !have.contains($0.id) }).sorted { $0.fireAt < $1.fireAt }
+                diskUnread = false
+            } else { return }
+        }
         guard let d = try? JSONEncoder().encode(items) else { return }
-        // Holds queued post/DM PLAINTEXT until it fires — protect it at rest like the feed state.
-        try? d.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        // Holds queued post/DM PLAINTEXT until it fires: sealed at rest and kept out of backups like the feed state.
+        SealedSidecar.write(d, to: fileURL, vault: StateVault.shared)
+    }
+
+    /// Factory reset: forget the queue and delete its file.
+    func wipe() {
+        timer?.invalidate(); timer = nil
+        items = []
+        diskUnread = false
+        SealedSidecar.remove(fileURL)
     }
 }
 

@@ -22,9 +22,16 @@ final class HeldPostStore: ObservableObject {
     static let shared = HeldPostStore()
     @Published private(set) var items: [HeldPost] = []
 
+    /// True while the file exists but could not be read (locked device): never write over it.
+    private var diskUnread = false
+
     private init() {
-        guard let d = try? Data(contentsOf: fileURL), let arr = try? JSONDecoder().decode([HeldPost].self, from: d) else { return }
-        items = arr
+        switch SealedSidecar.read(fileURL, vault: StateVault.shared) {
+        case .absent: break
+        case .blocked: diskUnread = true
+        case .data(let d):
+            if let arr = try? JSONDecoder().decode([HeldPost].self, from: d) { items = arr }
+        }
     }
 
     func isHeld(_ eventId: String) -> Bool { items.contains { $0.eventId == eventId } }
@@ -44,7 +51,11 @@ final class HeldPostStore: ObservableObject {
         return post
     }
 
-    func wipe() { items = []; save() }
+    func wipe() {
+        items = []
+        diskUnread = false
+        SealedSidecar.remove(fileURL)
+    }
 
     private var fileURL: URL {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -53,9 +64,17 @@ final class HeldPostStore: ObservableObject {
     }
 
     private func save() {
+        if diskUnread {
+            if case .data(let d) = SealedSidecar.read(fileURL, vault: StateVault.shared),
+               let arr = try? JSONDecoder().decode([HeldPost].self, from: d) {
+                let have = Set(items.map(\.eventId))
+                items += arr.filter { !have.contains($0.eventId) }
+                diskUnread = false
+            } else { return }
+        }
         guard let d = try? JSONEncoder().encode(items) else { return }
-        // Holds the post's text until it is announced: protected at rest like the scheduled queue.
-        try? d.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        // Holds the post's text until it is announced: sealed at rest and kept out of backups.
+        SealedSidecar.write(d, to: fileURL, vault: StateVault.shared)
     }
 }
 

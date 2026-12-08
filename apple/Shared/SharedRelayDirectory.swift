@@ -159,7 +159,7 @@ enum SharedPushPrefetch {
         let ifaces = SharedRelayDirectory.interfaces(for: circleId)
         guard !ifaces.isEmpty, let seed = SharedSeed.read() else { return }
         if !skipEnvelope, let mk = mailboxKey,
-           mk.hasPrefix("haven/mailbox/\(circleId)/"),          // hint sanity — never a free fetch
+           PushHintShape.mailboxKeyAcceptable(mk, circleId: circleId),         // hint sanity — never a free fetch
            !SharedRelayDirectory.recentlyFetched(mk) {
             if let env = await get(ifaces, seed: seed, key: mk, limit: envelopeLimit), !env.isEmpty {
                 SharedInbox.append(env: env)                    // app ingests on next open

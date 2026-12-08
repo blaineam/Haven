@@ -637,7 +637,7 @@ struct AdvancedStorageView: View {
                 Section {
                     Button {
                         if let link = FeedStore.shared.relayLinkForAllCircles() ?? FeedStore.shared.relayLink() {
-                            PlatformPasteboard.string = link
+                            PlatformPasteboard.setSecret(link)   // relay links name circles and members: local-only + expiring
                             linkCopied = true
                         }
                     } label: {
@@ -1097,7 +1097,7 @@ struct AddRelaySheet: View {
                         Section {
                             Button {
                                 if let link = FeedStore.shared.relayLinkForAllCircles() ?? FeedStore.shared.relayLink() {
-                                    PlatformPasteboard.string = link
+                                    PlatformPasteboard.setSecret(link)   // relay links name circles and members: local-only + expiring
                                     linkCopied = true
                                 }
                             } label: {

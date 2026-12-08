@@ -295,9 +295,7 @@ private final class NotificationTapRouter: NSObject, UNUserNotificationCenterDel
         //
         // Ingest it here, same as the NSE and silent-push paths do. Bounded: the queue is capped at 64
         // and ingestPushInbox does the receive() crypto off-main in one batch.
-        if let ev = notification.request.content.userInfo["ev"] as? String,
-           let env = Data(base64Encoded: ev) {
-            SharedInbox.append(env: env)
+        if PushEnvelopeGate.queue(userInfo: notification.request.content.userInfo) {
             Task { @MainActor in FeedStore.shared.ingestPushInbox() }
         }
         // And sync REGARDLESS of whether the event rode along: the worker drops `ev` whenever the

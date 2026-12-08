@@ -31,6 +31,22 @@ enum BroadcastIPC {
             .appendingPathComponent("broadcast_frame.bin")
     }
 
+    /// Delete the frame file (the last screen frame must not outlive the broadcast). Safe while a
+    /// side still has it mapped: the name goes, the mapping lives until it is closed.
+    static func removeFrameFile() {
+        guard let url = frameFileURL() else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    /// Create the frame file with a protection class and out of backups.
+    static func createFrameFile(at url: URL) {
+        FileManager.default.createFile(atPath: url.path, contents: nil,
+                                       attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+        var u = url
+        var v = URLResourceValues(); v.isExcludedFromBackup = true
+        try? u.setResourceValues(v)
+    }
+
     /// Header layout at the top of the shared file (all little-endian, fixed offsets):
     ///   [0..3]  width   (UInt32)
     ///   [4..7]  height  (UInt32)
@@ -63,7 +79,7 @@ final class BroadcastFrameReceiver {
         // Ensure the file exists at full size so both sides map the same region.
         let path = url.path
         if !FileManager.default.fileExists(atPath: path) {
-            FileManager.default.createFile(atPath: path, contents: nil)
+            BroadcastIPC.createFrameFile(at: url)
         }
         fd = open(path, O_RDONLY)
         guard fd >= 0 else { return }
@@ -74,7 +90,11 @@ final class BroadcastFrameReceiver {
         if map == MAP_FAILED { map = nil }
 
         registerDarwinObserver(BroadcastIPC.frameReadyNote) { [weak self] in self?.readFrame() }
-        registerDarwinObserver(BroadcastIPC.stoppedNote) { [weak self] in self?.onStop?() }
+        registerDarwinObserver(BroadcastIPC.stoppedNote) { [weak self] in
+            // The broadcast ended: its last screen frame must not stay on disk.
+            BroadcastIPC.removeFrameFile()
+            self?.onStop?()
+        }
     }
 
     func stop() {
@@ -164,7 +184,7 @@ final class BroadcastFrameSender {
         let path = url.path
         // Pre-size the file so the mmap covers the largest possible frame.
         if !FileManager.default.fileExists(atPath: path) {
-            FileManager.default.createFile(atPath: path, contents: nil)
+            BroadcastIPC.createFrameFile(at: url)
         }
         fd = open(path, O_RDWR | O_CREAT, 0o600)
         guard fd >= 0 else { return }
@@ -184,6 +204,7 @@ final class BroadcastFrameSender {
         if let map, mappedLength > 0 { munmap(map, mappedLength) }
         map = nil
         if fd >= 0 { close(fd); fd = -1 }
+        BroadcastIPC.removeFrameFile()
     }
 
     func send(_ pixelBuffer: CVPixelBuffer, timeStampNs: Int64) {

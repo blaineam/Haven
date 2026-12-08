@@ -745,8 +745,17 @@ final class FeedStore: ObservableObject {
             case .absent: stateData = nil
             case .plaintext(let d, _): stateData = d
             case .setAside(let moved):
-                HavenLog.net("configure: state file could not be opened — moved aside to \(moved.lastPathComponent), booting without it")
+                HavenLog.net("configure: state file could not be used — moved aside to \(moved.lastPathComponent), booting without it")
                 stateData = nil
+                // One calm notice per set-aside file: your history is being re-fetched from your other devices and relays.
+                let noticeKey = "haven.stateSetAsideNoticed." + moved.lastPathComponent
+                if !UserDefaults.standard.bool(forKey: noticeKey) {
+                    UserDefaults.standard.set(true, forKey: noticeKey)
+                    NotificationManager.shared.notify(
+                        title: "Restoring your history",
+                        body: "Haven set aside an older saved copy and is syncing again from your other devices and relays.",
+                        dedupeKey: noticeKey, persist: false)
+                }
             case .unavailable:
                 HavenLog.net("configure: state file unreadable right now (locked) — not booting; will retry")
                 guard let self else { return }
@@ -1894,6 +1903,7 @@ final class FeedStore: ObservableObject {
         guard activeCircleId != "default", let engine else { return }
         let cid = activeCircleId
         CircleDeletionStore.markDeleted(cid)   // LWW tombstone so a sibling can't re-create it
+        SpotlightIndex.clearCircle(cid)        // a circle I left must not stay searchable
         Task { @MainActor [weak self] in
             await engine.run { $0.leaveCircle(id: cid) }
             guard let self, self.engine === engine else { return }
@@ -8089,10 +8099,14 @@ final class FeedStore: ObservableObject {
     /// Ask the device that holds the master seed (over the local mesh) to authorize THIS device with its
     /// own key. The grant comes back as a type-25 message carrying our credential.
     func requestDeviceEnrollment() {
-        var p = Data()
-        lpAppend(&p, DeviceKeyStore.deviceBundle())
-        lpAppend(&p, Data(DeviceKeyStore.deviceName.utf8))
-        lpAppend(&p, Data(DeviceKeyStore.deviceNodeHex().utf8))
+        // Legacy same-seed rail: the request is bound to the account seed (only a device that already
+        // holds it can ask). A seedless device links through the ticket flow instead.
+        guard let seed = AccountStore.storedSeed() else { return }
+        let nowSec = UInt64(Date().timeIntervalSince1970)
+        legacyAskedAt = nowSec
+        let p = LegacyLink.encode(seed: seed, bundle: DeviceKeyStore.deviceBundle(),
+                                  name: DeviceKeyStore.deviceName,
+                                  nodeHex: DeviceKeyStore.deviceNodeHex(), now: nowSec)
         nearbyBroadcast(24, p)
         if engine != nil { sendIroh(24, p, to: myNodeHex) }  // also try the iroh path
         let connected = nearby?.hasConnectedPeers ?? false
@@ -8210,19 +8224,55 @@ final class FeedStore: ObservableObject {
         return ok
     }
 
-    /// I hold the master seed → I can authorize. Issue the requesting device a credential, add it to my
-    /// signed roster, and broadcast the grant back. (The requester keeps working as-is; the seed-drop
-    /// that makes revocation final is a separate, guarded step.)
+    // MARK: - Legacy device link (frames 24 / 25): session + confirm
+
+    /// Primary side: the person opened "link a device". Requests are only queued, never acted on,
+    /// until they confirm one; the session lasts `LegacyLink.ttlSeconds`.
+    @Published private(set) var legacyLinkPending: [LegacyLink.Request] = []
+    private var legacyLinkSession = LegacyLink.Session()
+    /// Requesting side: when this device last asked (unix seconds, 0 = never). A grant is stored only
+    /// if it answers a recent ask.
+    private var legacyAskedAt: UInt64 = 0
+
+    private func nowSeconds() -> UInt64 { UInt64(Date().timeIntervalSince1970) }
+
+    func openLegacyLinkSession() {
+        guard AccountStore.storedSeed() != nil else { return }
+        legacyLinkSession.open(now: nowSeconds())
+        legacyLinkPending = []
+    }
+
+    func closeLegacyLinkSession() {
+        legacyLinkSession.close()
+        legacyLinkPending = []
+    }
+
+    /// I hold the master seed and a link session is open: a frame-24 request arrived. It must carry a
+    /// fresh MAC under my own seed (a stranger cannot make one); it is then only QUEUED for the
+    /// person's confirmation. Nothing is authorized here.
     private func handleDeviceEnrollmentRequest(_ payload: Data) {
         guard let seed = AccountStore.storedSeed() else { return }   // only the seed-holder can authorize
-        var off = 0
-        guard let bundle = lpRead(payload, &off),
-              let nameData = lpRead(payload, &off),
-              let hexData = lpRead(payload, &off) else { return }
-        let name = String(data: nameData, encoding: .utf8) ?? "Device"
-        let hex = String(data: hexData, encoding: .utf8) ?? ""
-        guard !hex.isEmpty, hex != DeviceKeyStore.deviceNodeHex() else { return }   // not my own device's request
-        guard let accountBundle = (try? Account.fromSeed(seed: seed))?.publicBundle() else { return }
+        let now = nowSeconds()
+        guard legacyLinkSession.isOpen(now: now),
+              let req = LegacyLink.verify(payload, seed: seed, myDeviceHex: DeviceKeyStore.deviceNodeHex(), now: now),
+              legacyLinkSession.queue(req, now: now) else { return }
+        legacyLinkPending = legacyLinkSession.pending
+    }
+
+    func rejectLegacyLink(_ deviceHex: String) {
+        _ = legacyLinkSession.take(nodeHex: deviceHex, now: nowSeconds())
+        legacyLinkPending = legacyLinkSession.pending
+    }
+
+    /// The person confirmed this device: issue it a credential, add it to my signed roster, and send
+    /// the grant back (the requester keeps working as-is; the seed-drop that makes revocation final is
+    /// a separate, guarded step).
+    func approveLegacyLink(_ deviceHex: String) {
+        guard let seed = AccountStore.storedSeed(),
+              let req = legacyLinkSession.take(nodeHex: deviceHex, now: nowSeconds()),
+              let accountBundle = (try? Account.fromSeed(seed: seed))?.publicBundle() else { return }
+        legacyLinkPending = legacyLinkSession.pending
+        let hex = req.nodeHex, bundle = req.bundle, name = req.name
         let accountHex = AccountStore.currentNodeHex()
         let engine = self.engine
         Task { @MainActor [weak self] in
@@ -8240,14 +8290,22 @@ final class FeedStore: ObservableObject {
         }
     }
 
-    /// The primary granted my device its credential. Store it, then ASK the primary to send me its full
-    /// state (so my profile photo/bio/link + posts populate), and refresh. (Engine still runs under the
-    /// shared seed for now — the seed-drop that finalizes revocation is a later, guarded step.)
+    /// The primary granted my device its credential. Accepted only if THIS device asked recently, the
+    /// grant names this device, and the credential is one my account really signed for it; anything
+    /// else is ignored (never overwrites the stored credential). Then ASK the primary to send me its
+    /// full state (so my profile photo/bio/link + posts populate), and refresh.
     private func handleDeviceEnrollmentGrant(_ payload: Data) {
         var off = 0
         guard let targetHexData = lpRead(payload, &off), let cred = lpRead(payload, &off) else { return }
         let targetHex = String(data: targetHexData, encoding: .utf8) ?? ""
-        guard targetHex == DeviceKeyStore.deviceNodeHex() else { return }   // not for this device
+        let myHex = DeviceKeyStore.deviceNodeHex()
+        guard targetHex == myHex else { return }   // not for this device
+        guard let seed = AccountStore.storedSeed(),
+              let accountBundle = (try? Account.fromSeed(seed: seed))?.publicBundle() else { return }
+        let credHex = try? verifyDeviceCredential(accountBundle: accountBundle, credential: cred)
+        guard LegacyLink.grantAcceptable(askedAt: legacyAskedAt, now: nowSeconds(), targetHex: targetHex,
+                                         myDeviceHex: myHex, credentialDeviceHex: credHex) else { return }
+        legacyAskedAt = 0
         DeviceCredentialStore.save(cred)
         sendToMyDevices(26, Data(targetHex.utf8))   // "send me your full state" (both transports)
         refresh(); requestMissingMedia()
@@ -8694,14 +8752,17 @@ final class FeedStore: ObservableObject {
         var announcedTurnPass = ""
         if hex.hasPrefix("{"),
            let obj = try? JSONSerialization.jsonObject(with: Data(hex.utf8)) as? [String: Any] {
-            announcedUrls = (obj["urls"] as? [String] ?? []).filter { $0.hasPrefix("http") }
+            // A hand-pasted relay is the user's own choice, so a local relay on this machine (loopback) is fine.
+            announcedUrls = (obj["urls"] as? [String] ?? []).filter {
+                RelayAnnounceTrust.acceptableHttpUrl($0, userAdded: true)
+            }
             announcedToken = obj["token"] as? String ?? ""
-            if let d = obj["derp"] as? String, d.hasPrefix("http") {
+            if let d = obj["derp"] as? String, RelayAnnounceTrust.acceptableDerpUrl(d) {
                 announcedDerp = d.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
             }
             if let arr = obj["turn"] as? [String] {
-                announcedTurn = arr.filter { $0.hasPrefix("turn:") || $0.hasPrefix("turns:") }
-            } else if let s = obj["turn"] as? String, s.hasPrefix("turn:") || s.hasPrefix("turns:") {
+                announcedTurn = arr.filter { RelayAnnounceTrust.acceptableTurnUrl($0) }
+            } else if let s = obj["turn"] as? String, RelayAnnounceTrust.acceptableTurnUrl(s) {
                 announcedTurn = [s]
             }
             announcedTurnUser = obj["turnUser"] as? String ?? ""
@@ -9090,9 +9151,9 @@ final class FeedStore: ObservableObject {
         // ONE gate hold off the main actor. Stall detector, 2026-09-01: 4.09s parked on main in
         // `pullMailbox → handleRelayNode → memberHexes → contactNodeIds` during a foreground drain.
         // (The sender hex the open returns was never used; the envelope is authenticated by the open.)
-        let read: (data: Data, members: [String])? = await engine.run { s in
+        let read: (data: Data, members: [String], sender: String)? = await engine.run { s in
             guard let opened = s.openCircleMediaSender(circleId: circleId, sealed: sealed) else { return nil }
-            return (opened.data, s.contactNodeIds(circleId: circleId))
+            return (opened.data, s.contactNodeIds(circleId: circleId), opened.senderHex)
         }
         guard self.engine === engine else { return }
         guard let read else {
@@ -9118,6 +9179,7 @@ final class FeedStore: ObservableObject {
         var announcedTurnPass = ""
         if nodeHex.hasPrefix("{"),
            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            // Raw values: they are vetted below, once we know who sent the announce.
             announcedUrls = (obj["urls"] as? [String] ?? []).filter { $0.hasPrefix("http") }
             announcedToken = obj["token"] as? String ?? ""
             announcedAddedAt = (obj["addedAt"] as? NSNumber)?.uint64Value ?? 0
@@ -9136,7 +9198,7 @@ final class FeedStore: ObservableObject {
             nodeHex = (obj["node"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         }
         guard nodeHex.count == 64 else { return }
-        // A contact RE-ANNOUNCED a circle relay. Reactivating a deactivated/forgotten entry is allowed
+                // A contact RE-ANNOUNCED a circle relay. Reactivating a deactivated/forgotten entry is allowed
         // ONLY when the announce comes from the relay's OWNER — the announced id is one of the sender's
         // own authorized device ids (their in-app relay; that's what lets your Mac's relay come back on
         // your iPhone when the Mac itself re-announces it), or their account id (a legacy account-id
@@ -9175,6 +9237,23 @@ final class FeedStore: ObservableObject {
         }
         // A contact advertised their circle relay → ADD it to our redundant set for this circle, so
         // members automatically pool relays (more redundancy, no manual setup) — desktop parity.
+        // Vet the announced endpoints. A relay we already hold endpoints for is only re-pointed by its
+        // owner (or one of my own devices); anyone else's announce may still pool the relay but cannot
+        // change where its traffic goes. Every URL must be https on a public host (the owner may also
+        // give a plain-http RFC1918 LAN address).
+        let heldEndpoints: Bool = {
+            guard let e = RelayMailboxStore.shared.entries[lower] else { return false }
+            return !(e.httpUrls ?? []).isEmpty || !(e.derpUrl ?? "").isEmpty || !(e.turnUrls ?? []).isEmpty
+        }()
+        // Parity with the core rule: an announce never re-points a relay we already hold endpoints for
+        // (the relay's own published interface re-teaches a rotated address); it may only introduce a new one.
+        let mayChangeEndpoints = !heldEndpoints
+        if !mayChangeEndpoints {
+            announcedUrls = []; announcedToken = ""; announcedDerp = nil; announcedTurn = []
+        }
+        announcedUrls = announcedUrls.filter { RelayAnnounceTrust.acceptableHttpUrl($0) }
+        if let d = announcedDerp, !RelayAnnounceTrust.acceptableDerpUrl(d) { announcedDerp = nil }
+        announcedTurn = announcedTurn.filter { RelayAnnounceTrust.acceptableTurnUrl($0) }
         announcedRelayNodes.insert(lower)
         let wasNew = !RelayMailboxStore.shared.relays(forCircle: circleId).contains(lower)
         // Propagate the announced adoption stamp (not now()) so the freshest legit re-add flows across
@@ -9286,7 +9365,9 @@ final class FeedStore: ObservableObject {
                   // A relay may only describe ITSELF — the key is served from its own store, but
                   // never adopt a doc whose node field disagrees with who we asked.
                   (obj["node"] as? String)?.lowercased() == lower,
-                  let urls = obj["urls"] as? [String], !urls.isEmpty,
+                  // The relay describes itself, but its URLs still get the same vetting as an announce.
+                  let urls = (obj["urls"] as? [String])?.filter({ RelayAnnounceTrust.acceptableHttpUrl($0) }),
+                  !urls.isEmpty,
                   let token = obj["token"] as? String, !token.isEmpty
             else { return }
             HavenLog.relay("relay interface \(lower.prefix(10)): learned \(urls.count) url(s) over iroh — adopting + re-announcing")
@@ -9300,10 +9381,10 @@ final class FeedStore: ObservableObject {
             }
             RelayMailboxStore.shared.setHttpInterface(lower, urls: urls, token: token)
             for u in urls { SharedStore.clearHttpUrlBad(u) }
-            if let derp = obj["derp"] as? String, !derp.isEmpty {
+            if let derp = obj["derp"] as? String, RelayAnnounceTrust.acceptableDerpUrl(derp) {
                 RelayMailboxStore.shared.setDerpUrl(lower, url: derp)
             }
-            if let turn = obj["turn"] as? [String], !turn.isEmpty {
+            if let turn = (obj["turn"] as? [String])?.filter({ RelayAnnounceTrust.acceptableTurnUrl($0) }), !turn.isEmpty {
                 RelayMailboxStore.shared.setTurn(lower, urls: turn,
                                                  user: obj["turnUser"] as? String ?? "",
                                                  pass: obj["turnPass"] as? String ?? "")

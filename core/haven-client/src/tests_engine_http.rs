@@ -1769,3 +1769,16 @@ async fn a_relay_that_never_answers_sets_its_blobs_aside_and_the_rest_go() {
         assert!(web.prefs.lock().media_key_want.as_ref().is_some_and(|w| w.complete), "{dead_url}");
     }
 }
+
+/// Cross-platform vector for the legacy device-link request MAC (frame 24). Swift and Kotlin must
+/// produce exactly these bytes: seed = 0..31, bundle[i] = (i*7)&0xff for 96 bytes, name "Laptop",
+/// hex = lowercase hex of bundle[0..32], ts = 1_800_000_000.
+#[test]
+fn legacy_link_mac_cross_platform_vector() {
+    let seed: Vec<u8> = (0u8..32).collect();
+    let bundle: Vec<u8> = (0u32..96).map(|i| ((i * 7) & 0xff) as u8).collect();
+    let hex: String = bundle[..32].iter().map(|b| format!("{b:02x}")).collect();
+    let mac = crate::engine::legacy_link_mac_for_test(&seed, 1_800_000_000, &bundle, b"Laptop", hex.as_bytes());
+    let got: String = mac.iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(got, "b5e04ddb1bc2eb1e0f996144efefb03dc7756c28fe0acbaedc5f47bb6ceb6388");
+}

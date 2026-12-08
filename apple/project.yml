@@ -444,7 +444,7 @@ targets:
       - path: Shared/Messaging.xcstrings
       - path: Shared/SiriRequestSignal.swift
       - path: Shared/SharedNotificationPrivacy.swift
-      # Live read of the biometric-locked circle set (shared keychain group), like the NSE.
+      # Live read of the biometric-locked circle set (App Group file, no keychain access).
       - path: Shared/SharedLockedCircles.swift
     info:
       path: HavenIntents/Info.plist
@@ -461,6 +461,16 @@ targets:
               - INSearchForMessagesIntent
               - INSetMessageAttributeIntent
               - INStartCallIntent
+            # Reading or sending DMs by voice needs the phone unlocked (a locked phone in someone
+            # else's hand must not read out messages or send as the owner).
+            IntentsRestrictedWhileLocked:
+              - INSendMessageIntent
+              - INSearchForMessagesIntent
+              - INSetMessageAttributeIntent
+            IntentsRestrictedWhileProtectedDataUnavailable:
+              - INSendMessageIntent
+              - INSearchForMessagesIntent
+              - INSetMessageAttributeIntent
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.blaineam.kith.Intents
@@ -655,6 +665,14 @@ targets:
       # Engine state sealed at rest: load / migrate / fail-safe rules behind injected seams, + the backup rule.
       - path: HavenApp/StateAtRest.swift
       - path: HavenApp/BackupPolicy.swift
+      # Wave 2: sealed side files, the locked-circle mirror, the inbox size gate, legacy device link rules,
+      # relay announce trust, push hint shapes.
+      - path: HavenApp/SealedSidecar.swift
+      - path: Shared/SharedLockedCircles.swift
+      - path: Shared/SharedInbox.swift
+      - path: Shared/PushHintShape.swift
+      - path: HavenApp/LegacyLink.swift
+      - path: HavenApp/RelayAnnounceTrust.swift
       - path: HavenLogicTests
     settings:
       base:

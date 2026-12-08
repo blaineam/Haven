@@ -160,7 +160,8 @@ final class AccountStore: ObservableObject {
         // (A user "starting over" to escape a compromise must not stay wired to the old social graph.)
         FeedStore.shared.reconfigure(seed: fresh.secretSeed())
         _ = SharedInbox.drain()          // discard the old identity's queued sealed push envelopes
-        SharedLockedCircles.write([]); SharedPushSenders.clear()     // old circle ids are meaningless (and leaky) to the new identity
+        SharedLockedCircles.write([]); SharedPushSenders.clear()
+        SpotlightIndex.clearAll()     // old circle ids are meaningless (and leaky) to the new identity
     }
 
     // MARK: - Multi-device: iCloud Keychain sync
@@ -276,6 +277,7 @@ final class AccountStore: ObservableObject {
         HistoryHandoff.shared.requestHistory(reason: "linked by transfer code")
         _ = SharedInbox.drain()
         SharedLockedCircles.write([]); SharedPushSenders.clear()
+        SpotlightIndex.clearAll()
         // Seed a transport so SelfSync can immediately bootstrap (pull slots + mailbox).
         if !bootstrapRelays.isEmpty { RelayMailboxStore.shared.adoptBootstrapRelays(bootstrapRelays) }
         return true
@@ -899,6 +901,7 @@ final class AccountStore: ObservableObject {
         for key in d.dictionaryRepresentation().keys where key.hasPrefix("haven.") { d.removeObject(forKey: key) }
         SpilledDefaults.shared.removeAll()   // the per-media maps that moved out of UserDefaults
         SharedLockedCircles.write([]); SharedPushSenders.clear()
+        SpotlightIndex.clearAll()
         _ = SharedInbox.drain()
         #if os(iOS)
         // Conversation names we donated to the system's share-sheet suggestions live OUTSIDE the
@@ -912,6 +915,8 @@ final class AccountStore: ObservableObject {
         // Reset the in-memory singletons too, so the LIVE UI reverts now (not just after a relaunch).
         ConnectionsStore.shared.wipe()
         HeldPostStore.shared.wipe()
+        ScheduledStore.shared.wipe()
+        ActivityStore.shared.wipe()
         ContactsStore.shared.wipe()
         CircleSettingsStore.shared.wipe()
         RelayNudgeStore.shared.wipe()

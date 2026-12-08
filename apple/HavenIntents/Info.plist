@@ -31,6 +31,20 @@
 				<string>INSetMessageAttributeIntent</string>
 				<string>INStartCallIntent</string>
 			</array>
+			<!-- Reading or sending DMs by voice needs the phone unlocked (a locked phone in someone
+			     else's hand must not read out messages or send as the owner). -->
+			<key>IntentsRestrictedWhileLocked</key>
+			<array>
+				<string>INSendMessageIntent</string>
+				<string>INSearchForMessagesIntent</string>
+				<string>INSetMessageAttributeIntent</string>
+			</array>
+			<key>IntentsRestrictedWhileProtectedDataUnavailable</key>
+			<array>
+				<string>INSendMessageIntent</string>
+				<string>INSearchForMessagesIntent</string>
+				<string>INSetMessageAttributeIntent</string>
+			</array>
 		</dict>
 		<key>NSExtensionPointIdentifier</key>
 		<string>com.apple.intents-service</string>

@@ -37,6 +37,7 @@ final class HavenAppDelegate: NSObject, UIApplicationDelegate {
         // incoming call answered from the CallKit screen can connect without the user first
         // opening the app. (Previously configure() only ran when the SwiftUI view appeared.)
         Task { @MainActor in FeedStore.shared.configureForCurrentIdentity() }   // seeded or seedless (S4)
+        Task { @MainActor in await RelayMailboxStore.shared.migratePublicHttpUrls() }   // public http relay URLs -> https where it answers
         // PushKit REQUIRES its registry to exist by the end of didFinishLaunching: a VoIP push
         // that launches the killed app in the BACKGROUND never renders a view, so the old
         // `.onAppear`-only startVoip() meant no registry existed, the queued call push had
@@ -52,6 +53,8 @@ final class HavenAppDelegate: NSObject, UIApplicationDelegate {
             MainActor.assumeIsolated { PushManager.shared.startVoip() }
         }
         #if os(iOS)
+        // A previous broadcast may have died without cleaning up: its last screen frame must not stay on disk.
+        BroadcastIPC.removeFrameFile()
         // Bring up the Apple Watch companion bridge (thin client over WCSession). No-op if
         // there's no paired Watch; it just vends recent threads + accepts quick replies.
         WatchSessionManager.shared.start()
@@ -76,9 +79,7 @@ final class HavenAppDelegate: NSObject, UIApplicationDelegate {
                      fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
         // A silent push (e.g. multi-device self-sync) carries the sealed event inline but doesn't
         // run the NSE — stash it here so the app ingests it on the next sync.
-        if let ev = userInfo["ev"] as? String, let env = Data(base64Encoded: ev) {
-            SharedInbox.append(env: env)
-        }
+        PushEnvelopeGate.queue(userInfo: userInfo)
         let remint = userInfo["remint"] != nil
         // Explicit content coordinates (inline event, sealed banner, call). Remint-only cron must
         // NOT count as content — that path used to forceSync and always report .newData, so a
@@ -128,6 +129,7 @@ final class HavenAppDelegate: NSObject, NSApplicationDelegate {
         // behind, and make sure this run's connectors die with the app (quit or crash).
         MainActor.assumeIsolated { CloudflaredTunnel.shared.installLifecycleGuards() }
         Task { @MainActor in FeedStore.shared.configureForCurrentIdentity() }   // seeded or seedless (S4)
+        Task { @MainActor in await RelayMailboxStore.shared.migratePublicHttpUrls() }   // public http relay URLs -> https where it answers
         // Resume serving as a circle relay if the user left it on (mirrors iOS startIfEnabled).
         Task { @MainActor in RelayHost.shared.startIfEnabled() }
     }
@@ -165,8 +167,7 @@ final class HavenAppDelegate: NSObject, NSApplicationDelegate {
     }
     func application(_ application: NSApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {}
     func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) {
-        if let ev = userInfo["ev"] as? String, let env = Data(base64Encoded: ev) {
-            SharedInbox.append(env: env)
+        if PushEnvelopeGate.queue(userInfo: userInfo) {
             // iOS reaches its drain via forceSync() at the end of its handler; macOS had no equivalent,
             // so a stashed envelope sat here until the next launch while its banner was already up.
             Task { @MainActor in FeedStore.shared.ingestPushInbox() }
@@ -193,7 +194,12 @@ final class HavenAppDelegate: NSObject, NSApplicationDelegate {
                                                          claimedPeerHex: raw["h"] as? String,
                                                          directory: SharedPushSenders.read())
             let obj: [String: Any] = sender == nil ? [:] : raw
-            let locked = (obj["c"] as? String).map { SharedLockedCircles.read().contains($0) } ?? false
+            let locked: Bool = (obj["c"] as? String).map { cid in
+                // The app owns the lock flags: ask it directly (works on every macOS build, including
+                // ones with no shared container); the mirror can only add strictness.
+                MainActor.assumeIsolated { CircleSettingsStore.shared.biometricRequired(cid) }
+                    || (SharedLockedCircles.readState()?.contains(cid) ?? false)
+            } ?? false
             let detail = SharedNotificationPrivacy.detail
             let fallbackBody = isCall ? "📞 Incoming call — open Haven to answer" : "New message"
             let shown = SharedNotificationPrivacy.displayBody(full: (obj["b"] as? String) ?? fallbackBody,
@@ -329,6 +335,7 @@ struct HavenApp: App {
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active:
+                CircleSettingsStore.shared.resyncLockedMirror()   // the extensions' lock set must match the app's, always
                 CallManager.shared.syncIdleTimer()   // never inherit a stale assertion across a resume
                 AudioCoordinator.shared.appBecameActive()   // allow playback again now we're foreground
                 // On screen → the mailbox poll stops using the aggressive idle stretch. Someone

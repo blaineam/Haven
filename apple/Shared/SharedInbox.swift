@@ -24,8 +24,14 @@ enum SharedInbox {
         ]
     }
 
+    /// The push service drops `ev` above ~3.9 KB, so anything much larger did not come from it.
+    static let maxEnvelopeBytes = 8 * 1024
+    static func acceptable(_ env: Data) -> Bool { !env.isEmpty && env.count <= maxEnvelopeBytes }
+
     /// NSE side: append a sealed event envelope that arrived in a push (raw, base64-decoded).
+    /// Empty or oversized envelopes are refused here so no caller can flood the capped queue.
     static func append(env: Data) {
+        guard acceptable(env) else { return }
         var items = load()
         items.append(env)
         if items.count > maxItems { items.removeFirst(items.count - maxItems) }

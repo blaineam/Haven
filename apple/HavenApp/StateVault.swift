@@ -14,6 +14,10 @@ struct StateKeyKeychain: StateKeyStoring {
          kSecAttrSynchronizable as String: kCFBooleanFalse!]
     }
 
+    static func accessibilityForCurrentPolicy(escrowEnabled: Bool = AccountStore.backupEscrowEnabled) -> CFString {
+        accessibility(migrates: BackupPolicy.stateKeyMigrates(escrowEnabled: escrowEnabled))
+    }
+
     private static func accessibility(migrates: Bool) -> CFString {
         migrates ? kSecAttrAccessibleAfterFirstUnlock : kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
     }
@@ -71,15 +75,73 @@ struct StateKeyKeychain: StateKeyStoring {
     static func delete() { SecItemDelete(query() as CFDictionary) }
 }
 
+/// The {sealedOnce, generation} record next to the sealing key: the last generation this device wrote
+/// into the live state file, so an older file (rollback) or a plaintext one (downgrade) is refused.
+/// Same accessibility as the key, never synchronized.
+struct StateGenerationKeychain: StateGenerationStoring {
+    private static let service = "com.blaineam.kith"
+    private static let account = "haven.engine-state-gen.v1"
+    private static func query() -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+         kSecAttrAccount as String: account, kSecUseDataProtectionKeychain as String: true,
+         kSecAttrSynchronizable as String: kCFBooleanFalse!]
+    }
+    private struct Record: Codable { var sealedOnce: Bool; var generation: UInt64 }
+
+    func read() -> StateGenerationRead {
+        var q = Self.query()
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        switch SecItemCopyMatching(q as CFDictionary, &item) {
+        case errSecSuccess:
+            guard let d = item as? Data, let r = try? JSONDecoder().decode(Record.self, from: d) else { return .unavailable }
+            return .found(sealedOnce: r.sealedOnce, generation: r.generation)
+        case errSecItemNotFound: return .notFound
+        #if DEBUG
+        case errSecMissingEntitlement: return .notFound   // unsigned dev builds have no Keychain: no anti-rollback there
+        #endif
+        default: return .unavailable
+        }
+    }
+
+    func write(sealedOnce: Bool, generation: UInt64) -> Bool {
+        guard let data = try? JSONEncoder().encode(Record(sealedOnce: sealedOnce, generation: generation)) else { return false }
+        let accessible = StateKeyKeychain.accessibilityForCurrentPolicy()
+        let upd = SecItemUpdate(Self.query() as CFDictionary,
+                                [kSecValueData as String: data, kSecAttrAccessible as String: accessible] as CFDictionary)
+        if upd == errSecSuccess { return true }
+        var add = Self.query()
+        add[kSecValueData as String] = data
+        add[kSecAttrAccessible as String] = accessible
+        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+    }
+
+    static func updateAccessibility(escrowEnabled: Bool) {
+        let attrs = [kSecAttrAccessible as String: StateKeyKeychain.accessibilityForCurrentPolicy(escrowEnabled: escrowEnabled)]
+        SecItemUpdate(query() as CFDictionary, attrs as CFDictionary)
+    }
+
+    /// Factory reset: the state it guarded is deleted in the same breath.
+    static func delete() { SecItemDelete(query() as CFDictionary) }
+}
+
 /// The app's single `StateAtRest`, wired to the core's sealing (`sealState` / `openState` /
 /// `stateIsSealed`) and the Keychain key, re-applying the backup policy to every file it writes.
 enum StateVault {
     static let shared: StateAtRest = {
         let vault = StateAtRest(
-            sealer: StateSealer(seal: { key, plain in try sealState(key: key, plaintext: plain) },
-                                open: { key, sealed in openState(key: key, bytes: sealed) },
-                                isSealed: { stateIsSealed(bytes: $0) }),
+            sealer: StateSealer(
+                seal: { key, plain in try sealState(key: key, plaintext: plain) },
+                open: { key, sealed in openState(key: key, bytes: sealed) },
+                isSealed: { stateIsSealed(bytes: $0) },
+                sealGen: { key, plain, gen in try sealStateGen(key: key, plaintext: plain, generation: gen) },
+                openGen: { key, sealed in openStateGen(key: key, bytes: sealed).map { ($0.generation, $0.plaintext) } },
+                check: { sealed, opened, stored, once in
+                    stateLoadCheck(fileIsSealed: sealed, openedGeneration: opened, storedGeneration: stored, sealedOnce: once)
+                }),
             keys: StateKeyKeychain())
+        vault.generations = StateGenerationKeychain()
         vault.afterWrite = { url in
             BackupPolicy.setExcluded(url, BackupPolicy.excludeSensitiveFiles(escrowEnabled: AccountStore.backupEscrowEnabled))
         }
@@ -94,10 +156,12 @@ enum StateVault {
         let fm = FileManager.default
         guard let dir = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return }
         for name in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? []
-        where StateAtRest.isStateFileName(name) || StateAtRest.isSetAsideFileName(name) {
+        where StateAtRest.isStateFileName(name) || StateAtRest.isSetAsideFileName(name) || StateAtRest.isSidecarFileName(name) {
             BackupPolicy.setExcluded(dir.appendingPathComponent(name), exclude)
         }
         BackupPolicy.setExcluded(MediaStore.storageDir, exclude)
+        BackupPolicy.setExcluded(dir.appendingPathComponent("haven-prefs", isDirectory: true), exclude)
         StateKeyKeychain.updateAccessibility(escrowEnabled: escrow)
+        StateGenerationKeychain.updateAccessibility(escrowEnabled: escrow)
     }
 }

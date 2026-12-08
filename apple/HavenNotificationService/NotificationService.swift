@@ -43,7 +43,7 @@ final class NotificationService: UNNotificationServiceExtension {
               // Authenticated open: rejects an alert that isn't validly SIGNED by its sender (audit
               // H2) — a forger who only knows our public key can no longer spoof a banner.
               let opened = openSignedNotificationWithSeed(seed: seed, blob: sealed),
-              let parsed = NotificationPayloadCodec.decode(opened.data, lockedCircles: SharedLockedCircles.read()) else {
+              let parsed = NotificationPayloadCodec.decode(opened.data, lockedCircles: SharedLockedCircles.readState()) else {
             // Couldn't decrypt — keep the relay's generic banner (don't leak/guess content).
             if best.body.isEmpty { best.body = "New activity" }
             contentHandler(best)

@@ -132,6 +132,17 @@ struct WebView: UIViewRepresentable {
         func webView(_ w: WKWebView, didStartProvisionalNavigation n: WKNavigation!) { model.refresh(w, loading: true) }
         func webView(_ w: WKWebView, didFinish n: WKNavigation!) { model.refresh(w, loading: false) }
         func webView(_ w: WKWebView, didFail n: WKNavigation!, withError e: Error) { model.refresh(w, loading: false) }
+        /// Every navigation (the first load, redirects, link taps) must stay on http(s) and a host that
+        /// is on the public internet: a member's link must not steer the in-app browser at the local network.
+        func webView(_ w: WKWebView, decidePolicyFor action: WKNavigationAction,
+                     decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+            guard let url = action.request.url else { decisionHandler(.cancel); return }
+            if url.absoluteString == "about:blank" { decisionHandler(.allow); return }
+            Task {
+                let ok = await LinkSafety.navigationAllowed(url)
+                await MainActor.run { decisionHandler(ok ? .allow : .cancel) }
+            }
+        }
     }
 }
 #else
@@ -158,6 +169,17 @@ struct WebView: NSViewRepresentable {
         func webView(_ w: WKWebView, didStartProvisionalNavigation n: WKNavigation!) { model.refresh(w, loading: true) }
         func webView(_ w: WKWebView, didFinish n: WKNavigation!) { model.refresh(w, loading: false) }
         func webView(_ w: WKWebView, didFail n: WKNavigation!, withError e: Error) { model.refresh(w, loading: false) }
+        /// Every navigation (the first load, redirects, link taps) must stay on http(s) and a host that
+        /// is on the public internet: a member's link must not steer the in-app browser at the local network.
+        func webView(_ w: WKWebView, decidePolicyFor action: WKNavigationAction,
+                     decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+            guard let url = action.request.url else { decisionHandler(.cancel); return }
+            if url.absoluteString == "about:blank" { decisionHandler(.allow); return }
+            Task {
+                let ok = await LinkSafety.navigationAllowed(url)
+                await MainActor.run { decisionHandler(ok ? .allow : .cancel) }
+            }
+        }
     }
 }
 #endif

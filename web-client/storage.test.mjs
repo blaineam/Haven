@@ -43,3 +43,24 @@ test('"my computer" mode keeps its notes', async () => {
   assert.equal(await storage.resumeMode(), 'persist');
   for (const k of Object.keys(NOTES)) assert.ok(localStorage.getItem(k) !== null, k);
 });
+
+test('a link left by an earlier client on this origin is erased once; one made by this generation is kept', async () => {
+  deleted.length = 0;
+  // Unmarked "my computer" state (what the old path-hosted client left on a hostname that now serves this one).
+  globalThis.localStorage = webStorage({ ...NOTES, ...COSMETIC, 'haven.web.mode': 'persist' });
+  globalThis.sessionStorage = webStorage();
+  assert.equal(await storage.resumeMode({ eraseUnmarked: true }), null, 'treated as not linked');
+  assert.ok(deleted.includes('haven'), 'the old database is deleted');
+  assert.equal(localStorage.getItem('haven.web.mode'), null);
+  assert.equal(localStorage.getItem('haven-circle-nick'), null);
+
+  // The same state, marked as this generation: untouched.
+  deleted.length = 0;
+  globalThis.localStorage = webStorage({ ...NOTES, 'haven.web.mode': 'persist', 'haven.web.gen': storage.STORAGE_GENERATION });
+  assert.equal(await storage.resumeMode({ eraseUnmarked: true }), 'persist');
+  assert.equal(deleted.includes('haven'), false);
+
+  // Without the flag (a relay's own copy) nothing is erased, marked or not.
+  globalThis.localStorage = webStorage({ ...NOTES, 'haven.web.mode': 'persist' });
+  assert.equal(await storage.resumeMode(), 'persist');
+});

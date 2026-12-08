@@ -1,7 +1,6 @@
 package com.blaineam.haven.ui
 
 import java.io.InputStream
-import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
@@ -96,13 +95,9 @@ object LinkSafety {
      * Every, not any: a host that returns one public and one private A record would otherwise pass
      * the check and then be free to connect to the private one.
      *
-     * Residual risk, stated honestly rather than papered over: this is a resolve-then-connect
-     * sequence, so a DNS rebind with a very short TTL could still swap the answer between our check
-     * and the connection. Closing that completely means dialing the vetted IP directly and carrying
-     * the original Host header, which `HttpURLConnection` will not do. The practical exposure is
-     * small (the attacker needs to win a sub-second race to reach a LAN address they still cannot
-     * read the response from, since we only surface title/description), and the tap-to-load gate
-     * means it cannot happen without the recipient asking for this specific link.
+     * This is the early check (and the only one for IP-literal hosts). For names, the connection
+     * itself goes through [VettedDns], which vets the very addresses the socket dials, so a rebinding
+     * answer between this check and the connect cannot reach a private address.
      */
     fun resolvesPublicly(url: URL): Boolean {
         val addrs = runCatching { InetAddress.getAllByName(url.host) }.getOrNull() ?: return false
@@ -121,35 +116,54 @@ object LinkSafety {
         var current = vetSyntax(raw) ?: return null
         var hops = 0
         while (true) {
+            // IP-literal hosts never reach the resolver below, so they are vetted here.
             if (!resolvesPublicly(current)) return null
-            val conn = (runCatching { current.openConnection() }.getOrNull() as? HttpURLConnection) ?: return null
-            conn.instanceFollowRedirects = false
-            conn.connectTimeout = CONNECT_TIMEOUT_MS
-            conn.readTimeout = READ_TIMEOUT_MS
-            conn.useCaches = false
-            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Haven)")
-            conn.setRequestProperty("Accept", accept)
-            // Never carry ambient credentials to a destination a peer picked.
-            conn.setRequestProperty("Cookie", "")
-
-            val code = runCatching { conn.responseCode }.getOrElse { conn.disconnect(); return null }
-            if (code in 300..399) {
-                val location = conn.getHeaderField("Location")
-                conn.disconnect()
-                if (location.isNullOrBlank() || ++hops > MAX_REDIRECTS) return null
-                // Relative redirects are legal, so resolve against the hop we are on.
-                current = runCatching { URL(current, location) }.getOrNull()?.let { vetSyntax(it.toString()) } ?: return null
-                continue
-            }
-            if (code !in 200..299) { conn.disconnect(); return null }
-            return try {
-                conn.inputStream.use { readCapped(it, maxBytes) }
-            } catch (_: Throwable) {
-                null
-            } finally {
-                conn.disconnect()
+            val request = runCatching {
+                okhttp3.Request.Builder().url(current.toString())
+                    .header("User-Agent", "Mozilla/5.0 (Haven)")
+                    .header("Accept", accept)
+                    .build()
+            }.getOrNull() ?: return null
+            val response = runCatching { client.newCall(request).execute() }.getOrNull() ?: return null
+            response.use { r ->
+                val code = r.code
+                if (code in 300..399) {
+                    val location = r.header("Location")
+                    if (location.isNullOrBlank() || ++hops > MAX_REDIRECTS) return null
+                    // Relative redirects are legal, so resolve against the hop we are on.
+                    current = runCatching { URL(current, location) }.getOrNull()?.let { vetSyntax(it.toString()) } ?: return null
+                    return@use
+                }
+                if (code !in 200..299) return null
+                return try { r.body.byteStream().use { readCapped(it, maxBytes) } } catch (_: Throwable) { null }
             }
         }
+    }
+
+    /**
+     * The address the socket connects to is the address that was vetted: OkHttp asks this resolver
+     * once per connection and dials what it returns, so a host that answers differently a moment later
+     * (DNS rebinding) cannot swap in a private address between the check and the connect.
+     */
+    internal class VettedDns(private val inner: okhttp3.Dns = okhttp3.Dns.SYSTEM) : okhttp3.Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            val all = inner.lookup(hostname)
+            if (all.isEmpty() || !all.all { isPubliclyRoutable(it) }) {
+                throw java.net.UnknownHostException("destination not allowed")
+            }
+            return all
+        }
+    }
+
+    private val client: okhttp3.OkHttpClient by lazy {
+        okhttp3.OkHttpClient.Builder()
+            .dns(VettedDns())
+            .proxy(java.net.Proxy.NO_PROXY)
+            .followRedirects(false).followSslRedirects(false)
+            .connectTimeout(CONNECT_TIMEOUT_MS.toLong(), java.util.concurrent.TimeUnit.MILLISECONDS)
+            .readTimeout(READ_TIMEOUT_MS.toLong(), java.util.concurrent.TimeUnit.MILLISECONDS)
+            .callTimeout(20_000, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .build()
     }
 
     /**

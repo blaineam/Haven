@@ -82,6 +82,10 @@ What is different about such a page:
   and which circles it serves from the account itself (frame 37) and reads and writes those
   mailboxes directly, as a relay-served page does.
 
+The project's own host moves to an origin of its own, `https://haven.wemiller.com`; see
+[`WEB-HOSTING.md`](WEB-HOSTING.md) for what it serves, how it is deployed and verified, and the
+manual steps. Until that cutover the paragraph below about the shared origin still describes the live page.
+
 If you host it yourself: give it an origin of its own (a host name that serves nothing else). A
 browser keeps what a page stores per origin, so any other page or script on the same origin could
 reach what the client stores there. The project's own page does **not** do this any more: since

@@ -54,6 +54,89 @@ OS="$(uname -s 2>/dev/null || echo unknown)"
 ARCH="$(uname -m 2>/dev/null || echo unknown)"
 
 # ─────────────────────────────────────────────────────────────────────────────────────
+# Integrity: nothing downloaded here is run before it has been checked.
+# ─────────────────────────────────────────────────────────────────────────────────────
+# Public keys whose signature a release must carry (the same list the relay itself trusts for its
+# self-updates: core/haven-relay/src/update/sig.rs; Scripts/check-relay-installer-keys.sh keeps
+# the two equal). One 64-hex Ed25519 key per word.
+TRUSTED_KEYS="d8bc33972be5ce11151f40b0ad50edcd967047b91faccbcd64faf9ffb738943d"
+
+fail() { echo "✗ $*" >&2; exit 1; }
+
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
+  elif command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | cut -d' ' -f1
+  elif command -v openssl >/dev/null 2>&1; then openssl dgst -sha256 "$1" | sed 's/^.*= //'
+  else fail "no sha256sum, shasum or openssl found: cannot check the download"
+  fi
+}
+
+# Hex text -> the raw bytes, in plain POSIX sh (no xxd, no perl).
+hex2bin() {
+  _h="$1"
+  while [ -n "$_h" ]; do
+    _b="${_h%"${_h#??}"}"; _h="${_h#??}"
+    # shellcheck disable=SC2059
+    printf "\\$(printf '%03o' "$((0x$_b))")"
+  done
+}
+
+# Can this machine's openssl check an Ed25519 signature? (Apple's LibreSSL may not.)
+openssl_has_ed25519() {
+  command -v openssl >/dev/null 2>&1 || return 1
+  _t="$(mktemp -d)"
+  openssl genpkey -algorithm ED25519 -out "$_t/k.pem" >/dev/null 2>&1 \
+    && printf x > "$_t/m" \
+    && openssl pkeyutl -sign -inkey "$_t/k.pem" -rawin -in "$_t/m" -out "$_t/s" >/dev/null 2>&1 \
+    && openssl pkeyutl -verify -inkey "$_t/k.pem" -rawin -in "$_t/m" -sigfile "$_t/s" >/dev/null 2>&1
+  _rc=$?
+  rm -rf "$_t"
+  return $_rc
+}
+
+# verify_release <file> <asset-name> <dir holding SHA256SUMS and <asset>.sig>
+# 1. the file's SHA-256 must be the one SHA256SUMS lists for that asset name;
+# 2. the .sig must name the same asset and hash, and carry a valid Ed25519 signature by a trusted
+#    release key over (version, asset, hash): the message the relay's own updater verifies.
+# Fails closed. If the signature cannot be checked here (no Ed25519 in openssl) the checksum still
+# must match, and the relay re-verifies every later update itself; say so rather than pretend.
+verify_release() {
+  _f="$1"; _asset="$2"; _d="$3"
+  _got="$(sha256_of "$_f")"
+  _want="$(awk -v a="$_asset" '$2 == a || $2 == "*" a { print $1; exit }' "$_d/SHA256SUMS")"
+  [ -n "$_want" ] || fail "SHA256SUMS does not list $_asset"
+  [ "$_got" = "$_want" ] || fail "checksum mismatch for $_asset (got $_got, release lists $_want). Nothing was installed."
+
+  [ -s "$_d/$_asset.sig" ] || fail "the release has no signature file for $_asset. Nothing was installed."
+  [ "$(head -n1 "$_d/$_asset.sig" | tr -d '\r')" = "haven-relay-sig v1" ] || fail "unrecognised signature file"
+  _sv="$(awk '$1 == "version" { print $2 }' "$_d/$_asset.sig")"
+  _sa="$(awk '$1 == "asset" { print $2 }' "$_d/$_asset.sig")"
+  _ss="$(awk '$1 == "sha256" { print $2 }' "$_d/$_asset.sig")"
+  _sg="$(awk '$1 == "sig" { print $2 }' "$_d/$_asset.sig")"
+  [ "$_sa" = "$_asset" ] || fail "the signature is for $_sa, not $_asset"
+  [ "$_ss" = "$_got" ] || fail "the signature is for different bytes than the ones downloaded"
+  case "$_sv$_sg" in *[!A-Za-z0-9.+_-]*) fail "malformed signature file" ;; esac
+  [ -n "$_sv" ] && [ "${#_sg}" = 128 ] || fail "malformed signature"
+
+  if ! openssl_has_ed25519; then
+    echo "  (this machine's openssl cannot check Ed25519 signatures: the checksum matched, and the relay"
+    echo "   itself verifies the signature of every later update.)"
+    return 0
+  fi
+  _w="$(mktemp -d)"
+  { printf 'haven-relay/release-signature/v1\000%s\000%s\000' "$_sv" "$_asset"; hex2bin "$_got"; } > "$_w/msg"
+  hex2bin "$_sg" > "$_w/sig"
+  _ok=1
+  for _k in $TRUSTED_KEYS; do
+    hex2bin "302a300506032b6570032100$_k" > "$_w/key.der"
+    if openssl pkeyutl -verify -pubin -inkey "$_w/key.der" -keyform DER -rawin -in "$_w/msg" -sigfile "$_w/sig" >/dev/null 2>&1; then _ok=0; break; fi
+  done
+  rm -rf "$_w"
+  [ "$_ok" = 0 ] || fail "the release signature does not verify against Haven's release key. Nothing was installed."
+  echo "✓ Checksum and release signature verified."
+}
+
+# ─────────────────────────────────────────────────────────────────────────────────────
 # THE EASY WAY — install the haven-relay static binary.
 # ─────────────────────────────────────────────────────────────────────────────────────
 install_relay() {
@@ -70,7 +153,9 @@ install_relay() {
   esac
 
   mkdir -p "$PREFIX"
-  URL="https://github.com/${REPO}/releases/latest/download/haven-relay-${TARGET}"
+  ASSET="haven-relay-${TARGET}"
+  BASE="https://github.com/${REPO}/releases/latest/download"
+  URL="$BASE/$ASSET"
   echo "▸ Downloading haven-relay ($TARGET)…"
   # Download beside the target and RENAME into place, rather than writing over it.
   #
@@ -79,7 +164,13 @@ install_relay() {
   # busy") on Linux — and the error below then blamed a missing release asset, which sent people
   # looking in entirely the wrong place. rename(2) swaps the directory entry instead of touching
   # the running inode, so it succeeds while the old binary keeps serving until it is restarted.
-  if curl -fsSL "$URL" -o "$PREFIX/haven-relay.new"; then
+  CHECK_DIR="$(mktemp -d)"
+  trap 'rm -rf "$CHECK_DIR"' EXIT
+  if curl -fsSL "$URL" -o "$PREFIX/haven-relay.new" \
+     && curl -fsSL "$BASE/SHA256SUMS" -o "$CHECK_DIR/SHA256SUMS" \
+     && curl -fsSL "$URL.sig" -o "$CHECK_DIR/$ASSET.sig"; then
+    # Checked BEFORE it is made executable or moved into place: a failure leaves nothing behind.
+    ( verify_release "$PREFIX/haven-relay.new" "$ASSET" "$CHECK_DIR" ) || { rm -f "$PREFIX/haven-relay.new"; exit 1; }
     chmod +x "$PREFIX/haven-relay.new"
     UPGRADE=0
     [ -e "$PREFIX/haven-relay" ] && UPGRADE=1
@@ -90,7 +181,7 @@ install_relay() {
     fi
   else
     rm -f "$PREFIX/haven-relay.new"
-    echo "✗ Could not download a prebuilt binary (no release asset yet for $TARGET?)."
+    echo "✗ Could not download a prebuilt binary (no release asset, checksum list or signature yet for $TARGET?)."
     echo "  Build from source instead:"
     echo "      git clone https://github.com/${REPO} && cd haven/core"
     echo "      cargo build --release -p haven-relay"
@@ -185,14 +276,16 @@ start_bucket() {
     BIN="$DATADIR/rclone"
     if ! command -v rclone >/dev/null 2>&1 && [ ! -x "$BIN" ]; then
       case "$OS-$ARCH" in
-        Linux-x86_64)  RC="linux-amd64" ;;
-        Linux-aarch64) RC="linux-arm64" ;;
-        Darwin-arm64)  RC="osx-arm64" ;;
-        Darwin-x86_64) RC="osx-amd64" ;;
+        Linux-x86_64)  RC="linux-amd64"; RC_SHA="b00f00b3266c3764413afe599d3ec316f6f43b3e0ea8a0bc1d186d2133e46df7" ;;
+        Linux-aarch64) RC="linux-arm64"; RC_SHA="ee169016675e23a69d77240565133ff7dbc9b33d16fa8f7053d4af39f1eaeb78" ;;
+        Darwin-arm64)  RC="osx-arm64";   RC_SHA="e72dc90b70f4947a7b72b61bde4a4fbba5777b2874fb448951ffdde67ebd0ab7" ;;
+        Darwin-x86_64) RC="osx-amd64";   RC_SHA="4f5835733d52b818340f97b1fc0348a70461534d123363a183ca2b660219595a" ;;
         *) echo "✗ No native rclone build for $OS-$ARCH. Use Docker (drop --native)."; exit 1 ;;
       esac
       echo "▸ Downloading rclone ($RC)…"
-      curl -fsSL "https://downloads.rclone.org/rclone-current-${RC}.zip" -o "$DATADIR/rclone.zip"
+      # A fixed release with its published SHA-256, not "current": what is run is what was checked.
+      curl -fsSL "https://downloads.rclone.org/v1.76.0/rclone-v1.76.0-${RC}.zip" -o "$DATADIR/rclone.zip"
+      [ "$(sha256_of "$DATADIR/rclone.zip")" = "$RC_SHA" ] || { rm -f "$DATADIR/rclone.zip"; fail "rclone download does not match its published checksum. Nothing was installed."; }
       unzip -oj "$DATADIR/rclone.zip" '*/rclone' -d "$DATADIR" >/dev/null
       rm -f "$DATADIR/rclone.zip"; chmod +x "$BIN"
     fi
@@ -226,6 +319,9 @@ then turn on "Volunteer as tribute":
 ═══════════════════════════════════════════════════════════════
 EOF
 }
+
+# Lets relay/install.test.mjs load the functions above without installing anything.
+[ "${HAVEN_INSTALL_SOURCE_ONLY:-}" = 1 ] && return 0
 
 case "$MODE" in
   relay)  install_relay ;;

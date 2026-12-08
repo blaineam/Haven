@@ -40,7 +40,7 @@ async fn s3_bytes_round_trip_through_the_iroh_tunnel() {
 
     // 2. Relay side: serve the local store over iroh (haven/s3/1), using its identity key.
     let relay_id = Identity::generate();
-    let server = S3Server::spawn(relay_id.node_secret_bytes(), store_addr).await.unwrap();
+    let server = S3Server::spawn(relay_id.node_secret_bytes(), store_addr, |_| true).await.unwrap();
     // Same-machine: dial the relay's loopback address directly (no discovery needed).
     let relay_addr = server.local_dial_addr().await.unwrap();
 

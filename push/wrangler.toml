@@ -15,3 +15,12 @@ crons = ["0 */12 * * *"]
 [[kv_namespaces]]
 binding = "TOKENS"
 id = "f75250adedb9471d88756ecab9f3bc16"
+
+# Optional hard limit for /flag (moderation reports): a Cloudflare rate limiter keyed on the source
+# IP. The worker uses it when bound and falls back to its in-memory cap when not. Uncomment, pick a
+# unique namespace_id, and tune the limit to taste.
+# [[unsafe.bindings]]
+# name = "FLAG_LIMITER"
+# type = "ratelimit"
+# namespace_id = "1001"
+# simple = { limit = 10, period = 60 }

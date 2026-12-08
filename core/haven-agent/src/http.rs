@@ -334,13 +334,17 @@ impl<P: Poster> Server<P> {
 
     async fn respond<S: AsyncRead + AsyncWrite + Unpin>(&self, stream: &mut S, peer: IpAddr) -> Result<Reply, Reply> {
         let (head, early) = read_head(stream).await?;
-        // 1. Is this peer still allowed to try tokens?  2. Is the token right?  3. Is the rate fine?
+        // 1. Is the token right?  2. If not, has this peer used up its wrong guesses?  3. Is the rate fine?
+        // A correct token is never turned away by the wrong-guess limiter: behind a loopback front
+        // (`tailscale serve`, a reverse proxy) every client shares one peer address, so a stranger's
+        // wrong guesses would otherwise lock the real user out. The token is 256 random bits, so
+        // letting a right one through while the guess limiter is spent gives a guesser nothing.
         let now = Instant::now();
-        if let Err(wait) = self.limits.lock().unwrap().may_try(peer, now) {
-            return Err(busy(wait));
-        }
         let presented = TokenStore::bearer(head.header("authorization"));
         if !presented.is_some_and(|t| self.tokens.verify(t)) {
+            if let Err(wait) = self.limits.lock().unwrap().may_try(peer, now) {
+                return Err(busy(wait));
+            }
             self.limits.lock().unwrap().record_failure(peer, now);
             return Err(Reply::simple(401, "token", "The token is wrong or was revoked."));
         }

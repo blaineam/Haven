@@ -259,7 +259,7 @@ impl SeenSet {
 
 impl Default for SeenSet {
     fn default() -> Self {
-        Self::new(8192)
+        Self::new(65_536)
     }
 }
 

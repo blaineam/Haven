@@ -45,17 +45,37 @@ pub const S3_ALPN: &[u8] = b"haven/s3/1";
 /// relay's stable node id (the `volunteer_node_id` the app's `BucketConfig` references).
 pub struct S3Server {
     endpoint: Endpoint,
+    /// Is this (QUIC-verified) peer, as lowercase hex, allowed to use the tunnel at all?
+    gate: Arc<dyn Fn(&str) -> bool + Send + Sync>,
+    /// Concurrent splices to the local S3 server, relay-wide.
+    slots: Arc<tokio::sync::Semaphore>,
 }
 
+/// Most concurrent streams one tunnel connection may hold open.
+const MAX_STREAMS_PER_CONN: usize = 16;
+/// Most concurrent splices relay-wide.
+const MAX_SPLICES: usize = 128;
+
 impl S3Server {
-    pub async fn spawn(secret: [u8; 32], local_s3: SocketAddr) -> Result<Arc<Self>> {
+    /// `gate` decides, from the peer's verified node id (lowercase hex), whether it may use the
+    /// tunnel: the tunnel is a raw splice to the local S3 server, so nothing else stands between
+    /// an arbitrary iroh peer and that server but this check. Callers pass the circle members.
+    pub async fn spawn(
+        secret: [u8; 32],
+        local_s3: SocketAddr,
+        gate: impl Fn(&str) -> bool + Send + Sync + 'static,
+    ) -> Result<Arc<Self>> {
         let endpoint = crate::haven_endpoint_builder()
             .secret_key(SecretKey::from_bytes(&secret))
             .alpns(vec![S3_ALPN.to_vec()])
             .bind()
             .await
             .map_err(|e| anyhow!("{e:?}"))?;
-        let srv = Arc::new(Self { endpoint });
+        let srv = Arc::new(Self {
+            endpoint,
+            gate: Arc::new(gate),
+            slots: Arc::new(tokio::sync::Semaphore::new(MAX_SPLICES)),
+        });
         let acc = srv.clone();
         tokio::spawn(async move { acc.accept_loop(local_s3).await });
         Ok(srv)
@@ -82,14 +102,33 @@ impl S3Server {
 
     async fn accept_loop(self: Arc<Self>, local_s3: SocketAddr) {
         while let Some(incoming) = self.endpoint.accept().await {
+            let this = self.clone();
             tokio::spawn(async move {
                 let Ok(connecting) = incoming.accept() else { return };
                 let Ok(conn) = connecting.await else { return };
+                let peer: String = conn.remote_id().as_bytes().iter().map(|b| format!("{b:02x}")).collect();
+                if !(this.gate)(&peer) {
+                    conn.close(1u32.into(), b"forbidden");
+                    return;
+                }
+                let per_conn = Arc::new(tokio::sync::Semaphore::new(MAX_STREAMS_PER_CONN));
                 loop {
                     match conn.accept_bi().await {
                         Ok((send, recv)) => {
+                            // Over either cap the stream is dropped, never queued.
+                            let (Ok(a), Ok(b)) =
+                                (per_conn.clone().try_acquire_owned(), this.slots.clone().try_acquire_owned())
+                            else {
+                                continue;
+                            };
                             tokio::spawn(async move {
-                                let _ = splice_to_local(send, recv, local_s3).await;
+                                let _held = (a, b);
+                                // A splice lives at most an hour: S3 requests are short.
+                                let _ = tokio::time::timeout(
+                                    std::time::Duration::from_secs(3600),
+                                    splice_to_local(send, recv, local_s3),
+                                )
+                                .await;
                             });
                         }
                         Err(_) => break,

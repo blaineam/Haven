@@ -20,6 +20,7 @@ use iroh::{
 };
 
 pub mod blobstore;
+pub mod origin;
 mod dircache;
 mod birthtime;
 pub mod cfquicktunnel;
@@ -522,9 +523,22 @@ impl Node {
     /// headless daemon previously meshed only with `--peer` hexes its operator typed, so a relay
     /// nobody configured by hand never pulled from anyone and only self-healed one way.
     pub fn relay_learned_relays(&self) -> Vec<String> {
+        // Only relays still siblings for some circle: a relay whose last teacher was revoked is
+        // out of the live sibling map and is no longer dialed, whatever the persisted list says.
         lock(&self.relay)
             .as_ref()
-            .map(|c| blobstore::load_learned_relays(&c.root))
+            .map(|c| {
+                let a = lock(&c.auth);
+                // (A relay recorded with no circle at all, an older file, is kept as before.)
+                let scoped: std::collections::HashSet<String> = blobstore::load_learned_siblings(&c.root)
+                    .into_iter()
+                    .flat_map(|(_, rs)| rs)
+                    .collect();
+                blobstore::load_learned_relays(&c.root)
+                    .into_iter()
+                    .filter(|r| a.is_sibling(r) || !scoped.contains(r))
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
@@ -613,7 +627,13 @@ impl Node {
         // A sibling this relay's own configuration named replicates everything the mesh carries; one
         // a member taught only its circles' mailboxes and media (see `blobstore::pull_allowed`).
         let trusted = lock(&auth).is_operator_sibling(peer_node_hex);
-        let serves = move |c: &str| lock(&auth).serves_circle(c);
+        // …and a sibling a member taught is pulled from only for the circles it is a sibling FOR
+        // (revocation removes it from those), never for every circle this relay happens to serve.
+        let peer = peer_node_hex.to_lowercase();
+        let serves = move |c: &str| {
+            let a = lock(&auth);
+            a.serves_circle(c) && (trusted || a.is_sibling_for(&peer, c))
+        };
         let pulled = blobstore::pull_missing_from_peer(&root, &client, &retention, &serves, trusted).await;
         // Deliberately NOT closed. An application close abandons whatever path iroh had just
         // established, so the next tick starts cold on the relay path again and the connection never

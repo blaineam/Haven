@@ -163,6 +163,76 @@ pub(crate) fn body_budget() -> &'static tokio::sync::Semaphore {
     B.get_or_init(|| tokio::sync::Semaphore::new(BODY_BUDGET_MIB as usize))
 }
 
+/// Most of the body budget one peer may hold at once (a quarter), so a single member cannot
+/// starve everyone else's uploads.
+const PEER_BODY_PERMITS: u32 = BODY_BUDGET_MIB / 4;
+/// How long a PUT waits for budget before being told to retry later.
+const BODY_ACQUIRE_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+/// A body may not arrive slower than this on average (bytes per second), after a fixed head start.
+/// This is a TOTAL deadline, not an idle timer: a trickle of single bytes cannot keep resetting it.
+const BODY_MIN_RATE: u64 = 128 * 1024;
+const BODY_BASE_ALLOWANCE: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The most time a body of `len` bytes may take to arrive in full.
+pub(crate) fn body_deadline(len: u64) -> std::time::Duration {
+    BODY_BASE_ALLOWANCE + std::time::Duration::from_secs(len / BODY_MIN_RATE)
+}
+
+fn peer_body_use() -> &'static Mutex<HashMap<String, u32>> {
+    static M: std::sync::OnceLock<Mutex<HashMap<String, u32>>> = std::sync::OnceLock::new();
+    M.get_or_init(Default::default)
+}
+
+/// Budget held while one request body is buffered; released on drop.
+pub(crate) struct BodyGuard {
+    _permit: tokio::sync::SemaphorePermit<'static>,
+    peer: String,
+    n: u32,
+}
+
+impl Drop for BodyGuard {
+    fn drop(&mut self) {
+        let mut m = plock(peer_body_use());
+        if let Some(v) = m.get_mut(&self.peer) {
+            *v = v.saturating_sub(self.n);
+            if *v == 0 {
+                m.remove(&self.peer);
+            }
+        }
+    }
+}
+
+/// Take the buffering budget for a `len`-byte body from `peer`: refused at once when the peer
+/// already holds its share, and after a bounded wait when the whole budget is busy.
+pub(crate) async fn acquire_body(peer: &str, len: u64) -> Option<BodyGuard> {
+    let n = body_permits(len);
+    {
+        let mut m = plock(peer_body_use());
+        let held = m.entry(peer.to_lowercase()).or_insert(0);
+        if *held + n > PEER_BODY_PERMITS {
+            return None;
+        }
+        *held += n;
+    }
+    let peer = peer.to_lowercase();
+    let release = |peer: &str| {
+        let mut m = plock(peer_body_use());
+        if let Some(v) = m.get_mut(peer) {
+            *v = v.saturating_sub(n);
+            if *v == 0 {
+                m.remove(peer);
+            }
+        }
+    };
+    match tokio::time::timeout(BODY_ACQUIRE_WAIT, body_budget().acquire_many(n)).await {
+        Ok(Ok(permit)) => Some(BodyGuard { _permit: permit, peer, n }),
+        _ => {
+            release(&peer);
+            None
+        }
+    }
+}
+
 /// Semaphore permits (1 MiB each, at least one) a body of `len` bytes holds while buffered.
 pub(crate) fn body_permits(len: u64) -> u32 {
     len.div_ceil(1 << 20).clamp(1, BODY_BUDGET_MIB as u64) as u32
@@ -184,7 +254,72 @@ pub(crate) fn max_put_len(key: &str) -> u64 {
     if media_scope_marker(key).is_some() {
         return 1024;
     }
+    if self_sync_account(key).is_some() {
+        return MAX_SELF_BLOB;
+    }
     MAX_BLOB
+}
+
+/// Largest single self-sync slot (`haven/self/<acct>/…`). A slot is a small sealed account-state
+/// snapshot; the cap only has to stop the lane from being a free large-blob store.
+pub(crate) const MAX_SELF_BLOB: u64 = 8 * 1024 * 1024;
+/// Per-account self-sync budget for an account the relay serves (a member's fleet), and for one it
+/// does not (self-sync is open to any account's own devices, so a stranger gets a small shelf).
+const SELF_KNOWN_KEYS: usize = 256;
+const SELF_KNOWN_BYTES: u64 = 64 * 1024 * 1024;
+const SELF_STRANGER_KEYS: usize = 32;
+const SELF_STRANGER_BYTES: u64 = 4 * 1024 * 1024;
+/// Whole-relay ceilings: all self-sync slots, and the part held for accounts the relay does not serve.
+const SELF_TOTAL_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+const SELF_STRANGER_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
+/// A self-sync slot nobody has re-written for this long is dropped by the hourly sweep (the owning
+/// device simply re-publishes on its next sync).
+pub(crate) const SELF_SLOT_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(90 * 24 * 3600);
+
+/// Room for a self-sync write of `new_len` bytes at `key`? A re-write of a slot already held only
+/// has to respect the per-slot cap; a NEW slot must fit the account's budget (large for a member's
+/// fleet, small for a stranger's) and the relay-wide ceilings. `serves_acct(acct)` says whether the
+/// relay serves that account or any of its devices (the writing peer included).
+pub(crate) fn self_room(root: &Path, key: &str, new_len: u64, serves_acct: &dyn Fn(&str) -> bool) -> bool {
+    let Some(acct) = self_sync_account(key) else { return true };
+    if new_len > MAX_SELF_BLOB {
+        return false;
+    }
+    if safe_path(root, key).map(|p| p.is_file()).unwrap_or(false) {
+        return true;
+    }
+    let (mut acct_keys, mut acct_bytes, mut total, mut stranger_total) = (0usize, 0u64, 0u64, 0u64);
+    let mut served: HashMap<String, bool> = HashMap::new();
+    if let Ok(dir) = safe_path(root, "haven/self") {
+        walk_keys(root, &dir, &mut |k, path| {
+            let len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+            let owner = self_sync_account(&k).unwrap_or("").to_string();
+            total += len;
+            if !*served.entry(owner.clone()).or_insert_with(|| serves_acct(&owner)) {
+                stranger_total += len;
+            }
+            if owner == acct {
+                acct_keys += 1;
+                acct_bytes += len;
+            }
+        });
+    }
+    let is_served = serves_acct(acct);
+    let (max_keys, max_bytes) =
+        if is_served { (SELF_KNOWN_KEYS, SELF_KNOWN_BYTES) } else { (SELF_STRANGER_KEYS, SELF_STRANGER_BYTES) };
+    acct_keys < max_keys
+        && acct_bytes + new_len <= max_bytes
+        && total + new_len <= SELF_TOTAL_BYTES
+        && (is_served || stranger_total + new_len <= SELF_STRANGER_TOTAL_BYTES)
+}
+
+/// Does the relay serve `acct` — is the account id, or any device of it, a member of a circle it
+/// serves? (`peer` is the writer, whose own membership also counts.)
+pub(crate) fn serves_self_account(auth: &Arc<Mutex<RelayAuth>>, acct: &str, peer: &str) -> bool {
+    let a = plock(auth);
+    a.is_known(peer)
+        || a.is_known(acct)
+        || a.account_devices.get(&acct.to_lowercase()).map(|d| d.iter().any(|x| a.is_known(x))).unwrap_or(false)
 }
 
 /// Largest device-roster blob a relay stores: a hybrid account bundle plus a signed device list.
@@ -742,6 +877,19 @@ pub(crate) fn decode_comp(name: &str) -> String {
     name.replace("%3A", ":").replace("%25", "%")
 }
 
+/// A temp file beside `path` that no other write shares: `<name>.<random>.part`. The old
+/// `with_extension("part")` mapped keys with a common stem (`a.b`, `a.c`) onto one temp file, so two
+/// in-flight writes could swap contents. Keys ending in `.part` are refused by [`safe_path`], so a
+/// key can never name another write's temp either.
+pub(crate) fn unique_tmp(path: &Path) -> PathBuf {
+    use rand::TryRng;
+    let mut r = [0u8; 8];
+    rand::rngs::SysRng.try_fill_bytes(&mut r).expect("OS CSPRNG unavailable");
+    let mut name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+    name.push(format!(".{}.part", hex(&r)));
+    path.with_file_name(name)
+}
+
 pub(crate) fn safe_path(root: &Path, key: &str) -> Result<PathBuf> {
     if key.is_empty() || key.len() > MAX_KEY {
         bail!("bad key length");
@@ -760,6 +908,11 @@ pub(crate) fn safe_path(root: &Path, key: &str) -> Result<PathBuf> {
         // Store components escaped (`:`/`%` → percent form) so keys like `dm:<a>-<b>` are
         // representable on every filesystem, Windows included.
         out.push(encode_comp(comp));
+    }
+    // `.part` is the temp-file suffix: a key may not name one (it would be hidden from listings
+    // and could collide with an in-flight write).
+    if key.ends_with(".part") {
+        bail!("illegal key suffix");
     }
     // Final guard: the resolved path must remain under root once we strip non-existent
     // tail components (we can't canonicalize a not-yet-created file).
@@ -1226,6 +1379,19 @@ impl RelayAuth {
             if self.circle_count() >= MAX_LEARNED_CIRCLES {
                 return None;
             }
+            // A new circle id must be a plain label, and must not be a case-variant of one already
+            // served: a case-insensitive filesystem (macOS, Windows) maps both onto one mailbox
+            // directory, so an alias would reach another circle's files.
+            if !plain_circle_id(circle_id)
+                || self.members.keys().any(|c| c.eq_ignore_ascii_case(circle_id))
+            {
+                return None;
+            }
+            // One member may not mint circles without limit (squatting ids, filling the table).
+            let p = peer.to_lowercase();
+            if self.members.values().filter(|m| m.contains(&p)).count() >= MAX_CIRCLES_PER_MEMBER {
+                return None;
+            }
         }
         // A member the circle's creator removed stays removed: an ordinary member's (possibly
         // stale) view can't re-add them. The creator naming them again IS a re-add, and lifts it.
@@ -1357,6 +1523,26 @@ impl RelayAuth {
 const MAX_CIRCLE_ID: usize = 128;
 /// Most member ids one ENROLL may carry.
 const MAX_ENROLL_MEMBERS: usize = 256;
+/// Most circles one peer may already belong to before it can teach this relay another NEW one.
+const MAX_CIRCLES_PER_MEMBER: usize = 128;
+
+/// A circle id the relay will learn from the wire: ASCII letters, digits, `-`, `_` and `:` only (owned
+/// ids are `c1` + base32, DMs `dm:<a>-<b>`), and not a Windows device name. No dots, spaces or
+/// separators, so it names exactly one directory on every filesystem.
+pub(crate) fn plain_circle_id(id: &str) -> bool {
+    if id.is_empty() || id.len() > MAX_CIRCLE_ID {
+        return false;
+    }
+    if !id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b':')) {
+        return false;
+    }
+    let stem = id.split(':').next().unwrap_or("").to_ascii_lowercase();
+    let reserved = ["con", "prn", "aux", "nul"];
+    let com_lpt = (stem.starts_with("com") || stem.starts_with("lpt"))
+        && stem.len() == 4
+        && stem.as_bytes()[3].is_ascii_digit();
+    !(reserved.contains(&stem.as_str()) || com_lpt)
+}
 /// Most members one learned circle may accumulate across many ENROLLs.
 const MAX_CIRCLE_MEMBERS: usize = 1024;
 /// Most circles a relay will hold in its auth map at all (link grants included). A relay serving a
@@ -1370,9 +1556,11 @@ pub(crate) fn local_put(root: &Path, key: &str, data: &[u8]) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).ok();
     }
-    let tmp = path.with_extension("part");
-    std::fs::write(&tmp, data)?;
-    std::fs::rename(&tmp, &path)?;
+    let tmp = unique_tmp(&path);
+    if let Err(e) = std::fs::write(&tmp, data).and_then(|_| std::fs::rename(&tmp, &path)) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.into());
+    }
     Ok(())
 }
 
@@ -2124,6 +2312,9 @@ pub(crate) fn pull_allowed(key: &str, trusted: bool) -> bool {
     trusted || key.starts_with(MAILBOX_PREFIX) || key.starts_with(MEDIA_PREFIX)
 }
 
+/// Most bytes one mesh pass takes from a sibling a member taught (not one the operator named).
+const UNTRUSTED_PULL_BYTES_PER_PASS: u64 = 1024 * 1024 * 1024;
+
 pub(crate) async fn pull_missing_from_peer(
     root: &Path,
     client: &BlobClient,
@@ -2166,6 +2357,7 @@ pub(crate) async fn pull_missing_from_peer(
     want.retain(|(k, _)| pull_allowed(k, trusted));
     let peer_scopes = peer_media_scopes(&peer_keys);
     let mut pulled = 0usize;
+    let mut pulled_bytes = 0u64;
     for (key, age) in mesh_pass_selection(want) {
         let Ok(local) = safe_path(root, &key) else { continue };
         // Prefer mailbox / small keys first for liveness; still allow media within the cap.
@@ -2173,6 +2365,19 @@ pub(crate) async fn pull_missing_from_peer(
         let Ok(Some(blob)) = client.get(&key).await else { continue };
         if blob.is_empty() {
             continue;
+        }
+        // A pulled blob obeys the same rules as a written one: the namespace's size cap, the disk
+        // guard, and (for a sibling a member taught, not the operator's own) a byte budget per
+        // pass, so a hostile sibling cannot fill the disk through replication.
+        let len = blob.len() as u64;
+        if len > max_put_len(&key) || !put_allowed(root, len) {
+            continue;
+        }
+        if !trusted {
+            if pulled_bytes + len > UNTRUSTED_PULL_BYTES_PER_PASS {
+                continue;
+            }
+            pulled_bytes += len;
         }
         // A chunked blob's manifest is only useful once its windows are local. Storing one over a
         // partial chunk set is worse than storing nothing: readers treat a manifest as authoritative,
@@ -2205,7 +2410,7 @@ pub(crate) async fn pull_missing_from_peer(
         if let Some(parent) = local.parent() {
             std::fs::create_dir_all(parent).ok();
         }
-        let tmp = local.with_extension("part");
+        let tmp = unique_tmp(&local);
         if std::fs::write(&tmp, &blob).and_then(|_| std::fs::rename(&tmp, &local)).is_ok() {
             backdate(&local, age);
             pulled += 1;
@@ -2246,7 +2451,7 @@ fn is_broad_prefix(key: &str) -> bool {
 /// actually write (core `selfsync::slot_key` + the clients' `"haven/" + …` prefix, so the slots
 /// ride relay mesh replication like every other `haven/` key). The namespace roots return None,
 /// keeping them behind the broad-prefix / catch-all deny (F3: no cross-account enumeration).
-fn self_sync_account(key: &str) -> Option<&str> {
+pub(crate) fn self_sync_account(key: &str) -> Option<&str> {
     let rest = key.strip_prefix("haven/self/")?;
     let acct = rest.split('/').next().unwrap_or("");
     (!acct.is_empty()).then_some(acct)
@@ -2371,14 +2576,16 @@ const MAX_DISCOVERY_RECORDS: usize = 8192;
 /// Room for a discovery record at `key`? Always for a record already held (a refresh) and for a
 /// node this relay serves; otherwise only while the shelf is under [`MAX_DISCOVERY_RECORDS`].
 pub(crate) fn discovery_room(root: &Path, key: &str, publisher_known: bool) -> bool {
-    if publisher_known || safe_path(root, key).map(|p| p.is_file()).unwrap_or(false) {
+    if safe_path(root, key).map(|p| p.is_file()).unwrap_or(false) {
         return true;
     }
     let mut n = 0usize;
     if let Ok(dir) = safe_path(root, crate::discovery::DISCOVERY_PREFIX) {
         walk_keys(root, &dir, &mut |_, _| n += 1);
     }
-    n < MAX_DISCOVERY_RECORDS
+    // A served publisher gets more headroom than a stranger, but not an unbounded shelf (a member
+    // can mint any number of self-signed records for ids of its own making).
+    n < if publisher_known { MAX_DISCOVERY_RECORDS * 4 } else { MAX_DISCOVERY_RECORDS }
 }
 
 /// Delete invite blobs past their declared expiry or older than [`INVITE_MAX_AGE`], and discovery
@@ -2401,6 +2608,16 @@ pub(crate) fn sweep_expiring(root: &Path, now_secs: u64) -> usize {
             let expired =
                 std::fs::read(&path).ok().and_then(|b| invite_expiry(&b)).map(|e| e <= now_secs).unwrap_or(true);
             if old || expired {
+                doomed.push(path);
+            }
+        });
+        remove(doomed);
+        prune_empty_dirs(&dir);
+    }
+    if let Ok(dir) = safe_path(root, "haven/self") {
+        let mut doomed = Vec::new();
+        walk_keys(root, &dir, &mut |_, path| {
+            if idle_age_secs(&path) >= SELF_SLOT_MAX_AGE.as_secs() {
                 doomed.push(path);
             }
         });
@@ -3278,6 +3495,20 @@ pub(crate) async fn handle_request(
                 let _ = send.finish();
                 return Ok(());
             }
+            if self_sync_account(&key).is_some() {
+                let (a2, p2) = (auth.clone(), peer.clone());
+                let (r2, k2) = (root.clone(), key.clone());
+                let ok = tokio::task::spawn_blocking(move || {
+                    self_room(&r2, &k2, blen, &|owner| serves_self_account(&a2, owner, &p2))
+                })
+                .await
+                .unwrap_or(false);
+                if !ok {
+                    let _ = send.write_all(b"ERR insufficient storage").await;
+                    let _ = send.finish();
+                    return Ok(());
+                }
+            }
             if !put_allowed(&root, blen) {
                 // Disk guard: refused before the body is read, so a full disk costs nothing.
                 let _ = send.write_all(b"ERR insufficient storage").await;
@@ -3296,12 +3527,18 @@ pub(crate) async fn handle_request(
             // rename so a concurrent GET never sees a half-written blob. The buffer is taken from
             // the process-wide body budget first, so many large uploads at once queue rather than
             // exhaust memory.
-            let _mem = body_budget()
-                .acquire_many(body_permits(blen))
-                .await
-                .map_err(|_| anyhow!("relay shutting down"))?;
+            let Some(_mem) = acquire_body(&peer, blen).await else {
+                let _ = send.write_all(b"ERR busy").await;
+                let _ = send.finish();
+                return Ok(());
+            };
             let mut body = vec![0u8; blen as usize];
-            recv.read_exact(&mut body).await.ah()?;
+            // A total deadline for the whole body (see `body_deadline`): a slow trickle cannot
+            // hold the budget indefinitely.
+            tokio::time::timeout(body_deadline(blen), recv.read_exact(&mut body))
+                .await
+                .map_err(|_| anyhow!("body too slow"))?
+                .ah()?;
 
             // A devroster PUT is un-gated by `blob_forbidden` (any signed peer may publish, so a
             // never-seen device can enroll), so the ACCOUNT SIGNATURE — not the write gate — is the
@@ -3386,7 +3623,7 @@ pub(crate) async fn handle_request(
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent).ok();
             }
-            let tmp = path.with_extension("part");
+            let tmp = unique_tmp(&path);
             let write_res = (|| -> std::io::Result<()> {
                 std::fs::write(&tmp, &body)?;
                 std::fs::rename(&tmp, &path)?;
@@ -3422,16 +3659,33 @@ pub(crate) async fn handle_request(
                 }
             };
             let read_key = key.clone();
+            // Streamed from disk in small chunks (as the HTTP path does): many parallel GETs of
+            // large blobs cost a small buffer each instead of the whole blob each.
             match tokio::task::spawn_blocking(move || {
-                let bytes = std::fs::read(&path)?;
+                let f = std::fs::File::open(&path)?;
+                if !f.metadata()?.is_file() {
+                    return Err(std::io::Error::other("not a file"));
+                }
                 note_media_read(&path, &read_key);
-                Ok(bytes)
+                Ok(f)
             })
             .await
             .unwrap_or_else(|e| Err(std::io::Error::other(e)))
             {
-                Ok(bytes) => {
-                    let _ = send.write_all(&bytes).await;
+                Ok(f) => {
+                    let mut f = tokio::fs::File::from_std(f);
+                    let mut buf = vec![0u8; 256 * 1024];
+                    loop {
+                        match f.read(&mut buf).await {
+                            Ok(0) => break,
+                            Ok(n) => {
+                                if send.write_all(&buf[..n]).await.is_err() {
+                                    break;
+                                }
+                            }
+                            Err(_) => break,
+                        }
+                    }
                 }
                 Err(_) => {
                     let _ = send.write_all(MISS).await;
@@ -4292,6 +4546,72 @@ mod tests {
         assert!(!media.join("old.part").exists());
         assert!(media.join("new.part").exists() && media.join("blob").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn self_sync_lane_is_quota_bound_and_swept() {
+        let dir = std::env::temp_dir().join(format!("self-room-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let acct = "ab".repeat(32);
+        let key = |i: usize| format!("haven/self/{acct}/state/{i}");
+        let stranger = |_: &str| false;
+        // One slot may not be a large blob.
+        assert_eq!(max_put_len(&key(0)), MAX_SELF_BLOB);
+        assert!(!self_room(&dir, &key(0), MAX_SELF_BLOB + 1, &stranger));
+        // A stranger's account holds only a few keys, then is refused.
+        for i in 0..SELF_STRANGER_KEYS {
+            assert!(self_room(&dir, &key(i), 10, &stranger), "{i}");
+            local_put(&dir, &key(i), b"0123456789").unwrap();
+        }
+        assert!(!self_room(&dir, &key(SELF_STRANGER_KEYS), 10, &stranger), "stranger key cap");
+        assert!(self_room(&dir, &key(0), 10, &stranger), "a held slot may be re-written");
+        // An account the relay serves gets the larger shelf.
+        assert!(self_room(&dir, &key(SELF_STRANGER_KEYS), 10, &|_: &str| true));
+        // The byte budget binds too.
+        assert!(!self_room(&dir, &key(999), SELF_STRANGER_BYTES, &stranger));
+        // Idle slots are swept.
+        backdate(&safe_path(&dir, &key(0)).unwrap(), SELF_SLOT_MAX_AGE.as_secs() + 10);
+        assert!(sweep_expiring(&dir, 0) >= 1);
+        assert!(!safe_path(&dir, &key(0)).unwrap().exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn one_peer_cannot_hold_more_than_its_share_of_the_body_budget() {
+        let a = "aa".repeat(32);
+        let g1 = acquire_body(&a, 200 << 20).await.expect("first fits");
+        assert!(acquire_body(&a, 100 << 20).await.is_none(), "over the per-peer share");
+        let other = "bb".repeat(32);
+        assert!(acquire_body(&other, 10 << 20).await.is_some(), "another peer is unaffected");
+        drop(g1);
+        assert!(acquire_body(&a, 100 << 20).await.is_some(), "share returns on drop");
+        assert!(body_deadline(256 << 20) < std::time::Duration::from_secs(3600));
+    }
+
+    #[test]
+    fn learned_circle_ids_are_plain_and_cannot_alias() {
+        assert!(plain_circle_id("c1ABCDEF234"));
+        assert!(plain_circle_id(&format!("dm:{}-{}", "a".repeat(30), "b".repeat(30))));
+        for bad in ["", "a b", "a.", "a/b", "a\\b", "NUL", "com1", "x\0", "../x", "ünï"] {
+            assert!(!plain_circle_id(bad), "{bad:?}");
+        }
+        let member = "11".repeat(32);
+        let mut auth = RelayAuth::default();
+        auth.authorize("c1VICTIMCIRCLE", vec![member.clone()], vec![]);
+        // A case-variant of a served circle is refused, even from a member.
+        assert!(auth.learn("c1victimcircle", &member, &[member.clone()]).is_none());
+        // A fresh plain id is accepted.
+        assert!(auth.learn("c1OTHER", &member, &[member.clone()]).is_some());
+    }
+
+    #[test]
+    fn temp_names_are_unique_and_part_keys_refused() {
+        let root = Path::new("/r");
+        let p = safe_path(root, "haven/mailbox/c/a.b").unwrap();
+        assert_ne!(unique_tmp(&p), unique_tmp(&p));
+        assert_ne!(unique_tmp(&safe_path(root, "haven/mailbox/c/a.c").unwrap()), unique_tmp(&p));
+        assert!(safe_path(root, "haven/mailbox/c/a.part").is_err());
     }
 
     #[test]

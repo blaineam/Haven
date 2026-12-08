@@ -90,6 +90,11 @@ pub struct Config {
     /// default) = this relay offers no web access. Opt-in on purpose: whoever serves the page's
     /// code can change it (see docs/WEB-PARITY.md).
     pub web_app_dir: Option<PathBuf>,
+    /// Web origins allowed to use this relay from a browser (CORS and WebSocket `Origin`), on top
+    /// of the relay's own origin and loopback dev origins. `None` = the built-in default (the
+    /// hosted web client); `Some(vec![])` = none beyond those. Set with `--web-origins a,b` or
+    /// `web_origins` in the config file, so a self-hoster's own site is not locked out.
+    pub web_origins: Option<Vec<String>>,
     /// Embed circle TURN for WebRTC ICE (default ON for local-disk). Own UDP socket.
     pub turn_enabled: bool,
     /// Local UDP bind for TURN (default 0.0.0.0:3478).
@@ -205,6 +210,9 @@ struct FileConfig {
     /// Directory of the web client to serve under `/app/` (absent = no web access).
     #[serde(default)]
     web_app: Option<String>,
+    /// Allowed web origins (absent = the built-in default).
+    #[serde(default)]
+    web_origins: Option<Vec<String>>,
     /// Embed TURN for WebRTC (default true for local storage).
     #[serde(default)]
     turn: Option<bool>,
@@ -351,6 +359,7 @@ impl Config {
 
         // Web access: off unless the operator points at a built web client.
         let web_app_dir = arg_value(args, "--web-app").filter(|d| !d.trim().is_empty()).map(PathBuf::from);
+        let web_origins = arg_value(args, "--web-origins").map(|v| parse_origin_list(&v));
 
         // Circle TURN (WebRTC ICE): default ON for local-disk. Own UDP socket (not a second Endpoint).
         let turn_enabled = if args.iter().any(|a| a == "--no-turn") {
@@ -383,7 +392,7 @@ impl Config {
         Ok(Self {
             link, data_dir, seed, backend, s3_port, rclone_bin, rclone_config, peers,
             http_bind, http_url, auto_tunnel, tunnel_token, http_token, retention,
-            derp_enabled, derp_bind, derp_url, proxy_bind, web_app_dir,
+            derp_enabled, derp_bind, derp_url, proxy_bind, web_app_dir, web_origins,
             turn_enabled, turn_bind, turn_public_ip, turn_urls, turn_token, maintenance,
         })
     }
@@ -434,6 +443,7 @@ impl Config {
             None => None,
         };
         let web_app_dir = fc.web_app.filter(|d| !d.trim().is_empty()).map(PathBuf::from);
+        let web_origins = fc.web_origins.clone().map(|v| parse_origin_list(&v.join(",")));
         let turn_enabled = fc.turn.unwrap_or(matches!(&backend, StoreBackend::Local));
         let turn_bind = fc.turn_bind.unwrap_or_else(|| "0.0.0.0:3478".to_string());
         let turn_public_ip = fc.turn_public_ip.filter(|u| !u.trim().is_empty());
@@ -479,6 +489,7 @@ impl Config {
             derp_url,
             proxy_bind,
             web_app_dir,
+            web_origins,
             turn_enabled,
             turn_bind,
             turn_public_ip,
@@ -635,8 +646,7 @@ fn load_or_create_hex_secret(data_dir: &(impl AsRef<Path> + ?Sized), filename: &
     let mut bytes = [0u8; 16];
     SysRng.try_fill_bytes(&mut bytes).expect("OS CSPRNG unavailable");
     let tok: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    std::fs::write(&path, &tok).map_err(|e| anyhow!("write {filename}: {e}"))?;
-    set_owner_only(&path);
+    write_owner_only(&path, tok.as_bytes()).map_err(|e| anyhow!("write {filename}: {e}"))?;
     Ok(tok)
 }
 
@@ -655,8 +665,7 @@ pub fn save_link(data_dir: &Path, link: &RelayLink) -> Result<()> {
     std::fs::create_dir_all(data_dir).map_err(|e| anyhow!("create {}: {e}", data_dir.display()))?;
     let path = link_path(data_dir);
     let lf = LinkFile { link: link.to_uri() };
-    std::fs::write(&path, serde_json::to_vec_pretty(&lf)?).map_err(|e| anyhow!("write link: {e}"))?;
-    set_owner_only(&path);
+    write_owner_only(&path, &serde_json::to_vec_pretty(&lf)?).map_err(|e| anyhow!("write link: {e}"))?;
     Ok(())
 }
 
@@ -665,6 +674,14 @@ pub fn load_link(data_dir: &Path) -> Result<RelayLink> {
     let raw = std::fs::read(link_path(data_dir)).map_err(|e| anyhow!("no saved link: {e}"))?;
     let lf: LinkFile = serde_json::from_slice(&raw).map_err(|e| anyhow!("saved link malformed: {e}"))?;
     RelayLink::parse(&lf.link)
+}
+
+/// Split a comma-separated origin list, keeping only `http(s)://host[:port]` entries.
+fn parse_origin_list(v: &str) -> Vec<String> {
+    v.split(',')
+        .map(|o| o.trim().trim_end_matches('/').to_string())
+        .filter(|o| o.starts_with("https://") || o.starts_with("http://"))
+        .collect()
 }
 
 fn arg_value(args: &[String], flag: &str) -> Option<String> {
@@ -721,10 +738,23 @@ pub fn load_or_create_seed(data_dir: &(impl AsRef<Path> + ?Sized)) -> Result<[u8
     let mut seed = [0u8; 32];
     SysRng.try_fill_bytes(&mut seed).expect("OS CSPRNG unavailable");
     let sf = SeedFile { seed_hex: hex32(&seed) };
-    std::fs::write(&seed_path, serde_json::to_vec_pretty(&sf)?)
-        .map_err(|e| anyhow!("write seed: {e}"))?;
-    set_owner_only(&seed_path);
+    write_owner_only(&seed_path, &serde_json::to_vec_pretty(&sf)?).map_err(|e| anyhow!("write seed: {e}"))?;
     Ok(seed)
+}
+
+/// Create `path` with owner-only permissions from the start (no window where it is world-readable).
+fn write_owner_only(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts.open(path)?.write_all(bytes)?;
+    set_owner_only(path);
+    Ok(())
 }
 
 #[cfg(unix)]

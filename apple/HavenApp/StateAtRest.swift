@@ -133,7 +133,9 @@ final class StateAtRest: @unchecked Sendable {
         }
         guard sealer.isSealed(raw) else {
             if gen, let check = sealer.check, check(false, -1, record.generation, record.once) != 1 {
-                return .unavailable   // plaintext where this device sealed before: a downgrade, never imported
+                // Plaintext where this device sealed before: a downgrade, never imported. Kept aside (never
+                // deleted) so the app starts fresh from the account seed and relays instead of not booting.
+                return setAside(url).map { .setAside(movedTo: $0) } ?? .unavailable
             }
             return .plaintext(raw, wasSealed: false)
         }
@@ -144,7 +146,9 @@ final class StateAtRest: @unchecked Sendable {
                     return setAside(url).map { .setAside(movedTo: $0) } ?? .unavailable
                 }
                 if check(true, Int64(clamping: opened.generation), record.generation, record.once) != 0 {
-                    return .unavailable   // older than what this device last wrote: a rollback, never imported
+                    // Older than what this device last wrote (a restore brought an old file next to a newer
+                    // record): never imported. Kept aside, and the app re-syncs instead of being stuck.
+                    return setAside(url).map { .setAside(movedTo: $0) } ?? .unavailable
                 }
                 return .plaintext(opened.plaintext, wasSealed: true)
             }

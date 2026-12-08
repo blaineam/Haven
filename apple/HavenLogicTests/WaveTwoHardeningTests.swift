@@ -151,6 +151,19 @@ final class LegacyLinkTests: XCTestCase {
         LegacyLink.encode(seed: s ?? seed, bundle: bundle, name: name, nodeHex: hex, now: ts ?? now)
     }
 
+    /// Same vector as the core's `legacy_link_mac_cross_platform_vector` (and for Kotlin to match):
+    /// seed 0..31, bundle[i] = (i*7)&0xff x96, name "Laptop", hex = lowercase hex of bundle[0..32], ts 1800000000.
+    func testMacMatchesTheCoreVector() {
+        let hexS = LegacyLink.nodeHex(ofBundle: bundle)
+        let mac = LegacyLink.mac(seed: seed, ts: 1_800_000_000, bundle: bundle, name: Data("Laptop".utf8), hex: Data(hexS.utf8))
+        XCTAssertEqual(mac.map { String(format: "%02x", $0) }.joined(),
+                       "b5e04ddb1bc2eb1e0f996144efefb03dc7756c28fe0acbaedc5f47bb6ceb6388")
+        // The wire body: u16-LE length-prefixed bundle, name, hex, 8-byte big-endian ts, mac.
+        let body = LegacyLink.encode(seed: seed, bundle: bundle, name: "Laptop", nodeHex: hexS, now: 1_800_000_000)
+        XCTAssertEqual(body.count, 2 + 96 + 2 + 6 + 2 + 64 + 2 + 8 + 2 + 32)
+        XCTAssertEqual(body.suffix(32), mac)
+    }
+
     func testAGenuineRequestVerifies() {
         let r = LegacyLink.verify(request(), seed: seed, myDeviceHex: "ff", now: now + 5)
         XCTAssertEqual(r?.nodeHex, hex)
@@ -357,17 +370,23 @@ final class StateGenerationTests: XCTestCase {
         try plain.write(to: live)
         XCTAssertEqual(v.load(live), .plaintext(plain, wasSealed: false))
         g.rec = .found(sealedOnce: true, generation: 3)
-        XCTAssertEqual(v.load(live), .unavailable, "plaintext after this device sealed = downgrade, refused")
+        guard case .setAside(let moved) = v.load(live) else { return XCTFail("a plaintext file after sealing is set aside, not imported") }
+        XCTAssertEqual(try Data(contentsOf: moved), plain, "kept, never deleted")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: live.path))
     }
 
-    func testAnOlderFileIsRefusedAsARollbackAndNeverOverwritten() throws {
+    func testRestoreWithEscrowOldFileNextToNewerRecordBootsFreshAndKeepsTheOldFile() throws {
         let k = Keys(), g = Gens(), v = vault(k, g)
         XCTAssertTrue(v.write(plain, to: live))
         let old = try Data(contentsOf: live)                    // generation 1
         XCTAssertTrue(v.write(Data(#"{"v":4}"#.utf8), to: live)) // generation 2
-        try old.write(to: live)                                 // attacker restores the old file
-        XCTAssertEqual(v.load(live), .unavailable)
-        XCTAssertEqual(try Data(contentsOf: live), old, "not moved aside or replaced")
+        try old.write(to: live)                                 // a restore (or attacker) brings back the old file
+        guard case .setAside(let moved) = v.load(live) else { return XCTFail("a rolled-back file is set aside, not imported") }
+        XCTAssertEqual(try Data(contentsOf: moved), old, "kept, never deleted")
+        XCTAssertEqual(v.load(live), .absent, "the app boots fresh and re-syncs")
+        XCTAssertTrue(v.write(plain, to: live), "and can save again")
+        XCTAssertEqual(g.rec, .found(sealedOnce: true, generation: 3), "generation keeps rising")
+        XCTAssertEqual(v.load(live), .plaintext(plain, wasSealed: true))
     }
 
     func testUnknownGenerationRecordNeitherLoadsNorWrites() throws {

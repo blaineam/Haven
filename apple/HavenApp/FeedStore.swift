@@ -745,8 +745,17 @@ final class FeedStore: ObservableObject {
             case .absent: stateData = nil
             case .plaintext(let d, _): stateData = d
             case .setAside(let moved):
-                HavenLog.net("configure: state file could not be opened — moved aside to \(moved.lastPathComponent), booting without it")
+                HavenLog.net("configure: state file could not be used — moved aside to \(moved.lastPathComponent), booting without it")
                 stateData = nil
+                // One calm notice per set-aside file: your history is being re-fetched from your other devices and relays.
+                let noticeKey = "haven.stateSetAsideNoticed." + moved.lastPathComponent
+                if !UserDefaults.standard.bool(forKey: noticeKey) {
+                    UserDefaults.standard.set(true, forKey: noticeKey)
+                    NotificationManager.shared.notify(
+                        title: "Restoring your history",
+                        body: "Haven set aside an older saved copy and is syncing again from your other devices and relays.",
+                        dedupeKey: noticeKey, persist: false)
+                }
             case .unavailable:
                 HavenLog.net("configure: state file unreadable right now (locked) — not booting; will retry")
                 guard let self else { return }

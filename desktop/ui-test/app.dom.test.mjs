@@ -46,6 +46,16 @@ test('posting from the composer calls the backend with the body and clears the f
   assert.match(app.q('#view-circle').textContent, /a brand new post/);
 });
 
+test('a post that landed while the window was hidden shows when it is shown again, with no event and no tab hop', async () => {
+  const { app, s } = await boot();
+  s.feeds.default = [post({ id: 'p9', body: 'arrived while hidden' }), ...s.feeds.default];
+  app.document.visibilityState = 'visible';
+  app.document.dispatchEvent(new (app.ctx.Event)('visibilitychange'));
+  await app.timers.advance(500);
+  await app.settle();
+  assert.match(app.q('#view-circle').textContent, /arrived while hidden/);
+});
+
 test('an empty composer does not post', async () => {
   const { app } = await boot();
   await click(app, '.composer-send');

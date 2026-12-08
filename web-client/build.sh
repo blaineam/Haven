@@ -93,9 +93,10 @@ site="$here/dist-site"
 rm -rf "$site"
 cp -R "$dist" "$site"
 # The policy lives in csp.txt (one line), so the page, the `_headers` file and the tests read ONE
-# string. A site is always https, so it also upgrades any stray http request; the relay's own copy
-# (served over plain http on a LAN) must not, which is why that one directive is added here only.
-csp="$(tr -d '\n' < "$here/csp.txt"); upgrade-insecure-requests"
+# string. The header version (`_headers`) adds what a page cannot carry itself: frame-ancestors, and
+# upgrade-insecure-requests (a site is always https). The latter stays out of the page's own copy so
+# a local http server (the smokes, Scripts/web-dev.mjs) and a relay's plain-http copy keep working.
+csp="$(tr -d '\n' < "$here/csp.txt")"
 HAVEN_CSP="$csp" HAVEN_RDV="${HAVEN_SITE_RENDEZVOUS:-}" awk '
   /<meta name="viewport"/ && !done {
     print
@@ -118,7 +119,7 @@ grep -q 'name="haven-host" content="site"' "$site/index.html" || { echo "dist-si
 # whole domain, not this host. No COEP: `require-corp` would block Apple's artwork and previews.
 cat > "$site/_headers" <<HEADERS
 /*
-  Content-Security-Policy: $csp; frame-ancestors 'none'
+  Content-Security-Policy: $csp; upgrade-insecure-requests; frame-ancestors 'none'
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Resource-Policy: same-origin
   X-Content-Type-Options: nosniff

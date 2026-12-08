@@ -21,6 +21,23 @@ class LegacyLinkTest {
         assertEquals("e0e452aa3015045e8362cfc9a5fd1543d9131198f9efbe7b82adccaf207b4662", hex(m))
     }
 
+    @Test fun the_cross_platform_vector_matches_mac_and_body_layout() {
+        val vSeed = ByteArray(32) { it.toByte() }
+        val vBundle = ByteArray(96) { ((it * 7) and 0xff).toByte() }
+        val vName = "Laptop"
+        val vHex = hex(vBundle.copyOfRange(0, 32))
+        val ts = 1_800_000_000L
+        val expected = "b5e04ddb1bc2eb1e0f996144efefb03dc7756c28fe0acbaedc5f47bb6ceb6388"
+        assertEquals(expected, hex(LegacyLink.mac(vSeed, ts, vBundle, vName.toByteArray(), vHex.toByteArray())))
+        val body = LegacyLink.buildRequest(vSeed, ts, vBundle, vName, vHex)
+        val want = java.io.ByteArrayOutputStream()
+        val tsB = java.nio.ByteBuffer.allocate(8).putLong(ts).array()
+        for (f in listOf(vBundle, vName.toByteArray(), vHex.toByteArray(), tsB, expected.chunked(2).map { it.toInt(16).toByte() }.toByteArray())) {
+            want.write(f.size and 0xff); want.write((f.size ushr 8) and 0xff); want.write(f)
+        }
+        assertEquals(hex(want.toByteArray()), hex(body))
+    }
+
     @Test fun a_request_made_with_the_seed_verifies() {
         val p = LegacyLink.buildRequest(seed, now, bundle, "Pixel", dev)
         val r = LegacyLink.verify(p, seed, now + 5, "cd".repeat(32), nodeHexOf)

@@ -25,6 +25,9 @@ permissions:
 
 jobs:
   cut:
+    # It pushes to main and tags: only ever from main. A dispatch from another branch would tag
+    # (and ship) whatever that branch holds.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write   # stamps versions on main and pushes the tag

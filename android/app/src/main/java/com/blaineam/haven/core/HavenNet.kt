@@ -6315,12 +6315,17 @@ object HavenNet : InboundListener {
 
     private val RELAY_HTTP_PORT = 8674
 
-    /** The persisted bearer token for OUR hosted relay's HTTP interface (generated once). */
+    @Volatile private var relayHttpTokenMem: String? = null
+
+    /** The persisted bearer token for OUR hosted relay's HTTP interface (generated once, sealed at rest). */
     private fun relayHttpToken(): String {
-        prefs.getString("relayHttpToken", null)?.takeIf { it.isNotEmpty() }?.let { return it }
+        relayHttpTokenMem?.let { return it }
+        SecretPrefs.migrate(prefs, "contacts", "relayHttpToken")
+        SecretPrefs.get(prefs, "contacts", "relayHttpToken")?.takeIf { it.isNotEmpty() }?.let { relayHttpTokenMem = it; return it }
         val bytes = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
         val tok = bytes.joinToString("") { "%02x".format(it) }
-        prefs.edit().putString("relayHttpToken", tok).apply()
+        SecretPrefs.put(prefs, "contacts", "relayHttpToken", tok)
+        relayHttpTokenMem = tok
         return tok
     }
 
@@ -10743,7 +10748,9 @@ object HavenNet : InboundListener {
             }
         }
         // Load persisted per-relay RelayEntry records (deactivate-not-erase metadata).
-        prefs.getString("relayEntries", null)?.let { raw ->
+        SecretPrefs.migrate(prefs, "contacts", "relayEntries")
+        SecretPrefs.migrate(prefs, "contacts", "relaysErased")
+        SecretPrefs.get(prefs, "contacts", "relayEntries")?.let { raw ->
             runCatching {
                 val a = JSONArray(raw)
                 for (i in 0 until a.length()) {
@@ -10752,7 +10759,7 @@ object HavenNet : InboundListener {
                 }
             }
         }
-        prefs.getString("relaysErased", null)?.let { raw ->
+        SecretPrefs.get(prefs, "contacts", "relaysErased")?.let { raw ->
             runCatching {
                 val a = JSONArray(raw)
                 for (i in 0 until a.length()) {
@@ -10806,13 +10813,13 @@ object HavenNet : InboundListener {
                 turnPass = e.turnPass
             }
         }
-        appContext.getSharedPreferences("haven.fabric", android.content.Context.MODE_PRIVATE)
-            .edit()
+        val fabricPrefs = appContext.getSharedPreferences("haven.fabric", android.content.Context.MODE_PRIVATE)
+        fabricPrefs.edit()
             .putStringSet("derpUrls", urls.toSet())
             .putStringSet("turnUrls", turnUrls)
             .putString("turnUser", turnUser)
-            .putString("turnPass", turnPass)
             .apply()
+        SecretPrefs.put(fabricPrefs, "fabric", "turnPass", turnPass)
         // Sorted list for stable policy; empty → n0 only.
         runCatching { uniffi.haven_ffi.applyDerpUrls(urls) }
         scheduleFabricRebindIfNeeded(urls)
@@ -11042,10 +11049,11 @@ object HavenNet : InboundListener {
             .putString("relaysSuppressed", suppressedJson)
             .putString("relaysForgotAt", forgotAtJson.toString())
             .putString("relaysClearedForgot", clearedForgotJson.toString())
-            .putString("relayEntries", entriesArr.toString())
-            .putString("relaysErased", erasedArr.toString())
             .putString("relayDefault", defaultRelayHex)
             .remove("relayNodes").apply()
+        // Both carry relay tokens and TURN passwords, so they are stored sealed.
+        SecretPrefs.put(prefs, "contacts", "relayEntries", entriesArr.toString())
+        SecretPrefs.put(prefs, "contacts", "relaysErased", erasedArr.toString())
     }
 
     /** Whether any circle has a mailbox configured — Haven relay node or S3 pool (UI indicator). */

@@ -949,4 +949,10 @@ Se configura para arrancar en cada reinicio y luego muestra un id de nodo. Añá
     <string name="motion_tap">Tocar para reproducir</string>
     <string name="motion_never">Nunca</string>
     <string name="motion_footer">Las animaciones se reproducen unos segundos y luego se detienen. Reducir movimiento, Ahorro de batería y Ahorro de datos cambian Automáticamente a Tocar para reproducir.</string>
+    <string name="settings_legacy_link_start">Vincular un dispositivo que tiene esta identidad →</string>
+    <string name="settings_legacy_link_waiting">Abre ahora «Convertir este en un dispositivo vinculado seguro» en tu otro dispositivo. Queda abierto 10 minutos.</string>
+    <string name="settings_legacy_link_pending_fmt">%1$s quiere vincularse (%2$s)</string>
+    <string name="settings_legacy_link_approve">Vincular</string>
+    <string name="settings_legacy_link_reject">Rechazar</string>
+    <string name="settings_legacy_link_stop">Detener</string>
 </resources>

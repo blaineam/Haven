@@ -984,4 +984,10 @@
     <string name="motion_tap">Tap to play</string>
     <string name="motion_never">Never</string>
     <string name="motion_footer">Animations play for a few seconds, then rest. Reduce Motion, Battery Saver and Data Saver always switch Automatically to Tap to play.</string>
+    <string name="settings_legacy_link_start">Link a device that has this identity →</string>
+    <string name="settings_legacy_link_waiting">Open “Make this a secure linked device” on your other device now. This stays open for 10 minutes.</string>
+    <string name="settings_legacy_link_pending_fmt">%1$s wants to link (%2$s)</string>
+    <string name="settings_legacy_link_approve">Link it</string>
+    <string name="settings_legacy_link_reject">Reject</string>
+    <string name="settings_legacy_link_stop">Stop</string>
 </resources>

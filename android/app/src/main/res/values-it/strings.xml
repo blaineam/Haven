@@ -943,4 +943,10 @@
     <string name="motion_tap">Tocca per riprodurre</string>
     <string name="motion_never">Mai</string>
     <string name="motion_footer">Le animazioni durano qualche secondo, poi si fermano. Riduci movimento, Risparmio batteria e Risparmio dati portano sempre Automaticamente su Tocca per riprodurre.</string>
+    <string name="settings_legacy_link_start">Collega un dispositivo che ha questa identità →</string>
+    <string name="settings_legacy_link_waiting">Apri ora «Rendi questo un dispositivo collegato sicuro» sull’altro dispositivo. Resta aperto 10 minuti.</string>
+    <string name="settings_legacy_link_pending_fmt">%1$s vuole collegarsi (%2$s)</string>
+    <string name="settings_legacy_link_approve">Collega</string>
+    <string name="settings_legacy_link_reject">Rifiuta</string>
+    <string name="settings_legacy_link_stop">Ferma</string>
 </resources>

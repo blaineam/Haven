@@ -943,4 +943,10 @@
     <string name="motion_tap">Zum Abspielen tippen</string>
     <string name="motion_never">Nie</string>
     <string name="motion_footer">Animationen laufen einige Sekunden und ruhen dann. „Bewegung reduzieren“, Energiesparmodus und Datensparmodus schalten Automatisch immer auf „Zum Abspielen tippen“.</string>
+    <string name="settings_legacy_link_start">Gerät verknüpfen, das diese Identität hat →</string>
+    <string name="settings_legacy_link_waiting">Öffne jetzt auf deinem anderen Gerät „Dieses Gerät als sicheres verknüpftes Gerät einrichten“. Das bleibt 10 Minuten offen.</string>
+    <string name="settings_legacy_link_pending_fmt">%1$s möchte sich verknüpfen (%2$s)</string>
+    <string name="settings_legacy_link_approve">Verknüpfen</string>
+    <string name="settings_legacy_link_reject">Ablehnen</string>
+    <string name="settings_legacy_link_stop">Beenden</string>
 </resources>

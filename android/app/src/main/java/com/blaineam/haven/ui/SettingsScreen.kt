@@ -1292,6 +1292,7 @@ private fun SettingSwitch(label: String, checked: Boolean, onChange: (Boolean) -
  *  step-down / request-enrollment. The credential crypto lives in the shared core. */
 @Composable
 private fun AuthorizedDevicesCard() {
+    val context = LocalContext.current
     val devices = DeviceRosterManager.devices
     var enabled by remember { mutableStateOf(DeviceRosterManager.isEnabled()) }
     val authorized by DeviceCredentialStore.authorized
@@ -1402,6 +1403,33 @@ private fun AuthorizedDevicesCard() {
                     .clickable { pairNote = null; showPairEntry = true }.padding(vertical = 8.dp),
             )
             pairNote?.let { Text(stringResource(it), color = HavenTheme.textSecondary, fontSize = 12.sp) }
+            // Another device that already holds this identity: open a 10-minute session, then confirm it here.
+            val linkOpen by HavenNet.legacyLinkOpen
+            val linkPending by HavenNet.legacyLinkPending
+            LaunchedEffect(linkOpen) { while (linkOpen) { kotlinx.coroutines.delay(1_000); HavenNet.legacyLinkExpireIfDue() } }
+            if (!linkOpen) {
+                Text(
+                    stringResource(R.string.settings_legacy_link_start), color = HavenTheme.pink, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { HavenNet.legacyLinkStart() }.padding(vertical = 8.dp),
+                )
+            } else {
+                Text(stringResource(R.string.settings_legacy_link_waiting), color = HavenTheme.textSecondary, fontSize = 12.sp)
+                for (req in linkPending) {
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.settings_legacy_link_pending_fmt, req.name, req.deviceHex.take(8)),
+                            color = HavenTheme.textPrimary, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        Text(stringResource(R.string.settings_legacy_link_approve), color = HavenTheme.pink, fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { HavenNet.legacyLinkApprove(req.deviceHex) }.padding(8.dp))
+                        Text(stringResource(R.string.settings_legacy_link_reject), color = Color(0xFFF87171), fontSize = 13.sp,
+                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { HavenNet.legacyLinkReject(req.deviceHex) }.padding(8.dp))
+                    }
+                }
+                Text(
+                    stringResource(R.string.settings_legacy_link_stop), color = HavenTheme.textSecondary, fontSize = 13.sp,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { HavenNet.legacyLinkClose() }.padding(vertical = 8.dp),
+                )
+            }
             Text(
                 stringResource(R.string.settings_not_primary_device), color = Color(0xFFF87171), fontSize = 14.sp, fontWeight = FontWeight.Medium,
                 modifier = Modifier.clip(RoundedCornerShape(8.dp))

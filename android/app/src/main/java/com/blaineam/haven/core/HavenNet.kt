@@ -2846,13 +2846,14 @@ object HavenNet : InboundListener {
         DeviceRosterManager.enable(social, core.seed, core.bundle, nodeIdHex)
     }
 
-    /** Ask the primary (over nearby + iroh) to authorize this device with its own revocable key. */
+    /** Ask the primary (over nearby + iroh) to authorize this device with its own revocable key.
+     *  Same-seed devices only: the request is bound to the account seed, so nobody else can make one. */
     fun requestDeviceEnrollment() {
-        val out = ArrayList<Byte>()
-        Wire.lpAppend(out, DeviceKeyStore.deviceBundle())
-        Wire.lpAppend(out, DeviceKeyStore.deviceName.toByteArray(Charsets.UTF_8))
-        Wire.lpAppend(out, DeviceKeyStore.deviceNodeHex().toByteArray(Charsets.UTF_8))
-        val payload = out.toByteArray()
+        if (core.seedless) return   // a seedless device links through a ticket (frames 28/29)
+        val now = System.currentTimeMillis() / 1000
+        legacyAskedAt = now
+        val payload = LegacyLink.buildRequest(
+            core.seed, now, DeviceKeyStore.deviceBundle(), DeviceKeyStore.deviceName, DeviceKeyStore.deviceNodeHex())
         NearbyTransport.broadcast(Wire.frame(Wire.DEVICE_ENROLL, payload))
         runCatching { sendFrame(Wire.DEVICE_ENROLL, payload, nodeIdHex) }   // also the iroh path to my own devices
     }
@@ -2882,33 +2883,90 @@ object HavenNet : InboundListener {
         DeviceRosterManager.stepDown()
     }
 
-    /** I hold the master seed → authorize the requesting device: issue its credential, add it to my
-     *  signed roster, send the grant back, and push my state so it backfills. */
-    private fun handleEnrollmentRequest(payload: ByteArray) {
-        if (core.seedless) return   // only a seed-holding primary answers enrollment (legacy 24/25 path)
-        val r = Wire.Reader(payload)
-        val bundle = r.lp() ?: return
-        val name = r.lp()?.toString(Charsets.UTF_8) ?: "Device"
-        val hex = r.lp()?.toString(Charsets.UTF_8) ?: return
-        if (hex.isEmpty() || hex == DeviceKeyStore.deviceNodeHex()) return   // not my own device's request
+    // ---- Legacy same-seed link (frames 24 / 25) --------------------------------------------------
+    //   A seed-holding device acts on a frame-24 request only while the person has the "link a device"
+    //   session open, only if the request carries a fresh MAC under this account's seed, and only after
+    //   the person confirms that device on this screen. Nothing is issued or added to the roster before.
+
+    /** When this device last asked to be linked (unix seconds, 0 = never): a grant is stored only then. */
+    @Volatile private var legacyAskedAt = 0L
+    /** The link session accepts requests until this unix second (0 = closed). */
+    @Volatile private var legacyOpenUntil = 0L
+
+    class LegacyLinkRequest(val deviceHex: String, val name: String, val bundle: ByteArray)
+    /** Requests waiting for the person's confirmation (empty unless a session is open). */
+    val legacyLinkPending = mutableStateOf<List<LegacyLinkRequest>>(emptyList())
+    /** True while the link session is open. */
+    val legacyLinkOpen = mutableStateOf(false)
+
+    /** The person opened "link a device": accept seed-bound requests for the next ten minutes. */
+    fun legacyLinkStart(): Boolean {
+        if (core.seedless) return false
+        legacyOpenUntil = System.currentTimeMillis() / 1000 + LegacyLink.TTL_SECS
+        scope.launch(Dispatchers.Main) { legacyLinkPending.value = emptyList(); legacyLinkOpen.value = true }
+        return true
+    }
+
+    fun legacyLinkClose() {
+        legacyOpenUntil = 0L
+        scope.launch(Dispatchers.Main) { legacyLinkPending.value = emptyList(); legacyLinkOpen.value = false }
+    }
+
+    /** Close the session once its time is up (called by the screen while it shows the session). */
+    fun legacyLinkExpireIfDue() {
+        if (legacyOpenUntil != 0L && System.currentTimeMillis() / 1000 >= legacyOpenUntil) legacyLinkClose()
+    }
+
+    /** The person confirmed this device: issue its credential, add it to the signed roster, send the grant. */
+    fun legacyLinkApprove(deviceHex: String): Boolean {
+        if (core.seedless) return false
+        if (System.currentTimeMillis() / 1000 >= legacyOpenUntil) return false
+        val req = legacyLinkPending.value.firstOrNull { it.deviceHex.equals(deviceHex, ignoreCase = true) } ?: return false
+        scope.launch(Dispatchers.Main) { legacyLinkPending.value = legacyLinkPending.value.filter { it !== req } }
         DeviceRosterManager.enable(social, core.seed, core.bundle, nodeIdHex)
-        val cred = DeviceRosterManager.addLinkedDevice(bundle, hex, name, social, core.seed) ?: return
+        val cred = DeviceRosterManager.addLinkedDevice(req.bundle, req.deviceHex, req.name, social, core.seed) ?: return false
         val out = ArrayList<Byte>()
-        Wire.lpAppend(out, hex.toByteArray(Charsets.UTF_8))
+        Wire.lpAppend(out, req.deviceHex.toByteArray(Charsets.UTF_8))
         Wire.lpAppend(out, cred)
         val grant = out.toByteArray()
         NearbyTransport.broadcast(Wire.frame(Wire.DEVICE_GRANT, grant))
         runCatching { sendFrame(Wire.DEVICE_GRANT, grant, nodeIdHex) }
         scope.launch { runCatching { SelfSyncCoordinator.sync(social) } }   // push my profile + posts
+        return true
     }
 
-    /** I'm the requesting device → store the credential the primary issued for my key. */
+    fun legacyLinkReject(deviceHex: String) {
+        scope.launch(Dispatchers.Main) {
+            legacyLinkPending.value = legacyLinkPending.value.filter { !it.deviceHex.equals(deviceHex, ignoreCase = true) }
+        }
+    }
+
+    /** A legacy (type 24) request arrived. It is only QUEUED, and only inside an open session. */
+    private fun handleEnrollmentRequest(payload: ByteArray) {
+        if (core.seedless) return   // only a seed-holding primary answers enrollment (legacy 24/25 path)
+        val now = System.currentTimeMillis() / 1000
+        if (legacyOpenUntil == 0L || now >= legacyOpenUntil) return   // no link session open
+        val req = LegacyLink.verify(payload, core.seed, now, DeviceKeyStore.deviceNodeHex(), ::nodeHex) ?: return
+        scope.launch(Dispatchers.Main) {
+            val cur = legacyLinkPending.value
+            if (cur.none { it.deviceHex == req.deviceHex } && cur.size < LegacyLink.MAX_PENDING) {
+                legacyLinkPending.value = cur + LegacyLinkRequest(req.deviceHex, req.name, req.bundle)
+            }
+        }
+    }
+
+    /** I'm the requesting device → store the credential the primary issued for my key, but only one I
+     *  asked for and only if my account really signed it for my key. */
     private fun handleDeviceGrant(payload: ByteArray) {
         val r = Wire.Reader(payload)
         val hex = r.lp()?.toString(Charsets.UTF_8) ?: return
         val cred = r.lp() ?: return
+        if (!LegacyLink.grantWasAskedFor(legacyAskedAt, System.currentTimeMillis() / 1000)) return   // I did not ask
         if (hex != DeviceKeyStore.deviceNodeHex()) return   // not for me
+        val signedFor = runCatching { uniffi.haven_ffi.verifyDeviceCredential(core.bundle, cred) }.getOrNull() ?: return
+        if (!signedFor.equals(hex, ignoreCase = true)) return   // not signed by my account for my key
         DeviceCredentialStore.save(cred)
+        legacyAskedAt = 0L
         scope.launch(Dispatchers.Main) { feedVersion.value++ }
     }
 

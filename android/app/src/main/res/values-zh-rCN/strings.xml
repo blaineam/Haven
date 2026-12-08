@@ -943,4 +943,10 @@
     <string name="motion_tap">点按播放</string>
     <string name="motion_never">从不</string>
     <string name="motion_footer">动画会播放几秒后停止。开启“减少动态效果”、省电模式或流量节省模式时，“自动”会始终变为“点按播放”。</string>
+    <string name="settings_legacy_link_start">关联已拥有此身份的设备 →</string>
+    <string name="settings_legacy_link_waiting">现在在另一台设备上打开“将此设备设为安全关联设备”。此窗口将保持 10 分钟。</string>
+    <string name="settings_legacy_link_pending_fmt">%1$s 请求关联（%2$s）</string>
+    <string name="settings_legacy_link_approve">关联</string>
+    <string name="settings_legacy_link_reject">拒绝</string>
+    <string name="settings_legacy_link_stop">停止</string>
 </resources>

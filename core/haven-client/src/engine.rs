@@ -443,6 +443,39 @@ enum EnrollAnswer {
     GrantAgain { device_hex: String, grant: Vec<u8> },
 }
 
+/// How long a legacy link session (and a request made for it) stays valid.
+const LEGACY_LINK_TTL_SECS: u64 = 600;
+
+#[derive(Default)]
+struct LegacyLink {
+    /// Primary: the link session accepts requests until this unix second (0 = closed).
+    open_until: u64,
+    /// Primary: queued (bundle, device hex, name) awaiting the person's confirmation.
+    pending: Vec<(Vec<u8>, String, String)>,
+    /// Requesting device: when it last asked (0 = never), so only a grant it asked for is stored.
+    asked_at: u64,
+}
+
+/// MAC a legacy link request under a key derived from the account seed (HMAC-SHA256).
+fn legacy_link_mac(seed: &[u8], ts: u64, bundle: &[u8], name: &[u8], hex: &[u8]) -> Vec<u8> {
+    use hkdf::Hkdf;
+    use sha2::Sha256;
+    let (key, _) = Hkdf::<Sha256>::extract(Some(b"haven-legacy-link-v1"), seed);
+    let mut data = Vec::new();
+    data.extend_from_slice(&ts.to_be_bytes());
+    for part in [bundle, name, hex] {
+        data.extend_from_slice(&(part.len() as u32).to_be_bytes());
+        data.extend_from_slice(part);
+    }
+    let (mac, _) = Hkdf::<Sha256>::extract(Some(&key), &data);
+    mac.to_vec()
+}
+
+#[cfg(test)]
+pub(crate) fn legacy_link_mac_for_test(seed: &[u8], ts: u64, bundle: &[u8], name: &[u8], hex: &[u8]) -> Vec<u8> {
+    legacy_link_mac(seed, ts, bundle, name, hex)
+}
+
 /// PRIMARY side: a frame-28 request that passed MAC + freshness, waiting on the user's confirm sheet.
 #[derive(Clone)]
 struct PendingEnrollRequest {
@@ -580,6 +613,8 @@ pub struct Engine {
     enroll_tickets: StdMutex<Vec<PendingEnrollTicket>>,
     /// PRIMARY side: verified frame-28 requests awaiting the user's confirm (surfaced to the UI).
     enroll_requests: StdMutex<Vec<PendingEnrollRequest>>,
+    /// Legacy (frames 24/25) link-a-device session state.
+    legacy_link: StdMutex<LegacyLink>,
     sched_counter: std::sync::atomic::AtomicU64,
     /// True while a contact-roster pull pass is running, and when each contact was last ASKED.
     /// Both bound the pull: a contact whose roster is on NO relay never becomes resolvable, so
@@ -1093,6 +1128,7 @@ impl Engine {
             seedless: StdMutex::new(crate::roster::Seedless::default()),
             enroll_tickets: StdMutex::new(Vec::new()),
             enroll_requests: StdMutex::new(Vec::new()),
+            legacy_link: StdMutex::new(LegacyLink::default()),
             sched_counter: std::sync::atomic::AtomicU64::new(0),
             roster_pull_in_flight: std::sync::atomic::AtomicBool::new(false),
             card_backfill_done: std::sync::atomic::AtomicBool::new(false),
@@ -1231,6 +1267,7 @@ impl Engine {
             seedless: StdMutex::new(seedless),
             enroll_tickets: StdMutex::new(Vec::new()),
             enroll_requests: StdMutex::new(Vec::new()),
+            legacy_link: StdMutex::new(LegacyLink::default()),
             sched_counter: std::sync::atomic::AtomicU64::new(0),
             roster_pull_in_flight: std::sync::atomic::AtomicBool::new(false),
             card_backfill_done: std::sync::atomic::AtomicBool::new(false),
@@ -2786,61 +2823,159 @@ impl Engine {
     }
 
     /// Ask the primary (over iroh, to my own node id) to authorize this device with its own key.
+    ///
+    /// Legacy rail (frames 24/25), same-seed devices only. The request is bound to the account seed
+    /// (a MAC under a key derived from it, with a timestamp), so only a device that already holds
+    /// the account's seed can make one. The primary still acts on it only inside a link session the
+    /// person opened ([`legacy_link_open`](Self::legacy_link_open)) and only after they confirm
+    /// ([`legacy_link_approve`](Self::legacy_link_approve)).
     pub fn request_device_enrollment(self: &Arc<Self>) {
+        let Some(seed) = self.seed else { return }; // a seedless device links through a ticket (28/29)
         let (bundle, name, hex) = {
             let r = self.roster.lock();
             (r.device_bundle(), crate::roster::DeviceRoster::device_name(), r.device_node_hex())
         };
+        let now = now_ms() / 1000;
+        self.legacy_link.lock().asked_at = now;
+        let mac = legacy_link_mac(&seed, now, &bundle, name.as_bytes(), hex.as_bytes());
         let mut payload = Vec::new();
         wire::lp_append(&mut payload, &bundle);
         wire::lp_append(&mut payload, name.as_bytes());
         wire::lp_append(&mut payload, hex.as_bytes());
+        wire::lp_append(&mut payload, &now.to_be_bytes());
+        wire::lp_append(&mut payload, &mac);
         let me = self.node_id_hex();
         self.send_frame(wire::DEVICE_ENROLL, &payload, &me);
     }
 
-    /// I hold the master seed → authorize the requesting device: issue its credential, add it to my
-    /// signed roster, and send the grant back. Legacy (type 24/25) path — seedless links use 28/29.
-    fn handle_enrollment_request(self: &Arc<Self>, payload: &[u8]) {
-        let Some(seed) = self.seed else { return }; // A1: only a seed-holder authorizes
-        let mut r = wire::Reader::new(payload);
-        let Some(bundle) = r.lp() else { return };
-        let name = r.lp().map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_else(|| "Device".into());
-        let Some(hex_b) = r.lp() else { return };
-        let hex = String::from_utf8_lossy(&hex_b).into_owned();
-        let my_dev = self.roster.lock().device_node_hex();
-        if hex.is_empty() || hex == my_dev {
-            return; // not my own device's request
+    /// PRIMARY: the person opened "link a device" on this device. For [`LEGACY_LINK_TTL_SECS`] a
+    /// seed-bound frame-24 request is queued (never acted on) for their confirmation.
+    pub fn legacy_link_open(&self) -> bool {
+        if self.seed.is_none() {
+            return false;
         }
+        let mut l = self.legacy_link.lock();
+        l.open_until = now_ms() / 1000 + LEGACY_LINK_TTL_SECS;
+        l.pending.clear();
+        true
+    }
+
+    /// PRIMARY: the person closed the link session (or it is done).
+    pub fn legacy_link_close(&self) {
+        let mut l = self.legacy_link.lock();
+        l.open_until = 0;
+        l.pending.clear();
+    }
+
+    /// PRIMARY: requests waiting for the person's confirmation, as (device hex, name).
+    pub fn legacy_link_pending(&self) -> Vec<(String, String)> {
+        let l = self.legacy_link.lock();
+        if now_ms() / 1000 >= l.open_until {
+            return Vec::new();
+        }
+        l.pending.iter().map(|p| (p.1.clone(), p.2.clone())).collect()
+    }
+
+    /// PRIMARY: the person confirmed this device. Issues its credential, adds it to the signed
+    /// roster and sends the grant. Only works inside an open session, for a queued request.
+    pub fn legacy_link_approve(self: &Arc<Self>, device_hex: String) -> bool {
+        let Some(seed) = self.seed else { return false };
+        let now = now_ms() / 1000;
+        let (bundle, hex, name) = {
+            let mut l = self.legacy_link.lock();
+            if now >= l.open_until {
+                return false;
+            }
+            let Some(i) = l.pending.iter().position(|p| p.1.eq_ignore_ascii_case(&device_hex)) else { return false };
+            l.pending.remove(i)
+        };
         let account_bundle = self.account_bundle();
         let account_hex = self.node_id_hex();
-        let now = now_ms() / 1000;
         let cred = {
             let mut rr = self.roster.lock();
             rr.enable(&account_bundle, &account_hex);
             rr.add_linked_device(&bundle, &hex, &name, &seed, now)
         };
-        let Some(cred) = cred else { return };
+        let Some(cred) = cred else { return false };
         self.push_roster();
         let mut grant = Vec::new();
         wire::lp_append(&mut grant, hex.as_bytes());
         wire::lp_append(&mut grant, &cred);
         let me = self.node_id_hex();
         self.send_frame(wire::DEVICE_GRANT, &grant, &me);
+        self.emit_changed();
+        true
     }
 
-    /// I'm the requesting device → store the credential the primary issued for my key.
+    /// I hold the master seed → a legacy (type 24) request arrived. NEVER authorizes by itself: the
+    /// request must carry a fresh MAC under my own seed (a stranger cannot make one), and a link
+    /// session must be open; it is then only queued for the person's confirmation.
+    fn handle_enrollment_request(self: &Arc<Self>, payload: &[u8]) {
+        let Some(seed) = self.seed else { return }; // A1: only a seed-holder authorizes
+        let now = now_ms() / 1000;
+        if now >= self.legacy_link.lock().open_until {
+            return; // no link session open
+        }
+        let mut r = wire::Reader::new(payload);
+        let Some(bundle) = r.lp() else { return };
+        let Some(name_b) = r.lp() else { return };
+        let Some(hex_b) = r.lp() else { return };
+        let Some(ts_b) = r.lp() else { return };
+        let Some(mac) = r.lp() else { return };
+        let Ok(ts_arr) = <[u8; 8]>::try_from(ts_b.as_slice()) else { return };
+        let ts = u64::from_be_bytes(ts_arr);
+        if now.saturating_sub(ts) > LEGACY_LINK_TTL_SECS || ts > now + 60 {
+            return; // stale or from the future
+        }
+        let want = legacy_link_mac(&seed, ts, &bundle, &name_b, &hex_b);
+        if !haven_p2p::treekem::ct_eq(&want, &mac) {
+            return; // not made by a holder of this account's seed
+        }
+        if name_b.len() > 128 {
+            return;
+        }
+        let name = String::from_utf8_lossy(&name_b).into_owned();
+        let hex = String::from_utf8_lossy(&hex_b).into_owned();
+        let my_dev = self.roster.lock().device_node_hex();
+        // The id must be the one the bundle names, so a request cannot name someone else's device.
+        if hex.is_empty() || hex == my_dev || !wire::node_hex(&bundle).eq_ignore_ascii_case(&hex) {
+            return;
+        }
+        {
+            let mut l = self.legacy_link.lock();
+            if !l.pending.iter().any(|p| p.1 == hex) && l.pending.len() < 8 {
+                l.pending.push((bundle, hex, name));
+            }
+        }
+        self.emit_changed();
+    }
+
+    /// I'm the requesting device → store the credential the primary issued for my key. Only while a
+    /// request of mine is outstanding, and only a credential my account really signed for my key.
     fn handle_device_grant(self: &Arc<Self>, payload: &[u8]) {
         let mut r = wire::Reader::new(payload);
         let Some(hex_b) = r.lp() else { return };
         let hex = String::from_utf8_lossy(&hex_b).into_owned();
         let Some(cred) = r.lp() else { return };
+        let now = now_ms() / 1000;
+        {
+            let l = self.legacy_link.lock();
+            if l.asked_at == 0 || now.saturating_sub(l.asked_at) > LEGACY_LINK_TTL_SECS {
+                return; // I did not ask
+            }
+        }
         let mut rr = self.roster.lock();
         if hex != rr.device_node_hex() {
             return; // not for me
         }
+        match haven_ffi::multidevice::verify_device_credential(self.account_bundle(), cred.clone()) {
+            Ok(dev) if dev.eq_ignore_ascii_case(&hex) => {}
+            _ => return, // not signed by my account for my key
+        }
         rr.credential = Some(cred);
         let _ = rr.save(&self.paths);
+        drop(rr);
+        self.legacy_link.lock().asked_at = 0;
     }
 
     /// (isEnabled, thisDeviceAuthorized, devices) for the Authorized-Devices UI.
@@ -13097,6 +13232,15 @@ impl Engine {
         if reference.is_empty() || total == 0 || total > wire::MAX_RESUME_CHUNKS || index >= total {
             return;
         }
+        // A peer-named ref becomes a map key, a file name and a line of the resume index: only a
+        // well-formed content ref may pass (no separators, tabs, newlines or traversal).
+        if !haven_p2p::mediaref::is_safe(&reference) {
+            return;
+        }
+        // A chunk's ciphertext is at most one chunk plus sealing overhead; anything larger is not ours.
+        if sealed.len() > MEDIA_CHUNK_SIZE + 4096 {
+            return;
+        }
         if self.media.has(&reference) {
             return;
         }
@@ -13106,6 +13250,9 @@ impl Engine {
             .ok()
             .or_else(|| self.social.open_media(sealed.to_vec()));
         let Some(plain) = plain else { return };
+        if plain.len() > MEDIA_CHUNK_SIZE {
+            return;
+        }
         // Reassembly is POSITIONAL and ON DISK: chunk N's plaintext goes at offset N*chunkSize, so
         // the partial is a valid sparse file with holes exactly where the missing chunks are. That is
         // what makes it resumable — and it removes the old in-memory accumulation (with its silent

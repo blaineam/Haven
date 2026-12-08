@@ -201,4 +201,14 @@ final class HeavyWorkPolicyTests: XCTestCase {
         XCTAssertTrue(HeavyWorkPolicy.mayMoveOverLink(ultraConstrained: true, satelliteSafe: true))
         XCTAssertFalse(HeavyWorkPolicy.mayMoveOverLink(ultraConstrained: true, satelliteSafe: false))
     }
+
+    // MARK: fresh media lane
+
+    /// Regression (multirelay "video completes after R_A died [stub]"): the fresh lane parked after its
+    /// fifth round, so a video that landed on a relay after ~80 s was never asked for again in time.
+    func testFreshLaneNeverParksAndKeepsTheSlowCadence() {
+        XCTAssertEqual((0..<5).map { FreshMediaLane.gap(afterAttempt: $0) }, [5_000, 10_000, 20_000, 45_000, 90_000])
+        for n in 5..<50 { XCTAssertEqual(FreshMediaLane.gap(afterAttempt: n), 90_000, "attempt \(n) must still be scheduled") }
+        XCTAssertEqual(FreshMediaLane.gap(afterAttempt: -3), 5_000)
+    }
 }

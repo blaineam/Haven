@@ -261,3 +261,19 @@ enum OwnMediaPush {
         return out
     }
 }
+
+/// Retry cadence for a FRESH missing-media ref (event younger than 5 min).
+///
+/// 5s → 10s → 20s → 45s → 90s, then 90s again for as long as the ref is fresh. It used to PARK after
+/// the fifth round (~80 s in). A post's media that had not landed on any relay by then — the author's
+/// upload held back by a slow or dying relay, the push-ahead announce lost — was never asked for
+/// again until the ref aged into the old lane minutes later and some unrelated pass happened to run,
+/// which is how a reader could miss a video for the whole window the blob was actually available.
+enum FreshMediaLane {
+    static let steps: [UInt64] = [5_000, 10_000, 20_000, 45_000, 90_000]
+
+    /// The wait after the `attempts`-th attempt has been made (0 = after the first).
+    static func gap(afterAttempt attempts: Int) -> UInt64 {
+        steps[max(0, min(attempts, steps.count - 1))]
+    }
+}

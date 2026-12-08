@@ -10227,7 +10227,7 @@ final class FeedStore: ObservableObject {
     // MARK: - Missing-media fetch lanes (fresh vs old)
     //
     // FRESH lane: refs referenced by events created < 5 min ago retry on a fast bounded backoff
-    // (5s → 10s → 20s → 45s → 90s, then park) on their OWN 5s timer — so a post's media drops in
+    // (5s → 10s → 20s → 45s → 90s, then every 90s while still fresh) on their OWN 5s timer — so a post's media drops in
     // seconds after the author's upload lands, instead of waiting out a flat 90s throttle. The
     // fresh state is in-memory: freshness itself expires in minutes.
     //
@@ -10242,7 +10242,6 @@ final class FeedStore: ObservableObject {
     /// A week is comfortably past anything the live feed treats as recent, so normal posting and
     /// normal catch-up after a few days offline are untouched.
     private static let backfillLazyMs: UInt64 = 7 * 24 * 60 * 60 * 1000
-    private static let fastSteps: [UInt64] = [5_000, 10_000, 20_000, 45_000, 90_000]
     private var fastReq: [String: (n: Int, due: UInt64)] = [:]
     private var fastMediaTimer: Timer?
     /// Refs whose spent backoff has already been given its one free attempt this launch, and how many
@@ -10512,7 +10511,7 @@ final class FeedStore: ObservableObject {
             }
         }
 
-        // FRESH lane: 5s/10s/20s/45s/90s, then park (the ref ages into the old lane naturally).
+        // FRESH lane: 5s/10s/20s/45s/90s, then every 90s until the ref stops being fresh.
         var fastActive = false
         // Full-size prefetch waits out a call / Low Power Mode / heat (thumbs above never do); the
         // gate lifting re-runs this pass (`heavyWorkLifted`), so nothing needs to stay armed.
@@ -10520,11 +10519,12 @@ final class FeedStore: ObservableObject {
         var fastBudget = ThermalPolicy.mediaBudget(8)
         for (ref, info) in missing where info.fresh && !prefetchSuspended {
             let st = fastReq[ref] ?? (n: 0, due: 0)
-            guard st.n < Self.fastSteps.count else { continue }   // fast rounds spent — parked
+            // No "spent" park: a fresh ref keeps its slow cadence until it stops being fresh (it
+            // then ages into the old lane). See `FreshMediaLane`.
             fastActive = true
             guard nowMs >= st.due, fastBudget > 0 else { continue }
             fastBudget -= 1
-            fastReq[ref] = (n: st.n + 1, due: nowMs + Self.fastSteps[st.n])
+            fastReq[ref] = (n: st.n + 1, due: nowMs + FreshMediaLane.gap(afterAttempt: st.n))
             fetch(ref, circleId: info.circleId)
         }
         if fastReq.count > 500 { fastReq = fastReq.filter { missing[$0.key] != nil } }

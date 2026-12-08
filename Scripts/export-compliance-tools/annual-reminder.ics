@@ -10,7 +10,6 @@ DTSTART:20270201T090000
 DURATION:PT30M
 RRULE:FREQ=YEARLY
 SUMMARY:📋 File Haven encryption self-classification report (BIS — DUE TODAY)
-URL:file:///Users/blainemiller/Applications/Send%20Haven%20Compliance%20Report.app
 LOCATION:~/Applications/Send Haven Compliance Report.app
 DESCRIPTION:US export compliance — annual ECCN 5D992.c mass-market self-classification report to BIS + NSA (crypt@bis.doc.gov\, enc@nsa.gov)\, due February 1.\n\nONE CLICK: open “Send Haven Compliance Report” in ~/Applications — it regenerates the report\, attaches the CSV\, and offers to send.
 BEGIN:VALARM

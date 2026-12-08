@@ -242,7 +242,7 @@ and is already true.
 
 ### 5.4 privuma — found, and it is *not* a precedent
 
-Located at `/Users/blainemiller/GitMirrors/blaineam/privuma-cli.git` (SwiftUI app in
+A separate project (a SwiftUI app in
 `apple/`). How it actually works:
 
 - **C-tor, not arti**: `apple/Vendor/Tor/fetch-tor.sh` pulls iCepa/Tor.framework

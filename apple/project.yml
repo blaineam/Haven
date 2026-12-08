@@ -505,6 +505,8 @@ targets:
       - path: HavenApp/FileArchive.swift
       - path: HavenApp/PushBanner.swift
       - path: HavenApp/PostDedupe.swift
+      # Which stale thread snapshots re-read themselves (a watched circle) — pure rule.
+      - path: HavenApp/WatchedReload.swift
       - path: HavenApp/PersistedStateBytes.swift
       - path: HavenApp/PerceptualHash.swift
       # Who gets the speakers in the full-screen media viewer. Pure data — no MediaPlayer, no

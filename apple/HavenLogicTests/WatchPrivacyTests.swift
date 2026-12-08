@@ -11,6 +11,9 @@ final class WatchPrivacyTests: XCTestCase {
                                              locked: true, unread: true, detail: detail)
             XCTAssertEqual(row.subtitle, MessagingText.locked)
             XCTAssertFalse(row.subtitle.contains("park"))
+            // The circle's name and last-activity time are hidden by the lock too.
+            XCTAssertFalse(row.title.contains("Family"))
+            XCTAssertEqual(row.timestamp, 0)
         }
         XCTAssertFalse(WatchPrivacy.threadAccessible(locked: true))
         XCTAssertTrue(WatchPrivacy.threadAccessible(locked: false))

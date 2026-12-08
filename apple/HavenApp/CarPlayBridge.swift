@@ -93,7 +93,10 @@ final class CarPlayBridge {
             case .send:
                 // A locked conversation can't be written to without Face ID (the extension refuses
                 // too; this is the belt to its braces) - drop the request rather than retry forever.
-                if locked || FeedStore.shared.dmCircles.allSatisfy({ $0.id != request.conversationId }) {
+                // A request that sat in the queue (app was dead) must not send as the user hours later.
+                let sendAge = UInt64(Date().timeIntervalSince1970 * 1000) &- request.createdAt
+                if locked || sendAge > SiriCallRouter.maxSendAgeMs
+                    || FeedStore.shared.dmCircles.allSatisfy({ $0.id != request.conversationId }) {
                     SiriRequestQueue.complete(file)
                     handled = true
                 } else if FeedStore.shared.sendMessage(to: request.conversationId, request.text, media: [], music: nil) {

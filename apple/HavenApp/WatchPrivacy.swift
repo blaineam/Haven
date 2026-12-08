@@ -12,9 +12,10 @@ enum WatchPrivacy {
     /// One row of the Watch's thread list.
     static func threadRow(id: String, title: String, isDM: Bool, latest: MessagingMessage?,
                           locked: Bool, unread: Bool, detail: SharedNotificationPrivacy.Detail) -> WatchThread {
-        WatchThread(id: id, title: title,
+        // A locked circle's NAME and last-activity time are part of what the lock hides.
+        WatchThread(id: id, title: locked ? MessagingText.locked : title,
                     subtitle: MessagingPrivacy.preview(of: latest, locked: locked, unread: unread, detail: detail),
-                    timestamp: latest?.createdAt ?? 0, isDM: isDM, unread: 0)
+                    timestamp: locked ? 0 : (latest?.createdAt ?? 0), isDM: isDM, unread: 0)
     }
 
     /// Whether the Watch may open, reply in, or react in this thread.

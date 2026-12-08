@@ -76,8 +76,12 @@ enum NotificationPayloadCodec {
 
     /// If the sealed payload names a circle the user has biometric-locked, hide its content —
     /// a lock-screen banner spelling out the message would defeat the lock.
-    static func redactIfLocked(_ obj: [String: Any], lockedCircles: Set<String>) -> NotificationPayload? {
-        guard let circleId = obj["c"] as? String, lockedCircles.contains(circleId) else {
+    /// `lockedCircles == nil` means the mirror of the lock set is missing or unreadable (a restored
+    /// phone before Haven has run, a failed write): unknown fails closed, so every circle-bound
+    /// payload is treated as locked and shows the hidden-preview banner.
+    static func redactIfLocked(_ obj: [String: Any], lockedCircles: Set<String>?) -> NotificationPayload? {
+        guard let circleId = obj["c"] as? String, !circleId.isEmpty,
+              lockedCircles?.contains(circleId) ?? true else {
             return nil
         }
         return NotificationPayload(title: "Haven", fullBody: "New activity in a locked circle",
@@ -113,7 +117,7 @@ enum NotificationPayloadCodec {
     /// - Message/post: `{ "t", "b", "bp"?, "c", "k"?, "e"?, "p"?, "mk"?, "mr"? }` — built by
     ///   `PushBanner`. `p`/`mk`/`mr` are the deep-link + prefetch coordinates.
     /// - Call fallback: `{ "t": <caller name>, "h": <caller hex> }` — no `b`.
-    static func decode(_ data: Data, lockedCircles: Set<String>) -> NotificationPayload? {
+    static func decode(_ data: Data, lockedCircles: Set<String>?) -> NotificationPayload? {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         if let redacted = redactIfLocked(obj, lockedCircles: lockedCircles) { return redacted }
         let title = (obj["t"] as? String) ?? "Haven"
@@ -155,8 +159,8 @@ enum NotificationPayloadCodec {
     }
 
     /// The push service drops `ev` above ~3.9 KB, so anything much larger did not come from it.
-    static let maxInlineEventBytes = 8 * 1024
-    static func inlineEventAcceptable(_ env: Data) -> Bool { !env.isEmpty && env.count <= maxInlineEventBytes }
+    static let maxInlineEventBytes = SharedInbox.maxEnvelopeBytes
+    static func inlineEventAcceptable(_ env: Data) -> Bool { SharedInbox.acceptable(env) }
 
     /// The banner for a push whose sender could not be confirmed.
     static var unverified: NotificationPayload {

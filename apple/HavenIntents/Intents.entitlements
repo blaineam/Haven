@@ -7,11 +7,7 @@
 	<array>
 		<string>group.com.blaineam.kith</string>
 	</array>
-	<!-- Shared keychain group: live read of the biometric-locked circle set (SharedLockedCircles),
-	     exactly as the Notification Service Extension does. No identity or seed lives here. -->
-	<key>keychain-access-groups</key>
-	<array>
-		<string>$(AppIdentifierPrefix)com.blaineam.kith.shared</string>
-	</array>
+	<!-- No keychain access group: the locked-circle set now lives in the App Group container, so a
+	     compromised Siri extension has no path to the seed mirror in the shared keychain group. -->
 </dict>
 </plist>

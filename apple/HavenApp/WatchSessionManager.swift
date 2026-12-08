@@ -99,7 +99,7 @@ final class WatchSessionManager: NSObject, WCSessionDelegate {
                                CircleSettingsStore.shared.displayName($0.id, real: $0.name) } ?? "Circle")
         // A locked circle opens to nothing on the Watch: no messages, no media.
         guard WatchPrivacy.threadAccessible(locked: isLocked(threadId)) else {
-            return WatchThreadDetail(threadId: threadId, title: title, isDM: isDM, messages: [])
+            return WatchThreadDetail(threadId: threadId, title: MessagingText.locked, isDM: isDM, messages: [])
         }
         let detail = SharedNotificationPrivacy.detail
         // feed() is newest-first. DMs read as a chat (oldest→newest, scrolled to bottom); a circle reads

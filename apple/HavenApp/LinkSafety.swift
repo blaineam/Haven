@@ -79,6 +79,13 @@ enum LinkSafety {
         return true
     }
 
+    /// Whether the in-app browser may navigate to `url`: http(s) only, and a host that resolves
+    /// exclusively to public addresses (the lookup runs off the calling thread).
+    static func navigationAllowed(_ url: URL) async -> Bool {
+        guard vetSyntax(url) else { return false }
+        return await Task.detached(priority: .userInitiated) { resolvesPublicly(url) }.value
+    }
+
     /// Resolve `url`'s host and require EVERY address it answers with to be publicly routable.
     ///
     /// Every, not any: a host returning one public and one private record would otherwise pass and

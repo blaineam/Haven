@@ -11,6 +11,8 @@ enum SiriCallRouter {
     static let activityType = "INStartCallIntent"
     /// A queued "call X" older than this is dropped (see `CarPlayBridge.drain`).
     static let maxRequestAgeMs: UInt64 = 90_000
+    /// A queued Siri/CarPlay message older than this is dropped, never sent late.
+    static let maxSendAgeMs: UInt64 = 5 * 60_000
     /// The continuation activity and the queued request both describe one spoken command; only the
     /// first rings.
     private static var lastStart: (id: String, at: Date)?

@@ -77,6 +77,11 @@ final class StateAtRest: @unchecked Sendable {
             || (name.hasPrefix("haven-feed.id-") && name.hasSuffix(".json"))
     }
 
+    /// Side files holding message text, sealed with the same key and excluded from backup by the same rule.
+    static func isSidecarFileName(_ name: String) -> Bool {
+        name == "haven-scheduled.json" || name == "haven-held-posts.json" || name == "haven-activity.json"
+    }
+
     /// Files moved aside because they could not be opened (kept for recovery; a factory reset removes them).
     static func isSetAsideFileName(_ name: String) -> Bool { name.hasPrefix("haven-feed.unreadable-") }
 

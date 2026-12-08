@@ -94,10 +94,11 @@ enum StateVault {
         let fm = FileManager.default
         guard let dir = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return }
         for name in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? []
-        where StateAtRest.isStateFileName(name) || StateAtRest.isSetAsideFileName(name) {
+        where StateAtRest.isStateFileName(name) || StateAtRest.isSetAsideFileName(name) || StateAtRest.isSidecarFileName(name) {
             BackupPolicy.setExcluded(dir.appendingPathComponent(name), exclude)
         }
         BackupPolicy.setExcluded(MediaStore.storageDir, exclude)
+        BackupPolicy.setExcluded(dir.appendingPathComponent("haven-prefs", isDirectory: true), exclude)
         StateKeyKeychain.updateAccessibility(escrowEnabled: escrow)
     }
 }

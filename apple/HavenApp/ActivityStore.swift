@@ -76,15 +76,33 @@ final class ActivityStore: ObservableObject {
         return dir.appendingPathComponent("haven-activity.json")
     }
 
+    /// True while the file exists but could not be read (locked device): never write over it.
+    private var diskUnread = false
+
+    /// Factory reset: forget the list and delete its file.
+    func wipe() {
+        entries = []
+        ids = []
+        diskUnread = false
+        SealedSidecar.remove(fileURL)
+        recomputeUnread()
+    }
+
     private init() {
         seenAtMs = ActivityPersistence.restoredWatermark(
             stored: UserDefaults.standard.double(forKey: seenAtKey), persistent: persistent)
         pulledThroughMs = ActivityPersistence.restoredWatermark(
             stored: UserDefaults.standard.double(forKey: pulledThroughKey), persistent: persistent)
-        if persistent, let data = try? Data(contentsOf: fileURL),
-           let rows = try? JSONDecoder().decode([Entry].self, from: data) {
-            entries = rows
-            ids = Set(rows.map(\.id))
+        if persistent {
+            switch SealedSidecar.read(fileURL, vault: StateVault.shared) {
+            case .absent: break
+            case .blocked: diskUnread = true
+            case .data(let data):
+                if let rows = try? JSONDecoder().decode([Entry].self, from: data) {
+                    entries = rows
+                    ids = Set(rows.map(\.id))
+                }
+            }
         }
         recomputeUnread()
     }
@@ -206,10 +224,26 @@ final class ActivityStore: ObservableObject {
             // ever ask for again. Written here they advance together, and a kill in between simply
             // re-pulls the same window.
             UserDefaults.standard.set(Double(self.pulledThroughMs), forKey: self.pulledThroughKey)
-            guard let data = try? JSONEncoder().encode(self.entries) else { return }
             let url = self.fileURL
+            if self.diskUnread {
+                // Retry the read and merge; until it works, never write over rows we have not seen.
+                guard case .data(let d) = SealedSidecar.read(url, vault: StateVault.shared),
+                      let rows = try? JSONDecoder().decode([Entry].self, from: d) else { return }
+                let have = self.ids
+                for r in rows where !have.contains(r.id) { self.entries.append(r); self.ids.insert(r.id) }
+                self.entries.sort { $0.at > $1.at }
+                self.diskUnread = false
+            }
+            // A locked circle's comment/DM text never reaches disk (the list redacts it on screen anyway).
+            let toStore = self.entries.map { e -> Entry in
+                guard !e.snippet.isEmpty, !e.circleId.isEmpty,
+                      CircleSettingsStore.shared.biometricRequired(e.circleId) else { return e }
+                return Entry(id: e.id, kind: e.kind, circleId: e.circleId, actorHex: e.actorHex,
+                             actorShort: e.actorShort, targetId: e.targetId, snippet: "", emoji: e.emoji, at: e.at)
+            }
+            guard let data = try? JSONEncoder().encode(toStore) else { return }
             DispatchQueue.global(qos: .utility).async {
-                try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                SealedSidecar.write(data, to: url, vault: StateVault.shared)
             }
         }
     }

@@ -1,6 +1,9 @@
 import Foundation
 import SwiftUI
 import LocalAuthentication
+#if canImport(AppKit) && !targetEnvironment(macCatalyst)
+import AppKit
+#endif
 
 /// Per-circle preferences (on-device only), keyed by circle id. These live app-side rather
 /// than in the Rust engine because they're personal viewing choices, not part of the shared
@@ -39,12 +42,20 @@ final class CircleSettingsStore: ObservableObject {
         optimize = (d.dictionary(forKey: kOptimize) as? [String: Bool]) ?? [:]
         retention = (d.dictionary(forKey: kRetention) as? [String: Int]) ?? [:]
         nickname = (d.dictionary(forKey: kNickname) as? [String: String]) ?? [:]
+        // The lock flags ride backups but the extension's mirror does not: rebuild it on every launch.
+        SharedLockedCircles.removeLegacyKeychainItem()
+        SharedLockedCircles.sync(with: biometric)
     }
+
+    /// Re-mirror the locked set for the extensions (call when the app becomes active / protected data returns).
+    func resyncLockedMirror() { SharedLockedCircles.sync(with: biometric) }
 
     /// Factory-reset this store — clear all per-circle settings + unlocks (in-memory + persisted).
     func wipe() {
         spotlight = [:]; biometric = [:]; saveOwn = [:]; saveOthers = [:]; optimize = [:]; retention = [:]
         nickname = [:]
+        SharedLockedCircles.write([])
+        SpotlightIndex.clearAll()
         [kSpot, kBio, kSaveOwn, kSaveOthers, kOptimize, kRetention, kNickname].forEach { d.removeObject(forKey: $0) }
     }
 
@@ -122,7 +133,7 @@ final class CircleSettingsStore: ObservableObject {
         biometric[circleId] = on
         d.set(biometric, forKey: kBio)
         // Mirror the locked set so the Notification Service Extension can redact pushes for it.
-        SharedLockedCircles.write(Set(biometric.filter { $0.value }.map(\.key)))
+        SharedLockedCircles.sync(with: biometric)
         // A circle that just became locked must drop out of Spotlight immediately.
         if on, spotlightEnabled(circleId) { SpotlightIndex.clearCircle(circleId) }
         if !on, spotlightEnabled(circleId) { SpotlightIndex.reindexCircle(circleId) }
@@ -148,6 +159,32 @@ final class BiometricGate: ObservableObject {
     static let shared = BiometricGate()
     @Published private(set) var unlocked: Set<String> = []
     @Published var lastError: String?
+
+    #if os(macOS)
+    /// On the Mac, `scenePhase` goes to background only when windows close, so a Mac left with Haven
+    /// open in a background app stayed unlocked forever: relock after the app has been inactive a minute.
+    static let macInactiveRelockSeconds: TimeInterval = 60
+    private var resignTimer: Timer?
+    private var macObservers: [NSObjectProtocol] = []
+    private init() {
+        let nc = NotificationCenter.default
+        macObservers.append(nc.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.resignTimer?.invalidate()
+                self.resignTimer = Timer.scheduledTimer(withTimeInterval: Self.macInactiveRelockSeconds, repeats: false) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.relockAll() }
+                }
+            }
+        })
+        macObservers.append(nc.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.resignTimer?.invalidate(); self?.resignTimer = nil }
+        })
+        macObservers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.relockAll() }
+        })
+    }
+    #endif
 
     /// True when this circle is gated and not yet unlocked this session.
     func isLocked(_ circleId: String) -> Bool {

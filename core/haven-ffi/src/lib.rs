@@ -304,6 +304,45 @@ pub fn open_state(key: Vec<u8>, bytes: Vec<u8>) -> Option<Vec<u8>> {
     haven_p2p::statebox::open(state_key(&key)?, &bytes).ok()
 }
 
+/// A state opened with its generation (see [`seal_state_gen`]).
+#[derive(uniffi::Record)]
+pub struct OpenedState {
+    pub generation: u64,
+    pub plaintext: Vec<u8>,
+}
+
+/// Seal at `generation` (anti-rollback form). The platform stores the generation it wrote in its
+/// key store and passes `stored + 1` next time; see `haven_p2p::statebox`.
+#[uniffi::export]
+pub fn seal_state_gen(key: Vec<u8>, plaintext: Vec<u8>, generation: u64) -> Result<Vec<u8>, HavenError> {
+    let k = state_key(&key).ok_or_else(|| HavenError::Invalid { msg: "state key must be 32 bytes".into() })?;
+    Ok(haven_p2p::statebox::seal_gen(k, &plaintext, generation))
+}
+
+/// Open a sealed state of either form, with its generation (0 for the original form).
+#[uniffi::export]
+pub fn open_state_gen(key: Vec<u8>, bytes: Vec<u8>) -> Option<OpenedState> {
+    let (generation, plaintext) = haven_p2p::statebox::open_gen(state_key(&key)?, &bytes).ok()?;
+    Some(OpenedState { generation, plaintext })
+}
+
+/// What a load may do: 0 = use the sealed state, 1 = migrate legacy plaintext (first sealing only),
+/// 2 = refuse (plaintext or unreadable after this device sealed once), 3 = refuse (older than the
+/// last generation this device wrote). `opened_generation` is the generation `open_state_gen`
+/// returned, or -1 when the file did not open. `stored_generation` / `sealed_once` come from the
+/// platform key store. Anything but 0 or 1 must NOT import, overwrite, or mint a new identity.
+#[uniffi::export]
+pub fn state_load_check(file_is_sealed: bool, opened_generation: i64, stored_generation: u64, sealed_once: bool) -> u8 {
+    use haven_p2p::statebox::LoadVerdict::*;
+    let g = if opened_generation < 0 { None } else { Some(opened_generation as u64) };
+    match haven_p2p::statebox::check_load(file_is_sealed, g, stored_generation, sealed_once) {
+        UseSealed => 0,
+        MigratePlaintext => 1,
+        RefuseDowngrade => 2,
+        RefuseRollback => 3,
+    }
+}
+
 /// Do these stored state bytes carry the sealed-state header? `false` for legacy plaintext JSON.
 #[uniffi::export]
 pub fn state_is_sealed(bytes: Vec<u8>) -> bool {

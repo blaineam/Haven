@@ -1366,6 +1366,12 @@ fn the_pages_asking_again_backs_off() {
 async fn a_video_with_a_window_missing_from_the_relay_is_sent_again() {
     let stub = Stub::start().await;
     let (p, _) = new_engine(179);
+    // Adopting a relay polls the mailbox, which finds the circle's keying "moved" (it was just
+    // created) and sends a background pass to re-seal and re-upload this engine's media and to
+    // audit it. That pass is the engine's own and is not under test; left to run it overlaps the
+    // uploads and audits below, and on a loaded machine it repaired a window first or re-sent one
+    // after the relay was emptied. Counting it as just run keeps it out (it is throttled).
+    *p.last_epoch_reseal.lock() = now_ms();
     wire_to(&p, &stub).await;
     let video: Vec<u8> = (0..17 * 1024 * 1024usize).map(|i| (i % 251) as u8).collect();
     let r = p.add_local_media(DEFAULT_CIRCLE, &video, true);

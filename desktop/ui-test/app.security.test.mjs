@@ -125,3 +125,15 @@ test('your own link says so and opens nothing', async () => {
 });
 
 function lastCallOf(app, cmd) { return app.calls.filter((c) => c.cmd === cmd).at(-1); }
+
+test('songs: a song link opens only a music service over https, never a local or look-alike address', async () => {
+  const { app } = await boot();
+  const link = (id) => app.ev(`musicLink({ catalog_id: ${JSON.stringify(id)}, title: "Hello", artist: "Adele" })`);
+  assert.equal(link('https://music.apple.com/us/song/x/1'), 'https://music.apple.com/us/song/x/1');
+  assert.equal(link('https://open.spotify.com/track/abc'), 'https://open.spotify.com/track/abc');
+  for (const bad of ['http://localhost:8080/admin', 'http://127.0.0.1:8674/x', 'https://evil.example/phish',
+    'https://music.apple.com.evil.example/x', 'https://user@music.apple.com/x', 'https://music.apple.com:8443/x',
+    'http://music.apple.com/x', 'javascript:alert(1)']) {
+    assert.equal(link(bad), 'https://music.apple.com/search?term=Hello%20Adele', bad);
+  }
+});

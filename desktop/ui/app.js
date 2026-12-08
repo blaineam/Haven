@@ -5975,9 +5975,22 @@ function safeArtworkUrl(raw) {
   } catch (_) { return ""; }
 }
 
+// Where a song's own link may point. The link is chosen by whoever posted the song, so it is trusted
+// only when it names a music service over https; anything else falls back to a catalog search.
+const MUSIC_LINK_HOSTS = new Set(["music.apple.com", "itunes.apple.com", "open.spotify.com",
+  "music.youtube.com", "www.youtube.com", "youtube.com", "youtu.be"]);
+function safeMusicUrl(raw) {
+  if (typeof raw !== "string") return null;
+  let u;
+  try { u = new URL(raw.trim()); } catch (_) { return null; }
+  if (u.protocol !== "https:" || u.port || u.username || u.password) return null;
+  return MUSIC_LINK_HOSTS.has(u.hostname.toLowerCase()) ? u.toString() : null;
+}
+
 function musicLink(m) {
   if (!m) return null;
-  if (m.catalog_id && /^https?:/.test(m.catalog_id)) return m.catalog_id;
+  const own = safeMusicUrl(m.catalog_id);
+  if (own) return own;
   const q = encodeURIComponent(`${m.title || ""} ${m.artist || ""}`.trim());
   return q ? `https://music.apple.com/search?term=${q}` : null;
 }

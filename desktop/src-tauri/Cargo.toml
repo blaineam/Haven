@@ -10,7 +10,7 @@ version = "0.1.0"
 description = "Haven — private, post-quantum, peer-to-peer social. Desktop client + relay."
 authors = ["Blaine Miller"]
 edition = "2021"
-rust-version = "1.77"
+rust-version = "1.89"
 # Never published to crates.io (also lets cargo-deny treat its path dependencies as private).
 publish = false
 
@@ -102,6 +102,11 @@ log = "0.4"
 # smaller thing to depend on than the alternative of shelling out or of vendoring a disk-usage crate.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+# A second launch (Windows/Linux start a NEW process for every haven:// open) must hand its URL to the
+# running app instead of starting a second engine on the same data directory.
+[target.'cfg(any(target_os = "linux", windows))'.dependencies]
+tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }

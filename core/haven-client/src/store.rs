@@ -38,6 +38,9 @@ impl Paths {
         // fleet without touching `~/Library/Application Support/Haven` at all. The QA scripts
         // already treat this variable as "the dir that holds prefs.json", so `dir_rel` is
         // deliberately ignored: the override names the exact directory to use. Unset ⇒ unchanged.
+        // Compiled into debug/QA builds and the agent only: a release build ignores the variable, so
+        // whatever launches it cannot redirect where it keeps its data.
+        #[cfg(any(debug_assertions, feature = "qa-env"))]
         if let Ok(dir) = std::env::var("HAVEN_DESKTOP_DATA") {
             let dir = dir.trim();
             if !dir.is_empty() {
@@ -1332,6 +1335,14 @@ pub fn load_seed() -> Result<Option<[u8; 32]>> {
 /// Decode a 32-byte seed from matrix-QA env vars (never used in production packaging).
 /// Public so startup can force this identity even when a multi-identity roster already exists
 /// (linked-device matrix was ignoring HAVEN_QA_SEED_FILE and booting the prior active account).
+#[cfg(not(any(debug_assertions, feature = "qa-env")))]
+pub fn qa_seed_override() -> Result<Option<[u8; 32]>> {
+    // A release build never takes its identity from the environment.
+    Ok(None)
+}
+
+/// See above. Debug/QA builds only.
+#[cfg(any(debug_assertions, feature = "qa-env"))]
 pub fn qa_seed_override() -> Result<Option<[u8; 32]>> {
     let mut s = std::env::var("HAVEN_QA_SEED_B64").ok().unwrap_or_default();
     if s.is_empty() {

@@ -7522,6 +7522,12 @@ impl Engine {
         let path = self.paths.relay_dir().join("interface.json");
         if let Ok(bytes) = serde_json::to_vec_pretty(&interface) {
             let _ = crate::fs::write(&path, bytes);
+            // Holds the relay token and the TURN password: owner-only, like the relay CLI's copy.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = crate::fs::set_permissions(&path, crate::fs::Permissions::from_mode(0o600));
+            }
             log::info!("relay interface written to {}", path.display());
         }
     }

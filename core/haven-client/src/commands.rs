@@ -1606,6 +1606,22 @@ pub fn request_device_enrollment(engine: Eng) {
     engine.request_device_enrollment();
 }
 
+pub fn legacy_link_open(engine: Eng) -> bool {
+    engine.legacy_link_open()
+}
+
+pub fn legacy_link_close(engine: Eng) {
+    engine.legacy_link_close();
+}
+
+pub fn legacy_link_pending(engine: Eng) -> Vec<(String, String)> {
+    engine.legacy_link_pending()
+}
+
+pub fn legacy_link_approve(engine: Eng, device_hex: String) -> bool {
+    engine.legacy_link_approve(device_hex)
+}
+
 pub fn revoke_device(engine: Eng, node_hex: String) {
     engine.revoke_device(node_hex);
 }

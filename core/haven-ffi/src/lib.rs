@@ -304,6 +304,45 @@ pub fn open_state(key: Vec<u8>, bytes: Vec<u8>) -> Option<Vec<u8>> {
     haven_p2p::statebox::open(state_key(&key)?, &bytes).ok()
 }
 
+/// A state opened with its generation (see [`seal_state_gen`]).
+#[derive(uniffi::Record)]
+pub struct OpenedState {
+    pub generation: u64,
+    pub plaintext: Vec<u8>,
+}
+
+/// Seal at `generation` (anti-rollback form). The platform stores the generation it wrote in its
+/// key store and passes `stored + 1` next time; see `haven_p2p::statebox`.
+#[uniffi::export]
+pub fn seal_state_gen(key: Vec<u8>, plaintext: Vec<u8>, generation: u64) -> Result<Vec<u8>, HavenError> {
+    let k = state_key(&key).ok_or_else(|| HavenError::Invalid { msg: "state key must be 32 bytes".into() })?;
+    Ok(haven_p2p::statebox::seal_gen(k, &plaintext, generation))
+}
+
+/// Open a sealed state of either form, with its generation (0 for the original form).
+#[uniffi::export]
+pub fn open_state_gen(key: Vec<u8>, bytes: Vec<u8>) -> Option<OpenedState> {
+    let (generation, plaintext) = haven_p2p::statebox::open_gen(state_key(&key)?, &bytes).ok()?;
+    Some(OpenedState { generation, plaintext })
+}
+
+/// What a load may do: 0 = use the sealed state, 1 = migrate legacy plaintext (first sealing only),
+/// 2 = refuse (plaintext or unreadable after this device sealed once), 3 = refuse (older than the
+/// last generation this device wrote). `opened_generation` is the generation `open_state_gen`
+/// returned, or -1 when the file did not open. `stored_generation` / `sealed_once` come from the
+/// platform key store. Anything but 0 or 1 must NOT import, overwrite, or mint a new identity.
+#[uniffi::export]
+pub fn state_load_check(file_is_sealed: bool, opened_generation: i64, stored_generation: u64, sealed_once: bool) -> u8 {
+    use haven_p2p::statebox::LoadVerdict::*;
+    let g = if opened_generation < 0 { None } else { Some(opened_generation as u64) };
+    match haven_p2p::statebox::check_load(file_is_sealed, g, stored_generation, sealed_once) {
+        UseSealed => 0,
+        MigratePlaintext => 1,
+        RefuseDowngrade => 2,
+        RefuseRollback => 3,
+    }
+}
+
 /// Do these stored state bytes carry the sealed-state header? `false` for legacy plaintext JSON.
 #[uniffi::export]
 pub fn state_is_sealed(bytes: Vec<u8>) -> bool {
@@ -745,7 +784,7 @@ pub fn open_sealed_with_seed(seed: Vec<u8>, sealed: Vec<u8>) -> Option<Vec<u8>> 
     }
     let eph_x_pub: [u8; 32] = sealed[0..32].try_into().ok()?;
     let pq_len = u32::from_le_bytes(sealed[32..36].try_into().ok()?) as usize;
-    if sealed.len() < 36 + pq_len {
+    if pq_len > sealed.len() - 36 {
         return None;
     }
     let pq_ct = sealed[36..36 + pq_len].to_vec();
@@ -8017,7 +8056,7 @@ impl HavenSocial {
             return None;
         }
         let sig_len = u32::from_le_bytes([blob[0], blob[1], blob[2], blob[3]]) as usize;
-        if blob.len() < 4 + sig_len {
+        if sig_len > blob.len() - 4 {
             return None;
         }
         let sig = &blob[4..4 + sig_len];
@@ -8063,7 +8102,7 @@ impl HavenSocial {
             return 0;
         }
         let sig_len = u32::from_le_bytes([blob[0], blob[1], blob[2], blob[3]]) as usize;
-        if blob.len() < 4 + sig_len {
+        if sig_len > blob.len() - 4 {
             return 0;
         }
         let sig = &blob[4..4 + sig_len];
@@ -9157,12 +9196,12 @@ impl HavenSocial {
             return None;
         }
         let blen = u32::from_le_bytes(blob[0..4].try_into().ok()?) as usize;
-        if blob.len() < 8 + blen {
+        if blen > blob.len().saturating_sub(8) || blob.len() < 8 {
             return None;
         }
         let bundle = &blob[4..4 + blen];
         let slen = u32::from_le_bytes(blob[4 + blen..8 + blen].try_into().ok()?) as usize;
-        if blob.len() < 8 + blen + slen {
+        if slen > blob.len() - 8 - blen {
             return None;
         }
         let sig = &blob[8 + blen..8 + blen + slen];
@@ -9299,14 +9338,14 @@ impl HavenSocial {
         let Some(blen) = blob[0..4].try_into().ok().map(u32::from_le_bytes).map(|v| v as usize) else {
             return "malformed:len".into();
         };
-        if blob.len() < 8 + blen {
+        if blen > blob.len().saturating_sub(8) || blob.len() < 8 {
             return "malformed:bundle".into();
         }
         let bundle = &blob[4..4 + blen];
         let Some(slen) = blob[4 + blen..8 + blen].try_into().ok().map(u32::from_le_bytes).map(|v| v as usize) else {
             return "malformed:siglen".into();
         };
-        if blob.len() < 8 + blen + slen {
+        if slen > blob.len() - 8 - blen {
             return "malformed:sig".into();
         }
         let sig = &blob[8 + blen..8 + blen + slen];
@@ -9347,7 +9386,7 @@ impl HavenSocial {
         }
         let eph_x_pub: [u8; 32] = sealed[0..32].try_into().ok()?;
         let pq_len = u32::from_le_bytes(sealed[32..36].try_into().ok()?) as usize;
-        if sealed.len() < 36 + pq_len {
+        if pq_len > sealed.len() - 36 {
             return None;
         }
         let pq_ct = sealed[36..36 + pq_len].to_vec();

@@ -123,6 +123,14 @@ impl Event {
     /// than trusted downstream; the rest of the event (its text, its other media) is kept. Returns
     /// how many entries were removed. The id is left as received — it names the event as signed.
     pub fn strip_unsafe_media(&mut self) -> usize {
+        if let EventKind::EmojiAdd { content_ref, .. } = &mut self.kind {
+            // The image ref of a custom emoji becomes a file name too.
+            let file_safe = content_ref.len() <= 80 && content_ref.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+            if !content_ref.is_empty() && !file_safe {
+                content_ref.clear();
+                return 1;
+            }
+        }
         let media = match &mut self.kind {
             EventKind::Post { media, .. } | EventKind::Comment { media, .. } | EventKind::Edit { media, .. } => media,
             _ => return 0,
@@ -131,6 +139,86 @@ impl Event {
         media.retain(|r| crate::mediaref::is_acceptable_entry(r));
         before - media.len()
     }
+}
+
+impl Event {
+    /// Decode an opened event from its plaintext and bind its id to its content.
+    ///
+    /// The id names the event for dedupe and for every later reaction/comment/edit that targets it,
+    /// so a member must not be able to send an event that carries somebody else's id. When the
+    /// plaintext parsed without losing anything (no fields this build does not know), the id must be
+    /// the one [`Event::new`] computes for the author, time and kind. An event from a newer build
+    /// with extra fields cannot be recomputed here, so it is accepted on a bounded, well-formed id
+    /// only. Media refs are stripped as in [`Event::strip_unsafe_media`].
+    pub fn from_plaintext(plaintext: &[u8]) -> Result<Event> {
+        // One event is text and refs. A member must not be able to grow every recipient's state or
+        // exported document without bound with a single oversized event.
+        if plaintext.len() > MAX_EVENT_PLAINTEXT {
+            return Err(CoreError::Encoding("event too large"));
+        }
+        let raw: serde_json::Value =
+            serde_json::from_slice(plaintext).map_err(|_| CoreError::Encoding("event decode"))?;
+        let mut event: Event =
+            serde_json::from_value(raw.clone()).map_err(|_| CoreError::Encoding("event decode"))?;
+        if event.id.is_empty() || event.id.len() > 64 || !event.id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+            return Err(CoreError::Encoding("event id"));
+        }
+        let faithful = serde_json::to_value(&event.kind).map(|k| Some(&k) == raw.get("kind")).unwrap_or(false);
+        if faithful {
+            let author = hex_to_32(&event.author);
+            if let Some(a) = author {
+                if Event::new(&a, event.created_at, event.kind.clone()).id != event.id {
+                    return Err(CoreError::Crypto("event id mismatch"));
+                }
+            }
+        }
+        event.strip_unsafe_media();
+        event.enforce_caps()?;
+        Ok(event)
+    }
+
+    /// Bounds on the list and id fields of a received event (the plaintext is already size-capped).
+    fn enforce_caps(&mut self) -> Result<()> {
+        let long = |s: &str| s.len() > 256;
+        let bad = match &mut self.kind {
+            EventKind::Post { media, .. } | EventKind::Comment { media, .. } | EventKind::Edit { media, .. } => {
+                media.truncate(MAX_EVENT_MEDIA);
+                false
+            }
+            EventKind::Poll { options, .. } => {
+                options.truncate(MAX_POLL_OPTIONS);
+                false
+            }
+            EventKind::Reaction { target, emoji } | EventKind::Unreact { target, emoji } => long(target) || long(emoji),
+            EventKind::Unsend { target } | EventKind::SensitiveFlag { target } | EventKind::Vote { target, .. } => long(target),
+            EventKind::Report { target, author, .. } => long(target) || long(author),
+            EventKind::EmojiAdd { name, .. } | EventKind::EmojiRemove { name } => long(name),
+            _ => false,
+        } || match &self.kind {
+            EventKind::Comment { target, .. } | EventKind::Edit { target, .. } => long(target),
+            _ => false,
+        };
+        if bad {
+            return Err(CoreError::Encoding("event field too long"));
+        }
+        Ok(())
+    }
+}
+
+/// Largest decrypted event this build will parse (text, refs and a small attachment list).
+const MAX_EVENT_PLAINTEXT: usize = 8 * 1024 * 1024;
+const MAX_EVENT_MEDIA: usize = 200;
+const MAX_POLL_OPTIONS: usize = 64;
+
+fn hex_to_32(s: &str) -> Option<[u8; 32]> {
+    if s.len() != 64 {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for i in 0..32 {
+        out[i] = u8::from_str_radix(s.get(2 * i..2 * i + 2)?, 16).ok()?;
+    }
+    Some(out)
 }
 
 /// A group of members (their public identities). 1:1 is just two members.
@@ -592,9 +680,7 @@ pub fn open_event(me: &Identity, sender_pub: &HavenId, env: &SealedEnvelope) -> 
         .map_err(|_| CoreError::Crypto("bad content key"))?;
     let plaintext = open(&content_key, &env.ciphertext)?;
 
-    let mut event: Event =
-        serde_json::from_slice(&plaintext).map_err(|_| CoreError::Encoding("event decode"))?;
-    event.strip_unsafe_media();
+    let event = Event::from_plaintext(&plaintext)?;
 
     // 4. The signed sender must match the event's claimed author.
     if event.author != hex(&env.sender) {
@@ -1114,6 +1200,25 @@ mod edit_tests {
 
     fn ev(author: u8, t: u64, kind: EventKind) -> Event {
         Event::new(&[author; 32], t, kind)
+    }
+
+    #[test]
+    fn an_event_must_carry_the_id_its_content_hashes_to() {
+        let genuine = ev(1, 100, EventKind::Message { body: "hi".into() });
+        let ok = serde_json::to_vec(&genuine).unwrap();
+        assert!(Event::from_plaintext(&ok).is_ok());
+        // Someone else's event under the victim's id is refused.
+        let mut forged = ev(2, 50, EventKind::Message { body: "mine now".into() });
+        forged.id = genuine.id.clone();
+        assert!(Event::from_plaintext(&serde_json::to_vec(&forged).unwrap()).is_err());
+        // An id that is not a bounded plain token is refused too.
+        let mut long = genuine.clone();
+        long.id = "a".repeat(200);
+        assert!(Event::from_plaintext(&serde_json::to_vec(&long).unwrap()).is_err());
+        // A field this build does not know (a newer client) keeps working on a bounded id.
+        let mut v: serde_json::Value = serde_json::from_slice(&ok).unwrap();
+        v["kind"]["Message"]["future"] = serde_json::json!(1);
+        assert!(Event::from_plaintext(&serde_json::to_vec(&v).unwrap()).is_ok());
     }
 
     fn post_with_media(author: u8, t: u64, media: Vec<String>) -> Event {

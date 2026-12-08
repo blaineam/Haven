@@ -124,6 +124,18 @@ fn is_safe_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= MAX_REF_ID_LEN
         && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        && !is_reserved_stem(id)
+}
+
+/// Names a file system reserves (Windows device names) or this app keeps for scratch files
+/// (`incoming_*`): never a stored blob's name.
+fn is_reserved_stem(id: &str) -> bool {
+    let u = id.to_ascii_uppercase();
+    if u.starts_with("INCOMING") {
+        return true;
+    }
+    matches!(u.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (u.len() == 4 && (u.starts_with("COM") || u.starts_with("LPT")) && u.as_bytes()[3].is_ascii_digit())
 }
 
 /// Is `reference` a well-formed, fetchable media ref — one that is safe to use as (part of) a file

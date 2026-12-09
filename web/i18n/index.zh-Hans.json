@@ -48,7 +48,7 @@
   "moments-with-a-warm.5b8fc1": "带着胶片般温度的瞬间",
   "no-accounts-no-tracking.193410": "没有账号，没有追踪",
   "no-there-s-no.b4b629": "不需要。无需注册，不要邮箱，也不要手机号。你的身份就是你自己设备上的一组密钥，用一个邀请链接就能把你的人请进来。",
-  "not-by-a-paid.93689d": "没有请付费的外部机构审计；Haven 免费且没有资金支持。在我们最近一次安全审计（<span data-claim=\"auditDate\">date set at release</span>）中，没有严重或高危发现；<a href=\"https://github.com/blaineam/Haven/blob/main/docs/SECURITY.md#security-review\" target=\"_blank\" rel=\"noopener\">报告</a>。欢迎任何人审查代码，并将发现私下报告至 <a href=\"mailto:apps@wemiller.com\">apps@wemiller.com</a>。",
+  "not-by-a-paid.93689d": "没有请付费的外部机构审计；Haven 免费且没有资金支持。在我们最近一次安全审计（<span data-claim=\"auditDate\">December 9, 2026</span>）中，没有严重或高危发现；<a href=\"https://github.com/blaineam/Haven/blob/main/docs/SECURITY.md#security-review\" target=\"_blank\" rel=\"noopener\">报告</a>。欢迎任何人审查代码，并将发现私下报告至 <a href=\"mailto:apps@wemiller.com\">apps@wemiller.com</a>。",
   "one-circle-on-every.99ca56": "一个圈子，所有设备",
   "open-in-your-browser.d59a89": "在浏览器中打开",
   "open-source-agpl-3.ee4fd0": "开源 · AGPL-3.0",

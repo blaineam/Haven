@@ -48,7 +48,7 @@
   "moments-with-a-warm.5b8fc1": "Des moments à l’âme chaleureuse de la pellicule",
   "no-accounts-no-tracking.193410": "Pas de compte, pas de pistage",
   "no-there-s-no.b4b629": "Non. Pas d’inscription, pas d’e-mail, pas de numéro de téléphone. Votre identité est un jeu de clés sur votre propre appareil, et vous faites entrer vos proches avec un lien d’invitation.",
-  "not-by-a-paid.93689d": "Pas par un cabinet externe rémunéré : Haven est gratuit et sans financement. Aucune faille critique ou élevée dans notre dernier audit de sécurité (<span data-claim=\"auditDate\">date set at release</span>) ; <a href=\"https://github.com/blaineam/Haven/blob/main/docs/SECURITY.md#security-review\" target=\"_blank\" rel=\"noopener\">rapport</a>. Chacun peut relire le code et signaler ses trouvailles en privé à <a href=\"mailto:apps@wemiller.com\">apps@wemiller.com</a>.",
+  "not-by-a-paid.93689d": "Pas par un cabinet externe rémunéré : Haven est gratuit et sans financement. Aucune faille critique ou élevée dans notre dernier audit de sécurité (<span data-claim=\"auditDate\">December 9, 2026</span>) ; <a href=\"https://github.com/blaineam/Haven/blob/main/docs/SECURITY.md#security-review\" target=\"_blank\" rel=\"noopener\">rapport</a>. Chacun peut relire le code et signaler ses trouvailles en privé à <a href=\"mailto:apps@wemiller.com\">apps@wemiller.com</a>.",
   "one-circle-on-every.99ca56": "Un seul cercle, sur tous vos appareils",
   "open-in-your-browser.d59a89": "Ouvrir dans le navigateur",
   "open-source-agpl-3.ee4fd0": "Open source · AGPL-3.0",

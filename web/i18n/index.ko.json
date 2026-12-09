@@ -48,7 +48,7 @@
   "moments-with-a-warm.5b8fc1": "필름처럼 따뜻한 순간들",
   "no-accounts-no-tracking.193410": "계정 없음, 추적 없음",
   "no-there-s-no.b4b629": "아니요. 가입도, 이메일도, 전화번호도 필요 없습니다. 내 신원은 내 기기에 있는 열쇠 묶음이고, 소중한 사람들은 초대 링크로 불러오면 됩니다.",
-  "not-by-a-paid.93689d": "유료 외부 업체의 감사는 받지 않았습니다. Haven은 무료이며 후원 자금도 없습니다. 최근 보안 감사(<span data-claim=\"auditDate\">date set at release</span>)에서 치명적이거나 높은 등급의 문제는 없었습니다. <a href=\"https://github.com/blaineam/Haven/blob/main/docs/SECURITY.md#security-review\" target=\"_blank\" rel=\"noopener\">보고서</a>. 누구든 코드를 검토하고 <a href=\"mailto:apps@wemiller.com\">apps@wemiller.com</a>로 비공개 제보할 수 있습니다.",
+  "not-by-a-paid.93689d": "유료 외부 업체의 감사는 받지 않았습니다. Haven은 무료이며 후원 자금도 없습니다. 최근 보안 감사(<span data-claim=\"auditDate\">December 9, 2026</span>)에서 치명적이거나 높은 등급의 문제는 없었습니다. <a href=\"https://github.com/blaineam/Haven/blob/main/docs/SECURITY.md#security-review\" target=\"_blank\" rel=\"noopener\">보고서</a>. 누구든 코드를 검토하고 <a href=\"mailto:apps@wemiller.com\">apps@wemiller.com</a>로 비공개 제보할 수 있습니다.",
   "one-circle-on-every.99ca56": "하나의 울타리, 모든 기기에서",
   "open-in-your-browser.d59a89": "브라우저에서 열기",
   "open-source-agpl-3.ee4fd0": "오픈 소스 · AGPL-3.0",

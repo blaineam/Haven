@@ -48,7 +48,7 @@
   "moments-with-a-warm.5b8fc1": "フィルムのぬくもりをまとった瞬間",
   "no-accounts-no-tracking.193410": "アカウントなし、トラッキングなし",
   "no-there-s-no.b4b629": "いいえ。登録もメールアドレスも電話番号も要りません。あなたの ID は自分のデバイスにある鍵そのもの。大切な人は招待リンクで迎え入れます。",
-  "not-by-a-paid.93689d": "有料の外部機関による監査は受けていません。Haven は無料で、資金もありません。直近のセキュリティ監査（<span data-claim=\"auditDate\">date set at release</span>）で重大・高リスクの指摘はありませんでした。<a href=\"https://github.com/blaineam/Haven/blob/main/docs/SECURITY.md#security-review\" target=\"_blank\" rel=\"noopener\">レポート</a>。どなたでもコードをレビューし、<a href=\"mailto:apps@wemiller.com\">apps@wemiller.com</a> まで非公開で報告していただけます。",
+  "not-by-a-paid.93689d": "有料の外部機関による監査は受けていません。Haven は無料で、資金もありません。直近のセキュリティ監査（<span data-claim=\"auditDate\">December 9, 2026</span>）で重大・高リスクの指摘はありませんでした。<a href=\"https://github.com/blaineam/Haven/blob/main/docs/SECURITY.md#security-review\" target=\"_blank\" rel=\"noopener\">レポート</a>。どなたでもコードをレビューし、<a href=\"mailto:apps@wemiller.com\">apps@wemiller.com</a> まで非公開で報告していただけます。",
   "one-circle-on-every.99ca56": "ひとつの輪を、すべてのデバイスで",
   "open-in-your-browser.d59a89": "ブラウザで開く",
   "open-source-agpl-3.ee4fd0": "オープンソース · AGPL-3.0",

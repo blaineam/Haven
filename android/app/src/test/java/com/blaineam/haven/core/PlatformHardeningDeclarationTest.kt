@@ -39,17 +39,33 @@ class PlatformHardeningDeclarationTest {
         return out
     }
 
-    @Test fun backupIsOffAndEveryDomainIsExcludedForCloudAndDeviceTransfer() {
+    private fun includes(parent: Element): List<Pair<String, String>> {
+        val nodes = parent.getElementsByTagName("include")
+        return (0 until nodes.length).map { (nodes.item(it) as Element).let { e -> e.getAttribute("domain") to e.getAttribute("path") } }
+    }
+
+    /**
+     * Backup matrix (Android): Haven's identity, keys and state are bound to this phone's Keystore, so
+     * nothing of them may ride any backup. The rules are an ALLOWLIST (one empty directory), so a new file
+     * is never backed up by accident. Cloud backup is also refused unless it is end-to-end encrypted;
+     * legacy (Android 11 and older, adb) backups exclude every domain.
+     */
+    @Test fun onlyAnEmptyAllowlistedDirectoryCanRideAnyBackup() {
         val a = application()
-        assertEquals("false", a.getAttributeNS(ns, "allowBackup"))
+        assertEquals("true", a.getAttributeNS(ns, "allowBackup"))
         assertEquals("@xml/data_extraction_rules", a.getAttributeNS(ns, "dataExtractionRules"))
         assertEquals("@xml/backup_rules", a.getAttributeNS(ns, "fullBackupContent"))
         val rules = xml(File(main, "res/xml/data_extraction_rules.xml"))
+        val cloud = rules.getElementsByTagName("cloud-backup").item(0) as Element
+        assertEquals("true", cloud.getAttribute("disableIfNoEncryptionCapabilities"))
         for (tag in listOf("cloud-backup", "device-transfer")) {
             val section = rules.getElementsByTagName(tag).item(0) as Element
-            assertEquals(tag, allDomains, excludedDomains(section))
+            assertEquals(tag, listOf("file" to "backup/"), includes(section))
+            assertTrue("$tag has no exclude-everything shortcut", excludedDomains(section).isEmpty())
         }
-        assertEquals(allDomains, excludedDomains(xml(File(main, "res/xml/backup_rules.xml"))))
+        val legacy = xml(File(main, "res/xml/backup_rules.xml"))
+        assertEquals(allDomains, excludedDomains(legacy))
+        assertTrue(includes(legacy).isEmpty())
     }
 
     @Test fun releaseBuildsStripVerboseDebugAndInfoLogging() {

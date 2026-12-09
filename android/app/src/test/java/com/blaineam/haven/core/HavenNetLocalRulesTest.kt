@@ -65,27 +65,24 @@ class HavenNetLocalRulesTest {
     // ---- notification de-dupe -------------------------------------------------------------------
 
     @Test fun a_notification_key_fires_once() {
-        assertTrue(call<Boolean>("markNotified", "c1:p1"))
-        assertFalse(call<Boolean>("markNotified", "c1:p1"))
-        assertTrue(call<Boolean>("markNotified", "c1:p2"))
-        val saved = ctx.prefs("haven.notified").getStringSet("notifiedIds", null)!!
-        assertEquals(setOf("c1:p1", "c1:p2"), saved)
+        assertTrue(call<Boolean>("markNotified", "alice123", "c1:p1"))
+        assertFalse(call<Boolean>("markNotified", "alice123", "c1:p1"))
+        assertTrue(call<Boolean>("markNotified", "alice123", "c1:p2"))
+        val saved = SeenWindow.decode(ctx.prefs("haven.notified").getString("notifiedWindow", null))
+        assertTrue(saved.contains("alice123", "c1:p1") && saved.contains("alice123", "c1:p2"))
     }
 
-    @Test fun the_dedupe_set_resets_instead_of_growing_without_bound() {
-        val big = (0 until 800).map { "c:$it" }.toSet()
-        ctx.prefs("haven.notified").data["notifiedIds"] = big
-        field("notifiedMigrated").setBoolean(HavenNet, true)
-        assertTrue(call<Boolean>("markNotified", "c:new"))
-        assertEquals("past 800 the set restarts from the new key", setOf("c:new"),
-            ctx.prefs("haven.notified").getStringSet("notifiedIds", null))
+    @Test fun the_dedupe_window_is_bounded_per_sender_instead_of_resetting() {
+        for (i in 0 until SeenWindow.PER_SENDER_CAP + 5) assertTrue(call<Boolean>("markNotified", "alice123", "c:$i"))
+        assertFalse("recent ids are still remembered after the cap (no cliff reset)", call<Boolean>("markNotified", "alice123", "c:${SeenWindow.PER_SENDER_CAP + 4}"))
+        assertTrue("only the oldest fell out", call<Boolean>("markNotified", "alice123", "c:0"))
     }
 
     @Test fun the_legacy_dedupe_set_moves_out_of_the_contacts_file_once() {
         ctx.prefs("haven.contacts").data["notifiedIds"] = setOf("old:1")
-        assertFalse("a key from the legacy set is still a repeat", call<Boolean>("markNotified", "old:1"))
+        assertFalse("a key from the legacy set is still a repeat", call<Boolean>("markNotified", "alice123", "old:1"))
         assertFalse(ctx.prefs("haven.contacts").contains("notifiedIds"))
-        assertEquals(setOf("old:1"), ctx.prefs("haven.notified").getStringSet("notifiedIds", null))
+        assertTrue(SeenWindow.decode(ctx.prefs("haven.notified").getString("notifiedWindow", null)).contains(SeenWindow.LEGACY_SENDER, "old:1"))
     }
 
     // ---- hosted relay HTTP interface ------------------------------------------------------------

@@ -163,6 +163,14 @@ internal class StateKey(
     private val wrapper: KeyWrapper,
     /** True when any sealed state exists that a NEW key could not open. */
     private val sealedDataExists: () -> Boolean,
+    /**
+     * Called when the wrapped key file is ABSENT while sealed state exists: no key can ever open that
+     * state (a restore or transfer brought the data without the device-bound key). It must move the
+     * sealed files aside, keeping them, and return true when none is left; the key is then minted and the
+     * app starts from the account and re-syncs. Never called when the key file exists but the Keystore
+     * cannot unwrap it (that is a transient failure, and stays unavailable). Null = never mint over data.
+     */
+    private val quarantineUnopenable: (() -> Boolean)? = null,
 ) {
     @Volatile private var cached: ByteArray? = null
 
@@ -173,7 +181,10 @@ internal class StateKey(
             cached = k
             return k
         }
-        if (sealedDataExists()) return null   // never mint over data a new key could not open
+        if (sealedDataExists()) {
+            // Never mint over data a new key could not open, unless it is quarantined (kept, not deleted).
+            if (quarantineUnopenable?.invoke() != true || sealedDataExists()) return null
+        }
         val fresh = ByteArray(SealedState.KEY_BYTES).also { SecureRandom().nextBytes(it) }
         val wrapped = runCatching { wrapper.wrap(fresh) }.getOrNull() ?: return null
         val ok = runCatching {

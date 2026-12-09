@@ -1,31 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Haven keeps NOTHING in Android backups or device-to-device transfers (Android 12+). Its identity,
-  keys and message state are bound to this device's Keystore and would not open anywhere else, and
-  a copy in a cloud backup would only be a second place for them to leak from. Moving to a new phone
-  goes through Haven's own encrypted transfer instead. Every domain is excluded for both paths.
+  Backup matrix (Android 12+).
+
+  Haven's identity, keys and engine state are bound to THIS phone's Android Keystore: a copy restored
+  anywhere else cannot be opened, and a plaintext copy would only be another place for it to leak from.
+  So nothing of them rides a backup. The rules below are an ALLOWLIST: only `files/backup/` (an empty
+  directory Haven never writes secrets to) can be copied, which means a file added later is never
+  backed up by accident.
+
+  * cloud-backup: only when the backup is end-to-end encrypted with the device lock screen
+    (disableIfNoEncryptionCapabilities), never as an unencrypted Google backup.
+  * device-transfer: allowed (cable / Quick Switch style), same allowlist.
+  A restore that brings state files without the Keystore key is handled in code: the unopenable sealed
+  state is set aside and the app re-links or re-syncs (core/StateQuarantine.kt). Moving to a new phone
+  goes through Haven's own encrypted transfer.
 -->
 <data-extraction-rules>
-    <cloud-backup>
-        <exclude domain="root" path="." />
-        <exclude domain="file" path="." />
-        <exclude domain="database" path="." />
-        <exclude domain="sharedpref" path="." />
-        <exclude domain="external" path="." />
-        <exclude domain="device_root" path="." />
-        <exclude domain="device_file" path="." />
-        <exclude domain="device_database" path="." />
-        <exclude domain="device_sharedpref" path="." />
+    <cloud-backup disableIfNoEncryptionCapabilities="true">
+        <include domain="file" path="backup/" />
     </cloud-backup>
     <device-transfer>
-        <exclude domain="root" path="." />
-        <exclude domain="file" path="." />
-        <exclude domain="database" path="." />
-        <exclude domain="sharedpref" path="." />
-        <exclude domain="external" path="." />
-        <exclude domain="device_root" path="." />
-        <exclude domain="device_file" path="." />
-        <exclude domain="device_database" path="." />
-        <exclude domain="device_sharedpref" path="." />
+        <include domain="file" path="backup/" />
     </device-transfer>
 </data-extraction-rules>

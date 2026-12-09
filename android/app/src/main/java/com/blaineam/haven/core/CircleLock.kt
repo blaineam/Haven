@@ -60,6 +60,16 @@ object CircleLock {
         if (!ready) mutableSetOf() else prefs.getStringSet("locked", emptySet())!!.toMutableSet()
 
     fun isLocked(circleId: String): Boolean = !ready || locked().contains(circleId)
+
+    /** Pure rule behind [hidesContent]: a DM is hidden when its own thread is locked OR the Messages tab
+     *  (which is the default circle's lock) is. */
+    internal fun contentHidden(circleId: String, isLocked: (String) -> Boolean): Boolean =
+        isLocked(circleId) || (circleId.startsWith("dm:") && isLocked(DEFAULT_CIRCLE))
+
+    /** Must this conversation's name, text and existence stay out of notifications, share tiles, the
+     *  car and Assistant? True for a locked circle, a locked thread, and every DM while the Messages
+     *  tab is locked (the same rule the Activity bell follows). Fails closed before [init]. */
+    fun hidesContent(circleId: String): Boolean = contentHidden(circleId, ::isLocked)
     fun needsUnlock(circleId: String): Boolean =
         isLocked(circleId) && synchronized(unlocked) { !unlocked.contains(circleId) }
 
@@ -72,7 +82,8 @@ object CircleLock {
         // A circle that just became locked must drop out of the share sheet's Direct Share row for
         // the same reason it drops out of search: a locked circle hides that it exists, which a tile
         // bearing its name in every other app's share sheet would not.
-        if (on) ShareShortcuts.remove(context, circleId) else ShareShortcuts.refresh(context)
+        // Locking the Messages tab (the default circle's lock) hides every DM tile at once, so republish.
+        if (on && circleId != DEFAULT_CIRCLE) ShareShortcuts.remove(context, circleId) else ShareShortcuts.refresh(context)
     }
 
     fun markUnlocked(circleId: String) { synchronized(unlocked) { unlocked.add(circleId) }; version.value++ }

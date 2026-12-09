@@ -12,7 +12,7 @@ import android.util.Log
 object CarHandlers {
     fun real(app: Context) = object : CarMessaging.Handlers {
         override fun enabled() = runCatching { ProfileStore.get(app).androidAutoMessages }.getOrDefault(false)
-        override fun locked(circleId: String) = CircleLock.isLocked(circleId)
+        override fun locked(circleId: String) = CircleLock.hidesContent(circleId)
         override fun send(circleId: String, text: String) {
             HavenNet.init(app)
             HavenNet.sendDm(circleId, text)

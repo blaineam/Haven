@@ -149,17 +149,17 @@ class HavenNetInboundTest {
         env.social.feeds["default"] = listOf(item("n1", System.currentTimeMillis()))
         HavenNet.isForeground = true
         NetEnv.call("notifyInbound", "default")
-        assertTrue("nothing was recorded, so the first real notification can still fire", NetEnv.call("markNotified", "default:n1") as Boolean)
+        assertTrue("nothing was recorded, so the first real notification can still fire", NetEnv.call("markNotified", peer.take(8), "default:n1") as Boolean)
     }
 
     @Test fun nothing_old_or_my_own_is_worth_a_banner_and_each_message_is_notified_once() {
         HavenNet.isForeground = false
         env.social.feeds["default"] = listOf(item("old", System.currentTimeMillis() - 3_600_000))
         NetEnv.call("notifyInbound", "default")
-        assertTrue("an old message resurfacing is not news: nothing was recorded", NetEnv.call("markNotified", "default:old") as Boolean)
+        assertTrue("an old message resurfacing is not news: nothing was recorded", NetEnv.call("markNotified", peer.take(8), "default:old") as Boolean)
         env.social.feeds["default"] = listOf(item("mine", System.currentTimeMillis(), mine = true))
         NetEnv.call("notifyInbound", "default")
-        assertTrue("my own message is not news either", NetEnv.call("markNotified", "default:mine") as Boolean)
-        assertFalse("and the dedupe key is remembered", NetEnv.call("markNotified", "default:mine") as Boolean)
+        assertTrue("my own message is not news either", NetEnv.call("markNotified", peer.take(8), "default:mine") as Boolean)
+        assertFalse("and the dedupe key is remembered", NetEnv.call("markNotified", peer.take(8), "default:mine") as Boolean)
     }
 }

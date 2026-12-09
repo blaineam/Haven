@@ -4,6 +4,7 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -44,7 +45,7 @@ class SealedStateTest {
     @After fun tearDown() { dir.deleteRecursively() }
 
     private val keyFile get() = File(dir, "haven_state_key.wrapped")
-    private fun key() = StateKey(keyFile, wrapper) { dir.listFiles()?.any { it.name.endsWith(".sealed") } == true }
+    private fun key() = StateKey(keyFile, wrapper, sealedDataExists = { dir.listFiles()?.any { it.name.endsWith(".sealed") } == true })
     private fun store(k: StateKey = key()) =
         SealedStateFile(File(dir, "haven_social_state_me.sealed"), File(dir, "haven_social_state_me.bin"), k)
 
@@ -119,6 +120,33 @@ class SealedStateTest {
         assertEquals("no fresh key was wrapped", wrapsBefore, wrapper.wraps)
         assertFalse(keyFile.exists())
         assertFails { st.save { legacyBytes } }
+    }
+
+    @Test fun restored_sealed_state_without_its_key_is_set_aside_and_the_app_can_write_again() {
+        store().save { legacyBytes }
+        val sealedBytes = File(dir, "haven_social_state_me.sealed").readBytes()
+        keyFile.delete()   // a restore brought the data but not the device-bound key
+        val k = StateKey(keyFile, wrapper, { dir.listFiles()?.any { it.name.endsWith(".sealed") } == true },
+            { StateQuarantine.moveAside(dir, 1234L) })
+        assertNotNull("a fresh key is minted", k.get())
+        val kept = File(dir, "haven_social_state_me.unreadable-1234")
+        assertTrue("the old state is kept, not deleted", kept.exists())
+        assertArrayEquals(sealedBytes, kept.readBytes())
+        assertFalse(File(dir, "haven_social_state_me.sealed").exists())
+        val st = store(k)
+        assertEquals(SealedStateFile.Load.Absent, st.load())
+        st.save { legacyBytes }
+        assertTrue(File(dir, "haven_social_state_me.sealed").exists())
+    }
+
+    @Test fun a_key_that_exists_but_will_not_unwrap_is_never_quarantined() {
+        store().save { legacyBytes }
+        wrapper.broken = true
+        var called = false
+        val k = StateKey(keyFile, wrapper, { true }, { called = true; true })
+        assertNull(k.get())
+        assertFalse("a transient Keystore failure must not set state aside", called)
+        assertTrue(File(dir, "haven_social_state_me.sealed").exists())
     }
 
     @Test fun a_failed_verification_leaves_the_target_untouched() {

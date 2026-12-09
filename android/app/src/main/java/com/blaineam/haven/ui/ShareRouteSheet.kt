@@ -66,7 +66,7 @@ fun ShareRouteSheet(payload: ShareInbox.Payload, onDone: () -> Unit) {
     val preselected = remember(payload.targetCircleId) {
         payload.targetCircleId?.takeIf { id ->
             HavenNet.circlesSnapshot().any { it.id == id } &&
-                !CircleLock.isLocked(id)
+                !CircleLock.hidesContent(id)
         }
     }
     var route by remember { mutableStateOf(preselected?.let { Route.Dm(it) } ?: Route.Choose) }
@@ -371,7 +371,7 @@ private fun PickRow(title: String, selected: Boolean, onClick: () -> Unit) {
 private fun recentThreads(includeQuiet: Boolean = false): List<String> {
     val ranked = HavenNet.circlesSnapshot()
         .map { it.id }
-        .filter { it.startsWith("dm:") && !CircleLock.isLocked(it) }
+        .filter { it.startsWith("dm:") && !CircleLock.hidesContent(it) }
         .map { it to HavenNet.lastActivity(it) }
         .filter { includeQuiet || it.second > 0uL }
         .sortedByDescending { it.second }

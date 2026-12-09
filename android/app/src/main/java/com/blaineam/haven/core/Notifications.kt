@@ -26,6 +26,8 @@ object Notifications {
     const val ACTION_DECLINE = "com.blaineam.haven.DECLINE_CALL"
     /** Set on the launch intent when the user answered from the notification. */
     const val EXTRA_ANSWER_CALL = "haven.answer_call"
+    /** Proof that the answer launch came from OUR notification action ([AnswerToken]). */
+    const val EXTRA_ANSWER_TOKEN = "haven.answer_token"
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -92,6 +94,7 @@ object Notifications {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or
                      Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
             putExtra(EXTRA_ANSWER_CALL, true)
+            putExtra(EXTRA_ANSWER_TOKEN, AnswerToken.value)
         }
         val answerPi = PendingIntent.getActivity(
             context, 2, answerIntent,

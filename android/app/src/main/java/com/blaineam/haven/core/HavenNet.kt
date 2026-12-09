@@ -485,6 +485,7 @@ object HavenNet : InboundListener {
             File(files, STATE_KEY_FILE),
             KeystoreKeyWrapper(allowCreate = { !File(files, STATE_KEY_FILE).exists() }),
             sealedDataExists = { files.listFiles()?.any { it.name.startsWith("haven_social_state_") && it.name.endsWith(".sealed") } == true },
+            quarantineUnopenable = { StateQuarantine.moveAside(files, System.currentTimeMillis()) },
         )
         val record = PrefsGenerationRecord(
             appContext.getSharedPreferences("haven.statecheck", Context.MODE_PRIVATE), sealedStateFile.name,
@@ -2504,7 +2505,14 @@ object HavenNet : InboundListener {
         val newest = feed.filter { !it.isMe }.maxByOrNull { it.createdAt } ?: return
         // A DM may land long after it was sent (fresh install, offline stretch): see InboundNotifyPolicy.
         if (InboundNotifyPolicy.isStale(circleId, newest.createdAt.toLong(), nowMs().toLong())) return
-        if (!markNotified("$circleId:${newest.id}")) return
+        if (!markNotified(newest.authorShort, "$circleId:${newest.id}")) return
+        // Only a current member of this circle (not blocked) may be NAMED on a banner. Anyone else, or an
+        // unreadable member list, gets the generic banner: no name, no text, no tap route, no prefetch.
+        val members = runCatching { social.contactNodeIds(circleId) }.getOrDefault(emptyList())
+        if (!NotifyAuthor.mayName(newest.authorShort, members, blocked.toList())) {
+            Notifications.notify(appContext, title = "Haven", body = "New activity", deepLink = null)
+            return
+        }
         // PREFETCH-BEFORE-NOTIFY: kick the message's media fetches (poster/thumb first, data-saver
         // rules) so the bytes are downloading — often landed — by the time the user taps the
         // banner. Concurrent with the notify below (the restore queue drains off this thread);
@@ -2541,7 +2549,7 @@ object HavenNet : InboundListener {
             else -> PushBanner.forPost(circleId, circleName, newest.body, media, story = false)
         }
         val detail = runCatching { ProfileStore.get(appContext).notificationDetail }.getOrDefault("full")
-        val locked = CircleLock.isLocked(circleId)
+        val locked = CircleLock.hidesContent(circleId)
         // Tap-target: a DM opens its Messages THREAD; a circle post/story opens the exact post
         // (Apple DeepLink.interactionLink parity). Routed through MainActivity.handleShare, so
         // one route table — and the circle-lock rules — govern links from every source.
@@ -2604,16 +2612,19 @@ object HavenNet : InboundListener {
             }
     }
 
-    /** Record a notification dedupe key; false if already notified. Persisted (capped — the
-     *  10-minute recency guard above is what really stops ancient items from re-notifying). */
-    private fun markNotified(key: String): Boolean = synchronized(notifiedLock) {
+    /** Record a notification dedupe key for [authorShort]; false if already notified. Persisted as a
+     *  bounded per-sender window ([SeenWindow]): the recency guard above stops ancient items, this stops
+     *  repeats, and a flood from one sender cannot evict another sender's entries. */
+    private fun markNotified(authorShort: String, key: String): Boolean = synchronized(notifiedLock) {
         val np = notifiedPrefs()
-        val cur = np.getStringSet("notifiedIds", emptySet())?.toMutableSet() ?: mutableSetOf()
-        if (!cur.add(key)) return false
-        if (cur.size > 800) { cur.clear(); cur.add(key) }
-        np.edit().putStringSet("notifiedIds", cur).apply()
+        val window = notifiedWindow ?: SeenWindow.decode(np.getString("notifiedWindow", null)).also { notifiedWindow = it }
+        // An id carried over from the old flat set is a repeat whoever the sender is.
+        if (window.contains(SeenWindow.LEGACY_SENDER, key)) return false
+        if (!window.admit(authorShort.ifEmpty { "unknown" }, key)) return false
+        np.edit().putString("notifiedWindow", window.encode()).apply()
         return true
     }
+    private var notifiedWindow: SeenWindow? = null
 
     /**
      * The notification dedupe set lives in its OWN file. It is up to 800 "circle:post" keys (tens of
@@ -2627,11 +2638,16 @@ object HavenNet : InboundListener {
         val np = appContext.getSharedPreferences("haven.notified", Context.MODE_PRIVATE)
         if (!notifiedMigrated) {
             notifiedMigrated = true
-            val legacy = prefs.getStringSet("notifiedIds", null)
-            if (legacy != null) {
-                if (!np.contains("notifiedIds")) np.edit().putStringSet("notifiedIds", HashSet(legacy)).apply()
-                prefs.edit().remove("notifiedIds").apply()
+            notifiedWindow = null   // re-read from the file this migration may rewrite
+            // Oldest layout: the flat id set inside `haven.contacts`; then the flat set in this file. Both
+            // move into the per-sender window once, so nothing already notified can notify again.
+            val legacy = (prefs.getStringSet("notifiedIds", null) ?: emptySet()) +
+                (np.getStringSet("notifiedIds", null) ?: emptySet())
+            if (legacy.isNotEmpty() && !np.contains("notifiedWindow")) {
+                np.edit().putString("notifiedWindow", SeenWindow.fromLegacy(legacy).encode()).apply()
             }
+            if (prefs.contains("notifiedIds")) prefs.edit().remove("notifiedIds").apply()
+            if (np.contains("notifiedIds")) np.edit().remove("notifiedIds").apply()
         }
         return np
     }
@@ -11181,6 +11197,7 @@ object HavenNet : InboundListener {
         activeCircle.value = DEFAULT_CIRCLE
         prefs.edit().clear().apply()
         runCatching { appContext.getSharedPreferences("haven.notified", Context.MODE_PRIVATE).edit().clear().apply() }
+        notifiedWindow = null
         runCatching { stateFile.delete() }
         runCatching { sealedStateFile.delete() }
         runCatching { legacyStateFile.delete() }

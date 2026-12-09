@@ -32,7 +32,7 @@ object CarConversationSource {
         val groups = runCatching { HavenNet.groupDmThreads() }.getOrDefault(emptyList())
             .map { (id, title) -> Triple(id, title.ifBlank { "Group" }, null as String?) }
         return (oneToOne + groups).mapNotNull { (circleId, title, hex) ->
-            val locked = CircleLock.isLocked(circleId)
+            val locked = CircleLock.hidesContent(circleId)
             // A locked thread is never decoded at all — nothing about it is read, let alone offered.
             val msgs = if (locked) emptyList() else messagesOf(circleId)
             CarConversations.Thread(circleId, title, hex, isGroup = hex == null, locked = locked, messages = msgs)

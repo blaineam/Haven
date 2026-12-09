@@ -22,11 +22,11 @@ object AssistantLaunch {
             .filter { !it.idHex.equals(me, true) && !HavenNet.blocked.contains(it.idHex) }
             .mapNotNull { c ->
                 val id = HavenNet.dmCircleId(c.idHex)
-                if (CircleLock.isLocked(id)) null
+                if (CircleLock.hidesContent(id)) null
                 else AssistantRoute.Candidate(id, AssistantRoute.recipientNames(c.name))
             }
         val groups = runCatching { HavenNet.groupDmThreads() }.getOrDefault(emptyList())
-            .filter { !CircleLock.isLocked(it.first) }
+            .filter { !CircleLock.hidesContent(it.first) }
             .map { (id, title) ->
                 AssistantRoute.Candidate(id, listOf(title) + title.split(",").map { it.trim() }, group = true)
             }
@@ -58,7 +58,7 @@ object AssistantLaunch {
             .filter { !it.idHex.equals(me, true) && !HavenNet.blocked.contains(it.idHex) }
             .mapNotNull { c ->
                 val id = HavenNet.dmCircleId(c.idHex)
-                if (CircleLock.isLocked(id)) null
+                if (CircleLock.hidesContent(id)) null
                 else AssistantCallRoute.Candidate(id, c.idHex, AssistantRoute.recipientNames(c.name))
             }
     }

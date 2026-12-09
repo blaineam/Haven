@@ -109,7 +109,7 @@ object ShareShortcuts {
     }
 
     private fun eligible(circleId: String): Boolean =
-        circleId.startsWith("dm:") && !CircleLock.isLocked(circleId)
+        circleId.startsWith("dm:") && !CircleLock.hidesContent(circleId)
 
     private fun shortcut(context: Context, circleId: String): ShortcutInfoCompat {
         val title = HavenNet.dmPartnerName(circleId)

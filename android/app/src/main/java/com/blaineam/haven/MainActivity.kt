@@ -362,10 +362,16 @@ class MainActivity : FragmentActivity() {
         // OS blocks a background receiver from starting one — so the notification action launches
         // us with this extra and we accept once we are actually on screen. That ordering is what
         // makes the call and its UI arrive together instead of a call connecting invisibly.
+        // MainActivity is exported, so ANY app can send this extra; only the notification action's own
+        // per-process token answers a call. A bare extra just opens the app.
         if (intent?.getBooleanExtra(com.blaineam.haven.core.Notifications.EXTRA_ANSWER_CALL, false) == true) {
+            val token = intent.getStringExtra(com.blaineam.haven.core.Notifications.EXTRA_ANSWER_TOKEN)
             intent.removeExtra(com.blaineam.haven.core.Notifications.EXTRA_ANSWER_CALL)
-            runCatching { com.blaineam.haven.core.Notifications.clearIncomingCall(this) }
-            runCatching { answerCallWithPermissions() }
+            intent.removeExtra(com.blaineam.haven.core.Notifications.EXTRA_ANSWER_TOKEN)
+            if (com.blaineam.haven.core.AnswerToken.accepts(token)) {
+                runCatching { com.blaineam.haven.core.Notifications.clearIncomingCall(this) }
+                runCatching { answerCallWithPermissions() }
+            }
         }
         // Google Assistant "send a message to <name> on Haven" (res/xml/shortcuts.xml). Resolved and
         // staged in the composer — never sent from the intent. See core/AssistantRoute.kt.

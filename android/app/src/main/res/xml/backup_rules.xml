@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 11 and older (android:fullBackupContent). Same rule as data_extraction_rules.xml:
+<!-- Android 11 and older (android:fullBackupContent), where a backup may be an unencrypted adb backup:
      nothing of Haven's goes into an Android backup. -->
 <full-backup-content>
     <exclude domain="root" path="." />

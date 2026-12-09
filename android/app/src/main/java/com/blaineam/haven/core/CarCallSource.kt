@@ -19,7 +19,7 @@ object CarCallSource {
             .filter { !it.idHex.equals(me, true) && !HavenNet.blocked.contains(it.idHex) }
             .mapNotNull { c ->
                 val circleId = HavenNet.dmCircleId(c.idHex)
-                if (CircleLock.isLocked(circleId)) null
+                if (CircleLock.hidesContent(circleId)) null
                 else CarCalls.Person(circleId, c.idHex, c.name, runCatching { HavenNet.lastActivity(circleId).toLong() }.getOrDefault(0L))
             }
     }

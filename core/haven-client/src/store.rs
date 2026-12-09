@@ -285,6 +285,11 @@ pub struct AcceptedFriendInvite {
     pub granted: bool,
 }
 
+/// Most relays one circle's pool may hold, as far as announces from members can grow it.
+pub const MAX_RELAYS_PER_CIRCLE: usize = 16;
+/// Most relay entries this device keeps in total (a family has a handful; this is only a ceiling).
+pub const MAX_RELAY_ENTRIES: usize = 64;
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Prefs {
     #[serde(default)]
@@ -1106,6 +1111,22 @@ impl Prefs {
         if let Some(e) = self.relay_entries.get_mut(hex) {
             e.added_at_ms = e.added_at_ms.max(stamp);
         }
+    }
+
+    /// Whether a relay learned from a circle ANNOUNCE may still be added: a relay this device already
+    /// holds for the circle is always fine; a new one needs room in the circle's pool
+    /// ([`MAX_RELAYS_PER_CIRCLE`]) and, when this device has never held it, in the account-wide relay
+    /// table ([`MAX_RELAY_ENTRIES`]). Reject-when-full (never evict) so a member cannot displace
+    /// the relays a family really uses.
+    pub fn announce_has_room_for_relay(&self, circle: &str, hex: &str) -> bool {
+        let in_circle = self.relays.get(circle).map(|l| l.iter().any(|h| h == hex)).unwrap_or(false);
+        if in_circle {
+            return true;
+        }
+        if self.relays.get(circle).map(|l| l.len()).unwrap_or(0) >= MAX_RELAYS_PER_CIRCLE {
+            return false;
+        }
+        self.relay_entries.contains_key(hex) || self.relay_entries.len() < MAX_RELAY_ENTRIES
     }
 
     /// Create-or-update a RelayEntry. `activate` flips it on; last_seen + added_at are stamped now on first

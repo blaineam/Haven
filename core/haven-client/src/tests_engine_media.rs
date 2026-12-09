@@ -1560,3 +1560,46 @@ async fn the_https_upgrade_keeps_the_entry_drops_a_redundant_http_url_and_is_ide
     assert_eq!(p.relay_entries[R1].http_urls, vec!["https://relay.example".to_string()]);
     assert_eq!(p.relay_entries[R2].http_urls, vec!["http://nope.invalid".to_string()]);
 }
+
+#[tokio::test]
+async fn announces_cannot_grow_a_circles_relay_pool_without_bound() {
+    use crate::store::{MAX_RELAYS_PER_CIRCLE, MAX_RELAY_ENTRIES};
+    let (a, b) = pair(115, 116);
+    let hexn = |n: usize| format!("{:064x}", n + 1000);
+    let legacy = |h: &str| {
+        let sealed = a.social.seal_circle_media(DEFAULT_CIRCLE.into(), h.as_bytes().to_vec()).unwrap();
+        wire::event_payload(DEFAULT_CIRCLE, &sealed)
+    };
+    let before = b.prefs.lock().relays.get(DEFAULT_CIRCLE).map(|l| l.len()).unwrap_or(0);
+    for n in 0..(MAX_RELAYS_PER_CIRCLE * 3) {
+        let _ = b.ingest_relay_announce(&legacy(&hexn(n)));
+    }
+    {
+        let p = b.prefs.lock();
+        assert_eq!(p.relays[DEFAULT_CIRCLE].len(), MAX_RELAYS_PER_CIRCLE.max(before), "the pool stops at the cap");
+        assert!(p.relay_entries.len() <= MAX_RELAY_ENTRIES);
+        // Reject-when-full: the earliest relays are still there, the late ones never came in.
+        assert!(p.relays[DEFAULT_CIRCLE].contains(&hexn(0)));
+        assert!(!p.relays[DEFAULT_CIRCLE].contains(&hexn(MAX_RELAYS_PER_CIRCLE * 3 - 1)));
+        assert!(!p.relay_entries.contains_key(&hexn(MAX_RELAYS_PER_CIRCLE * 3 - 1)));
+    }
+    // A relay already in the pool still re-announces fine.
+    assert!(b.ingest_relay_announce(&legacy(&hexn(0))).is_some());
+}
+
+#[tokio::test]
+async fn an_announce_carries_a_bounded_interface() {
+    let (a, b) = pair(117, 118);
+    let urls: Vec<String> = (0..20).map(|i| format!("https://r{i}.example")).collect();
+    let body = serde_json::json!({
+        "node": R1, "urls": urls, "token": "t".repeat(100),
+        "turn": (0..20).map(|i| format!("turn:t{i}.example:3478")).collect::<Vec<_>>(),
+        "turnUser": "u", "turnPass": "p"
+    });
+    let sealed = a.social.seal_circle_media(DEFAULT_CIRCLE.into(), body.to_string().into_bytes()).unwrap();
+    assert!(b.ingest_relay_announce(&wire::event_payload(DEFAULT_CIRCLE, &sealed)).is_some());
+    let p = b.prefs.lock();
+    let e = &p.relay_entries[R1];
+    assert!(e.http_urls.len() <= 4 && !e.http_urls.is_empty());
+    assert!(e.turn_urls.len() <= 4 && !e.turn_urls.is_empty());
+}

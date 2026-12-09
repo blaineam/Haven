@@ -445,6 +445,9 @@ enum EnrollAnswer {
 
 /// How long a legacy link session (and a request made for it) stays valid.
 const LEGACY_LINK_TTL_SECS: u64 = 600;
+/// A relay announce carries a handful of endpoints; anything beyond these bounds is ignored.
+const MAX_ANNOUNCED_ENDPOINTS: usize = 4;
+const MAX_ANNOUNCED_FIELD: usize = 512;
 
 #[derive(Default)]
 struct LegacyLink {
@@ -7086,22 +7089,33 @@ impl Engine {
                 .map(|a| {
                     a.iter()
                         .filter_map(|u| u.as_str())
-                        .filter(|u| u.starts_with("http"))
+                        .filter(|u| u.starts_with("http") && u.len() <= MAX_ANNOUNCED_FIELD)
+                        .take(MAX_ANNOUNCED_ENDPOINTS)
                         .map(|u| u.to_string())
                         .collect()
                 })
                 .unwrap_or_default();
             announced_token = v["token"].as_str().unwrap_or_default().to_string();
+            if announced_token.len() > MAX_ANNOUNCED_FIELD {
+                announced_token.clear();
+            }
             announced_added_at = v["addedAt"].as_u64().unwrap_or(0);
             if let Some(d) = v["derp"].as_str() {
                 let d = d.trim().trim_end_matches('/');
-                if d.starts_with("http") {
+                if d.starts_with("http") && d.len() <= MAX_ANNOUNCED_FIELD {
                     announced_derp = Some(d.to_string());
                 }
             }
             announced_turn = crate::net::parse_turn_urls(&v["turn"]);
+            announced_turn.retain(|u| u.len() <= MAX_ANNOUNCED_FIELD);
+            announced_turn.truncate(MAX_ANNOUNCED_ENDPOINTS);
             announced_turn_user = v["turnUser"].as_str().unwrap_or_default().to_string();
             announced_turn_pass = v["turnPass"].as_str().unwrap_or_default().to_string();
+            if announced_turn_user.len() > MAX_ANNOUNCED_FIELD || announced_turn_pass.len() > MAX_ANNOUNCED_FIELD {
+                announced_turn.clear();
+                announced_turn_user.clear();
+                announced_turn_pass.clear();
+            }
             // Fallback: reuse media token as TURN password when user/pass omitted.
             if announced_turn_user.is_empty() && !announced_turn.is_empty() {
                 announced_turn_user = crate::net::DEFAULT_TURN_USER.to_string();
@@ -7159,6 +7173,13 @@ impl Engine {
                 !(d.len() >= 8 && d[..8].eq_ignore_ascii_case("https://")) || crate::store::host_is_loopback_or_linklocal(&crate::store::url_host(d))
             }) {
                 announced_derp = None;
+            }
+            // Bounded learning: an announce may add a relay to a circle's pool only while the pool and the
+            // account-wide table have room. A full pool REJECTS the newcomer (it never evicts a relay
+            // the person or an earlier member set up), so no member can push the legitimate ones out
+            // or make this device track an unbounded set of hosts. Relays already held are unaffected.
+            if !p.announce_has_room_for_relay(&circle_id, &node_hex) {
+                return None;
             }
             let is_forgotten = p.suppressed_relays.contains(&node_hex);
             let is_inactive = !p.relay_is_active(&node_hex);

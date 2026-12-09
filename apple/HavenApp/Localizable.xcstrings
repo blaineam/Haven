@@ -49026,6 +49026,942 @@
           }
         }
       }
+    },
+    "Never allowed" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Niemals erlaubt"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nunca permitido"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jamais autorisé"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mai consentito"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "絶対に禁止"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "절대 허용되지 않는 것"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nunca permitido"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "绝不允许"
+          }
+        }
+      }
+    },
+    "Harassment or bullying, hate, threats or violence, sexual content involving minors, non-consensual intimate content, scams, impersonation, or anything illegal." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Belästigung oder Mobbing, Hass, Drohungen oder Gewalt, sexuelle Inhalte mit Minderjährigen, intime Inhalte ohne Einwilligung, Betrug, Identitätsmissbrauch oder alles Illegale."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Acoso o intimidación, odio, amenazas o violencia, contenido sexual con menores, contenido íntimo no consentido, estafas, suplantación de identidad o cualquier cosa ilegal."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Harcèlement ou intimidation, haine, menaces ou violence, contenu sexuel impliquant des mineurs, contenu intime non consenti, arnaques, usurpation d’identité, ou tout ce qui est illégal."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Molestie o bullismo, odio, minacce o violenza, contenuti sessuali che coinvolgono minori, contenuti intimi non consensuali, truffe, furti d'identità o qualsiasi cosa illegale."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "嫌がらせやいじめ、ヘイト、脅迫や暴力、未成年者が関わる性的コンテンツ、同意のない親密なコンテンツ、詐欺、なりすまし、その他あらゆる違法行為。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "괴롭힘이나 따돌림, 혐오, 위협이나 폭력, 미성년자가 등장하는 성적 콘텐츠, 동의 없는 사적 콘텐츠, 사기, 사칭, 그 밖의 모든 불법 행위."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Assédio ou bullying, ódio, ameaças ou violência, conteúdo sexual envolvendo menores, conteúdo íntimo não consensual, golpes, falsidade ideológica ou qualquer coisa ilegal."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "骚扰或欺凌、仇恨、威胁或暴力、涉及未成年人的性内容、未经同意的私密内容、诈骗、冒充他人，或任何违法内容。"
+          }
+        }
+      }
+    },
+    "Your circle enforces it" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dein Kreis setzt es durch"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu círculo lo hace cumplir"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre cercle applique les règles"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La tua cerchia fa rispettare le regole"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ルールはサークルのみんなで守ります"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "서클이 직접 관리합니다"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seu círculo faz valer isso"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的圈子负责执行"
+          }
+        }
+      }
+    },
+    "Anyone can report a post — the whole circle sees the report and can hide it, remove the person, or block them instantly." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jede und jeder kann einen Beitrag melden – der ganze Kreis sieht die Meldung und kann den Beitrag ausblenden, die Person entfernen oder sie sofort blockieren."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cualquiera puede denunciar una publicación — todo el círculo ve la denuncia y puede ocultarla, expulsar a la persona o bloquearla al instante."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chacun peut signaler une publication — tout le cercle voit le signalement et peut la masquer, retirer la personne ou la bloquer instantanément."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chiunque può segnalare un post — l'intera cerchia vede la segnalazione e può nasconderlo, rimuovere la persona o bloccarla all'istante."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "誰でも投稿を報告できます。報告はサークル全員に共有され、投稿を非表示にしたり、その人をサークルから外したり、すぐにブロックしたりできます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "누구나 게시물을 신고할 수 있고, 서클 전체가 그 신고를 확인해 게시물을 숨기거나 해당 사용자를 내보내거나 즉시 차단할 수 있습니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Qualquer pessoa pode denunciar uma publicação — todo o círculo vê a denúncia e pode ocultá-la, remover a pessoa ou bloqueá-la na hora."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "任何人都可以举报帖子——整个圈子都会看到举报，并可以隐藏该帖子、移除此人或立即屏蔽。"
+          }
+        }
+      }
+    },
+    "You own what you share" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Was du teilst, gehört dir"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lo que compartes es tuyo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vous possédez ce que vous partagez"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ciò che condividi è tuo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "共有したものはあなたのもの"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "공유한 것은 본인의 것입니다"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O que você compartilha é seu"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你拥有自己分享的内容"
+          }
+        }
+      }
+    },
+    "Who can use Haven" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wer Haven nutzen darf"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quién puede usar Haven"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Qui peut utiliser Haven"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chi può usare Haven"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ご利用いただける方"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이용 가능 대상"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quem pode usar o Haven"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "谁可以使用 Haven"
+          }
+        }
+      }
+    },
+    "You must be 13 or older (16 where your local law requires it). Parents and guardians are responsible for children in family circles." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du musst mindestens 13 Jahre alt sein (16, wo dein lokales Recht es verlangt). Eltern und Erziehungsberechtigte sind für Kinder in Familienkreisen verantwortlich."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Debes tener 13 años o más (16 donde lo exija tu ley local). Los padres y tutores son responsables de los menores en los círculos familiares."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vous devez avoir 13 ans ou plus (16 là où votre loi locale l’exige). Les parents et tuteurs sont responsables des enfants dans les cercles familiaux."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Devi avere almeno 13 anni (16 dove la legge locale lo richiede). Genitori e tutori sono responsabili dei minori nelle cerchie familiari."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "13歳以上である必要があります（お住まいの地域の法律で16歳以上とされている場合は16歳以上）。ファミリーのサークルにいるお子さまについては、保護者が責任を負います。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "만 13세 이상이어야 합니다(현지 법률이 요구하는 곳에서는 만 16세). 가족 서클의 아이에 대해서는 부모와 보호자가 책임집니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Você precisa ter 13 anos ou mais (16 onde a lei local exigir). Pais e responsáveis respondem pelas crianças em círculos familiares."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你必须年满 13 岁（当地法律要求的地区为 16 岁）。家庭圈子中的儿童由其父母或监护人负责。"
+          }
+        }
+      }
+    },
+    "Calls and emergencies" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anrufe und Notfälle"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Llamadas y emergencias"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Appels et urgences"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chiamate ed emergenze"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通話と緊急時"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "통화와 긴급 상황"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chamadas e emergências"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通话与紧急情况"
+          }
+        }
+      }
+    },
+    "Other people in a call can record it, so share only what you're comfortable with. Haven doesn't record calls and can't make emergency calls." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Andere Personen in einem Anruf können ihn aufzeichnen – teile also nur, was dir recht ist. Haven zeichnet keine Anrufe auf und kann keine Notrufe absetzen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otras personas en una llamada pueden grabarla, así que comparte solo lo que te parezca bien. Haven no graba las llamadas y no puede hacer llamadas de emergencia."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les autres participants d’un appel peuvent l’enregistrer ; ne partagez donc que ce qui vous convient. Haven n’enregistre pas les appels et ne peut pas passer d’appels d’urgence."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le altre persone in una chiamata possono registrarla, quindi condividi solo ciò che ti va bene. Haven non registra le chiamate e non può effettuare chiamate di emergenza."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通話中の他の参加者が録音する可能性があります。共有するのは問題ない内容だけにしてください。Haven は通話を録音せず、緊急通報もできません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "통화 중 다른 참여자가 통화를 녹음할 수 있으니, 괜찮다고 생각하는 내용만 공유하세요. Haven은 통화를 녹음하지 않으며 긴급 전화를 걸 수 없습니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Outras pessoas em uma chamada podem gravá-la, então compartilhe só o que lhe parecer confortável. O Haven não grava chamadas e não consegue fazer chamadas de emergência."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通话中的其他人可能会录音，所以只分享你放心的内容。Haven 不会录制通话，也无法拨打紧急电话。"
+          }
+        }
+      }
+    },
+    "Provided as is" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bereitstellung im Ist-Zustand"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se ofrece tal cual"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fourni tel quel"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fornito così com’è"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現状のまま提供"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "있는 그대로 제공"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fornecido no estado em que está"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按现状提供"
+          }
+        }
+      }
+    },
+    "Privacy policy" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Datenschutzerklärung"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Política de privacidad"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Politique de confidentialité"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Informativa sulla privacy"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プライバシーポリシー"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "개인정보 처리방침"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Política de privacidade"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "隐私政策"
+          }
+        }
+      }
+    },
+    "By agreeing, you accept these rules and the full terms of use." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mit deiner Zustimmung akzeptierst du diese Regeln und die vollständigen Nutzungsbedingungen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Al aceptar, aceptas estas reglas y los términos de uso completos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En acceptant, vous acceptez ces règles et les conditions d’utilisation complètes."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Accettando, accetti queste regole e i termini d’uso completi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同意すると、これらのルールと利用規約の全文に同意したことになります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "동의하면 이 규칙과 이용약관 전문에 동의하는 것으로 간주됩니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ao concordar, você aceita estas regras e os termos de uso completos."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同意即表示你接受这些规则以及完整的使用条款。"
+          }
+        }
+      }
+    },
+    "Reports are anonymous" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Meldungen sind anonym"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los reportes son anónimos"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les signalements sont anonymes"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le segnalazioni sono anonime"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "報告は匿名です"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "신고는 익명입니다"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As denúncias são anônimas"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "举报是匿名的"
+          }
+        }
+      }
+    },
+    "Blocking stays on your device. A report adds a note to a developer-run log with only the reported identity, the category and the date — never the content, and never who reported. Notes are kept for up to 90 days." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Blockieren bleibt auf deinem Gerät. Eine Meldung legt in einem vom Entwickler geführten Protokoll nur die gemeldete Identität, die Kategorie und das Datum ab – nie den Inhalt und nie, wer gemeldet hat. Einträge werden bis zu 90 Tage aufbewahrt."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bloquear se queda en tu dispositivo. Un reporte añade a un registro del desarrollador solo la identidad reportada, la categoría y la fecha — nunca el contenido ni quién reportó. Las notas se conservan hasta 90 días."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le blocage reste sur votre appareil. Un signalement ajoute à un journal tenu par le développeur uniquement l’identité signalée, la catégorie et la date — jamais le contenu, ni l’auteur du signalement. Les notes sont conservées jusqu’à 90 jours."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il blocco resta sul tuo dispositivo. Una segnalazione aggiunge a un registro dello sviluppatore solo l’identità segnalata, la categoria e la data — mai il contenuto, né chi ha segnalato. Le voci vengono conservate fino a 90 giorni."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ブロックはお使いの端末内にとどまります。報告すると、開発者が管理する記録に、報告された ID・カテゴリ・日付だけが追加されます。内容や報告した人は記録されません。記録は最長90日間保持されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "차단은 내 기기에만 남습니다. 신고하면 개발자가 운영하는 기록에 신고된 ID, 분류, 날짜만 추가되며, 내용이나 신고한 사람은 절대 기록되지 않습니다. 기록은 최대 90일간 보관됩니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O bloqueio fica no seu dispositivo. Uma denúncia acrescenta a um registro mantido pelo desenvolvedor apenas a identidade denunciada, a categoria e a data — nunca o conteúdo nem quem denunciou. As anotações ficam guardadas por até 90 dias."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "屏蔽只保留在你的设备上。举报只会在开发者维护的日志中添加被举报的身份、类别和日期，绝不包含内容，也不记录举报人。记录最多保留 90 天。"
+          }
+        }
+      }
+    },
+    "Everything is end-to-end encrypted, so only your circle sees it. You're responsible for what you share and who you add — Haven can't read or moderate it." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alles ist Ende-zu-Ende-verschlüsselt, daher sieht es nur dein Kreis. Du bist verantwortlich für das, was du teilst, und für die Personen, die du hinzufügst – Haven kann es weder lesen noch moderieren."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Todo está cifrado de extremo a extremo, así que solo lo ve tu círculo. Eres responsable de lo que compartes y de a quién añades — Haven no puede leerlo ni moderarlo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tout est chiffré de bout en bout : seul votre cercle le voit. Vous êtes responsable de ce que vous partagez et des personnes que vous ajoutez — Haven ne peut ni le lire ni le modérer."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tutto è cifrato end-to-end, quindi lo vede solo la tua cerchia. Sei responsabile di ciò che condividi e di chi aggiungi — Haven non può leggerlo né moderarlo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "すべてエンドツーエンドで暗号化されるため、見られるのはあなたのサークルだけです。共有する内容と追加する相手についてはあなたに責任があり、Haven はそれを読むことも管理することもできません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모든 내용은 종단간 암호화되어 서클만 볼 수 있습니다. 공유하는 내용과 추가하는 사람에 대한 책임은 본인에게 있으며, Haven은 이를 읽거나 관리할 수 없습니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tudo é criptografado de ponta a ponta, então só o seu círculo vê. Você é responsável pelo que compartilha e por quem adiciona — o Haven não pode ler nem moderar."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所有内容都经过端到端加密，只有你的圈子能看到。你要对自己分享的内容和添加的人负责，Haven 无法读取，也无法管理这些内容。"
+          }
+        }
+      }
+    },
+    "Open source licenses" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open-Source-Lizenzen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Licencias de código abierto"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Licences open source"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Licenze open source"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オープンソースライセンス"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "오픈 소스 라이선스"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Licenças de código aberto"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开源许可证"
+          }
+        }
+      }
+    },
+    "Haven is built with open-source software. Each project's copyright notice and license text is below. Haven's own source code is available from its public repository." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Haven basiert auf Open-Source-Software. Urheberrechtshinweis und Lizenztext jedes Projekts stehen unten. Der Quellcode von Haven selbst ist in seinem öffentlichen Repository verfügbar."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Haven está hecho con software de código abierto. A continuación figuran el aviso de derechos de autor y el texto de la licencia de cada proyecto. El código fuente del propio Haven está disponible en su repositorio público."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Haven est construit avec des logiciels open source. L’avis de droit d’auteur et le texte de licence de chaque projet figurent ci-dessous. Le code source de Haven lui-même est disponible dans son dépôt public."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Haven è costruito con software open source. Qui sotto trovi l’avviso di copyright e il testo della licenza di ogni progetto. Il codice sorgente di Haven è disponibile nel suo repository pubblico."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Haven はオープンソースソフトウェアを使って作られています。各プロジェクトの著作権表示とライセンス文を以下に示します。Haven 自体のソースコードは公開リポジトリで入手できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Haven은 오픈 소스 소프트웨어로 만들어졌습니다. 각 프로젝트의 저작권 고지와 라이선스 전문은 아래와 같습니다. Haven 자체의 소스 코드는 공개 저장소에서 받을 수 있습니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Haven é feito com software de código aberto. O aviso de direitos autorais e o texto da licença de cada projeto estão abaixo. O código-fonte do próprio Haven está disponível em seu repositório público."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Haven 使用开源软件构建。每个项目的版权声明和许可证全文见下方。Haven 自身的源代码可在其公开仓库获取。"
+          }
+        }
+      }
+    },
+    "Haven is provided as is, with no promise it will always be available or deliver every message. To the extent the law allows, the developer's liability is limited. Disputes are settled by individual arbitration under California law, and you can opt out within 30 days — see the full terms." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Haven wird so bereitgestellt, wie es ist – ohne Zusage, dass es immer verfügbar ist oder jede Nachricht zustellt. Soweit gesetzlich zulässig, ist die Haftung des Entwicklers begrenzt. Streitigkeiten werden nach kalifornischem Recht in einem individuellen Schiedsverfahren beigelegt; du kannst innerhalb von 30 Tagen widersprechen – siehe die vollständigen Bedingungen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Haven se ofrece tal cual, sin garantía de que esté siempre disponible ni de que entregue todos los mensajes. En la medida que la ley lo permita, la responsabilidad del desarrollador es limitada. Las disputas se resuelven mediante arbitraje individual conforme a la ley de California, y puedes optar por no participar en un plazo de 30 días: consulta los términos completos."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Haven est fourni tel quel, sans promesse d’être toujours disponible ni de remettre chaque message. Dans la mesure permise par la loi, la responsabilité du développeur est limitée. Les litiges sont réglés par arbitrage individuel selon le droit californien, et vous pouvez vous y opposer dans les 30 jours — voir les conditions complètes."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Haven è fornito così com’è, senza alcuna garanzia che sia sempre disponibile o che consegni ogni messaggio. Nei limiti consentiti dalla legge, la responsabilità dello sviluppatore è limitata. Le controversie si risolvono con arbitrato individuale secondo la legge della California e puoi rinunciarvi entro 30 giorni: vedi i termini completi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Haven は現状のまま提供され、常に利用できることやすべてのメッセージが届くことは保証されません。法律で認められる範囲で、開発者の責任は限定されます。紛争はカリフォルニア州法に基づく個別の仲裁で解決され、30日以内であれば適用を除外することもできます。詳しくは利用規約の全文をご覧ください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Haven은 있는 그대로 제공되며, 항상 이용할 수 있거나 모든 메시지가 전달된다는 보장은 없습니다. 법이 허용하는 범위에서 개발자의 책임은 제한됩니다. 분쟁은 캘리포니아 법에 따라 개별 중재로 해결되며, 30일 이내에 거부할 수 있습니다. 자세한 내용은 이용약관 전문을 확인하세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Haven é fornecido no estado em que está, sem promessa de que estará sempre disponível ou de que entregará todas as mensagens. Na medida em que a lei permitir, a responsabilidade do desenvolvedor é limitada. Disputas são resolvidas por arbitragem individual conforme a lei da Califórnia, e você pode optar por sair em até 30 dias — veja os termos completos."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Haven 按现状提供，不保证始终可用，也不保证送达每一条消息。在法律允许的范围内，开发者的责任是有限的。争议将依据加利福尼亚州法律通过个人仲裁解决，你可在 30 天内选择退出，详见完整使用条款。"
+          }
+        }
+      }
     }
   },
   "version" : "1.1"

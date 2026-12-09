@@ -30,6 +30,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
+use iroh::endpoint::Builder;
 use iroh::{Endpoint, EndpointAddr, EndpointId, SecretKey};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -65,7 +66,19 @@ impl S3Server {
         local_s3: SocketAddr,
         gate: impl Fn(&str) -> bool + Send + Sync + 'static,
     ) -> Result<Arc<Self>> {
-        let endpoint = crate::haven_endpoint_builder()
+        Self::spawn_with_builder(crate::haven_endpoint_builder(), secret, local_s3, gate).await
+    }
+
+    /// As [`S3Server::spawn`], on a caller-supplied endpoint builder. Production uses
+    /// [`crate::haven_endpoint_builder`]; same-machine tests pass a loopback-only builder (no
+    /// relays, no address lookup) so two endpoints on one host cannot hole-punch each other.
+    pub async fn spawn_with_builder(
+        builder: Builder,
+        secret: [u8; 32],
+        local_s3: SocketAddr,
+        gate: impl Fn(&str) -> bool + Send + Sync + 'static,
+    ) -> Result<Arc<Self>> {
+        let endpoint = builder
             .secret_key(SecretKey::from_bytes(&secret))
             .alpns(vec![S3_ALPN.to_vec()])
             .bind()
@@ -209,7 +222,17 @@ pub fn parse_node_id(hex: &str) -> Result<EndpointId> {
 /// As [`tunnel_to`], but dial an explicit [`EndpointAddr`] (e.g. a loopback address for
 /// same-machine tests, or a discovery-resolved address).
 pub async fn tunnel_to_addr(secret: [u8; 32], dest: EndpointAddr) -> Result<SocketAddr> {
-    let endpoint = crate::haven_endpoint_builder()
+    tunnel_to_addr_with_builder(crate::haven_endpoint_builder(), secret, dest).await
+}
+
+/// As [`tunnel_to_addr`], on a caller-supplied endpoint builder (see
+/// [`S3Server::spawn_with_builder`]).
+pub async fn tunnel_to_addr_with_builder(
+    builder: Builder,
+    secret: [u8; 32],
+    dest: EndpointAddr,
+) -> Result<SocketAddr> {
+    let endpoint = builder
         .secret_key(SecretKey::from_bytes(&secret))
         .alpns(vec![])
         .bind()

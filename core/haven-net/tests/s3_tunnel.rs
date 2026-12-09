@@ -5,11 +5,26 @@
 //! what speaks S3 on the other end — it only splices bytes). A real deployment points it
 //! at `rclone serve s3 127.0.0.1:8333`.
 
-use haven_net::s3tunnel::{tunnel_to_addr, S3Server};
+use haven_net::s3tunnel::{tunnel_to_addr_with_builder, S3Server};
+use iroh::endpoint::{presets::Minimal, Builder};
+use iroh::Endpoint;
 use haven_p2p::identity::Identity;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::{timeout, Duration};
+
+/// An endpoint confined to the loopback interface: no relays, no address lookup, no other local
+/// addresses. Both endpoints live in this one process, so the stock builder (which advertises every
+/// LAN/VPN/VM-bridge address and runs NAT traversal) opens and abandons paths between the two
+/// endpoints' own interface addresses. On a host with several interfaces that churn intermittently
+/// strands the stream's reply with no usable path, and the read hangs. Nothing here is testing
+/// NAT traversal; it is testing that bytes splice through the tunnel.
+fn loopback_only() -> Builder {
+    Endpoint::builder(Minimal)
+        .clear_ip_transports()
+        .bind_addr("127.0.0.1:0")
+        .expect("valid loopback bind address")
+}
 
 #[tokio::test]
 async fn s3_bytes_round_trip_through_the_iroh_tunnel() {
@@ -40,13 +55,13 @@ async fn s3_bytes_round_trip_through_the_iroh_tunnel() {
 
     // 2. Relay side: serve the local store over iroh (haven/s3/1), using its identity key.
     let relay_id = Identity::generate();
-    let server = S3Server::spawn(relay_id.node_secret_bytes(), store_addr, |_| true).await.unwrap();
+    let server = S3Server::spawn_with_builder(loopback_only(), relay_id.node_secret_bytes(), store_addr, |_| true).await.unwrap();
     // Same-machine: dial the relay's loopback address directly (no discovery needed).
     let relay_addr = server.local_dial_addr().await.unwrap();
 
     // 3. Consumer side: open a loopback tunnel to the relay.
     let consumer_id = Identity::generate();
-    let local = tunnel_to_addr(consumer_id.node_secret_bytes(), relay_addr).await.unwrap();
+    let local = tunnel_to_addr_with_builder(loopback_only(), consumer_id.node_secret_bytes(), relay_addr).await.unwrap();
 
     // 4. The "S3 client" connects to the loopback and sends an S3-shaped request.
     let req = b"PUT /haven/media/abc123 HTTP/1.1\r\nHost: x\r\n\r\nSEALED-BLOB-BYTES";

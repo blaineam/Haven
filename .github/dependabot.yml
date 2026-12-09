@@ -52,6 +52,24 @@ updates:
         update-types:
           - "minor"
           - "patch"
+  # CI-only node tools (Playwright, wrangler): the lockfiles hold the integrity hashes.
+  - package-ecosystem: "npm"
+    directories:
+      - "/tools/ci-node/playwright"
+      - "/tools/ci-node/wrangler"
+    schedule:
+      interval: "weekly"
+    groups:
+      minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+  - package-ecosystem: "docker-compose"
+    directory: "/relay"
+    schedule:
+      interval: "weekly"
   - package-ecosystem: "docker"
     directory: "/relay/docker"
     schedule:

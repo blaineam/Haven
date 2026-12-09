@@ -2367,7 +2367,7 @@ pub fn call_hairpin_join(engine: Eng, session_id: String, remote: String) -> R<s
 }
 
 /// Refresh the relay's time-limited TURN credentials before a call (bounded; failure means STUN-only).
-pub async fn call_refresh_turn(engine: Eng) {
+pub async fn call_refresh_turn(engine: Eng<'_>) {
     engine.refresh_turn_credentials().await;
 }
 
@@ -2436,6 +2436,26 @@ mod dispatch_tests {
         for must in ["bootstrap", "feed", "post", "circles", "dm_threads", "seedless_status", "start_hosting"] {
             assert!(NAMES.contains(&must), "{must} is not dispatchable");
         }
+    }
+
+    #[tokio::test]
+    async fn a_hairpin_join_is_signed_by_this_node_and_names_lowercase_ids() {
+        let (e, _) = new_engine(204);
+        let eng = Eng(&e);
+        let far = "CD".repeat(32);
+        let j = dispatch(eng, "call_hairpin_join", &json!({ "sessionId": "s1", "remote": far })).await.unwrap();
+        assert_eq!(j["peer"], e.node_id_hex().to_lowercase());
+        assert_eq!(j["remote"], "cd".repeat(32));
+        assert_eq!(j["v"], 1);
+        let sig = j["sig"].as_str().unwrap();
+        assert_eq!(sig.len(), 128);
+        assert!(sig.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+        assert!(j["ts"].as_u64().unwrap() > 1_700_000_000);
+        // A malformed id, or no session, is refused rather than signed.
+        assert!(dispatch(eng, "call_hairpin_join", &json!({ "sessionId": "s1", "remote": "short" })).await.is_err());
+        assert!(dispatch(eng, "call_hairpin_join", &json!({ "sessionId": "", "remote": "cd".repeat(32) })).await.is_err());
+        // Nothing offers TURN here, so the pre-call refresh has nothing to do and returns.
+        assert!(dispatch(eng, "call_refresh_turn", &serde_json::Value::Null).await.is_ok());
     }
 
     #[tokio::test]

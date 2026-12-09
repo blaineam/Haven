@@ -7620,6 +7620,8 @@ impl Engine {
                     derp_backend: format!("127.0.0.1:{dport}"),
                     http_token: token.clone(),
                     web_app,
+                    // The hosted relay's own circle members and devices may join a call hairpin.
+                    members: haven_net::members::Gate::Global,
                 };
                 // Prefer path proxy (one free cloudflared). Retry once on ephemeral bind if :8675 busy.
                 for attempt in 1u8..=2 {

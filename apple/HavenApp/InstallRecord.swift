@@ -14,6 +14,7 @@ import Security
 ///   it is recorded as `0`, which keeps the older signature ON: restoring never moves an install to
 ///   "new". The failure mode is always "older signature stays on", never "turned off".
 /// An unreadable (locked) keychain records nothing; the next launch decides.
+@MainActor
 enum InstallRecord {
     private static let service = "com.blaineam.kith"
     private static let account = "haven.install-first-run"

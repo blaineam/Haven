@@ -232,6 +232,12 @@ object HavenNet : InboundListener {
          *  public-https rule every time, so merely being "held" never promotes it. Entries saved
          *  before this field existed decode as true (see [RelayEntryCodec]). */
         val ownerAdded: Boolean = false,
+        /** Set by the upgrade settle for an entry that lost owner trust but whose provenance is really
+         *  unknown (a public-looking DNS name: an announcement or a split-horizon home network could both
+         *  explain it). It does nothing by itself: only if a connection to the relay is later refused
+         *  because the name resolves to a private or tailnet address is the owner asked, once, whether to
+         *  keep using it on their home network. Cleared by that answer or by the owner adding the relay. */
+        val ownerTrustUnsure: Boolean = false,
     )
     /** Per-relay metadata records, keyed by hex. The config survives deactivation here. */
     /**
@@ -5988,7 +5994,7 @@ object HavenNet : InboundListener {
         if (hex.length != 64) return
         unforgetRelay(hex)   // explicit adoption overrides a prior Forget + records a re-add CLEAR for self-sync
         ensureRelayEntry(hex, name = name, isS3 = false, activate = true)   // adoptedAtMs=0 → stamp now()
-        relayEntries[hex]?.let { relayEntries[hex] = it.copy(ownerAdded = true) }   // typed / scanned by the owner
+        relayEntries[hex]?.let { relayEntries[hex] = it.copy(ownerAdded = true, ownerTrustUnsure = false) }   // typed / scanned by the owner
         if (urls.isNotEmpty() && token.isNotEmpty()) {
             val e = relayEntries[hex]
             if (e != null) relayEntries[hex] = e.copy(httpUrls = urls, httpToken = token)
@@ -6524,7 +6530,7 @@ object HavenNet : InboundListener {
         Log.i(TAG, "relay http interface on :$port → $urls")
         val e = relayEntries[nodeHex]
         relayEntries[nodeHex] = (e ?: RelayEntry(nodeHex, shortRelayName(nodeHex), true, relayNow(), false))
-            .copy(httpUrls = urls, httpToken = token, ownerAdded = true)
+            .copy(httpUrls = urls, httpToken = token, ownerAdded = true, ownerTrustUnsure = false)
         saveRelayNodes()
     }
 
@@ -8745,8 +8751,35 @@ object HavenNet : InboundListener {
     private fun relayDnsGuard(base: String) {
         val host = runCatching { java.net.URI(base).host }.getOrNull()?.lowercase()?.trim('[', ']') ?: return
         if (RelayUrls.isIpLiteral(host)) return
-        val refused = RelayUrls.refusedAnswer(host, relayHostOwnerTrusted(host)) { h -> relayNameResolver(h) }
+        val trusted = relayHostOwnerTrusted(host)
+        var answers: List<String> = emptyList()
+        val refused = RelayUrls.refusedAnswer(host, trusted) { h -> relayNameResolver(h).also { answers = it } }
+        if (!trusted && RelayUrls.refusedForPrivateAnswer(host, answers)) notePrivateRefusal(host)
         if (refused != null) throw java.io.IOException("relay name resolves to an address a relay may not use")
+    }
+
+    /** Hosts whose DNS answer was refused only because it was a private or tailnet address, since the app
+     *  started. Memory only: it tells "a relay name this phone could not use at home" apart from every
+     *  other failure, so an entry an upgrade could not place can ask the owner once. */
+    private val privateRefusedHosts: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    internal fun notePrivateRefusal(host: String) {
+        if (privateRefusedHosts.size < 256 && privateRefusedHosts.add(host.lowercase())) bumpRelays()
+    }
+
+    /** The relays an upgrade could not place whose name has since been refused for a private answer: the
+     *  owner's one question ("we could not tell how this relay was added"). */
+    fun relayOwnerDecisions(): List<RelayEntry> =
+        relayEntries.values.filter { RelayUrls.awaitsOwnerDecision(it, privateRefusedHosts) }.sortedBy { it.hex }
+
+    /** The owner's answer: keep it (their relay; a private or tailnet answer is then fine) or leave it as
+     *  an announced relay. Either way it is not asked about again. */
+    fun resolveRelayOwnerDecision(hex: String, keep: Boolean) {
+        val e = relayEntries[hex] ?: return
+        relayEntries[hex] = e.copy(ownerAdded = e.ownerAdded || keep, ownerTrustUnsure = false)
+        saveRelayNodes()
+        refreshHavenFabric()
+        bumpRelays()
     }
 
     /** Is [host] the name of a relay the owner added (its private or tailnet answer is then fine)? */
@@ -8761,7 +8794,7 @@ object HavenNet : InboundListener {
     /** The one resolver every relay request uses. It reads [relayEntries] and [relayNameResolver] live
      *  on each lookup, and being a single instance lets the shared client reuse pooled connections. */
     private val relayDns: okhttp3.Dns by lazy {
-        RelayPinnedDns(ownerTrusted = ::relayHostOwnerTrusted, resolve = { h ->
+        RelayPinnedDns(ownerTrusted = ::relayHostOwnerTrusted, onPrivateRefusal = ::notePrivateRefusal, resolve = { h ->
             relayNameResolver(h).map { java.net.InetAddress.getByName(it) }
         })
     }

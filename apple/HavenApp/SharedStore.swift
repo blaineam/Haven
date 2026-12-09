@@ -2120,7 +2120,14 @@ enum SharedStore {
                 e.isOwnerAdded && ((e.httpUrls ?? []) + [e.derpUrl ?? ""]).contains { URL(string: $0)?.host?.lowercased() == host }
             }
         }
-        return RelayAnnounceTrust.refusedAnswer(host: host, ownerTrusted: trusted, resolve: RelayAnnounceTrust.systemResolve) != nil
+        let answers = RelayAnnounceTrust.systemResolve(host)
+        let refused = RelayAnnounceTrust.refusedAnswer(host: host, ownerTrusted: trusted, resolve: { _ in answers }) != nil
+        // A name refused only for a private answer is the one sign that a relay belongs on the owner's
+        // network: remember it, so an entry an upgrade could not place can ask the owner once.
+        if !trusted, RelayAnnounceTrust.refusedForPrivateAnswer(host: host, answers: answers) {
+            await MainActor.run { RelayMailboxStore.shared.notePrivateRefusal(host) }
+        }
+        return refused
     }
 
     private static func httpKeyURL(_ base: String, _ key: String) -> URL? {

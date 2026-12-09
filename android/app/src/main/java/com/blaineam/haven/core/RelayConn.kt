@@ -21,13 +21,18 @@ import okhttp3.RequestBody.Companion.toRequestBody
  */
 internal class RelayPinnedDns(
     private val ownerTrusted: (String) -> Boolean,
+    /** Told when a name is refused only because it resolved to a private or tailnet address. */
+    private val onPrivateRefusal: (String) -> Unit = {},
     private val resolve: (String) -> List<InetAddress> = { h -> InetAddress.getAllByName(h).toList() },
 ) : okhttp3.Dns {
     override fun lookup(hostname: String): List<InetAddress> {
         val host = hostname.lowercase().trim('[', ']')
         val answers = resolve(host)
         if (answers.isEmpty()) throw UnknownHostException(hostname)
-        val refused = RelayUrls.refusedAnswer(host, ownerTrusted(host)) { answers.map { it.hostAddress.orEmpty().substringBefore('%') } }
+        val trusted = ownerTrusted(host)
+        val texts = answers.map { it.hostAddress.orEmpty().substringBefore('%') }
+        val refused = RelayUrls.refusedAnswer(host, trusted) { texts }
+        if (!trusted && RelayUrls.refusedForPrivateAnswer(host, texts)) onPrivateRefusal(host)
         if (refused != null) throw UnknownHostException("relay name resolves to an address a relay may not use")
         return answers
     }

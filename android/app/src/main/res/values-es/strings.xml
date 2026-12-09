@@ -984,4 +984,8 @@ Se configura para arrancar en cada reinicio y luego muestra un id de nodo. Añá
     <string name="settings_legacy_sig_on">Aceptar firmas de solicitud antiguas</string>
     <string name="settings_legacy_sig_desc">Las personas con una versión anterior de Haven firman sus solicitudes a un relay que alojas de la forma antigua, más débil. Déjalo activado hasta que todos en tus círculos hayan actualizado. Empieza desactivado en Haven abierto por primera vez a partir del 1 de marzo de 2027.</string>
     <string name="settings_legacy_sig_default">Usar el valor predeterminado</string>
+    <string name="relay_unsure_title">Un relay para revisar</string>
+    <string name="relay_unsure_text">No pudimos saber cómo se añadió este relay. Toca para seguir usándolo en tu red doméstica.</string>
+    <string name="relay_unsure_keep">Seguir usándolo</string>
+    <string name="relay_unsure_leave">Dejarlo como está</string>
 </resources>

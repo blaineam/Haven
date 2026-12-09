@@ -118,9 +118,15 @@ object RelayUrls {
         fun interfaceDerpOk(url: String, ownerAdded: Boolean): Boolean
         fun interfaceTurnOk(url: String, ownerAdded: Boolean): Boolean
         /** One-time upgrade rule for a relay saved before entries recorded who added them: keep owner
-         *  trust only when a stored address fails the public-https rule (an announcement could not have
-         *  taught it). */
+         *  trust only when a stored address fails the public-https rule or is a Tailscale name (an
+         *  announcement could not have taught it). */
         fun legacyKeepsOwnerTrust(httpUrls: List<String>, derpUrl: String, turnUrls: List<String>): Boolean
+        /** For an entry that lost owner trust in that upgrade: is its provenance really unknown (a
+         *  public-looking DNS name)? It is then marked unsure and the owner is asked once if a connection
+         *  is later refused for a private answer. */
+        fun legacyNeedsDecision(httpUrls: List<String>, derpUrl: String, turnUrls: List<String>): Boolean
+        /** Is [ip] refused for an ordinary name only because it is a private or tailnet address? */
+        fun dnsAnswerNeedsOwner(name: String, ip: String): Boolean
         /** May a connection made for the NAME [name] go to the resolved address [ip]? */
         fun dnsAnswerOk(name: String, ip: String, ownerTrusted: Boolean): Boolean
     }
@@ -134,6 +140,9 @@ object RelayUrls {
         override fun interfaceTurnOk(url: String, ownerAdded: Boolean) = uniffi.haven_ffi.relayInterfaceTurnOk(url, ownerAdded)
         override fun legacyKeepsOwnerTrust(httpUrls: List<String>, derpUrl: String, turnUrls: List<String>) =
             uniffi.haven_ffi.relayLegacyEntryKeepsOwnerTrust(httpUrls, derpUrl, turnUrls)
+        override fun legacyNeedsDecision(httpUrls: List<String>, derpUrl: String, turnUrls: List<String>) =
+            uniffi.haven_ffi.relayLegacyEntryNeedsOwnerDecision(httpUrls, derpUrl, turnUrls)
+        override fun dnsAnswerNeedsOwner(name: String, ip: String) = uniffi.haven_ffi.relayDnsAnswerNeedsOwner(name, ip)
         override fun dnsAnswerOk(name: String, ip: String, ownerTrusted: Boolean) = uniffi.haven_ffi.relayDnsAnswerOk(name, ip, ownerTrusted)
     }
 
@@ -176,6 +185,20 @@ object RelayUrls {
     fun refusedAnswer(host: String, ownerTrusted: Boolean, resolve: (String) -> List<String>): String? {
         if (isIpLiteral(host)) return null
         return resolve(host).firstOrNull { !announcePolicy.dnsAnswerOk(host, it, ownerTrusted) }
+    }
+
+    /** True when some answer for [host] is refused only because it is a private or tailnet address. */
+    fun refusedForPrivateAnswer(host: String, answers: List<String>): Boolean =
+        !isIpLiteral(host) && answers.any { announcePolicy.dnsAnswerNeedsOwner(host.lowercase(), it) }
+
+    /** The owner's one question: an entry an upgrade could not place, that is not the owner's, whose name
+     *  (any stored address) has since been refused for a private or tailnet answer. */
+    fun awaitsOwnerDecision(e: HavenNet.RelayEntry, refusedHosts: Set<String>): Boolean {
+        if (!e.ownerTrustUnsure || e.ownerAdded || !e.active) return false
+        return (e.httpUrls + e.derpUrl + e.turnUrls).any { u ->
+            val h = runCatching { java.net.URI(u).host }.getOrNull()?.lowercase() ?: return@any false
+            h in refusedHosts
+        }
     }
 
     fun announcedOnly(urls: List<String>, alreadyHeld: List<String> = emptyList()): List<String> =

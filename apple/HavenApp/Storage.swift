@@ -837,6 +837,38 @@ struct RelayRetentionControls: View {
     }
 }
 
+/// The one question about a relay an upgrade could not place: its name resolves to a private or
+/// tailnet address here, and nothing saved says whether the owner or only a circle added it. Shown
+/// only for those relays; either answer settles it.
+struct RelayOwnerDecisionSection: View {
+    @ObservedObject private var store = RelayMailboxStore.shared
+
+    var body: some View {
+        let asked = store.entriesAwaitingOwnerDecision()
+        if !asked.isEmpty {
+            Section {
+                ForEach(asked) { entry in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(entry.name.isEmpty ? "\(entry.hex.prefix(12))…" : entry.name)
+                            .font(.subheadline.weight(.semibold))
+                        Text("We could not tell how this relay was added. Tap to keep using it on your home network.")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 12) {
+                            Button("Keep using it") { store.resolveOwnerDecision(entry.hex, keep: true) }
+                                .buttonStyle(.borderedProminent).tint(HavenTheme.pink)
+                            Button("Leave it as it is") { store.resolveOwnerDecision(entry.hex, keep: false) }
+                                .buttonStyle(.borderless)
+                        }
+                        .font(.caption)
+                    }
+                    .padding(.vertical, 2)
+                }
+            } header: { Text("A relay to check") }
+        }
+    }
+}
+
 /// The older request signature on the relay this device hosts: the owner's switch. It starts on for an
 /// install that existed before 2027-03-01 and off for one first run after it; "Use the default" clears
 /// the owner's choice.
@@ -874,6 +906,7 @@ struct RelaysView: View {
         ZStack {
             HavenBackground()
             Form {
+                RelayOwnerDecisionSection()
                 // This-device relay toggle: the zero-setup path that makes this device a relay.
                 Section {
                     Toggle(isOn: Binding(get: { relay.enabled }, set: { relay.setEnabled($0) })) {

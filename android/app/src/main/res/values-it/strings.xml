@@ -978,4 +978,8 @@
     <string name="settings_legacy_sig_on">Accetta le firme delle richieste precedenti</string>
     <string name="settings_legacy_sig_desc">Chi usa una versione precedente di Haven firma le richieste a un relay che ospiti nel modo precedente, più debole. Lascialo attivo finché tutti nei tuoi cerchi non hanno aggiornato. Parte disattivato in Haven avviato per la prima volta dal 1° marzo 2027.</string>
     <string name="settings_legacy_sig_default">Usa il valore predefinito</string>
+    <string name="relay_unsure_title">Un relay da controllare</string>
+    <string name="relay_unsure_text">Non siamo riusciti a capire come è stato aggiunto questo relay. Tocca per continuare a usarlo nella tua rete domestica.</string>
+    <string name="relay_unsure_keep">Continua a usarlo</string>
+    <string name="relay_unsure_leave">Lascialo così</string>
 </resources>

@@ -978,4 +978,8 @@
     <string name="settings_legacy_sig_on">古いリクエスト署名を受け付ける</string>
     <string name="settings_legacy_sig_desc">古いバージョンの Haven を使っている人は、あなたがホストするリレーへのリクエストに、古い（より弱い）方式で署名します。サークルの全員が更新するまでオンのままにしてください。2027年3月1日以降に初めて起動した Haven では、最初からオフです。</string>
     <string name="settings_legacy_sig_default">既定に戻す</string>
+    <string name="relay_unsure_title">確認が必要なリレー</string>
+    <string name="relay_unsure_text">このリレーがどのように追加されたか確認できませんでした。タップすると、自宅のネットワークで引き続き使えます。</string>
+    <string name="relay_unsure_keep">引き続き使う</string>
+    <string name="relay_unsure_leave">そのままにする</string>
 </resources>

@@ -276,8 +276,22 @@ struct StandInAnnouncePolicy: RelayAnnounceTrust.AnnouncePolicy {
               let h = host("turn://" + url.drop(while: { $0 != ":" }).dropFirst().split(separator: "?")[0]), !neverTaught(h) else { return false }
         return ownerAdded || isPublic(h)
     }
+    private func isTailnetName(_ u: String) -> Bool {
+        let h = (host(u) ?? host("turn://" + u.drop(while: { $0 != ":" }).dropFirst().split(separator: "?")[0]) ?? "")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        return h.hasSuffix(".ts.net")
+    }
     func legacyKeepsOwnerTrust(httpUrls: [String], derpUrl: String, turnUrls: [String]) -> Bool {
-        httpUrls.contains { !urlOk($0, alreadyHeld: []) } || (!derpUrl.isEmpty && !derpOk(derpUrl)) || turnUrls.contains { !turnOk($0) }
+        httpUrls.contains { !urlOk($0, alreadyHeld: []) || isTailnetName($0) }
+            || (!derpUrl.isEmpty && (!derpOk(derpUrl) || isTailnetName(derpUrl)))
+            || turnUrls.contains { !turnOk($0) || isTailnetName($0) }
+    }
+    func legacyNeedsDecision(httpUrls: [String], derpUrl: String, turnUrls: [String]) -> Bool {
+        if legacyKeepsOwnerTrust(httpUrls: httpUrls, derpUrl: derpUrl, turnUrls: turnUrls) { return false }
+        return (httpUrls + [derpUrl]).compactMap { host($0) }.contains { h in !h.contains(":") && !h.allSatisfy { $0.isNumber || $0 == "." } }
+    }
+    func dnsAnswerNeedsOwner(name: String, ip: String) -> Bool {
+        ip.hasPrefix("10.") || ip.hasPrefix("192.168.") || ip.hasPrefix("fd") || ip.hasPrefix("fc") || ip.hasPrefix("100.")
     }
     func dnsAnswerOk(name: String, ip: String, ownerTrusted: Bool) -> Bool {
         if ip.hasPrefix("127.") || ip == "::1" { return ownerTrusted || name == "localhost" }
@@ -564,6 +578,37 @@ final class RelayProvenanceTests: XCTestCase {
         XCTAssertTrue(settled(nil, [], turn: ["turn:192.168.1.20:3478"]))
         XCTAssertTrue(settled(true, ["https://relay.example.org:8443"]), "an explicit choice is never re-derived")
         XCTAssertFalse(settled(false, ["http://192.168.1.20:8674"]))
+    }
+
+    func testATypedTailnetNameKeepsOwnerTrustAndAPublicNameIsMarkedUnsureNotTrusted() {
+        XCTAssertTrue(settled(nil, ["https://nas.tail1234.ts.net:8443"]), "a typed MagicDNS relay keeps working")
+        XCTAssertTrue(settled(nil, [], derp: "https://nas.tail1234.ts.net"))
+        XCTAssertFalse(settled(nil, ["https://nas.example.org:8443"]), "a public-looking name cannot be told from an announcement")
+        let unsure = { (urls: [String]) in
+            RelayAnnounceTrust.settledOwnerTrustUnsure(ownerAdded: self.settled(nil, urls), httpUrls: urls, derpUrl: "", turnUrls: [])
+        }
+        XCTAssertTrue(unsure(["https://nas.example.org:8443"]), "it is marked, so the owner can be asked if it matters")
+        XCTAssertFalse(unsure(["https://nas.tail1234.ts.net:8443"]), "trust kept: nothing to ask")
+        XCTAssertFalse(unsure(["http://192.168.1.20:8674"]))
+        XCTAssertFalse(unsure([]))
+    }
+
+    func testTheOwnerIsAskedOnlyForAnUnsureRelayWhoseNameWasRefusedForAPrivateAnswer() {
+        let url = ["https://nas.example.org:8443"]
+        let refused: Set<String> = ["nas.example.org"]
+        func asks(unsure: Bool = true, owner: Bool = false, active: Bool = true, refused: Set<String>) -> Bool {
+            RelayAnnounceTrust.awaitsOwnerDecision(unsure: unsure, ownerAdded: owner, active: active, urls: url, refusedHosts: refused)
+        }
+        XCTAssertTrue(asks(refused: refused))
+        XCTAssertFalse(asks(refused: []), "nothing refused yet: not asked")
+        XCTAssertFalse(asks(refused: ["other.example.org"]))
+        XCTAssertFalse(asks(unsure: false, refused: refused), "an announced relay with a known origin is never asked about")
+        XCTAssertFalse(asks(owner: true, refused: refused), "already the owner's")
+        XCTAssertFalse(asks(active: false, refused: refused))
+        // The signal itself: only a private / tailnet answer counts, a public one does not, and an IP literal is not a name.
+        XCTAssertTrue(RelayAnnounceTrust.refusedForPrivateAnswer(host: "nas.example.org", answers: ["8.8.8.8", "192.168.1.9"]))
+        XCTAssertFalse(RelayAnnounceTrust.refusedForPrivateAnswer(host: "nas.example.org", answers: ["8.8.8.8"]))
+        XCTAssertFalse(RelayAnnounceTrust.refusedForPrivateAnswer(host: "192.168.1.9", answers: ["192.168.1.9"]))
     }
 
     func testAnAnnouncedRelayNeverGainsPrivateAddressPrivileges() {

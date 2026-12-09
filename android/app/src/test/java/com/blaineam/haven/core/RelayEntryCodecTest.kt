@@ -73,4 +73,41 @@ class RelayEntryCodecTest {
         assertFalse(settled.getBoolean("ownerAdded"))
         assertFalse(RelayEntryCodec.decode(settled, nowMs = 1).ownerAdded)
     }
+
+    @Test fun a_typed_tailnet_name_keeps_trust_and_a_public_name_is_marked_unsure_not_trusted() {
+        TestAnnouncePolicy.install()
+        fun legacy(vararg urls: String) = JSONObject().put("hex", hex).put("httpUrls", JSONArray(urls.toList()))
+        // A MagicDNS name looks public but only resolves in a tailnet: the owner typed it, so it keeps working.
+        val tail = RelayEntryCodec.decode(legacy("https://nas.tail1234.ts.net:8443"), nowMs = 1)
+        assertTrue(tail.ownerAdded); assertFalse(tail.ownerTrustUnsure)
+        // A public-looking name cannot be told from an announcement: announced, but marked so the owner can be asked.
+        val named = RelayEntryCodec.decode(legacy("https://nas.example.org:8443"), nowMs = 1)
+        assertFalse(named.ownerAdded); assertTrue(named.ownerTrustUnsure)
+        // Neither flag is guessed for a LAN address (trusted) or an entry with no address.
+        assertFalse(RelayEntryCodec.decode(legacy("http://192.168.1.20:8674"), nowMs = 1).ownerTrustUnsure)
+        assertFalse(RelayEntryCodec.decode(JSONObject().put("hex", hex), nowMs = 1).ownerTrustUnsure)
+        // Settled once: the flags are written, and a reload keeps them without re-deriving.
+        val saved = RelayEntryCodec.encode(named)
+        assertTrue(saved.getBoolean("ownerTrustUnsure")); assertFalse(saved.getBoolean("ownerAdded"))
+        assertTrue(RelayEntryCodec.decode(saved, nowMs = 1).ownerTrustUnsure)
+        // An explicit record never has the flag re-derived from its addresses.
+        assertFalse(RelayEntryCodec.decode(RelayEntryCodec.encode(named.copy(ownerTrustUnsure = false)), nowMs = 1).ownerTrustUnsure)
+        // A relay announced after the upgrade with a MagicDNS name is a plain announced entry: no trust, no flag.
+        val announced = RelayEntryCodec.decode(RelayEntryCodec.encode(full.copy(ownerAdded = false, ownerTrustUnsure = false, httpUrls = listOf("https://other.tail9.ts.net"))), nowMs = 1)
+        assertFalse(announced.ownerAdded); assertFalse(announced.ownerTrustUnsure)
+    }
+
+    @Test fun the_owner_is_asked_only_for_an_unsure_relay_whose_name_was_refused_for_a_private_answer() {
+        TestAnnouncePolicy.install()
+        val e = full.copy(ownerAdded = false, ownerTrustUnsure = true, active = true, httpUrls = listOf("https://nas.example.org:8443"))
+        assertTrue(RelayUrls.awaitsOwnerDecision(e, setOf("nas.example.org")))
+        assertFalse("nothing refused yet", RelayUrls.awaitsOwnerDecision(e, emptySet()))
+        assertFalse(RelayUrls.awaitsOwnerDecision(e, setOf("other.example.org")))
+        assertFalse(RelayUrls.awaitsOwnerDecision(e.copy(ownerTrustUnsure = false), setOf("nas.example.org")))
+        assertFalse("already the owner's", RelayUrls.awaitsOwnerDecision(e.copy(ownerAdded = true), setOf("nas.example.org")))
+        assertFalse(RelayUrls.awaitsOwnerDecision(e.copy(active = false), setOf("nas.example.org")))
+        assertTrue(RelayUrls.refusedForPrivateAnswer("nas.example.org", listOf("8.8.8.8", "192.168.1.9")))
+        assertFalse(RelayUrls.refusedForPrivateAnswer("nas.example.org", listOf("8.8.8.8")))
+        assertFalse("an IP literal is not a name", RelayUrls.refusedForPrivateAnswer("192.168.1.9", listOf("192.168.1.9")))
+    }
 }

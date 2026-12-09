@@ -66,9 +66,15 @@ enum RelayAnnounceTrust {
         func interfaceDerpOk(_ url: String, ownerAdded: Bool) -> Bool
         func interfaceTurnOk(_ url: String, ownerAdded: Bool) -> Bool
         /// One-time upgrade rule for a relay saved before entries recorded who added them: keep owner
-        /// trust only when a stored address fails the public-https rule (an announcement could not
-        /// have taught it).
+        /// trust only when a stored address fails the public-https rule or is a Tailscale name (an
+        /// announcement could not have taught it).
         func legacyKeepsOwnerTrust(httpUrls: [String], derpUrl: String, turnUrls: [String]) -> Bool
+        /// For an entry that lost owner trust in that upgrade: is its provenance really unknown (it is
+        /// addressed by a public-looking DNS name)? It is then marked unsure, and the owner is asked once
+        /// if a connection to it is later refused for a private answer.
+        func legacyNeedsDecision(httpUrls: [String], derpUrl: String, turnUrls: [String]) -> Bool
+        /// Is `ip` refused for an ordinary name only because it is a private or tailnet address?
+        func dnsAnswerNeedsOwner(name: String, ip: String) -> Bool
         /// May a connection made for the NAME `name` go to the resolved address `ip`?
         func dnsAnswerOk(name: String, ip: String, ownerTrusted: Bool) -> Bool
     }
@@ -81,6 +87,8 @@ enum RelayAnnounceTrust {
         func interfaceDerpOk(_ url: String, ownerAdded: Bool) -> Bool { false }
         func interfaceTurnOk(_ url: String, ownerAdded: Bool) -> Bool { false }
         func legacyKeepsOwnerTrust(httpUrls: [String], derpUrl: String, turnUrls: [String]) -> Bool { false }
+        func legacyNeedsDecision(httpUrls: [String], derpUrl: String, turnUrls: [String]) -> Bool { false }
+        func dnsAnswerNeedsOwner(name: String, ip: String) -> Bool { false }
         func dnsAnswerOk(name: String, ip: String, ownerTrusted: Bool) -> Bool { false }
         #else
         func urlOk(_ url: String, alreadyHeld: [String]) -> Bool { relayAnnounceUrlOk(url: url, alreadyHeld: alreadyHeld) }
@@ -92,6 +100,10 @@ enum RelayAnnounceTrust {
         func legacyKeepsOwnerTrust(httpUrls: [String], derpUrl: String, turnUrls: [String]) -> Bool {
             relayLegacyEntryKeepsOwnerTrust(httpUrls: httpUrls, derpUrl: derpUrl, turnUrls: turnUrls)
         }
+        func legacyNeedsDecision(httpUrls: [String], derpUrl: String, turnUrls: [String]) -> Bool {
+            relayLegacyEntryNeedsOwnerDecision(httpUrls: httpUrls, derpUrl: derpUrl, turnUrls: turnUrls)
+        }
+        func dnsAnswerNeedsOwner(name: String, ip: String) -> Bool { relayDnsAnswerNeedsOwner(name: name, ip: ip) }
         func dnsAnswerOk(name: String, ip: String, ownerTrusted: Bool) -> Bool { relayDnsAnswerOk(name: name, ip: ip, ownerTrusted: ownerTrusted) }
         #endif
     }
@@ -106,6 +118,28 @@ enum RelayAnnounceTrust {
     static func settledOwnerAdded(stored: Bool?, httpUrls: [String], derpUrl: String, turnUrls: [String]) -> Bool {
         if let stored { return stored }
         return announcePolicy.legacyKeepsOwnerTrust(httpUrls: httpUrls, derpUrl: derpUrl, turnUrls: turnUrls)
+    }
+
+    /// Whether an entry the upgrade turned into an announced relay should be marked "unsure": its address
+    /// is a public-looking DNS name, which an announcement and a split-horizon home network both explain.
+    /// It does nothing unless a connection to it is later refused for a private answer.
+    static func settledOwnerTrustUnsure(ownerAdded: Bool, httpUrls: [String], derpUrl: String, turnUrls: [String]) -> Bool {
+        !ownerAdded && announcePolicy.legacyNeedsDecision(httpUrls: httpUrls, derpUrl: derpUrl, turnUrls: turnUrls)
+    }
+
+    /// The owner's one question: an entry an upgrade could not place (`unsure`), that is not the owner's, and
+    /// whose name (any stored address) has since been refused for a private or tailnet answer.
+    static func awaitsOwnerDecision(unsure: Bool, ownerAdded: Bool, active: Bool, urls: [String], refusedHosts: Set<String>) -> Bool {
+        guard unsure, !ownerAdded, active else { return false }
+        return urls.contains { u in
+            guard let h = URL(string: u)?.host?.lowercased() else { return false }
+            return refusedHosts.contains(h)
+        }
+    }
+
+    /// True when some answer for `host` is refused only because it is a private or tailnet address.
+    static func refusedForPrivateAnswer(host: String, answers: [String]) -> Bool {
+        !isIpLiteral(host) && answers.contains { announcePolicy.dnsAnswerNeedsOwner(name: host.lowercased(), ip: $0) }
     }
 
     /// May this relay go in a frame 37 (the account's own devices)? Only a relay the owner added: one

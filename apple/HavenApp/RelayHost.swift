@@ -1320,6 +1320,12 @@ struct RelayEntry: Codable, Identifiable, Equatable {
     /// by what the entry stores (an address a circle announcement could not have taught keeps owner
     /// trust; everything else becomes an announced relay). Until then nil counts as NOT owner-added.
     var ownerAdded: Bool?
+    /// Set by the upgrade settle for an entry that lost owner trust but whose provenance is really unknown
+    /// (a public-looking DNS name: an announcement or a split-horizon home network could both explain it).
+    /// It does nothing by itself: only if a connection to the relay is later refused because the name
+    /// resolves to a private or tailnet address is the owner asked, once, whether to keep using it on
+    /// their home network. nil / false = nothing to ask.
+    var ownerTrustUnsure: Bool?
     var id: String { hex }
     var isOwnerAdded: Bool { ownerAdded ?? false }
 }
@@ -1521,6 +1527,10 @@ final class RelayMailboxStore: ObservableObject {
         for (hex, var e) in entries where e.ownerAdded == nil {
             e.ownerAdded = RelayAnnounceTrust.settledOwnerAdded(stored: nil, httpUrls: e.httpUrls ?? [],
                                                                 derpUrl: e.derpUrl ?? "", turnUrls: e.turnUrls ?? [])
+            if RelayAnnounceTrust.settledOwnerTrustUnsure(ownerAdded: e.ownerAdded ?? false, httpUrls: e.httpUrls ?? [],
+                                                          derpUrl: e.derpUrl ?? "", turnUrls: e.turnUrls ?? []) {
+                e.ownerTrustUnsure = true
+            }
             out[hex] = e
             changed = true
         }
@@ -1682,10 +1692,49 @@ final class RelayMailboxStore: ObservableObject {
     /// The owner added this relay themselves (typed, scanned, hosted here): see `RelayEntry.ownerAdded`.
     func markOwnerAdded(_ hex: String) {
         ensureEntry(hex, activate: true)
-        guard var e = entries[hex], e.ownerAdded != true else { return }
+        guard var e = entries[hex], e.ownerAdded != true || e.ownerTrustUnsure != nil else { return }
         e.ownerAdded = true
+        e.ownerTrustUnsure = nil
         entries[hex] = e
         persistEntries()
+    }
+
+    // MARK: A relay an upgrade could not place
+
+    /// Hosts whose DNS answer was refused only because it was a private or tailnet address, since the app
+    /// started. Memory only: it tells "a relay name this device could not use at home" apart from every
+    /// other failure.
+    @Published private(set) var privateRefusedHosts: Set<String> = []
+
+    func notePrivateRefusal(_ host: String) {
+        let h = host.lowercased()
+        guard privateRefusedHosts.count < 256, !privateRefusedHosts.contains(h) else { return }
+        privateRefusedHosts.insert(h)
+    }
+
+    /// The relays the upgrade could not place whose name has since been refused for a private answer:
+    /// the owner's one question ("we could not tell how this relay was added").
+    func entriesAwaitingOwnerDecision() -> [RelayEntry] {
+        Self.entriesAwaitingOwnerDecision(entries, refusedHosts: privateRefusedHosts)
+    }
+
+    nonisolated static func entriesAwaitingOwnerDecision(_ entries: [String: RelayEntry], refusedHosts: Set<String>) -> [RelayEntry] {
+        entries.values.filter { e in
+            RelayAnnounceTrust.awaitsOwnerDecision(
+                unsure: e.ownerTrustUnsure == true, ownerAdded: e.ownerAdded == true, active: e.active,
+                urls: (e.httpUrls ?? []) + [e.derpUrl ?? ""] + (e.turnUrls ?? []), refusedHosts: refusedHosts)
+        }.sorted { $0.hex < $1.hex }
+    }
+
+    /// The owner's answer: keep it (their relay, a private or tailnet answer is then fine) or leave it as an
+    /// announced relay. Either way it is not asked about again.
+    func resolveOwnerDecision(_ hex: String, keep: Bool) {
+        guard var e = entries[hex] else { return }
+        if keep { e.ownerAdded = true }
+        e.ownerTrustUnsure = nil
+        entries[hex] = e
+        persistEntries()
+        Self.refreshHavenFabric()
     }
 
     /// Decide and apply the legacy request-signature setting before the hosted relay serves: the owner's

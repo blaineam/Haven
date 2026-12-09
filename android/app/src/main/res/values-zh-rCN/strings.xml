@@ -978,4 +978,8 @@
     <string name="settings_legacy_sig_on">接受旧版请求签名</string>
     <string name="settings_legacy_sig_desc">使用旧版 Haven 的人会以较旧、较弱的方式为发往你托管的 relay 的请求签名。在圈子里的每个人都更新之前，请保持开启。2027 年 3 月 1 日或之后首次运行的 Haven 默认关闭。</string>
     <string name="settings_legacy_sig_default">使用默认设置</string>
+    <string name="relay_unsure_title">需要确认的中继</string>
+    <string name="relay_unsure_text">我们无法确定此中继是如何添加的。轻点即可在您的家庭网络中继续使用。</string>
+    <string name="relay_unsure_keep">继续使用</string>
+    <string name="relay_unsure_leave">保持现状</string>
 </resources>

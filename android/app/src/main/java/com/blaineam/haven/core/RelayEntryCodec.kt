@@ -25,6 +25,7 @@ internal object RelayEntryCodec {
         if (e.turnUrls.isNotEmpty()) put("turnUrls", JSONArray(e.turnUrls))
         if (e.turnUser.isNotEmpty()) put("turnUser", e.turnUser)
         if (e.turnPass.isNotEmpty()) put("turnPass", e.turnPass)
+        if (e.ownerTrustUnsure) put("ownerTrustUnsure", true)
         put("ownerAdded", e.ownerAdded)   // always written: an absent key marks an entry from before this field, settled once on decode
     }
 
@@ -38,8 +39,10 @@ internal object RelayEntryCodec {
         // An entry saved before provenance was recorded may have come from a circle announcement. It
         // keeps owner trust only when an address it stores could NOT have been taught by one (a LAN,
         // tailnet, plain-http or bare-name address: only the owner typed, scanned or hosted those).
-        // Every other legacy entry is an announced relay; a public https relay loses nothing by that.
-        // The next save writes the explicit flag, so this runs once per entry.
+        // A Tailscale name (`*.ts.net`) counts as typed too. Every other legacy entry becomes an announced
+        // relay; one addressed only by a public-looking DNS name cannot be told apart from a home-network
+        // relay, so it is marked unsure and the owner is asked once if its name is ever refused for a
+        // private answer. The next save writes the explicit flags, so this runs once per entry.
         val ownerAdded = if (o.has("ownerAdded")) o.optBoolean("ownerAdded", false)
         else RelayUrls.announcePolicy.legacyKeepsOwnerTrust(httpUrls, derpUrl, turnUrls)
         return HavenNet.RelayEntry(
@@ -56,6 +59,8 @@ internal object RelayEntryCodec {
             turnUser = o.optString("turnUser", ""),
             turnPass = o.optString("turnPass", ""),
             ownerAdded = ownerAdded,
+            ownerTrustUnsure = if (o.has("ownerAdded")) o.optBoolean("ownerTrustUnsure", false)
+            else !ownerAdded && RelayUrls.announcePolicy.legacyNeedsDecision(httpUrls, derpUrl, turnUrls),
         )
     }
 

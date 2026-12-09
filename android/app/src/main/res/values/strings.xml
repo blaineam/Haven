@@ -1019,4 +1019,8 @@
     <string name="settings_legacy_sig_on">Accept older request signatures</string>
     <string name="settings_legacy_sig_desc">People on an older version of Haven sign their requests to a relay you host the older, weaker way. Leave this on until everyone in your circles has updated. It starts off for Haven first run on or after March 1, 2027.</string>
     <string name="settings_legacy_sig_default">Use the default</string>
+    <string name="relay_unsure_title">A relay to check</string>
+    <string name="relay_unsure_text">We could not tell how this relay was added. Tap to keep using it on your home network.</string>
+    <string name="relay_unsure_keep">Keep using it</string>
+    <string name="relay_unsure_leave">Leave it as it is</string>
 </resources>

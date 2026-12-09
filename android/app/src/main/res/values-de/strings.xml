@@ -978,4 +978,8 @@
     <string name="settings_legacy_sig_on">Ältere Anfragesignaturen akzeptieren</string>
     <string name="settings_legacy_sig_desc">Personen mit einer älteren Haven-Version signieren ihre Anfragen an ein Relay, das du betreibst, auf die ältere, schwächere Art. Lass das eingeschaltet, bis alle in deinen Kreisen aktualisiert haben. Bei Haven, das am oder nach dem 1. März 2027 zum ersten Mal gestartet wurde, ist es von Anfang an aus.</string>
     <string name="settings_legacy_sig_default">Standard verwenden</string>
+    <string name="relay_unsure_title">Ein Relay zum Prüfen</string>
+    <string name="relay_unsure_text">Wir konnten nicht feststellen, wie dieses Relay hinzugefügt wurde. Tippe, um es weiter in deinem Heimnetz zu verwenden.</string>
+    <string name="relay_unsure_keep">Weiter verwenden</string>
+    <string name="relay_unsure_leave">So lassen</string>
 </resources>

@@ -120,4 +120,17 @@ class RelayPinnedDnsTest {
         val conn = RelayConn("http://relay.example.org:9/k/x", dns).apply { connectTimeout = 1000; readTimeout = 1000 }
         try { conn.responseCode; fail("the name resolves to loopback") } catch (_: java.io.IOException) {}
     }
+
+    @Test fun aNameRefusedOnlyForAPrivateAnswerIsReportedSoTheOwnerCanBeAskedOnce() {
+        val seen = ArrayList<String>()
+        val lan = RelayPinnedDns(ownerTrusted = { false }, onPrivateRefusal = { seen.add(it) }, resolve = { listOf(ip("93.184.216.34"), ip("192.168.1.5")) })
+        try { lan.lookup("Nas.Example.org"); fail() } catch (_: UnknownHostException) {}
+        assertEquals(listOf("nas.example.org"), seen)
+        // Loopback or metadata is not the home-network signal, and a name the owner added is not refused at all.
+        val loop = RelayPinnedDns(ownerTrusted = { false }, onPrivateRefusal = { seen.add(it) }, resolve = { listOf(ip("127.0.0.1")) })
+        try { loop.lookup("evil.example.org"); fail() } catch (_: UnknownHostException) {}
+        val owner = RelayPinnedDns(ownerTrusted = { true }, onPrivateRefusal = { seen.add(it) }, resolve = { listOf(ip("192.168.1.5")) })
+        assertEquals(listOf(ip("192.168.1.5")), owner.lookup("nas.example.org"))
+        assertEquals(listOf("nas.example.org"), seen)
+    }
 }

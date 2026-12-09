@@ -1013,4 +1013,8 @@ O que já tentei:
     <string name="settings_legacy_sig_on">Aceitar assinaturas de solicitação antigas</string>
     <string name="settings_legacy_sig_desc">Quem usa uma versão mais antiga do Haven assina as solicitações a um relay que você hospeda do jeito antigo, mais fraco. Deixe ativado até que todos nos seus círculos tenham atualizado. Começa desativado no Haven aberto pela primeira vez a partir de 1º de março de 2027.</string>
     <string name="settings_legacy_sig_default">Usar o padrão</string>
+    <string name="relay_unsure_title">Um relay para conferir</string>
+    <string name="relay_unsure_text">Não conseguimos saber como este relay foi adicionado. Toque para continuar usando-o na sua rede doméstica.</string>
+    <string name="relay_unsure_keep">Continuar usando</string>
+    <string name="relay_unsure_leave">Deixar como está</string>
 </resources>

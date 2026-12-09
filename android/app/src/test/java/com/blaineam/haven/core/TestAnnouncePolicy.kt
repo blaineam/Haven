@@ -31,8 +31,16 @@ object TestAnnouncePolicy : RelayUrls.AnnouncePolicy {
         if (h == "localhost" || h.startsWith("127.") || h.startsWith("169.254.")) return false
         return ownerAdded || !bad(h)
     }
+    private fun tailnetName(u: String) = host(u)?.trimEnd('.')?.endsWith(".ts.net") == true
     override fun legacyKeepsOwnerTrust(httpUrls: List<String>, derpUrl: String, turnUrls: List<String>): Boolean =
-        httpUrls.any { !urlOk(it, emptyList()) } || (derpUrl.isNotBlank() && !derpOk(derpUrl)) || turnUrls.any { !turnOk(it) }
+        httpUrls.any { !urlOk(it, emptyList()) || tailnetName(it) } ||
+            (derpUrl.isNotBlank() && (!derpOk(derpUrl) || tailnetName(derpUrl))) || turnUrls.any { !turnOk(it) }
+    override fun legacyNeedsDecision(httpUrls: List<String>, derpUrl: String, turnUrls: List<String>): Boolean {
+        if (legacyKeepsOwnerTrust(httpUrls, derpUrl, turnUrls)) return false
+        return (httpUrls + derpUrl).mapNotNull { host(it) }.any { h -> !h.contains(":") && !h.all { it.isDigit() || it == '.' } }
+    }
+    override fun dnsAnswerNeedsOwner(name: String, ip: String): Boolean =
+        Regex("""^(10|192\.168|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\..*""").matches(ip) || ip.startsWith("fd") || ip.startsWith("fc")
     override fun dnsAnswerOk(name: String, ip: String, ownerTrusted: Boolean): Boolean {
         if (ip.startsWith("127.") || ip == "::1") return ownerTrusted || name == "localhost"
         if (ip.startsWith("169.254.") || ip.startsWith("0.") || ip.startsWith("fe80")) return false

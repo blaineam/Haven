@@ -920,6 +920,28 @@ private fun RelaysHubCard(context: android.content.Context) {
     var renaming by remember { mutableStateOf<String?>(null) }
     var renameText by remember { mutableStateOf("") }
 
+    // A relay an upgrade could not place, whose name this phone could not use at home: asked once.
+    val unsure = remember(relaysVersion) { HavenNet.relayOwnerDecisions() }
+    if (unsure.isNotEmpty()) {
+        Column(Modifier.fillMaxWidth().havenCard().padding(16.dp)) {
+            Text(stringResource(R.string.relay_unsure_title), color = HavenTheme.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            for (e in unsure) {
+                Spacer(Modifier.height(10.dp))
+                Text(e.name.ifBlank { e.hex.take(12) + "…" }, color = HavenTheme.textPrimary, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                Text(stringResource(R.string.relay_unsure_text), color = HavenTheme.textSecondary, fontSize = 12.sp)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { HavenNet.resolveRelayOwnerDecision(e.hex, keep = true) }) {
+                        Text(stringResource(R.string.relay_unsure_keep), color = HavenTheme.pink, fontSize = 13.sp)
+                    }
+                    TextButton(onClick = { HavenNet.resolveRelayOwnerDecision(e.hex, keep = false) }) {
+                        Text(stringResource(R.string.relay_unsure_leave), color = HavenTheme.textSecondary, fontSize = 13.sp)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+    }
+
     // This-device relay (the zero-setup path that makes this phone a relay).
     Column(Modifier.fillMaxWidth().havenCard().padding(16.dp)) {
         Text(stringResource(R.string.settings_this_device), color = HavenTheme.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)

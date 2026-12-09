@@ -507,6 +507,96 @@ fn legacy_relay_entries_migrate_to_owner_added_only_when_an_announcement_could_n
     assert!(Prefs::load(&paths).relay_owner_added(&"e".repeat(64)));
 }
 
+fn sa(s: &str) -> std::net::SocketAddr {
+    format!("{s}:0").parse().unwrap_or_else(|_| format!("[{s}]:0").parse().unwrap())
+}
+
+/// A relay the owner typed as a Tailscale MagicDNS name (it looks public, resolves to 100.x) keeps working
+/// after the upgrade; the same name on a relay that only an announcement introduced gains nothing.
+#[test]
+fn a_typed_tailnet_name_keeps_owner_trust_through_the_upgrade_and_an_announced_one_never_gains_it() {
+    use crate::relaydns::filter_answers;
+    let paths = tmp_paths();
+    const TS: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+    const SPLIT: &str = "2222222222222222222222222222222222222222222222222222222222222222";
+    let doc = serde_json::json!({
+        "relay_entries": {
+            TS: legacy_relay_entry(TS, &["https://nas.tail1234.ts.net:8443"]),
+            SPLIT: legacy_relay_entry(SPLIT, &["https://nas.home-example.org:8443"]),
+            R1: legacy_relay_entry(R1, &["https://announced.example:8443"]),
+        },
+        "relays": { "default": [TS, SPLIT, R1] },
+        "dm_read_seeded_at": 5
+    });
+    std::fs::write(paths.prefs_file(), serde_json::to_vec(&doc).unwrap()).unwrap();
+    let mut p = Prefs::load(&paths);
+    assert!(p.relay_owner_added(TS), "a typed MagicDNS relay keeps owner trust");
+    assert!(!p.relay_entries[TS].owner_trust_unsure);
+    assert!(p.owner_relay_hosts().contains("nas.tail1234.ts.net"));
+    // Its tailnet answer is allowed because the host is in the owner's set.
+    let owner_trusted = p.owner_relay_hosts().contains("nas.tail1234.ts.net");
+    assert_eq!(filter_answers("nas.tail1234.ts.net", vec![sa("100.101.102.103")], owner_trusted), vec![sa("100.101.102.103")]);
+
+    // A public-looking name with nothing to prove it: announced, but flagged so the owner can be asked.
+    assert!(!p.relay_owner_added(SPLIT) && p.relay_entries[SPLIT].owner_trust_unsure);
+    assert!(!p.relay_owner_added(R1) && p.relay_entries[R1].owner_trust_unsure);
+    assert!(filter_answers("nas.home-example.org", vec![sa("192.168.1.9")], false).is_empty());
+
+    // A relay announced AFTER the upgrade with a MagicDNS name is an announced relay: no trust, no flag.
+    const NEW: &str = "3333333333333333333333333333333333333333333333333333333333333333";
+    p.set_relay_http(NEW, vec!["https://other.tail9999.ts.net".into()], "t".into());
+    assert!(!p.relay_owner_added(NEW) && !p.relay_entries[NEW].owner_trust_unsure);
+    assert!(!p.owner_relay_hosts().contains("other.tail9999.ts.net"));
+    assert!(filter_answers("other.tail9999.ts.net", vec![sa("100.64.0.9")], false).is_empty());
+    assert!(p.owner_held_http_urls(NEW).is_empty());
+}
+
+/// The one question: a flagged relay is asked about only once its name has been refused for a private
+/// answer, and the answer settles it either way.
+#[test]
+fn an_unsure_relay_is_asked_about_only_after_a_private_refusal_and_the_answer_settles_it() {
+    use crate::relaydns::{filter_answers, private_refused_hosts};
+    let paths = tmp_paths();
+    const A: &str = "4444444444444444444444444444444444444444444444444444444444444444";
+    const B: &str = "5555555555555555555555555555555555555555555555555555555555555555";
+    let doc = serde_json::json!({
+        "relay_entries": {
+            A: legacy_relay_entry(A, &["https://nas.asked-example.net:8443"]),
+            B: legacy_relay_entry(B, &["https://public.fine-example.net:8443"]),
+        },
+        "relays": { "default": [A, B] },
+        "dm_read_seeded_at": 5
+    });
+    std::fs::write(paths.prefs_file(), serde_json::to_vec(&doc).unwrap()).unwrap();
+    let mut p = Prefs::load(&paths);
+    let refused = || private_refused_hosts();
+    assert!(!refused().contains("nas.asked-example.net"));
+    assert!(p.relays_awaiting_owner_decision(&refused()).is_empty(), "no refusal yet, nothing to ask");
+
+    // B resolves publicly (nothing refused); A resolves to the home network and is refused.
+    assert_eq!(filter_answers("public.fine-example.net", vec![sa("8.8.8.8")], false).len(), 1);
+    assert!(filter_answers("nas.asked-example.net", vec![sa("192.168.1.9")], false).is_empty());
+    let asked = p.relays_awaiting_owner_decision(&refused());
+    assert_eq!(asked.iter().map(|(h, _)| h.as_str()).collect::<Vec<_>>(), vec![A]);
+
+    // Leave it: still announced, never asked again.
+    let mut left = Prefs::load(&paths);
+    assert!(left.resolve_owner_decision(A, false));
+    assert!(!left.relay_owner_added(A) && !left.relay_entries[A].owner_trust_unsure);
+    assert!(left.relays_awaiting_owner_decision(&refused()).is_empty());
+    // Keep it: the owner's relay, so its private answer is allowed.
+    assert!(p.resolve_owner_decision(A, true));
+    assert!(p.relay_owner_added(A) && !p.relay_entries[A].owner_trust_unsure);
+    assert!(p.owner_relay_hosts().contains("nas.asked-example.net"));
+    assert!(p.relays_awaiting_owner_decision(&refused()).is_empty());
+    assert!(!p.resolve_owner_decision(&"9".repeat(64), true), "an unknown relay");
+
+    // The owner adding it themselves also clears the flag.
+    let mut q = Prefs::load(&paths);
+    q.mark_relay_owner_added(B);
+    assert!(!q.relay_entries[B].owner_trust_unsure);
+}
+
 #[test]
 fn a_deleted_legacy_relay_is_settled_the_same_way_before_it_is_restored() {
     let paths = tmp_paths();

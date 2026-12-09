@@ -7567,6 +7567,40 @@ impl Engine {
         *self.hosting.lock() = options;
     }
 
+    /// Relays an upgrade could not place (see [`RelayEntry::owner_trust_unsure`]) whose name this
+    /// device has since been refused for resolving to a private or tailnet address: the owner's one
+    /// question, `(hex, name)` each. Empty on a browser, which never resolves a name itself.
+    pub fn relay_owner_decisions(&self) -> Vec<(String, String)> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.prefs.lock().relays_awaiting_owner_decision(&crate::relaydns::private_refused_hosts())
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            Vec::new()
+        }
+    }
+
+    /// The owner's answer to [`Self::relay_owner_decisions`]: `keep` makes the relay theirs (a private
+    /// or tailnet answer is then fine), otherwise it stays an announced relay and is not asked about
+    /// again.
+    pub fn resolve_relay_owner_decision(self: &Arc<Self>, hex: &str, keep: bool) -> bool {
+        let hex = hex.trim().to_lowercase();
+        let ok = {
+            let mut p = self.prefs.lock();
+            let ok = p.resolve_owner_decision(&hex, keep);
+            if ok {
+                let _ = p.save(&self.paths);
+            }
+            ok
+        };
+        if ok {
+            self.refresh_haven_fabric();
+            self.emit_changed();
+        }
+        ok
+    }
+
     /// Offer (or stop offering) the web client from this device's hosted relay. Off by default.
     /// Takes effect at the next [`start_hosting`](Self::start_hosting).
     pub fn set_relay_web_access(&self, on: bool) {

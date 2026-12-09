@@ -338,16 +338,57 @@ pub fn interface_url_ok(url: &str, owner_added: bool) -> bool {
     if owner_added { owner_interface_url_ok(url) } else { announced_relay_url_ok(url) }
 }
 
-/// The one-time upgrade rule for a relay saved BEFORE a relay entry recorded who added it. Such an
-/// entry may have come from a circle announcement, so it keeps owner trust only when something it
-/// stores could NOT have been taught by an announcement: an address that fails the public-https rule
-/// (a LAN or tailnet address, plain http, a bare name) can only have been typed, scanned or hosted by
-/// the owner. An entry whose every address is a public https one loses nothing by being treated as
-/// announced, because a public https relay needs no owner trust. An entry with no address keeps none.
+/// The host (lower-case) of a stored relay address of any kind (http, https, `turn:`, `turns:`).
+pub fn stored_host(url: &str) -> Option<String> {
+    let t = url.trim();
+    if let Some((scheme, rest)) = t.split_once(':') {
+        if matches!(scheme.to_ascii_lowercase().as_str(), "turn" | "turns") && !rest.starts_with("//") {
+            return parse_url(&format!("turn://{}", rest.split('?').next().unwrap_or(""))).map(|p| p.host);
+        }
+    }
+    parse_url(t).map(|p| p.host)
+}
+
+/// A Tailscale MagicDNS name (`host.tailnet.ts.net`). It looks public but only ever resolves to a
+/// tailnet address, so a relay the owner typed with one is the owner's.
+pub fn is_tailnet_name(host: &str) -> bool {
+    let h = host.trim_end_matches('.').to_ascii_lowercase();
+    h.len() > ".ts.net".len() && h.ends_with(".ts.net")
+}
+
+/// The one-time upgrade rule for a relay saved BEFORE a relay entry recorded who added it. Nothing
+/// older records how an entry arrived, so the rule can only look at what is stored. Such an entry
+/// keeps owner trust when something it stores could NOT have been taught by an announcement: an
+/// address that fails the public-https rule (a LAN or tailnet address, plain http, a bare name, a
+/// `.local`-style name) can only have been typed, scanned or hosted by the owner, and so can a
+/// Tailscale MagicDNS name (`*.ts.net`), which only ever resolves inside a tailnet. An entry whose
+/// every address is a public-looking https DNS name is the one case that cannot be told apart: it may
+/// have been announced, or typed with a name that resolves privately at home (split-horizon DNS). It
+/// becomes an announced relay (see [`legacy_entry_needs_owner_decision`] for what the apps do when that
+/// turns out to matter). An entry with no address keeps no trust.
 pub fn legacy_entry_keeps_owner_trust(http_urls: &[String], derp_url: &str, turn_urls: &[String]) -> bool {
-    http_urls.iter().any(|u| !announced_relay_url_ok(u))
-        || (!derp_url.trim().is_empty() && !announced_derp_url_ok(derp_url))
-        || turn_urls.iter().any(|u| !announced_turn_url_ok(u))
+    http_urls.iter().any(|u| !announced_relay_url_ok(u) || stored_host(u).is_some_and(|h| is_tailnet_name(&h)))
+        || (!derp_url.trim().is_empty() && (!announced_derp_url_ok(derp_url) || stored_host(derp_url).is_some_and(|h| is_tailnet_name(&h))))
+        || turn_urls.iter().any(|u| !announced_turn_url_ok(u) || stored_host(u).is_some_and(|h| is_tailnet_name(&h)))
+}
+
+/// An entry the upgrade rule turned into an announced relay, but whose provenance is really unknown:
+/// it is addressed by a public-looking DNS NAME (an IP address that passes the public rule cannot be a
+/// private-network relay, and a name is the only way split-horizon DNS reaches a home network). The
+/// apps mark such an entry "unsure" and, only if a connection to it is later refused because the name
+/// resolved to a private or tailnet address ([`dns_answer_needs_owner`]), ask the owner once whether
+/// to keep using it on their home network.
+pub fn legacy_entry_needs_owner_decision(http_urls: &[String], derp_url: &str, turn_urls: &[String]) -> bool {
+    if legacy_entry_keeps_owner_trust(http_urls, derp_url, turn_urls) {
+        return false;
+    }
+    http_urls
+        .iter()
+        .map(String::as_str)
+        .chain(std::iter::once(derp_url).filter(|u| !u.trim().is_empty()))
+        .chain(turn_urls.iter().map(String::as_str))
+        .filter_map(stored_host)
+        .any(|h| classify_host(&h) == HostKind::Public && !h.contains(':') && !matches!(parse_ipv4_loose(h.trim_end_matches('.')), Ok(Some(_))))
 }
 
 /// DERP endpoint from an interface document.
@@ -358,6 +399,14 @@ pub fn interface_derp_ok(url: &str, owner_added: bool) -> bool {
 /// TURN URL from an interface document.
 pub fn interface_turn_ok(url: &str, owner_added: bool) -> bool {
     if owner_added { owner_turn_url_ok(url) } else { announced_turn_url_ok(url) }
+}
+
+/// What a DNS answer is, looking through a NAT64 address to the IPv4 address inside it.
+fn answer_kind(ip: std::net::IpAddr) -> HostKind {
+    match nat64_embedded_v4(ip) {
+        Some(v4) => ipv4_kind(v4),
+        None => classify_ip(ip),
+    }
 }
 
 /// The IPv4 address inside a NAT64 (`64:ff9b::/96`, RFC 6052) answer, if `ip` is one.
@@ -393,16 +442,20 @@ pub fn classify_ip(ip: std::net::IpAddr) -> HostKind {
 /// fine, anything else is refused exactly as the plain IPv4 address would be. Other transition
 /// ranges stay refused.
 pub fn dns_answer_ok(name: &str, ip: std::net::IpAddr, owner_trusted: bool) -> bool {
-    let kind = match nat64_embedded_v4(ip) {
-        Some(v4) => ipv4_kind(v4),
-        None => classify_ip(ip),
-    };
-    match kind {
+    match answer_kind(ip) {
         HostKind::Public => true,
         HostKind::Private | HostKind::Cgnat => owner_trusted,
         HostKind::Loopback => owner_trusted || name.eq_ignore_ascii_case("localhost"),
         _ => false,
     }
+}
+
+/// True when `ip` is refused for an ordinary name only because it is a private or tailnet address, and
+/// would be accepted for a relay the owner added: the signal that an entry which lost owner trust in the
+/// upgrade may be a home-network relay (see [`legacy_entry_needs_owner_decision`]).
+pub fn dns_answer_needs_owner(name: &str, ip: std::net::IpAddr) -> bool {
+    let _ = name;
+    matches!(answer_kind(ip), HostKind::Private | HostKind::Cgnat)
 }
 
 #[cfg(test)]
@@ -421,6 +474,35 @@ mod tests {
         assert!(legacy_entry_keeps_owner_trust(&v(&["https://relay.example.org:8443", "http://10.0.0.2:8674"]), "", &[]));
         assert!(legacy_entry_keeps_owner_trust(&[], "http://192.168.1.5:3340", &[]));
         assert!(legacy_entry_keeps_owner_trust(&[], "", &v(&["turn:192.168.1.5:3478"])));
+        // A Tailscale MagicDNS name looks public but only resolves inside a tailnet: typed by the owner.
+        assert!(legacy_entry_keeps_owner_trust(&v(&["https://host.tailnet-name.ts.net:8443"]), "", &[]));
+        assert!(legacy_entry_keeps_owner_trust(&v(&["https://Host.Tail1234.TS.NET."]), "", &[]));
+        assert!(legacy_entry_keeps_owner_trust(&[], "https://host.tail1234.ts.net", &[]));
+        assert!(legacy_entry_keeps_owner_trust(&[], "", &v(&["turn:host.tail1234.ts.net:3478"])));
+        // Only the exact suffix: a look-alike is an ordinary public name.
+        assert!(!legacy_entry_keeps_owner_trust(&v(&["https://ts.net"]), "", &[]));
+        assert!(!legacy_entry_keeps_owner_trust(&v(&["https://host.ts.net.example.org"]), "", &[]));
+        assert!(!legacy_entry_keeps_owner_trust(&v(&["https://nots.net.example.org", "https://hostts.net"]), "", &[]));
+    }
+
+    #[test]
+    fn a_legacy_public_name_is_flagged_for_a_decision_only_when_it_could_be_split_horizon() {
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(legacy_entry_needs_owner_decision(&v(&["https://nas.example.com"]), "", &[]));
+        assert!(legacy_entry_needs_owner_decision(&[], "https://derp.example.com", &[]));
+        // Trust kept, so nothing to decide; no address; or only a public IP literal.
+        assert!(!legacy_entry_needs_owner_decision(&v(&["https://host.tail1.ts.net"]), "", &[]));
+        assert!(!legacy_entry_needs_owner_decision(&v(&["http://192.168.1.5:8674"]), "", &[]));
+        assert!(!legacy_entry_needs_owner_decision(&[], "", &[]));
+        assert!(!legacy_entry_needs_owner_decision(&v(&["https://93.184.216.34"]), "", &[]));
+        // Only a private or tailnet answer is the signal; loopback, metadata and public answers are not.
+        let ip = |s: &str| s.parse::<std::net::IpAddr>().unwrap();
+        for yes in ["192.168.1.9", "10.0.0.2", "100.100.1.2", "fd00::5", "64:ff9b::c0a8:101"] {
+            assert!(dns_answer_needs_owner("nas.example.com", ip(yes)), "{yes}");
+        }
+        for no in ["8.8.8.8", "127.0.0.1", "169.254.169.254", "::1", "224.0.0.1"] {
+            assert!(!dns_answer_needs_owner("nas.example.com", ip(no)), "{no}");
+        }
     }
     use super::*;
 

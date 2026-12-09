@@ -34,8 +34,38 @@ fn owner_trusts(host: &str) -> bool {
     OWNER_HOSTS.read().ok().and_then(|g| g.as_ref().map(|s| s.contains(&host.to_ascii_lowercase()))).unwrap_or(false)
 }
 
+static PRIVATE_REFUSED: RwLock<Option<HashSet<String>>> = RwLock::new(None);
+
+/// Hosts (lower-case) whose DNS answer was refused only because it was a private or tailnet address,
+/// since this process started. Memory only; it lets the app tell "a relay name this device could not
+/// use at home" apart from every other failure (see `RelayEntry::owner_trust_unsure`).
+pub fn private_refused_hosts() -> HashSet<String> {
+    PRIVATE_REFUSED.read().ok().and_then(|g| g.clone()).unwrap_or_default()
+}
+
+fn note_private_refusal(host: &str) {
+    if let Ok(mut g) = PRIVATE_REFUSED.write() {
+        let set = g.get_or_insert_with(HashSet::new);
+        if set.len() < 256 {
+            set.insert(host.to_ascii_lowercase());
+        }
+    }
+}
+
+/// Forget a recorded refusal (after the owner answered about that host).
+pub fn clear_private_refusal(host: &str) {
+    if let Ok(mut g) = PRIVATE_REFUSED.write() {
+        if let Some(set) = g.as_mut() {
+            set.remove(&host.to_ascii_lowercase());
+        }
+    }
+}
+
 /// The answers a connection to `host` may use.
 pub fn filter_answers(host: &str, answers: Vec<SocketAddr>, owner_trusted: bool) -> Vec<SocketAddr> {
+    if !owner_trusted && answers.iter().any(|a| relayurl::dns_answer_needs_owner(host, a.ip())) {
+        note_private_refusal(host);
+    }
     answers.into_iter().filter(|a| relayurl::dns_answer_ok(host, a.ip(), owner_trusted)).collect()
 }
 

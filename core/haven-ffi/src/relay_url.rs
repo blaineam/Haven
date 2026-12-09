@@ -57,11 +57,27 @@ pub fn relay_interface_turn_ok(url: String, owner_added: bool) -> bool {
 
 /// The one-time upgrade rule for a relay saved before relay entries recorded who added them: keep
 /// owner trust only when a stored address could not have come from a circle announcement (it fails
-/// the public-https rule). Everything else becomes an announced relay. See
-/// `haven_p2p::relayurl::legacy_entry_keeps_owner_trust`.
+/// the public-https rule, or it is a Tailscale `*.ts.net` name). Everything else becomes an announced
+/// relay. See `haven_p2p::relayurl::legacy_entry_keeps_owner_trust`.
 #[uniffi::export]
 pub fn relay_legacy_entry_keeps_owner_trust(http_urls: Vec<String>, derp_url: String, turn_urls: Vec<String>) -> bool {
     relayurl::legacy_entry_keeps_owner_trust(&http_urls, &derp_url, &turn_urls)
+}
+
+/// For an entry that lost owner trust in that upgrade: is its provenance really unknown (it is addressed
+/// by a public-looking DNS name)? The app then marks it "unsure" and, only if a connection is later
+/// refused for a private answer ([`relay_dns_answer_needs_owner`]), asks the owner once. See
+/// `haven_p2p::relayurl::legacy_entry_needs_owner_decision`.
+#[uniffi::export]
+pub fn relay_legacy_entry_needs_owner_decision(http_urls: Vec<String>, derp_url: String, turn_urls: Vec<String>) -> bool {
+    relayurl::legacy_entry_needs_owner_decision(&http_urls, &derp_url, &turn_urls)
+}
+
+/// Is `ip` refused for an ordinary name only because it is a private or tailnet address (so a relay
+/// the owner added would be allowed it)? The evidence that a name belongs on the owner's network.
+#[uniffi::export]
+pub fn relay_dns_answer_needs_owner(name: String, ip: String) -> bool {
+    ip.trim_start_matches('[').trim_end_matches(']').parse::<std::net::IpAddr>().is_ok_and(|a| relayurl::dns_answer_needs_owner(&name, a))
 }
 
 /// The connect-time rule for a DNS NAME: may a connection made for `name` go to the resolved `ip`
@@ -104,5 +120,16 @@ mod tests {
         assert!(!relay_dns_answer_ok("nas.example.org".into(), "169.254.169.254".into(), true));
         assert!(relay_dns_answer_ok("relay.example.org".into(), "8.8.8.8".into(), false));
         assert!(!relay_dns_answer_ok("relay.example.org".into(), "not-an-ip".into(), false));
+        // An IPv6-only network's DNS64 answer for a public IPv4 relay is fine; one hiding loopback is not.
+        assert!(relay_dns_answer_ok("relay.example.org".into(), "64:ff9b::808:808".into(), false));
+        assert!(!relay_dns_answer_ok("relay.example.org".into(), "64:ff9b::7f00:1".into(), false));
+        // Tailscale names keep owner trust through the upgrade; a public name is flagged and asked about later.
+        assert!(relay_legacy_entry_keeps_owner_trust(vec!["https://nas.tail1.ts.net:8443".into()], String::new(), vec![]));
+        assert!(!relay_legacy_entry_keeps_owner_trust(vec!["https://nas.example.org".into()], String::new(), vec![]));
+        assert!(relay_legacy_entry_needs_owner_decision(vec!["https://nas.example.org".into()], String::new(), vec![]));
+        assert!(!relay_legacy_entry_needs_owner_decision(vec!["https://nas.tail1.ts.net".into()], String::new(), vec![]));
+        assert!(relay_dns_answer_needs_owner("nas.example.org".into(), "192.168.1.9".into()));
+        assert!(!relay_dns_answer_needs_owner("nas.example.org".into(), "127.0.0.1".into()));
+        assert!(!relay_dns_answer_needs_owner("nas.example.org".into(), "garbage".into()));
     }
 }

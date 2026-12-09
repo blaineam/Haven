@@ -789,6 +789,14 @@ pub struct CircleWebAccessDto {
     pub this_is_web: bool,
 }
 
+/// A relay the owner is asked about once: an upgrade could not tell how it was added and its name
+/// resolves to a private or tailnet address.
+#[derive(Serialize)]
+pub struct RelayDecisionDto {
+    pub hex: String,
+    pub name: String,
+}
+
 /// The legacy request-signature switch of the relay THIS device hosts.
 #[derive(Serialize)]
 pub struct LegacyAuthDto {
@@ -2003,6 +2011,17 @@ pub fn relay_web_access(engine: Eng) -> WebAccessDto {
 /// Turn web access on or off. Takes effect the next time hosting starts.
 pub fn set_relay_web_access(engine: Eng, on: bool) {
     engine.set_relay_web_access(on);
+}
+
+/// The relays waiting on "we could not tell how this relay was added". Usually empty.
+pub fn relay_owner_decisions(engine: Eng) -> Vec<RelayDecisionDto> {
+    engine.relay_owner_decisions().into_iter().map(|(hex, name)| RelayDecisionDto { hex, name }).collect()
+}
+
+/// Answer for one of them: `keep` = keep using it on this network (it becomes the owner's relay);
+/// otherwise leave it as an announced relay. Either way it is not asked about again.
+pub fn resolve_relay_owner_decision(engine: Eng, hex: String, keep: bool) -> bool {
+    engine.resolve_relay_owner_decision(&hex, keep)
 }
 
 /// Does the relay this device hosts accept the older (node-id-free) request signature?

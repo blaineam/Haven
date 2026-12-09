@@ -1282,6 +1282,36 @@ async fn a_relay_interface_marks_owner_added_only_on_the_signed_flag() {
 }
 
 
+/// The owner's one question about a relay an upgrade could not place: asked only after its name was
+/// refused for a private answer, answered through the command surface, and the answer sticks.
+#[tokio::test]
+async fn a_relay_an_upgrade_could_not_place_is_asked_about_once_through_the_commands() {
+    use crate::commands::{relay_owner_decisions, resolve_relay_owner_decision, Eng};
+    const SPLIT_RELAY: &str = "a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7";
+    let (p, _) = new_engine(249);
+    {
+        let mut prefs = p.prefs.lock();
+        prefs.set_relay_http(SPLIT_RELAY, vec!["https://nas.split-horizon-example.net:8443".into()], "t".into());
+        prefs.relay_entries.get_mut(SPLIT_RELAY).unwrap().owner_trust_unsure = true;
+    }
+    assert!(relay_owner_decisions(Eng(&p)).is_empty(), "nothing refused yet, nothing to ask");
+    // The connect-time guard refuses the home-network answer for this name.
+    let refused = crate::relaydns::filter_answers("nas.split-horizon-example.net", vec!["192.168.1.9:0".parse().unwrap()], false);
+    assert!(refused.is_empty());
+    let asked = relay_owner_decisions(Eng(&p));
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].hex, SPLIT_RELAY);
+    // Through the dispatcher, the way the desktop UI calls it.
+    let via = crate::commands::dispatch(Eng(&p), "relay_owner_decisions", &serde_json::Value::Null).await.unwrap();
+    assert_eq!(via[0]["hex"], SPLIT_RELAY);
+    let kept = crate::commands::dispatch(Eng(&p), "resolve_relay_owner_decision", &serde_json::json!({ "hex": SPLIT_RELAY, "keep": true })).await.unwrap();
+    assert_eq!(kept, serde_json::json!(true));
+    assert!(p.prefs.lock().relay_owner_added(SPLIT_RELAY));
+    assert!(p.prefs.lock().owner_relay_hosts().contains("nas.split-horizon-example.net"));
+    assert!(relay_owner_decisions(Eng(&p)).is_empty(), "answered: not asked again");
+    assert!(!resolve_relay_owner_decision(Eng(&p), "00".repeat(32), true), "an unknown relay");
+}
+
 /// The dated default of the legacy request signature follows the install date recorded at first run
 /// (not the date the hosted relay first started), the owner's switch beats it, and erasing an identity
 /// keeps the install date.

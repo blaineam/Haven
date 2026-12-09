@@ -191,6 +191,14 @@ pub struct RelayEntry {
     /// could not have taught it); every other one becomes an announced relay.
     #[serde(default = "owner_added_legacy")]
     pub owner_added: bool,
+    /// Set by the upgrade settle when an entry lost owner trust but its provenance is really unknown
+    /// (it is addressed by a public-looking DNS name, which an announcement or a split-horizon home
+    /// network could both explain). It does nothing by itself: only if a connection to the relay is
+    /// later refused because the name resolves to a private or tailnet address does the app ask the
+    /// owner, once, whether to keep using it on their home network. Cleared by that answer or by the
+    /// owner adding the relay themselves.
+    #[serde(default)]
+    pub owner_trust_unsure: bool,
 }
 
 /// The value of an entry saved before the field existed. Only the one-time provenance migration
@@ -989,6 +997,7 @@ impl Prefs {
                         turn_pass: String::new(),
                         // Known only because a circle lists it: not owner-added until the owner says so.
                         owner_added: false,
+                        owner_trust_unsure: false,
                         hex,
                     },
                 );
@@ -998,10 +1007,13 @@ impl Prefs {
 
     /// One-time: settle which relays saved before provenance was recorded are the owner's. They all
     /// load as owner-added (`owner_added_legacy`), which would promote every relay a circle ever
-    /// announced. An entry keeps owner trust only when an address it stores fails the public-https
-    /// rule, because only the owner could have typed, scanned or hosted such an address (a relay
-    /// this device hosts is marked again each time hosting starts). A public-https relay needs no
-    /// owner trust, so becoming "announced" costs it nothing. Returns true when it ran.
+    /// announced. An entry keeps owner trust when an address it stores fails the public-https rule or
+    /// is a Tailscale name (`*.ts.net`), because only the owner could have typed, scanned or hosted
+    /// one (a relay this device hosts is marked again each time hosting starts). Nothing older records
+    /// how an entry arrived, so an entry addressed only by a public-looking DNS name cannot be told
+    /// apart: it becomes an announced relay and is marked `owner_trust_unsure`, which asks the owner
+    /// once if its name is ever refused for resolving to a private or tailnet address. Returns true
+    /// when it ran.
     pub fn migrate_relay_owner_provenance(&mut self) -> bool {
         if self.relay_owner_migrated {
             return false;
@@ -1011,6 +1023,8 @@ impl Prefs {
                 && !haven_p2p::relayurl::legacy_entry_keeps_owner_trust(&e.http_urls, &e.derp_url, &e.turn_urls)
             {
                 e.owner_added = false;
+                e.owner_trust_unsure =
+                    haven_p2p::relayurl::legacy_entry_needs_owner_decision(&e.http_urls, &e.derp_url, &e.turn_urls);
             }
         };
         for e in self.relay_entries.values_mut() {
@@ -1234,6 +1248,7 @@ impl Prefs {
                         turn_user: String::new(),
                         turn_pass: String::new(),
                         owner_added: false,
+                        owner_trust_unsure: false,
                     },
                 );
             }
@@ -1246,7 +1261,41 @@ impl Prefs {
         self.ensure_relay_entry(hex, None, hex.starts_with("s3:"), false);
         if let Some(e) = self.relay_entries.get_mut(hex) {
             e.owner_added = true;
+            e.owner_trust_unsure = false;
         }
+    }
+
+    /// The relays whose upgrade left their provenance unknown AND whose name has since been refused for
+    /// resolving to a private or tailnet address (`refused_hosts`, lower-case): `(hex, name)` each. This
+    /// is the owner's one-time question "we could not tell how this relay was added".
+    pub fn relays_awaiting_owner_decision(&self, refused_hosts: &std::collections::HashSet<String>) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = self
+            .relay_entries
+            .values()
+            .filter(|e| e.owner_trust_unsure && !e.owner_added && e.active)
+            .filter(|e| {
+                e.http_urls
+                    .iter()
+                    .chain(std::iter::once(&e.derp_url))
+                    .chain(e.turn_urls.iter())
+                    .filter_map(|u| haven_p2p::relayurl::stored_host(u))
+                    .any(|h| refused_hosts.contains(h.trim_end_matches('.')))
+            })
+            .map(|e| (e.hex.clone(), e.name.clone()))
+            .collect();
+        out.sort();
+        out
+    }
+
+    /// The owner's answer: `keep` makes it their relay (private and tailnet answers allowed); otherwise
+    /// it stays an announced relay and is not asked about again. Returns false for an unknown relay.
+    pub fn resolve_owner_decision(&mut self, hex: &str, keep: bool) -> bool {
+        let Some(e) = self.relay_entries.get_mut(hex) else { return false };
+        if keep {
+            e.owner_added = true;
+        }
+        e.owner_trust_unsure = false;
+        true
     }
 
     /// True for a relay the owner added. A relay with no entry is not owner-added.

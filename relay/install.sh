@@ -113,7 +113,7 @@ pick_ed25519_backend() {
   if [ -z "$ED_BACKEND" ] && { [ -z "$_only" ] || [ "$_only" = python3 ]; } && python_ok; then ED_BACKEND=python3; fi
   [ -n "$ED_BACKEND" ] && return 0
   fail "this machine has nothing that can check the release signature (its openssl lacks Ed25519 and there is no python3). Nothing was installed.
-  Install one and run this again:   brew install openssl@3     (macOS)   |   install python3 or OpenSSL 1.1.1+ (Linux)"
+  Install one and run this again:   OpenSSL 3 from Homebrew (the openssl@3 package; macOS)   |   install python3 or OpenSSL 1.1.1+ (Linux)"
 }
 
 # ed25519_verify <public key hex> <message file> <signature file (raw 64 bytes)>; returns 0 when valid.

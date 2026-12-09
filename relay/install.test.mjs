@@ -123,7 +123,7 @@ test('with nothing able to check Ed25519 the install stops with instructions, it
   const out = check(release(), trusted.hex, 'none');
   assert.notEqual(out.code, 0);
   assert.match(out.text, /nothing that can check the release signature/);
-  assert.match(out.text, /brew install openssl@3/);
+  assert.match(out.text, /openssl@3 package/);
   assert.match(out.text, /Nothing was installed/);
 });
 

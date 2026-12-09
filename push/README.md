@@ -139,5 +139,5 @@ notification is about; the sealed payload it forwards is unreadable to it.
 The registry has no blanket age limit on purpose. The worker writes a registration only when it
 changes (the free tier allows 1,000 writes a day, and every launch re-registers), so a store-level
 expiry would silently drop devices that are in daily use. Stale tokens leave through the push
-services' own dead-token answers, the 10-per-account cap, and the app's unregister call. A future
+services' own dead-token answers, the 10-per-account cap and, for browsers, the account's revoke notice. A future
 change that wants an age limit must first make clients' renewals refresh the stored record.

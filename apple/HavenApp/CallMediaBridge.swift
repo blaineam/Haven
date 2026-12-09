@@ -26,6 +26,24 @@ final class CallMediaBridge {
 
     /// Remotes we are actively relaying to/from (ICE failed for these peers).
     private(set) var activePeers: Set<String> = []
+    /// Per-peer sealing state for relayed frames (see HairpinMediaCrypto).
+    private var sealers: [String: HairpinMediaCrypto.Sealer] = [:]
+    private var openers: [String: HairpinMediaCrypto.Opener] = [:]
+    #if DEBUG
+    /// Tests only: peers attached through `qaAttachPeer`, which send plain frames to the tap.
+    private var qaPlainPeers: Set<String> = []
+    #endif
+
+    /// Seal `plain` (header + payload) for `remote` and put it on the relay. A peer with no key gets nothing.
+    private func relaySend(_ plain: Data, to remote: String) {
+        #if DEBUG
+        if qaPlainPeers.contains(remote) { CallHairpin.shared.send(remote: remote, plain); return }
+        #endif
+        guard let sealer = sealers[remote], plain.count >= HairpinMediaCrypto.headerBytes,
+              let wire = sealer.seal(header: plain.prefix(HairpinMediaCrypto.headerBytes),
+                                     payload: plain.dropFirst(HairpinMediaCrypto.headerBytes)) else { return }
+        CallHairpin.shared.send(remote: remote, wire)
+    }
     private var audioSeq: UInt16 = 0
     private var videoSeq: UInt16 = 0
 
@@ -74,9 +92,28 @@ final class CallMediaBridge {
     /// Begin relaying media to `remote` over the hairpin (called when its ICE path fails). Starts
     /// the audio engine on first peer and mutes WebRTC's own (dead) audio so the two don't fight
     /// for the mic. Idempotent.
-    func activate(remote: String, sessionId: String, me: String, localVideoTrack: RTCVideoTrack?) {
+    func activate(remote: String, sessionId: String, me: String, localVideoTrack: RTCVideoTrack?,
+                  keyHalves: (mine: Data, peer: Data?)) {
+        // Media over the relay is sealed between the two peers. Without the peer's key half (an older
+        // build that never sent one) there is no safe way to relay, so the call does not use it.
+        guard let peerHalf = HairpinMediaCrypto.validHalf(keyHalves.peer),
+              let myHalf = HairpinMediaCrypto.validHalf(keyHalves.mine) else {
+            HavenLog.call("hairpin media: no key from \(remote.prefix(8)) — not relaying unencrypted")
+            return
+        }
+        // Kept for the whole call, not per activation: the far side's counter check carries on across a
+        // relay -> direct -> relay switch, so ours must carry on counting too.
+        if sealers[remote] == nil {
+            sealers[remote] = HairpinMediaCrypto.Sealer(key: HairpinMediaCrypto.key(
+                sender: me, receiver: remote, sessionId: sessionId, myHex: me, myHalf: myHalf, peerHex: remote, peerHalf: peerHalf))
+            openers[remote] = HairpinMediaCrypto.Opener(key: HairpinMediaCrypto.key(
+                sender: remote, receiver: me, sessionId: sessionId, myHex: me, myHalf: myHalf, peerHex: remote, peerHalf: peerHalf))
+        }
         CallHairpin.shared.onBinary = { [weak self] r, d in
-            Task { @MainActor in self?.ingest(remote: r, frame: d) }
+            Task { @MainActor in
+                guard let self, let plain = self.openers[r]?.open(d) else { return }   // forged, altered, replayed: dropped
+                self.ingest(remote: r, frame: plain.header + plain.payload)
+            }
         }
         CallHairpin.shared.open(sessionId: sessionId, me: me, remote: remote)
         guard activePeers.insert(remote).inserted else { return }
@@ -106,6 +143,7 @@ final class CallMediaBridge {
     func stopAll() {
         let wasActive = !activePeers.isEmpty
         activePeers.removeAll()
+        sealers.removeAll(); openers.removeAll()
         lastInboundAt.removeAll()
         stopAudio()
         if wasActive { CallManager.shared.setNativeAudioSuspendedForHairpin(false) }
@@ -134,7 +172,7 @@ final class CallMediaBridge {
     }
     func qaResetCallStats() { qaInboundBytes.removeAll(); qaDecoded.removeAll() }
     /// Tests only: count `remote` as relayed without opening a hairpin or starting the audio engine.
-    func qaAttachPeer(_ remote: String) { activePeers.insert(remote) }
+    func qaAttachPeer(_ remote: String) { activePeers.insert(remote); qaPlainPeers.insert(remote) }
     /// Tests only: the capture-side converter the full-duplex engine builds, without starting an engine.
     func qaInstallCaptureConverter(from format: AVAudioFormat) {
         captureConverter = AVAudioConverter(from: format, to: wireFormat)
@@ -309,7 +347,7 @@ final class CallMediaBridge {
         guard !activePeers.isEmpty else { return }
         audioSeq &+= 1
         let frame = Self.pack(.audio, seq: audioSeq, ptsMs: 0, payload: payload)
-        for r in activePeers { CallHairpin.shared.send(remote: r, frame) }
+        for r in activePeers { relaySend(frame, to: r) }
     }
 
     private func stopAudio() {
@@ -475,7 +513,7 @@ final class CallMediaBridge {
         }
         videoSeq &+= 1
         let frame = Self.pack(isKey ? .videoKey : .videoDelta, seq: videoSeq, ptsMs: 0, payload: out)
-        for r in activePeers { CallHairpin.shared.send(remote: r, frame) }
+        for r in activePeers { relaySend(frame, to: r) }
     }
 
     // MARK: - Inbound

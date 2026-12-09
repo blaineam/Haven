@@ -8650,6 +8650,7 @@ const hairpin = {
   byPeer: new Map(),
 };
 function closeHairpinAll() {
+  hairpinHalves.clear(); peerHairpinHalves.clear();
   for (const [, h] of hairpin.byPeer) {
     try { h.ws && h.ws.close(); } catch (_) {}
     try { h.processor && h.processor.disconnect(); } catch (_) {}
@@ -8695,8 +8696,12 @@ function openHairpinForPeer(peer) {
     }
     // Binary: a framed media packet from the peer (media fallback) — see unpackHairpin. Audio is
     // s16le mono 16 kHz once the header is off; video frames are dropped (no desktop decoder).
-    if (slot.usingMedia && ev.data instanceof ArrayBuffer) {
-      hairpinPlayPcm(slot, ev.data);
+    if (slot.usingMedia && slot.keys && ev.data instanceof ArrayBuffer) {
+      // In order, and only what opens under the key we share with this peer.
+      slot.chain = slot.chain.then(async () => {
+        const plain = await hairpinOpen(slot.keys.recv, slot.keys.recvState, ev.data);
+        if (plain) hairpinPlayPcm(slot, plain);
+      });
     }
   };
   ws.onclose = () => {
@@ -8793,6 +8798,91 @@ const HAIRPIN_VIDEO_KEY = 2;
 const HAIRPIN_VIDEO_DELTA = 3;
 const HAIRPIN_HEADER_BYTES = 7;
 
+// ---- Sealing of relayed call media (wire-compatible with Apple HairpinMediaCrypto / Android HairpinSeal) ----
+// The relay pipes these frames, so they are sealed between the two peers and it sees ciphertext only.
+// Each side sends 32 random bytes (`hk`, base64) inside its offer or answer, which are already sealed
+// and signed per recipient. Key per direction = HKDF-SHA256(ikm = half of the smaller node id || half of
+// the larger, salt = session id, info = "haven-hairpin-media-v1|<sender>|<receiver>"), AES-256-GCM.
+// Frame = 7-byte header || 8-byte big-endian counter || ciphertext || 16-byte tag; nonce = 4 zero bytes
+// || counter; header and counter are authenticated; a counter that does not rise is dropped.
+const HAIRPIN_HALF_BYTES = 32;
+const hairpinHalves = new Map();       // peer → our half
+const peerHairpinHalves = new Map();   // peer → the peer's half (first one kept)
+function hairpinLocalHalf(peer) {
+  let h = hairpinHalves.get(peer);
+  if (!h) { h = crypto.getRandomValues(new Uint8Array(HAIRPIN_HALF_BYTES)); hairpinHalves.set(peer, h); }
+  return h;
+}
+function b64FromBytes(u8) { let s = ""; u8.forEach((b) => { s += String.fromCharCode(b); }); return btoa(s); }
+function noteHairpinHalf(peer, json) {
+  if (peerHairpinHalves.has(peer)) return;
+  try {
+    const hk = JSON.parse(json).hk;
+    if (typeof hk !== "string") return;
+    const bin = atob(hk);
+    if (bin.length === HAIRPIN_HALF_BYTES) peerHairpinHalves.set(peer, Uint8Array.from(bin, (c) => c.charCodeAt(0)));
+  } catch (_) {}
+}
+async function hairpinKey(sender, receiver, sessionId, myHex, myHalf, peerHex, peerHalf) {
+  const ikm = new Uint8Array(HAIRPIN_HALF_BYTES * 2);
+  ikm.set(myHex < peerHex ? myHalf : peerHalf, 0);
+  ikm.set(myHex < peerHex ? peerHalf : myHalf, HAIRPIN_HALF_BYTES);
+  const base = await crypto.subtle.importKey("raw", ikm, "HKDF", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey(
+    { name: "HKDF", hash: "SHA-256", salt: new TextEncoder().encode(sessionId),
+      info: new TextEncoder().encode(`haven-hairpin-media-v1|${sender}|${receiver}`) },
+    base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+}
+function hairpinCounterBytes(c) {
+  const out = new Uint8Array(8);
+  const dv = new DataView(out.buffer);
+  dv.setUint32(0, Math.floor(c / 0x100000000));
+  dv.setUint32(4, c >>> 0);
+  return out;
+}
+async function hairpinSeal(key, state, plainFrame) {
+  const header = new Uint8Array(plainFrame, 0, HAIRPIN_HEADER_BYTES);
+  const body = new Uint8Array(plainFrame, HAIRPIN_HEADER_BYTES);
+  state.counter += 1;
+  const ctr = hairpinCounterBytes(state.counter);
+  const aad = new Uint8Array(HAIRPIN_HEADER_BYTES + 8); aad.set(header, 0); aad.set(ctr, HAIRPIN_HEADER_BYTES);
+  const iv = new Uint8Array(12); iv.set(ctr, 4);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: aad, tagLength: 128 }, key, body));
+  const out = new Uint8Array(aad.length + ct.length); out.set(aad, 0); out.set(ct, aad.length);
+  return out.buffer;
+}
+/** The plain frame (header + payload) or null if short, altered, forged or replayed. */
+async function hairpinOpen(key, state, wire) {
+  const d = new Uint8Array(wire);
+  if (d.length < HAIRPIN_HEADER_BYTES + 8 + 16) return null;
+  const dv = new DataView(d.buffer, d.byteOffset, d.byteLength);
+  const counter = dv.getUint32(HAIRPIN_HEADER_BYTES) * 0x100000000 + dv.getUint32(HAIRPIN_HEADER_BYTES + 4);
+  if (counter <= state.highest) return null;
+  const iv = new Uint8Array(12); iv.set(d.subarray(HAIRPIN_HEADER_BYTES, HAIRPIN_HEADER_BYTES + 8), 4);
+  try {
+    const plain = new Uint8Array(await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv, additionalData: d.subarray(0, HAIRPIN_HEADER_BYTES + 8), tagLength: 128 },
+      key, d.subarray(HAIRPIN_HEADER_BYTES + 8)));
+    if (counter <= state.highest) return null;
+    state.highest = counter;
+    const out = new Uint8Array(HAIRPIN_HEADER_BYTES + plain.length);
+    out.set(d.subarray(0, HAIRPIN_HEADER_BYTES), 0); out.set(plain, HAIRPIN_HEADER_BYTES);
+    return out.buffer;
+  } catch (_) { return null; }
+}
+/** Derive both directions for `peer`; null while either half is missing (an older build sent none). */
+async function hairpinSetupKeys(slot, peer) {
+  if (slot.keys) return slot.keys;
+  const mine = hairpinHalves.get(peer), theirs = peerHairpinHalves.get(peer);
+  if (!mine || !theirs) return null;
+  slot.keys = {
+    send: await hairpinKey(call.me, peer, call.session, call.me, mine, peer, theirs), sendState: { counter: 0 },
+    recv: await hairpinKey(peer, call.me, call.session, call.me, mine, peer, theirs), recvState: { highest: 0 },
+  };
+  slot.chain = Promise.resolve();
+  return slot.keys;
+}
+
 function packHairpin(type, seq, ptsMs, payload) {
   const out = new Uint8Array(HAIRPIN_HEADER_BYTES + payload.byteLength);
   out[0] = type & 0xff;
@@ -8823,6 +8913,8 @@ function unpackHairpin(ab) {
 async function hairpinStartMedia(peer) {
   const slot = hairpin.byPeer.get(peer);
   if (!slot || !slot.paired || slot.usingMedia || !call.localStream) return;
+  // Relayed media is sealed between the peers; a peer that sent no key (an older build) gets none.
+  if (!(await hairpinSetupKeys(slot, peer))) { console.warn("hairpin: no media key from", peer, "- not relaying unencrypted"); return; }
   slot.usingMedia = true;
   try {
     const ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
@@ -8840,8 +8932,10 @@ async function hairpinStartMedia(peer) {
         pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
       }
       slot.audioSeq = ((slot.audioSeq || 0) + 1) & 0xffff;
-      try { slot.ws.send(packHairpin(HAIRPIN_AUDIO, slot.audioSeq, 0, new Uint8Array(pcm.buffer))); }
-      catch (_) {}
+      const plain = packHairpin(HAIRPIN_AUDIO, slot.audioSeq, 0, new Uint8Array(pcm.buffer));
+      slot.chain = slot.chain.then(async () => {
+        try { slot.ws.send(await hairpinSeal(slot.keys.send, slot.keys.sendState, plain)); } catch (_) {}
+      });
     };
     src.connect(proc);
     proc.connect(ctx.destination); // keep processor alive (output is near-silent if we zero? we don't mute)
@@ -9475,7 +9569,7 @@ async function connectPeerIfNeeded(peer) {
     // that already has one — or is already connected — fails ("order of m-lines…") or, worse,
     // half-applies. Answered already: nothing to do. Offer outstanding: send the SAME offer again
     // (the first copy may have been lost). Otherwise make it, once.
-    const send = (sdp) => invoke("call_signal", { kind: "offer", sessionId: call.session, to: peer, json: JSON.stringify({ t: "offer", sdp }) });
+    const send = (sdp) => invoke("call_signal", { kind: "offer", sessionId: call.session, to: peer, json: JSON.stringify({ t: "offer", sdp, hk: b64FromBytes(hairpinLocalHalf(peer)) }) });
     if (pc.currentRemoteDescription || pc.__offering) return;
     if (pc.signalingState === "have-local-offer" && pc.localDescription) { send(pc.localDescription.sdp); return; }
     if (pc.signalingState !== "stable") return;
@@ -9594,18 +9688,20 @@ async function onCallEvent(payload) {
       if (!call.localStream) await startMesh();
       const pc = pcFor(c.from);
       const { sdp } = JSON.parse(c.json);
+      noteHairpinHalf(c.from, c.json);
       // The same offer again (a second copy of the frame): it is already answered.
       if (pc.signalingState === "stable" && pc.remoteDescription && pc.remoteDescription.sdp === sdp) return;
       await pc.setRemoteDescription({ type: "offer", sdp });
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
-      invoke("call_signal", { kind: "answer", sessionId: call.session, to: c.from, json: JSON.stringify({ t: "answer", sdp: answer.sdp }) });
+      invoke("call_signal", { kind: "answer", sessionId: call.session, to: c.from, json: JSON.stringify({ t: "answer", sdp: answer.sdp, hk: b64FromBytes(hairpinLocalHalf(c.from)) }) });
       break;
     }
     case "answer": {
       if (!validSession(c.sessionId)) return;
       const pc = call.pcs.get(c.from); if (!pc) return;
       const { sdp } = JSON.parse(c.json);
+      noteHairpinHalf(c.from, c.json);
       // An answer is only meaningful while our offer is outstanding; a second copy is not.
       if (pc.signalingState !== "have-local-offer") return;
       await pc.setRemoteDescription({ type: "answer", sdp });

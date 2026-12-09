@@ -14,7 +14,9 @@
 //! * **Freshness** — when the signed JSON carries `"ts"` (unix ms), a call doorbell (`"h"`) older
 //!   than [`DOORBELL_MAX_AGE_MS`] or any payload more than [`FUTURE_SKEW_MS`] ahead of the clock, or
 //!   older than [`WINDOW_MS`], is [`Verdict::Stale`]. A payload without `"ts"` is a build from before
-//!   senders added it: accepted (still deduped).
+//!   senders added it. It cannot be aged, so it is accepted (still deduped) only until
+//!   [`UNTIMED_REFUSED_FROM_MS`], remembered for the longer [`UNTIMED_WINDOW_MS`] meanwhile so a
+//!   captured copy is not fresh again after a week, and is [`Verdict::Stale`] from that date on.
 //!
 //! No clock is read here; callers pass `now_ms`.
 
@@ -22,6 +24,15 @@ use std::collections::{HashMap, VecDeque};
 
 /// How long a blob is remembered, and the oldest a banner may be.
 pub const WINDOW_MS: u64 = 7 * 24 * 3600 * 1000;
+/// How long the digest of a payload WITHOUT a timestamp is remembered (it cannot be aged, so the
+/// guard keeps it much longer than the week a timed one needs).
+pub const UNTIMED_WINDOW_MS: u64 = 90 * 24 * 3600 * 1000;
+/// From this moment (2027-03-01 00:00 UTC) a payload without `"ts"` is refused as stale: every
+/// sender since the timestamp was added includes it, and a captured untimed blob could otherwise be
+/// replayed once its digest is forgotten. Until then old senders keep working (compatibility).
+pub const UNTIMED_REFUSED_FROM_MS: u64 = 1_803_859_200_000;
+/// Marks a remembered entry whose payload had no timestamp (the top bit of its stored time).
+const UNTIMED: u64 = 1 << 63;
 /// A call doorbell is only worth showing for a few minutes.
 pub const DOORBELL_MAX_AGE_MS: u64 = 10 * 60 * 1000;
 /// How far ahead of this device's clock a timestamp may be.
@@ -85,6 +96,9 @@ impl ReplayGuard {
     /// sealed bytes as received, `data` the opened plaintext) and, when it is fresh, remember it.
     pub fn check(&mut self, sender_hex: &str, blob: &[u8], data: &[u8], now_ms: u64) -> Verdict {
         let (ts, doorbell) = read_payload(data);
+        if ts.is_none() && now_ms >= UNTIMED_REFUSED_FROM_MS {
+            return Verdict::Stale;
+        }
         if let Some(ts) = ts {
             let max_age = if doorbell { DOORBELL_MAX_AGE_MS } else { WINDOW_MS };
             if ts > now_ms.saturating_add(FUTURE_SKEW_MS) || now_ms.saturating_sub(ts) > max_age {
@@ -99,7 +113,7 @@ impl ReplayGuard {
             self.active.insert(sender, now_ms);
             return Verdict::Replay;
         }
-        ring.push_back((d, now_ms));
+        ring.push_back((d, if ts.is_none() { now_ms | UNTIMED } else { now_ms }));
         while ring.len() > PER_SENDER {
             ring.pop_front();
         }
@@ -114,9 +128,12 @@ impl ReplayGuard {
 
     fn expire(&mut self, now_ms: u64) {
         for ring in self.seen.values_mut() {
-            while ring.front().is_some_and(|(_, t)| now_ms.saturating_sub(*t) > WINDOW_MS) {
-                ring.pop_front();
-            }
+            // Entries are oldest first, but a long-lived untimed one can sit in front of newer timed ones
+            // and the reverse: drop each expired entry wherever it is.
+            ring.retain(|(_, t)| {
+                let window = if t & UNTIMED != 0 { UNTIMED_WINDOW_MS } else { WINDOW_MS };
+                now_ms.saturating_sub(t & !UNTIMED) <= window
+            });
         }
         self.seen.retain(|_, r| !r.is_empty());
         let live: std::collections::HashSet<String> = self.seen.keys().cloned().collect();
@@ -172,7 +189,7 @@ impl ReplayGuard {
                 let d: [u8; 16] = rest.get(0..16)?.try_into().ok()?;
                 let t = u64::from_le_bytes(rest.get(16..24)?.try_into().ok()?);
                 rest = &rest[24..];
-                last = last.max(t);
+                last = last.max(t & !UNTIMED);
                 ring.push_back((d, t));
             }
             g.active.insert(sender.clone(), last);
@@ -211,7 +228,8 @@ mod tests {
         assert_eq!(g.check(A, b"b2", &banner(T0 - WINDOW_MS - 1), T0), Verdict::Stale);
         assert_eq!(g.check(A, b"b3", &banner(T0 + FUTURE_SKEW_MS + 1), T0), Verdict::Stale, "from the future");
         assert_eq!(g.check(A, b"b4", &banner(T0 + FUTURE_SKEW_MS), T0), Verdict::Fresh);
-        // A stale one is not remembered as shown, and a payload with no ts is accepted (older builds).
+        // A stale one is not remembered as shown, and a payload with no ts is accepted (older builds)
+        // until the compatibility date.
         assert_eq!(g.check(A, b"d2", b"{\"h\":\"x\"}", T0), Verdict::Fresh);
     }
 
@@ -236,8 +254,9 @@ mod tests {
     #[test]
     fn entries_expire_after_the_window() {
         let mut g = ReplayGuard::new();
-        assert_eq!(g.check(A, b"old", b"{}", T0), Verdict::Fresh);
-        assert_eq!(g.check(A, b"old", b"{}", T0 + WINDOW_MS + 1), Verdict::Fresh, "forgotten after the window");
+        let at = |ts: u64| format!("{{\"ts\":{ts}}}").into_bytes();
+        assert_eq!(g.check(A, b"old", &at(T0), T0), Verdict::Fresh);
+        assert_eq!(g.check(A, b"old", &at(T0 + WINDOW_MS), T0 + WINDOW_MS + 1), Verdict::Fresh, "forgotten after the window");
     }
 
     #[test]
@@ -253,5 +272,28 @@ mod tests {
         for bad in [&b""[..], b"HNRG1", b"HNRG1\xff\xff", b"nope-nope", &bytes[..bytes.len() - 1], &[bytes.clone(), vec![0]].concat()] {
             assert!(ReplayGuard::from_bytes(bad).seen.is_empty());
         }
+    }
+
+    /// A payload with no `"ts"` (an older sender) cannot be aged, so the usual one-week memory would let
+    /// a captured copy ring again. It is remembered ninety days, and refused outright from the
+    /// compatibility date (2027-03-01).
+    #[test]
+    fn a_payload_without_a_timestamp_is_remembered_longer_and_refused_after_the_compat_date() {
+        let mut g = ReplayGuard::new();
+        let untimed = b"{\"t\":\"old build\"}";
+        assert_eq!(g.check(A, b"u1", untimed, T0), Verdict::Fresh);
+        assert_eq!(g.check(A, b"u1", untimed, T0 + WINDOW_MS + 1), Verdict::Replay, "still remembered after the timed window");
+        assert_eq!(g.check(A, b"u1", untimed, T0 + 40 * 24 * 3600 * 1000), Verdict::Replay);
+        // A timed payload keeps the one-week memory.
+        let timed = |ts: u64| format!("{{\"t\":\"x\",\"ts\":{ts}}}").into_bytes();
+        assert_eq!(g.check(A, b"t1", &timed(T0), T0), Verdict::Fresh);
+        assert_eq!(g.check(A, b"t1", &timed(T0 + WINDOW_MS), T0 + WINDOW_MS + 1), Verdict::Fresh, "forgotten after a week (its own ts keeps it from being replayed)");
+        // The untimed marker survives a save and load.
+        let mut h = ReplayGuard::from_bytes(&g.to_bytes());
+        assert_eq!(h.check(A, b"u1", untimed, T0 + WINDOW_MS + 2), Verdict::Replay);
+        // From the compatibility date an untimed payload is stale, so a captured copy never rings again.
+        assert_eq!(g.check(A, b"u2", untimed, UNTIMED_REFUSED_FROM_MS), Verdict::Stale);
+        assert_eq!(g.check(A, b"u1", untimed, UNTIMED_REFUSED_FROM_MS + 1), Verdict::Stale);
+        assert_eq!(g.check(A, b"t2", &timed(UNTIMED_REFUSED_FROM_MS), UNTIMED_REFUSED_FROM_MS), Verdict::Fresh, "timed payloads are unaffected");
     }
 }

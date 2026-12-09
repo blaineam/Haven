@@ -73,7 +73,9 @@ final class HavenAppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         Task { @MainActor in PushManager.shared.registered(deviceToken: deviceToken) }
     }
-    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {}
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        Task { @MainActor in PushManager.shared.registrationFailed() }
+    }
     func application(_ application: UIApplication,
                      didReceiveRemoteNotification userInfo: [AnyHashable: Any],
                      fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
@@ -165,7 +167,9 @@ final class HavenAppDelegate: NSObject, NSApplicationDelegate {
     func application(_ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         Task { @MainActor in PushManager.shared.registered(deviceToken: deviceToken) }
     }
-    func application(_ application: NSApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {}
+    func application(_ application: NSApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        Task { @MainActor in PushManager.shared.registrationFailed() }
+    }
     func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) {
         if PushEnvelopeGate.queue(userInfo: userInfo) {
             // iOS reaches its drain via forceSync() at the end of its handler; macOS had no equivalent,
@@ -303,6 +307,9 @@ struct HavenApp: App {
         // Before any request: keep the framework-default URLCache in memory only (Cache.db disk
         // writes, 2.0.0 (633) diagnostic). Our own traffic uses the cache-less HavenHTTP.session.
         HavenHTTP.disableSharedDiskCache()
+        // The install date, recorded before anything creates an account (the dated default of the hosted
+        // relay's older request signature; see InstallRecord).
+        InstallRecord.ensure()
         // UI-test launches (DEBUG only): wipe this app's own state BEFORE any store reads it, and
         // turn animations off. A no-op for every other launch, and compiled out of Release.
         UITestMode.applyAtLaunch()

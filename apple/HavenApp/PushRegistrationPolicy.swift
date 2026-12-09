@@ -32,6 +32,21 @@ enum PushRegistrationPolicy {
         }
     }
 
+    /// What a device token the OS just handed over is for. While the one-time legacy cleanup is waiting
+    /// for its token, the token is only there to be removed from the relay, and only while notifications
+    /// are still off: if the permission has been turned on in the meantime the token is a wanted
+    /// registration and is filed, never removed.
+    enum TokenUse: Equatable { case register, removeLegacy }
+
+    static func tokenUse(cleaningLegacy: Bool, auth: Authorization) -> TokenUse {
+        cleaningLegacy && auth == .denied ? .removeLegacy : .register
+    }
+
+    /// The legacy cleanup asks the OS for a token once per launch. A request that fails (the OS gave no
+    /// token) is not marked done, so the next launch asks again, but a foreground in the same launch does
+    /// not ask a second time.
+    static func mayStartLegacyCleanup(attemptedThisLaunch: Bool) -> Bool { !attemptedThisLaunch }
+
     /// A launch always re-registers (the OS hands back the token). This covers the app that stays in
     /// memory for days: on return to the foreground, re-register if the last success is a week old or
     /// there is none. The relay spends a write only once its copy is 30 days old, so this is cheap.

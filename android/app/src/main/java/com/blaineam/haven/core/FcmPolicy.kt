@@ -86,4 +86,11 @@ object FcmPolicy {
      *  it is off now, and no token is stored. The current token (if Google still gives one) is removed once. */
     fun legacyCleanupNeeded(everSet: Boolean, optedIn: Boolean, hasRegistration: Boolean, done: Boolean): Boolean =
         everSet && !optedIn && !hasRegistration && !done
+
+    /** The token Google hands over for the legacy cleanup may be removed only if nothing has changed since
+     *  it was asked for: notifications are still off and this phone has not registered a token of its own
+     *  meanwhile. If the owner switched them on during the seconds Google took to answer, the token is
+     *  wanted: leave it alone (and do not delete it from Google). */
+    fun legacyTokenRemovable(optedInNow: Boolean, hasRegistrationNow: Boolean): Boolean =
+        !optedInNow && !hasRegistrationNow
 }

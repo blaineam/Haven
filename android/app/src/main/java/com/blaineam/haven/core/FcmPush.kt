@@ -157,9 +157,13 @@ object FcmPush {
 
     /** A phone that switched notifications off before this version kept the token it registered: if Google
      *  still gives one, take it off the relay once, then drop it. Runs only where the owner once used the switch. */
+    /** The cleanup asks Google for a token at most once per process: a failed request is asked again on the
+     *  next launch (it is only marked done when it ran), not on every foreground. */
+    @Volatile private var legacyCleanupAttempted = false
+
     private fun legacyCleanup(ctx: Context) {
-        if (!legacyCleanupDue(ctx)) return
-        prefs(ctx).edit().putBoolean(LEGACY_DONE_KEY, true).apply()
+        if (legacyCleanupAttempted || !legacyCleanupDue(ctx)) return
+        legacyCleanupAttempted = true
         runCatching {
             if (FirebaseApp.getApps(ctx).isEmpty()) {
                 FirebaseApp.initializeApp(ctx, FirebaseOptions.Builder()
@@ -167,13 +171,19 @@ object FcmPush {
                     .setApiKey(BuildConfig.FCM_API_KEY).setGcmSenderId(BuildConfig.FCM_SENDER_ID).build())
             }
             FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
-                if (!token.isNullOrEmpty()) {
-                    synchronized(lock) {
-                        val p = prefs(ctx)
+                // Google answers after a moment: look again at what is true NOW before removing anything.
+                // A phone whose owner switched notifications on in the meantime wants this token.
+                val removable = synchronized(lock) {
+                    val p = prefs(ctx)
+                    val ok = FcmPolicy.legacyTokenRemovable(isEnabled(ctx), p.getString(TOKEN_KEY, null) != null)
+                    p.edit().putBoolean(LEGACY_DONE_KEY, true).apply()   // settled either way: it ran
+                    if (ok && !token.isNullOrEmpty()) {
                         p.edit().putStringSet(PENDING_KEY, FcmPolicy.queueRemoval(p.getStringSet(PENDING_KEY, emptySet())!!.toSet(), token)).apply()
                     }
-                    flushRemovals(ctx)
+                    ok
                 }
+                if (!removable) return@addOnSuccessListener
+                if (!token.isNullOrEmpty()) flushRemovals(ctx)
                 disable(ctx)
             }
         }

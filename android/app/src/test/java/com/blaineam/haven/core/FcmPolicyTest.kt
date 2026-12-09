@@ -109,4 +109,11 @@ class FcmPolicyTest {
         assertFalse(FcmPolicy.legacyCleanupNeeded(true, true, false, false))
         assertFalse(FcmPolicy.legacyCleanupNeeded(true, false, true, false))
     }
+
+    @Test fun theLegacyTokenIsRemovedOnlyIfNothingChangedWhileGoogleAnswered() {
+        assertTrue(FcmPolicy.legacyTokenRemovable(optedInNow = false, hasRegistrationNow = false))
+        assertFalse("switched on while the token was on its way", FcmPolicy.legacyTokenRemovable(optedInNow = true, hasRegistrationNow = false))
+        assertFalse("registered a token of its own meanwhile", FcmPolicy.legacyTokenRemovable(optedInNow = false, hasRegistrationNow = true))
+        assertFalse(FcmPolicy.legacyTokenRemovable(optedInNow = true, hasRegistrationNow = true))
+    }
 }

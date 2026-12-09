@@ -92,4 +92,17 @@ final class PushRegistrationPolicyTests: XCTestCase {
         XCTAssertEqual(P.action(for: .notDetermined, hasRegistration: false, legacyCleanupDone: false), .nothing)
         XCTAssertEqual(P.action(for: .authorized, hasRegistration: false, legacyCleanupDone: false), .register)
     }
+
+    func testALegacyCleanupTokenIsRemovedOnlyWhileNotificationsAreStillOff() {
+        XCTAssertEqual(P.tokenUse(cleaningLegacy: true, auth: .denied), .removeLegacy)
+        XCTAssertEqual(P.tokenUse(cleaningLegacy: true, auth: .authorized), .register, "turned on while the token was on its way: it is wanted")
+        XCTAssertEqual(P.tokenUse(cleaningLegacy: true, auth: .notDetermined), .register)
+        XCTAssertEqual(P.tokenUse(cleaningLegacy: false, auth: .denied), .register, "no cleanup waiting: an ordinary token")
+        XCTAssertEqual(P.tokenUse(cleaningLegacy: false, auth: .authorized), .register)
+    }
+
+    func testALegacyCleanupAsksTheOSOncePerLaunch() {
+        XCTAssertTrue(P.mayStartLegacyCleanup(attemptedThisLaunch: false))
+        XCTAssertFalse(P.mayStartLegacyCleanup(attemptedThisLaunch: true), "a foreground in the same launch does not ask again")
+    }
 }

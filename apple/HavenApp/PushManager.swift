@@ -86,6 +86,7 @@ final class PushManager: NSObject, ObservableObject {
     private static let pendingRemovalsKey = "haven.push.pendingRemovals"
     private static let legacyCleanupKey = "haven.push.legacyCleanupDone"
     private var cleaningLegacyToken = false
+    private var legacyCleanupAttemptedThisLaunch = false
 
     private var lastToken: String {
         get { UserDefaults.standard.string(forKey: Self.tokenKey) ?? "" }
@@ -127,11 +128,18 @@ final class PushManager: NSObject, ObservableObject {
         case .removeLegacy:
             // Notifications were already off before this version stored a token: take whatever token the OS
             // still gives us off the relay once (registered(deviceToken:) queues it instead of registering).
-            UserDefaults.standard.set(true, forKey: Self.legacyCleanupKey)
+            // It is marked done only when a token actually arrives, so a request the OS never answers is
+            // asked again next launch (once per launch), and it never outlives the permission being off.
+            guard PushRegistrationPolicy.mayStartLegacyCleanup(attemptedThisLaunch: legacyCleanupAttemptedThisLaunch) else {
+                flushUnregisters()
+                return
+            }
+            legacyCleanupAttemptedThisLaunch = true
             cleaningLegacyToken = true
             PlatformApp.registerForRemoteNotifications()
             flushUnregisters()
         case .unregister:
+            cleaningLegacyToken = false
             for r in PushRegistrationPolicy.removals(token: lastToken, voipToken: lastVoipToken) {
                 pendingRemovals = PushRegistrationPolicy.queue(pendingRemovals, r)
             }
@@ -139,6 +147,7 @@ final class PushManager: NSObject, ObservableObject {
             UserDefaults.standard.removeObject(forKey: Self.lastRegisteredKey)
             flushUnregisters()
         case .register:
+            cleaningLegacyToken = false   // notifications are on: the next token is a wanted registration
             UserDefaults.standard.set(true, forKey: Self.legacyCleanupKey)
             let last = UserDefaults.standard.object(forKey: Self.lastRegisteredKey) as? Date
             if PushRegistrationPolicy.reRegistrationDue(hasToken: !lastToken.isEmpty, hadPendingRemoval: !pendingRemovals.isEmpty,
@@ -147,8 +156,17 @@ final class PushManager: NSObject, ObservableObject {
                 if !lastVoipToken.isEmpty { registerVoip(lastVoipToken) }
             }
         case .nothing:
+            // Still undecided or already cleaned: no token request of ours is waiting to be removed.
+            if auth != .denied { cleaningLegacyToken = false }
             flushUnregisters()
         }
+    }
+
+    /// The OS could not hand out a device token. A legacy cleanup that was waiting for one stops waiting,
+    /// so the next token (notifications turned on later, without a relaunch) is a wanted registration.
+    /// The cleanup is not marked done, so the next launch asks again.
+    func registrationFailed() {
+        cleaningLegacyToken = false
     }
 
     /// Send every removal still owed to the relay, signed now by this identity. A removal the relay did
@@ -242,13 +260,32 @@ final class PushManager: NSObject, ObservableObject {
     /// APNs handed us a device token → register it with the relay under our node id.
     func registered(deviceToken: Data) {
         let hex = deviceToken.map { String(format: "%02x", $0) }.joined()
-        if cleaningLegacyToken {
-            // Only here to remove a registration an older version left: notifications are off.
-            cleaningLegacyToken = false
-            pendingRemovals = PushRegistrationPolicy.queue(pendingRemovals, .init(token: hex, voip: false))
-            flushUnregisters()
-            return
+        guard cleaningLegacyToken else { fileRegistration(hex); return }
+        // A token that was asked for only to remove what an older version left. Removed only while
+        // notifications are still off: if they were turned on while it was on its way, it is wanted.
+        cleaningLegacyToken = false
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            let auth: PushRegistrationPolicy.Authorization
+            switch settings.authorizationStatus {
+            case .denied: auth = .denied
+            case .notDetermined: auth = .notDetermined
+            default: auth = .authorized
+            }
+            Task { @MainActor in
+                switch PushRegistrationPolicy.tokenUse(cleaningLegacy: true, auth: auth) {
+                case .removeLegacy:
+                    UserDefaults.standard.set(true, forKey: Self.legacyCleanupKey)
+                    self.pendingRemovals = PushRegistrationPolicy.queue(self.pendingRemovals, .init(token: hex, voip: false))
+                    self.flushUnregisters()
+                case .register:
+                    UserDefaults.standard.set(true, forKey: Self.legacyCleanupKey)
+                    self.fileRegistration(hex)
+                }
+            }
         }
+    }
+
+    private func fileRegistration(_ hex: String) {
         lastToken = hex
         UserDefaults.standard.set(Date(), forKey: Self.lastRegisteredKey)
         pendingRemovals = PushRegistrationPolicy.cancelling(pendingRemovals, registered: hex, voip: false)

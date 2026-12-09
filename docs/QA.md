@@ -244,15 +244,24 @@ you are working on. It takes the same `E2E_*` variables, plus `E2E_VM_SKIP_BUILD
 last builds. Results are copied back to `build/e2e-vm-<time>/`; its latency history is kept apart in
 `build/e2e-history-vm.jsonl`, because guest and host timings are not comparable.
 
-| Runs in the guest | Stays on the Mac |
-|---|---|
-| harness, iOS Simulator, macOS HavenStub (relay + friend), Tauri desktop, `haven-relay` | all builds (the guest has no cargo or Gradle) and the Android emulator (a VM cannot nest one) |
+| Runs in the guest | Runs elsewhere | Stays on the Mac |
+|---|---|---|
+| harness, iOS Simulator, macOS HavenStub (relay + friend), Tauri desktop, `haven-relay` | the Android emulator: a headless x86_64 container on a Docker host with KVM (Hank's `docker/android-emulator`) | the builds (the guest has no cargo, Gradle or Xcode project tooling) and an SSH relay that carries loopback bytes |
 
-The guest reaches the emulator (`emulator-5580`, headless, cold-booted per run) through an SSH
-reverse tunnel bound to loopback on both ends, so adb is never exposed on a network. The stub copy is
-re-signed ad hoc without the entitlements that need a provisioning profile. The guest is rebooted at
-the start of every run: a run with the simulator can leave its virtual sound device stuck. The guest's
-QA simulator is erased too, because reinstalling the app there did not remove its old relays.
+The emulator (`emulator-5600`, cold-booted per run) is reached through an SSH tunnel to the Docker
+host, then an SSH reverse tunnel into the guest, loopback on every hop, so adb is never exposed on a
+network. Name the Docker host with `E2E_EMU_DOCKER=ssh://host` or `"emulatorDocker"` in
+`~/.soren/vm.json`; without one the emulator is cold-booted on this Mac as before (`E2E_ANDROID=0` skips
+it). Pick emulator ports nothing else holds on that host (if the console port is taken adb reports the
+device `offline`). Running from a worktree: set `SOREN_SHARED` to the shared-tooling checkout. The stub
+copy is re-signed ad hoc without the entitlements that need a provisioning profile. The guest is
+rebooted at the start of every run: a run with the simulator can leave its virtual sound device stuck.
+The guest's QA simulator is erased too, because reinstalling the app there did not remove its old relays.
+
+**Silent guest.** Start it as `tart run --no-graphics --no-audio soren27`: no audio is passed to the
+Mac's speakers or microphone. Calls need an input device, so the guest carries a loopback driver
+(BlackHole 2ch, built from source at tag v0.7.1 and installed in `/Library/Audio/Plug-Ins/HAL`; the
+guest accepts it ad hoc signed).
 
 One-time guest setup:
 

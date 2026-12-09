@@ -170,6 +170,22 @@ pub fn demo_mode() -> bool {
     }
 }
 
+/// True when this is a QA-fleet run: a DEBUG build started with the harness's QA identity. The
+/// frontend uses it to pre-accept the ground-rules screen, which a fresh webview (a new QA guest, an
+/// erased profile) would otherwise stop on before the app ever registers its call listeners. Always
+/// false in a release build, where neither the driver nor the QA identity can exist.
+#[tauri::command]
+pub fn qa_fleet() -> bool {
+    #[cfg(debug_assertions)]
+    {
+        std::env::var_os("HAVEN_QA_SEED_FILE").is_some()
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        false
+    }
+}
+
 /// Onboarding is for a computer with no identity at all. Once one exists (in the roster or as the
 /// legacy keyring seed) these commands refuse, so nothing can replace the identity this computer
 /// already has. A keyring that cannot be read counts as "exists": refusing is the safe answer.

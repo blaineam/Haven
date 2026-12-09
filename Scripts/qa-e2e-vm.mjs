@@ -22,12 +22,24 @@ import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSyn
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { acquireLock, ensureHostStartingVm, resolveVmConfig, sshBaseArgs, target } from '../../_shared/soren/lib/vm.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+// The shared tooling checkout sits next to the app folders; a worktree elsewhere names it with SOREN_SHARED.
+const SHARED = process.env.SOREN_SHARED || join(ROOT, '../_shared');
+const { acquireLock, ensureHostStartingVm, resolveVmConfig, sshBaseArgs, target } = await import(join(SHARED, 'soren/lib/vm.mjs'));
 const log = (m) => console.log(`[e2e-vm] ${m}`);
 const ANDROID = process.env.E2E_ANDROID !== '0';
-const EMU_PORT = 5580;                      // console 5580, adb 5581: clear of other sessions' emulators
+// Where the emulator runs. A Docker host with KVM (E2E_EMU_DOCKER=ssh://host, or "emulatorDocker" in
+// ~/.soren/vm.json) keeps it off this Mac entirely; without one it is cold-booted here, headless.
+function remoteEmulatorHost() {
+  if (process.env.E2E_EMU_DOCKER) return process.env.E2E_EMU_DOCKER;
+  try { return JSON.parse(readFileSync(join(homedir(), '.soren/vm.json'), 'utf8')).emulatorDocker || ''; } catch { return ''; }
+}
+const EMU_DOCKER = process.env.E2E_ANDROID === '0' ? '' : remoteEmulatorHost();
+// Console port N, adb N+1. Remote: 5600, clear of what a server runs (5580 was taken on the NAS and adb
+// then reports "offline"). Local: 5580, clear of other sessions' emulators.
+const EMU_PORT = Number(process.env.E2E_EMU_PORT) || (EMU_DOCKER ? 5600 : 5580);
+const EMU_SCRIPT = join(SHARED, 'hank/docker/android-emulator/emulator.sh');
 const SERIAL = `emulator-${EMU_PORT}`;
 const ANDROID_HOME = process.env.ANDROID_HOME || '/opt/homebrew/share/android-commandlinetools';
 
@@ -84,32 +96,41 @@ function javaHome() {
   throw new Error('no JDK found for the Android build');
 }
 
+// Heavy host builds go through the machine-wide queue (~/.local/bin/buildq) when it exists, so they wait
+// their turn behind other sessions' builds instead of piling on.
+const BUILDQ = join(homedir(), '.local/bin/buildq');
+function buildRun(cmd, args, opts = {}) {
+  if (!existsSync(BUILDQ)) return run(cmd, args, opts);
+  const gradle = cmd.endsWith('gradlew') ? ['--gradle'] : [];
+  return run(BUILDQ, [...gradle, '--', cmd, ...args], opts);
+}
+
 function build() {
   if (process.env.E2E_VM_SKIP_BUILD === '1') { log('E2E_VM_SKIP_BUILD=1 — reusing the last builds'); return; }
   // Gitignored, and nothing downstream rebuilds it: a stale one puts yesterday's core (and in-app
   // relay) in the stub and the iOS app while every other leg runs today's.
-  log('building the Apple core'); run('bash', [join(ROOT, 'apple/build-rust-xcframework.sh')]);
-  log('building the stub'); run('bash', [join(ROOT, 'Scripts/qa-e2e-build-stub.sh')]);
+  log('building the Apple core'); buildRun('bash', [join(ROOT, 'apple/build-rust-xcframework.sh')]);
+  log('building the stub'); buildRun('bash', [join(ROOT, 'Scripts/qa-e2e-build-stub.sh')]);
   log('building the iOS simulator app');
   // Paths travel as environment values, never inside the script text.
   run('bash', ['-c', 'source "$HAVEN_DD_LIB" && haven_dd_prune "$HAVEN_DD_DIR"'], {
     env: { ...process.env, HAVEN_DD_LIB: join(ROOT, 'Scripts/lib/haven-dd.sh'), HAVEN_DD_DIR: IOS_DD },
   });
   run('xcodegen', ['generate'], { cwd: join(ROOT, 'apple'), stdio: 'ignore' });
-  run('xcodebuild', ['-quiet', '-project', 'Haven.xcodeproj', '-scheme', 'Haven', '-configuration', 'Debug',
+  buildRun('xcodebuild', ['-quiet', '-project', 'Haven.xcodeproj', '-scheme', 'Haven', '-configuration', 'Debug',
     '-destination', 'generic/platform=iOS Simulator', '-derivedDataPath', IOS_DD,
     'ARCHS=arm64', 'DEVELOPMENT_TEAM=8ZVSPZYSVF', 'build'], { cwd: join(ROOT, 'apple') });
-  log('building the desktop app'); run('cargo', ['build', '-q', '--profile', 'qa', '--bin', 'haven-desktop'], { cwd: join(ROOT, 'desktop/src-tauri') });
-  log('building the relay'); run('cargo', ['build', '-q', '-p', 'haven-relay'], { cwd: join(ROOT, 'core') });
+  log('building the desktop app'); buildRun('cargo', ['build', '-q', '--profile', 'qa', '--bin', 'haven-desktop'], { cwd: join(ROOT, 'desktop/src-tauri') });
+  log('building the relay'); buildRun('cargo', ['build', '-q', '-p', 'haven-relay'], { cwd: join(ROOT, 'core') });
   if (ANDROID) {
     // The native libraries and Kotlin bindings are gitignored build products: stale ones start an app that
     // dies on the first missing symbol. This also sweeps iCloud's "name 2.ext" copies out of both.
-    log('building the Android core and bindings'); run('bash', [join(ROOT, 'android/build-rust.sh')]);
+    log('building the Android core and bindings'); buildRun('bash', [join(ROOT, 'android/build-rust.sh')]);
     log('building the Android debug apk');
     mkdirSync(GRADLE_OUT, { recursive: true });
     const init = join(GRADLE_OUT, 'out-of-tree.gradle');
     writeFileSync(init, `allprojects { p -> p.layout.buildDirectory.set(new File(${JSON.stringify(GRADLE_OUT)}, p.path.replace(':', '_'))) }\n`);
-    run('./gradlew', ['-I', init, 'assembleDebug', '-q'], { cwd: join(ROOT, 'android'), env: { ...process.env, JAVA_HOME: javaHome() } });
+    buildRun('./gradlew', ['-I', init, 'assembleDebug', '-q'], { cwd: join(ROOT, 'android'), env: { ...process.env, JAVA_HOME: javaHome() } });
   }
 }
 
@@ -180,6 +201,13 @@ if ! xcrun simctl list devices available | grep -qE '^ +iPhone 17 Pro \\('; then
   xcrun simctl create 'iPhone 17 Pro' com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro "$rt" >/dev/null
 fi
 pkill -x adb 2>/dev/null || true
+# The stub is re-signed ad hoc every run, so it is a NEW identity to the keychain items its predecessors
+# made; reading one raises an "allow access" dialog that nobody answers, and the app waits on it forever
+# (the in-app relay never listens). Start every run without them.
+for svc in com.blaineam.haven com.blaineam.kith com.blaineam.kith.qa.stub; do
+  for _ in $(seq 1 40); do security delete-generic-password -s "$svc" >/dev/null 2>&1 || break; done
+done
+pkill -x SecurityAgent 2>/dev/null || true
 rm -rf $HOME/haven-e2e && mkdir -p $HOME/haven-e2e
 `;
 
@@ -255,6 +283,22 @@ const cfgUser = (ssh) => ssh.at(-1).split('@')[0];
 // ── host emulator ────────────────────────────────────────────────────────────
 
 const adb = (...a) => (quiet('adb', ['-s', SERIAL, ...a], { timeout: 30_000 }).stdout || '').trim();
+
+// The emulator lives in a container on a KVM host; this Mac only relays loopback bytes to the guest.
+async function bootRemoteEmulator(cleanups) {
+  if (!existsSync(EMU_SCRIPT)) throw new Error(`missing ${EMU_SCRIPT} (the Hank checkout)`);
+  const dockerEnv = { ...process.env, DOCKER_HOST: EMU_DOCKER, EMU_PORT: String(EMU_PORT) };
+  log(`booting the Android emulator on ${EMU_DOCKER} (cold, headless)`);
+  cleanups.push(() => quiet('bash', [EMU_SCRIPT, 'stop'], { env: dockerEnv }));
+  run('bash', [EMU_SCRIPT, 'start'], { env: dockerEnv });
+  const host = EMU_DOCKER.replace(/^ssh:\/\//, '');
+  const tunnel = spawn('ssh', ['-N', '-o', 'ExitOnForwardFailure=yes', '-o', 'ServerAliveInterval=15',
+    '-L', `127.0.0.1:${EMU_PORT}:127.0.0.1:${EMU_PORT}`, '-L', `127.0.0.1:${EMU_PORT + 1}:127.0.0.1:${EMU_PORT + 1}`, host],
+  { stdio: 'ignore' });
+  cleanups.push(() => tunnel.kill());
+  await sleep(3000);
+  if (tunnel.exitCode !== null) throw new Error(`could not tunnel to the emulator on ${host}`);
+}
 
 async function bootEmulator(outDir) {
   if (adb('get-state') === 'device') { log(`stopping the old ${SERIAL}`); adb('emu', 'kill'); await sleep(8000); }
@@ -336,8 +380,8 @@ async function main() {
 
   const forwards = [];
   if (ANDROID) {
-    await bootEmulator(outDir);
-    cleanups.push(() => adb('emu', 'kill'));
+    if (EMU_DOCKER) await bootRemoteEmulator(cleanups);
+    else { await bootEmulator(outDir); cleanups.push(() => adb('emu', 'kill')); }
     for (const p of [EMU_PORT, EMU_PORT + 1]) forwards.push('-R', `127.0.0.1:${p}:127.0.0.1:${p}`);
     forwards.push('-o', 'ExitOnForwardFailure=yes');
   }

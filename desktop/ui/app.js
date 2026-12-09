@@ -10434,6 +10434,9 @@ async function boot() {
   }
   // 2. The ground rules, for identities that predate them — upgraders and linked devices never saw
   //    an onboarding flow. Same standalone gate as HavenApp.swift:268: there is no other way in.
+  // The QA fleet's desktop has a fresh webview on every new guest; the gate would hold boot (and with it
+  // the call listeners) forever. Only a debug build with the QA identity answers true here.
+  if (!Terms.accepted() && await invoke("qa_fleet").catch(() => false)) Terms.accept();
   if (!Terms.accepted()) { endSplash(); renderTermsGate(); return; }
   // The demo cast starts PAST the relay nudge, exactly like the phones' seeders
   // (DemoSeed.swift ▸ `RelayNudgeStore.shared.dismiss`, DemoSeed.kt ▸ `RelayNudge.dismiss`). It's a

@@ -70,7 +70,9 @@ if [[ -z "$(stub_pid)" ]]; then
   sleep 5
 fi
 [[ -n "$(stub_pid)" ]] || { echo "error: HavenStub not running"; tail -40 "$OUT/stub-stdout.log" 2>/dev/null; exit 1; }
-for i in $(seq 1 12); do
+# A cold guest boot can hold the stub's main thread in keychain reads for tens of seconds before the
+# in-app relay listens; the bound is generous and tunable.
+for i in $(seq 1 "${E2E_STUB_RELAY_WAIT_S:-90}"); do
   lsof -nP -iTCP:8674 -sTCP:LISTEN >/dev/null 2>&1 && break
   sleep 1
 done

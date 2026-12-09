@@ -623,6 +623,7 @@ pub fn run() {
             commands::engine_invoke,
             commands::needs_onboarding,
             commands::demo_mode,
+            commands::qa_fleet,
             commands::onboard_create,
             commands::onboard_link,
             commands::self_test,

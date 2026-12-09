@@ -41,6 +41,24 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## 2.3.2 (2026-12-07)
 
+- **Push worker: registrations expire, are rate limited, and can really be removed.** Every
+  registration row now carries a 120-day expiry that a device in use refreshes (apps re-register at
+  launch; the worker spends a write only when the row is 30 days old; Apple and Android also renew
+  at most weekly on return to the foreground). Registration routes are limited per source bucket (a
+  daily-rotating hash, never an address, never stored) and per node id, checked for token and key
+  shape, and held to a hard daily budget of new keys and writes that fails closed. New
+  `/unregister` and `/unregister-voip` routes, proven by the identity key, remove a token. Apple
+  (notifications turned off in Settings, an invalidated VoIP token, identity erase) and Android
+  (push switch off, notification permission revoked, "Start over") now call them, retrying on the
+  next launch. Owner deploy steps are in `push/README.md`.
+- **Report ledger keeps nothing derived from the signature.** The row key used a short hash of the
+  report signature; it now uses a tag made from the row's own subject, action and category, so the
+  signature really is checked and discarded.
+- **CI: fastlane installs from a checksummed `android/Gemfile.lock`** (every gem pinned, run with
+  `bundle exec`), and the Play key stays out of the process list. `Scripts/check-floating-installs.rb`
+  now also rejects `gem install` of anything but Bundler, fastlane outside `bundle exec`, and a
+  third-party Homebrew tap not pinned to a commit.
+
 A security hardening release, from our own review of every app, the core and the relay. Nothing here
 changes how circles, posts or calls work day to day.
 

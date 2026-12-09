@@ -93,7 +93,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 
 use crate::blobstore::{
-    blob_forbidden, devroster_room, discovery_room, invite_room, listing_retain, local_list,
+    blob_forbidden, devroster_room, listing_retain, local_list,
     local_put, local_touch, max_put_len, note_media_read, plock, put_allowed, record_devroster, safe_path,
     verify_devroster_put, DevrosterPut, RelayAuth, DEVROSTER_PREFIX, VERB_GET, VERB_HAS, VERB_LIST, VERB_PUT,
     VERB_TOUCH,
@@ -773,12 +773,15 @@ async fn handle_conn(
                 if let Some(node) = crate::discovery::discovery_node(&key).map(str::to_string) {
                     let known = plock(auth).is_known(&peer);
                     match crate::discovery::verify_discovery_put(root, &node, &body) {
-                        Some(_) if !discovery_room(root, &key, known) => {
-                            respond(&mut w, 507, "insufficient storage", keep_alive, b"").await?
-                        }
-                        Some(_) => match local_put(root, &key, &body) {
-                            Ok(()) => respond(&mut w, 200, "OK", keep_alive, b"OK").await?,
-                            Err(_) => respond(&mut w, 500, "write failed", keep_alive, b"").await?,
+                        Some(_) => match crate::blobstore::shelf::discovery_reserve(root, &key, known) {
+                            None => respond(&mut w, 507, "insufficient storage", keep_alive, b"").await?,
+                            Some(hold) => match local_put(root, &key, &body) {
+                                Ok(()) => {
+                                    hold.commit();
+                                    respond(&mut w, 200, "OK", keep_alive, b"OK").await?
+                                }
+                                Err(_) => respond(&mut w, 500, "write failed", keep_alive, b"").await?,
+                            },
                         },
                         None => respond(&mut w, 403, "forbidden", keep_alive, b"").await?,
                     }
@@ -791,13 +794,16 @@ async fn handle_conn(
                         .unwrap_or(0);
                     if !crate::blobstore::verify_invite_put(&key, &body, now) {
                         respond(&mut w, 403, "forbidden", keep_alive, b"").await?;
-                    } else if !invite_room(root, &key) {
-                        respond(&mut w, 507, "insufficient storage", keep_alive, b"").await?;
-                    } else {
+                    } else if let Some(hold) = crate::blobstore::shelf::invite_reserve(root, &key) {
                         match local_put(root, &key, &body) {
-                            Ok(()) => respond(&mut w, 200, "OK", keep_alive, b"OK").await?,
+                            Ok(()) => {
+                                hold.commit();
+                                respond(&mut w, 200, "OK", keep_alive, b"OK").await?
+                            }
                             Err(_) => respond(&mut w, 500, "write failed", keep_alive, b"").await?,
                         }
+                    } else {
+                        respond(&mut w, 507, "insufficient storage", keep_alive, b"").await?;
                     }
                 } else if let Some(acct) = key.strip_prefix(DEVROSTER_PREFIX) {
                     match verify_devroster_put(root, acct, &body) {
@@ -833,17 +839,26 @@ async fn handle_conn(
                             respond(&mut w, 403, "forbidden", keep_alive, b"").await?
                         }
                     }
-                } else if crate::blobstore::self_sync_account(&key).is_some() && {
+                } else if crate::blobstore::self_sync_account(&key).is_some() {
                     let (r2, k2, a2, p2, n) = (root.to_path_buf(), key.clone(), auth.clone(), peer.clone(), body.len() as u64);
-                    !tokio::task::spawn_blocking(move || {
-                        crate::blobstore::self_room(&r2, &k2, n, &|owner| {
+                    // Reserved atomically (check and count in one step), held across the write.
+                    let hold = tokio::task::spawn_blocking(move || {
+                        crate::blobstore::shelf::self_reserve(&r2, &k2, n, &|owner| {
                             crate::blobstore::serves_self_account(&a2, owner, &p2)
                         })
                     })
                     .await
-                    .unwrap_or(false)
-                } {
-                    respond(&mut w, 507, "insufficient storage", keep_alive, b"").await?
+                    .unwrap_or(None);
+                    match hold {
+                        None => respond(&mut w, 507, "insufficient storage", keep_alive, b"").await?,
+                        Some(hold) => match local_put(root, &key, &body) {
+                            Ok(()) => {
+                                hold.commit();
+                                respond(&mut w, 200, "OK", keep_alive, b"OK").await?
+                            }
+                            Err(_) => respond(&mut w, 500, "write failed", keep_alive, b"").await?,
+                        },
+                    }
                 } else {
                     match local_put(root, &key, &body) {
                         Ok(()) => respond(&mut w, 200, "OK", keep_alive, b"OK").await?,

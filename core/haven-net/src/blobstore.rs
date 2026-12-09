@@ -276,41 +276,18 @@ const SELF_STRANGER_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
 /// device simply re-publishes on its next sync).
 pub(crate) const SELF_SLOT_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(90 * 24 * 3600);
 
+#[path = "blobstore_shelf.rs"]
+pub(crate) mod shelf;
+
 /// Room for a self-sync write of `new_len` bytes at `key`? A re-write of a slot already held only
 /// has to respect the per-slot cap; a NEW slot must fit the account's budget (large for a member's
 /// fleet, small for a stranger's) and the relay-wide ceilings. `serves_acct(acct)` says whether the
 /// relay serves that account or any of its devices (the writing peer included).
+#[cfg(test)]
 pub(crate) fn self_room(root: &Path, key: &str, new_len: u64, serves_acct: &dyn Fn(&str) -> bool) -> bool {
-    let Some(acct) = self_sync_account(key) else { return true };
-    if new_len > MAX_SELF_BLOB {
-        return false;
-    }
-    if safe_path(root, key).map(|p| p.is_file()).unwrap_or(false) {
-        return true;
-    }
-    let (mut acct_keys, mut acct_bytes, mut total, mut stranger_total) = (0usize, 0u64, 0u64, 0u64);
-    let mut served: HashMap<String, bool> = HashMap::new();
-    if let Ok(dir) = safe_path(root, "haven/self") {
-        walk_keys(root, &dir, &mut |k, path| {
-            let len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-            let owner = self_sync_account(&k).unwrap_or("").to_string();
-            total += len;
-            if !*served.entry(owner.clone()).or_insert_with(|| serves_acct(&owner)) {
-                stranger_total += len;
-            }
-            if owner == acct {
-                acct_keys += 1;
-                acct_bytes += len;
-            }
-        });
-    }
-    let is_served = serves_acct(acct);
-    let (max_keys, max_bytes) =
-        if is_served { (SELF_KNOWN_KEYS, SELF_KNOWN_BYTES) } else { (SELF_STRANGER_KEYS, SELF_STRANGER_BYTES) };
-    acct_keys < max_keys
-        && acct_bytes + new_len <= max_bytes
-        && total + new_len <= SELF_TOTAL_BYTES
-        && (is_served || stranger_total + new_len <= SELF_STRANGER_TOTAL_BYTES)
+    // Check and record in one step (see `shelf`); a caller that writes the slot itself holds the
+    // reservation across the write instead.
+    shelf::self_reserve(root, key, new_len, serves_acct).map(|r| r.commit()).is_some()
 }
 
 /// Does the relay serve `acct` — is the account id, or any device of it, a member of a circle it
@@ -2550,22 +2527,9 @@ fn invite_expiry(body: &[u8]) -> Option<u64> {
 
 /// Room for one more invite blob at `key`? A re-PUT of a key already held always fits (the apps
 /// retry); a new one must fit under the per-account and whole-relay caps.
+#[cfg(test)]
 pub(crate) fn invite_room(root: &Path, key: &str) -> bool {
-    let Some((acct, _, _)) = invite_key(key) else { return false };
-    if safe_path(root, key).map(|p| p.is_file()).unwrap_or(false) {
-        return true;
-    }
-    let count = |dir: &Path| -> usize {
-        let mut n = 0usize;
-        walk_keys(root, dir, &mut |_, _| n += 1);
-        n
-    };
-    let per_acct = safe_path(root, &format!("{INVITE_PREFIX}{acct}")).map(|d| count(&d)).unwrap_or(0);
-    if per_acct >= MAX_INVITES_PER_ACCOUNT {
-        return false;
-    }
-    let total = safe_path(root, INVITE_PREFIX).map(|d| count(&d)).unwrap_or(0);
-    total < MAX_INVITES_TOTAL
+    shelf::invite_reserve(root, key).map(|r| r.commit()).is_some()
 }
 
 /// Most discovery records a relay holds for publishers it does not serve. A record is a few hundred
@@ -2573,25 +2537,12 @@ pub(crate) fn invite_room(root: &Path, key: &str) -> bool {
 /// circle this relay serves may always publish past it.
 const MAX_DISCOVERY_RECORDS: usize = 8192;
 
-/// Room for a discovery record at `key`? Always for a record already held (a refresh) and for a
-/// node this relay serves; otherwise only while the shelf is under [`MAX_DISCOVERY_RECORDS`].
-pub(crate) fn discovery_room(root: &Path, key: &str, publisher_known: bool) -> bool {
-    if safe_path(root, key).map(|p| p.is_file()).unwrap_or(false) {
-        return true;
-    }
-    let mut n = 0usize;
-    if let Ok(dir) = safe_path(root, crate::discovery::DISCOVERY_PREFIX) {
-        walk_keys(root, &dir, &mut |_, _| n += 1);
-    }
-    // A served publisher gets more headroom than a stranger, but not an unbounded shelf (a member
-    // can mint any number of self-signed records for ids of its own making).
-    n < if publisher_known { MAX_DISCOVERY_RECORDS * 4 } else { MAX_DISCOVERY_RECORDS }
-}
-
 /// Delete invite blobs past their declared expiry or older than [`INVITE_MAX_AGE`], and discovery
 /// records past their expiry (plus an hour, so a late re-publish can still be checked against the
 /// one it replaces). Returns how many were removed. Runs from the hourly GC tick.
 pub(crate) fn sweep_expiring(root: &Path, now_secs: u64) -> usize {
+    // Files are about to leave these lanes outside the reservation path: recount before the next PUT.
+    shelf::invalidate(root);
     let mut n = 0usize;
     let mut remove = |paths: Vec<PathBuf>| {
         for p in paths {
@@ -3507,15 +3458,18 @@ pub(crate) async fn handle_request(
                 let _ = send.finish();
                 return Ok(());
             }
+            // Space on a stranger-writable shelf is reserved atomically here and held across the
+            // write (undone if the PUT is refused or fails): see `shelf`.
+            let mut shelf_hold: Option<shelf::Reservation> = None;
             if self_sync_account(&key).is_some() {
                 let (a2, p2) = (auth.clone(), peer.clone());
                 let (r2, k2) = (root.clone(), key.clone());
-                let ok = tokio::task::spawn_blocking(move || {
-                    self_room(&r2, &k2, blen, &|owner| serves_self_account(&a2, owner, &p2))
+                shelf_hold = tokio::task::spawn_blocking(move || {
+                    shelf::self_reserve(&r2, &k2, blen, &|owner| serves_self_account(&a2, owner, &p2))
                 })
                 .await
-                .unwrap_or(false);
-                if !ok {
+                .unwrap_or(None);
+                if shelf_hold.is_none() {
                     let _ = send.write_all(b"ERR insufficient storage").await;
                     let _ = send.finish();
                     return Ok(());
@@ -3605,10 +3559,13 @@ pub(crate) async fn handle_request(
                     return Ok(());
                 }
                 let known = plock(&auth).is_known(&peer);
-                if !discovery_room(&root, &key, known) {
-                    let _ = send.write_all(b"ERR insufficient storage").await;
-                    let _ = send.finish();
-                    return Ok(());
+                match shelf::discovery_reserve(&root, &key, known) {
+                    Some(r) => shelf_hold = Some(r),
+                    None => {
+                        let _ = send.write_all(b"ERR insufficient storage").await;
+                        let _ = send.finish();
+                        return Ok(());
+                    }
                 }
             }
 
@@ -3624,10 +3581,13 @@ pub(crate) async fn handle_request(
                     let _ = send.finish();
                     return Ok(());
                 }
-                if !invite_room(&root, &key) {
-                    let _ = send.write_all(b"ERR insufficient storage").await;
-                    let _ = send.finish();
-                    return Ok(());
+                match shelf::invite_reserve(&root, &key) {
+                    Some(r) => shelf_hold = Some(r),
+                    None => {
+                        let _ = send.write_all(b"ERR insufficient storage").await;
+                        let _ = send.finish();
+                        return Ok(());
+                    }
                 }
             }
 
@@ -3643,6 +3603,9 @@ pub(crate) async fn handle_request(
             })();
             match write_res {
                 Ok(()) => {
+                    if let Some(hold) = shelf_hold.take() {
+                        hold.commit();
+                    }
                     let _ = send.write_all(b"OK").await;
                     // Device-roster authorization: expand this account's circle membership to include
                     // its (now-verified) device ids — so a HEADLESS relay (which only knows account

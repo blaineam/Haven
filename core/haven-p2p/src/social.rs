@@ -217,17 +217,6 @@ const MAX_EVENT_PLAINTEXT: usize = 8 * 1024 * 1024;
 const MAX_EVENT_MEDIA: usize = 200;
 const MAX_POLL_OPTIONS: usize = 64;
 
-fn hex_to_32(s: &str) -> Option<[u8; 32]> {
-    if s.len() != 64 {
-        return None;
-    }
-    let mut out = [0u8; 32];
-    for i in 0..32 {
-        out[i] = u8::from_str_radix(s.get(2 * i..2 * i + 2)?, 16).ok()?;
-    }
-    Some(out)
-}
-
 /// A group of members (their public identities). 1:1 is just two members.
 #[derive(Clone)]
 pub struct Group {

@@ -5195,7 +5195,7 @@ object HavenNet : InboundListener {
     fun pushCallInvite(nodeId: String, callerName: String, callerHex: String) {
         if (nodeId.isEmpty() || HavenOffline.enabled) return
         scope.launch {
-            val json = JSONObject().put("t", callerName).put("h", callerHex).toString().toByteArray(Charsets.UTF_8)
+            val json = JSONObject().put("t", callerName).put("h", callerHex).put("ts", System.currentTimeMillis()).toString().toByteArray(Charsets.UTF_8)
             val sealed = runCatching { social.sealSignedNotification(nodeId, json) }.getOrNull()
             if (sealed == null) Log.w(TAG, "pushCallInvite: seal failed for ${nodeId.take(8)} — ringing unnamed")
             pushPost("/call", JSONObject().put("nodeId", nodeId)

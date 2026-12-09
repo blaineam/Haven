@@ -1,58 +1,22 @@
 import Foundation
-import CryptoKit
 
-/// Remembers which signed push blobs this device has already shown, per sender, so a relay (or anyone
-/// on the path) that replays an old push cannot raise the same banner again.
-///
-/// A push blob is sealed fresh for every send, so a byte-identical blob is a replay, never a second
-/// legitimate message. The guard keeps a bounded, persisted window of short fingerprints per sender:
-/// the newest `perSenderCap` for each of the `senderCap` most recently active senders. It survives
-/// restarts (a file in the App Group, shared by the app and the extension), is not backed up, and
-/// is safe under two extension processes at once (an advisory file lock around read-modify-write).
-///
-/// The fingerprint is the one seam to the core: `fingerprint(of:)` is what a core-provided replay
-/// id would replace, with the window, persistence and per-sender bounds unchanged.
-struct PushSeenWindow: Codable, Equatable {
-    static let perSenderCap = 128
-    static let senderCap = 128
-
-    /// sender id (lowercase hex) → fingerprints, oldest first.
-    private(set) var seen: [String: [String]] = [:]
-    /// Senders, least recently active first.
-    private(set) var order: [String] = []
-
-    /// Record `fingerprint` for `sender`. False when it is already in that sender's window (a replay).
-    mutating func admit(sender: String, fingerprint: String) -> Bool {
-        let s = sender.lowercased()
-        var list = seen[s] ?? []
-        if list.contains(fingerprint) {
-            touch(s)
-            return false
-        }
-        list.append(fingerprint)
-        if list.count > Self.perSenderCap { list.removeFirst(list.count - Self.perSenderCap) }
-        seen[s] = list
-        touch(s)
-        while order.count > Self.senderCap {
-            let evicted = order.removeFirst()
-            seen[evicted] = nil
-        }
-        return true
-    }
-
-    private mutating func touch(_ sender: String) {
-        order.removeAll { $0 == sender }
-        order.append(sender)
-    }
-
-    func contains(sender: String, fingerprint: String) -> Bool {
-        seen[sender.lowercased()]?.contains(fingerprint) ?? false
-    }
+/// What the core's replay guard made of a push that already verified and passed the membership check.
+enum PushFreshness: Equatable {
+    case fresh, replay, stale
+    init(code: UInt8) { self = code == 0 ? .fresh : (code == 1 ? .replay : .stale) }
+    /// Only a fresh push may raise a banner; a replay or a stale one gets the quiet generic banner.
+    var mayShow: Bool { self == .fresh }
 }
 
+/// Persists the core's notification replay guard (`NotificationReplayGuard`: byte-identical sealed blobs
+/// are replays, optional signed `ts` freshness, bounded per sender and in senders, expiring) in the App
+/// Group, shared by the app and the extension. The guard is reloaded from its state on every push, since
+/// the extension is a new process each time; an advisory file lock makes two processes take turns.
+/// The state file is excluded from backups and protected until first unlock.
 enum PushReplayGuard {
     static let appGroup = "group.com.blaineam.kith"
-    private static let fileName = "haven-push-seen.json"
+    private static let fileName = "haven-push-guard.bin"
+    private static let legacyFileName = "haven-push-seen.json"   // the earlier client-only window
     private static let lockName = "haven-push-seen.lock"
 
     /// Tests point this at a scratch directory instead of the App Group container.
@@ -61,40 +25,46 @@ enum PushReplayGuard {
     private static func directory() -> URL? {
         directoryOverride
             ?? FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)
-            // A build with no shared container (the Developer ID Mac app) keeps the window in its own support folder.
+            // A build with no shared container (the Developer ID Mac app) keeps the state in its own support folder.
             ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
     }
 
-    /// 96 bits of the blob's SHA-256: far more than a window this small can collide on.
-    static func fingerprint(of blob: Data) -> String {
-        SHA256.hash(data: blob).prefix(12).map { String(format: "%02x", $0) }.joined()
-    }
-
-    /// First sight of this blob from this sender? Records it and answers true. A replay answers false.
-    /// When the store itself cannot be reached (no container, unreadable file) the push is admitted:
+    /// Judge a push the core already opened: `blob` as delivered, `data` its opened plaintext.
+    /// When the store cannot be reached (no container, unreadable file) the push counts as fresh:
     /// refusing every banner because a bookkeeping file is missing would lose real messages, and the
-    /// signature, sender and membership checks still apply.
-    static func admit(senderHex: String, blob: Data) -> Bool {
-        guard let dir = directory() else { return true }
-        let fp = fingerprint(of: blob)
+    /// signature, sender and membership checks still apply. A damaged file is an empty guard.
+    ///
+    /// `engine` is the check itself: given the stored guard state it answers the verdict code and the state
+    /// to keep. The app and the extension pass the core's guard (`PushGuardCore.judge`); the host-less
+    /// tests, which link no core, pass a stand-in. Persistence, locking and the file's protection are here.
+    typealias Engine = (_ state: Data, _ senderHex: String, _ blob: Data, _ data: Data, _ nowMs: UInt64) -> (code: UInt8, state: Data)
+
+    static func judge(senderHex: String, blob: Data, data: Data, nowMs: UInt64 = currentMs(), engine: Engine) -> PushFreshness {
+        guard let dir = directory() else { return .fresh }
         return withLock(in: dir) {
             let url = dir.appendingPathComponent(fileName)
-            var window = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(PushSeenWindow.self, from: $0) }
-                ?? PushSeenWindow()
-            guard window.admit(sender: senderHex, fingerprint: fp) else { return false }
-            if let data = try? JSONEncoder().encode(window) {
-                try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            let state = (try? Data(contentsOf: url)) ?? Data()
+            let verdict = engine(state, senderHex.lowercased(), blob, data, nowMs)
+            let code = verdict.code
+            if code == 0 {
+                try? verdict.state.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
                 var v = URLResourceValues(); v.isExcludedFromBackup = true
                 var u = url; try? u.setResourceValues(v)
+                try? FileManager.default.removeItem(at: dir.appendingPathComponent(legacyFileName))
             }
-            return true
-        } ?? true
+            return PushFreshness(code: code)
+        } ?? .fresh
     }
+
+    static func currentMs() -> UInt64 { UInt64(max(0, Date().timeIntervalSince1970 * 1000)) }
 
     /// Forget everything (factory reset, identity switch: the old identity's pushes mean nothing now).
     static func clear() {
         guard let dir = directory() else { return }
-        _ = withLock(in: dir) { try? FileManager.default.removeItem(at: dir.appendingPathComponent(fileName)) }
+        _ = withLock(in: dir) {
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent(fileName))
+            try? FileManager.default.removeItem(at: dir.appendingPathComponent(legacyFileName))
+        }
     }
 
     private static func withLock<T>(in dir: URL, _ body: () -> T) -> T? {

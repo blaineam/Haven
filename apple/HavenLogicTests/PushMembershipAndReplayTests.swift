@@ -96,53 +96,59 @@ final class PushMembershipAndReplayTests: XCTestCase {
 
     // MARK: replay window
 
-    func testWindowRejectsARepeatPerSender() {
-        var w = PushSeenWindow()
-        XCTAssertTrue(w.admit(sender: alice, fingerprint: "f1"))
-        XCTAssertFalse(w.admit(sender: alice, fingerprint: "f1"))
-        XCTAssertTrue(w.admit(sender: bob, fingerprint: "f1"), "windows are per sender")
-        XCTAssertTrue(w.admit(sender: alice, fingerprint: "f2"))
+    private func judge(_ sender: String, _ blob: Data, _ data: Data = Data("{}".utf8), now: UInt64 = 1_800_000_000_000) -> PushFreshness {
+        PushReplayGuard.judge(senderHex: sender, blob: blob, data: data, nowMs: now, engine: Self.standIn)
     }
 
-    func testWindowIsBoundedPerSenderAndInSenders() {
-        var w = PushSeenWindow()
-        for i in 0..<(PushSeenWindow.perSenderCap + 10) { XCTAssertTrue(w.admit(sender: alice, fingerprint: "f\(i)")) }
-        XCTAssertEqual(w.seen[alice]?.count, PushSeenWindow.perSenderCap)
-        XCTAssertFalse(w.contains(sender: alice, fingerprint: "f0"), "oldest fell out")
-        XCTAssertTrue(w.contains(sender: alice, fingerprint: "f\(PushSeenWindow.perSenderCap + 9)"))
-        for i in 0..<(PushSeenWindow.senderCap + 5) { _ = w.admit(sender: String(format: "%064x", i + 1000), fingerprint: "x") }
-        XCTAssertLessThanOrEqual(w.seen.count, PushSeenWindow.senderCap)
-        XCTAssertLessThanOrEqual(w.order.count, PushSeenWindow.senderCap)
+    /// Stands in for the core's guard (the host-less tests link no core; its rules are tested in Rust):
+    /// state = newline list of "sender blob-hash"; a doorbell older than 10 minutes by its `ts` is stale.
+    private static let standIn: PushReplayGuard.Engine = { state, sender, blob, data, now in
+        var seen = String(decoding: state, as: UTF8.self).split(separator: "\n").map(String.init)
+        if let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any], o["h"] != nil,
+           let ts = o["ts"] as? UInt64, now > ts + 600_000 { return (2, state) }
+        let key = sender + " " + blob.base64EncodedString()
+        if seen.contains(key) { return (1, state) }
+        seen.append(key)
+        return (0, Data(seen.joined(separator: "\n").utf8))
     }
 
     func testGuardPersistsAcrossProcessesAndDistinguishesBlobs() {
         let blob = Data("sealed-blob-1".utf8)
-        XCTAssertTrue(PushReplayGuard.admit(senderHex: alice, blob: blob))
-        XCTAssertFalse(PushReplayGuard.admit(senderHex: alice, blob: blob), "a replay is refused (state read back from disk)")
-        XCTAssertTrue(PushReplayGuard.admit(senderHex: alice, blob: Data("sealed-blob-2".utf8)))
-        XCTAssertTrue(BackupPolicy.isExcluded(dir.appendingPathComponent("haven-push-seen.json")))
+        XCTAssertEqual(judge(alice, blob), .fresh)
+        XCTAssertEqual(judge(alice, blob), .replay, "a replay is refused (state read back from disk)")
+        XCTAssertEqual(judge(alice, Data("sealed-blob-2".utf8)), .fresh)
+        XCTAssertTrue(BackupPolicy.isExcluded(dir.appendingPathComponent("haven-push-guard.bin")))
         PushReplayGuard.clear()
-        XCTAssertTrue(PushReplayGuard.admit(senderHex: alice, blob: blob), "an identity reset starts a clean window")
+        XCTAssertEqual(judge(alice, blob), .fresh, "an identity reset starts a clean guard")
     }
 
-    func testDamagedWindowFileStartsFreshInsteadOfBlockingEveryBanner() throws {
-        try Data("garbage".utf8).write(to: dir.appendingPathComponent("haven-push-seen.json"))
-        XCTAssertTrue(PushReplayGuard.admit(senderHex: alice, blob: Data([1, 2, 3])))
-        XCTAssertFalse(PushReplayGuard.admit(senderHex: alice, blob: Data([1, 2, 3])))
+    func testAStalePushIsNotShownAndIsNotRecorded() {
+        let now: UInt64 = 1_800_000_000_000
+        let old = Data("{\"h\":\"Alice\",\"ts\":\(now)}".utf8)
+        XCTAssertEqual(judge(alice, Data("ring".utf8), old, now: now + 3_600_000), .stale, "a doorbell an hour late")
+        XCTAssertFalse(judge(alice, Data("ring".utf8), old, now: now + 3_600_000).mayShow)
+        XCTAssertTrue(judge(alice, Data("fresh".utf8), old, now: now + 1_000).mayShow)
     }
 
-    func testFingerprintIsStableAndShort() {
-        XCTAssertEqual(PushReplayGuard.fingerprint(of: Data("x".utf8)), PushReplayGuard.fingerprint(of: Data("x".utf8)))
-        XCTAssertNotEqual(PushReplayGuard.fingerprint(of: Data("x".utf8)), PushReplayGuard.fingerprint(of: Data("y".utf8)))
-        XCTAssertEqual(PushReplayGuard.fingerprint(of: Data()).count, 24)
+    func testDamagedGuardFileStartsFreshInsteadOfBlockingEveryBanner() throws {
+        try Data("garbage".utf8).write(to: dir.appendingPathComponent("haven-push-guard.bin"))
+        XCTAssertEqual(judge(alice, Data([1, 2, 3])), .fresh)
+        XCTAssertEqual(judge(alice, Data([1, 2, 3])), .replay)
     }
 
-    func testConcurrentAdmitsAdmitExactlyOne() {
+    func testTheEarlierClientOnlyWindowFileIsRemovedOnceTheCoreGuardWrites() throws {
+        let legacy = dir.appendingPathComponent("haven-push-seen.json")
+        try Data("{}".utf8).write(to: legacy)
+        XCTAssertEqual(judge(alice, Data([9])), .fresh)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.path))
+    }
+
+    func testConcurrentJudgesAdmitExactlyOne() {
         let blob = Data("same".utf8)
-        let results = NSLock(); var admitted = 0
+        let results = NSLock(); var fresh = 0
         DispatchQueue.concurrentPerform(iterations: 12) { _ in
-            if PushReplayGuard.admit(senderHex: alice, blob: blob) { results.lock(); admitted += 1; results.unlock() }
+            if judge(alice, blob).mayShow { results.lock(); fresh += 1; results.unlock() }
         }
-        XCTAssertEqual(admitted, 1)
+        XCTAssertEqual(fresh, 1)
     }
 }

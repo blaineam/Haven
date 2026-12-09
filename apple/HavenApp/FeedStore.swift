@@ -10087,7 +10087,7 @@ final class FeedStore: ObservableObject {
         }
         // Seal {caller name, caller node id} to the callee. Their PushKit handler decrypts it and
         // shows the system incoming-call screen via CallKit (ring-from-killed). Worker stays blind.
-        let json = (try? JSONSerialization.data(withJSONObject: ["t": callerName, "h": myNodeHex])) ?? Data()
+        let json = (try? JSONSerialization.data(withJSONObject: ["t": callerName, "h": myNodeHex, "ts": PushReplayGuard.currentMs()])) ?? Data()
         Task { @MainActor in
             let sealed = await engine.run { try? $0.sealSignedNotification(recipientNodeHex: nodeHex, data: json) }
             // A nil seal still rings (the callee falls back to "Someone"), but it means the recipient

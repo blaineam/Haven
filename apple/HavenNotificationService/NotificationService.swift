@@ -60,9 +60,9 @@ final class NotificationService: UNNotificationServiceExtension {
         // names a circle they are not in). No membership mirror yet reads as "not a member".
         var sender = NotificationPayloadCodec.memberSender(parsed, sender: signer,
                                                            members: SharedCircleMembers.readState())
-        // A byte-identical blob this device already showed is a replay (a relay can re-deliver an old
-        // push). It gets the quiet generic banner, no route, no prefetch, no queued envelope.
-        if sender != nil, !PushReplayGuard.admit(senderHex: opened.senderHex, blob: sealed) {
+        // The core's replay guard: a byte-identical blob this device already showed is a replay (a relay
+        // can re-deliver an old push) and a signed `ts` that is too old is stale. Either gets the quiet generic banner, no route, no prefetch, no queued envelope.
+        if sender != nil, !PushGuardCore.judge(senderHex: opened.senderHex, blob: sealed, data: opened.data).mayShow {
             sender = nil
             best.sound = nil
             best.interruptionLevel = .passive

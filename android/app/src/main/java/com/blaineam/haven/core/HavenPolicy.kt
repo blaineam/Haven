@@ -81,13 +81,14 @@ internal class RelayHintBudget(
 
 internal object PushBannerJson {
     /** The sealed banner a push carries. [senderName] blank -> "Someone". Optional fields omitted. */
-    fun encode(senderName: String, copy: PushBanner.Copy, circleId: String): ByteArray? = runCatching {
+    fun encode(senderName: String, copy: PushBanner.Copy, circleId: String, nowMs: Long = System.currentTimeMillis()): ByteArray? = runCatching {
         val o = JSONObject()
             .put("t", senderName.ifBlank { "Someone" })
             .put("b", copy.body)
             .put("bp", copy.privateBody)
             .put("c", circleId)
             .put("k", copy.kind)
+            .put("ts", nowMs)   // signed send time: the core's replay guard refuses a banner that is too old
         copy.emoji?.let { o.put("e", it) }
         copy.postId?.takeIf { it.isNotEmpty() }?.let { o.put("p", it) }
         o.toString().toByteArray(Charsets.UTF_8)

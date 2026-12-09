@@ -138,13 +138,16 @@ enum PushBanner: Sendable {
     /// `mailboxKey` is the deterministic store-and-forward key the envelope is uploaded under —
     /// it rides INSIDE the sealed blob so the recipient's NSE can fetch the content the moment
     /// the banner lands (push-before-content), without the relay learning what was announced.
-    func jsonObject(title: String, circleId: String, mailboxKey: String? = nil) -> [String: Any] {
+    func jsonObject(title: String, circleId: String, mailboxKey: String? = nil,
+                    nowMs: UInt64 = UInt64(max(0, Date().timeIntervalSince1970 * 1000))) -> [String: Any] {
         var o: [String: Any] = [
             "t": title,
             "b": body,
             "bp": privateBody,
             "c": circleId,
             "k": kind,
+            // Signed send time (unix ms): the core's replay guard refuses a banner that is too old.
+            "ts": nowMs,
         ]
         if let emoji { o["e"] = emoji }
         if let postId { o["p"] = postId }

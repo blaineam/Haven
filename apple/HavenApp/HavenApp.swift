@@ -205,7 +205,7 @@ final class HavenAppDelegate: NSObject, NSApplicationDelegate {
             if let signer {
                 let named = (raw["c"] as? String) ?? ""
                 let isMember = named.isEmpty || SharedCircleMembers.isMember(accountHex: signer.a, circleId: named, state: members)
-                if isMember, PushReplayGuard.admit(senderHex: opened.senderHex, blob: sealed) { sender = signer }
+                if isMember, PushGuardCore.judge(senderHex: opened.senderHex, blob: sealed, data: opened.data).mayShow { sender = signer }
             }
             let obj: [String: Any] = sender == nil ? [:] : raw
             let locked: Bool = (obj["c"] as? String).map { cid in

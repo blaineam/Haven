@@ -535,6 +535,14 @@ struct SettingsView: View {
                 // the version from the app bundle (iOS and macOS alike) and links
                 // the one policy URL.
                 AboutSection(app: .haven)
+                Section {
+                    NavigationLink {
+                        LicensesView()
+                    } label: {
+                        Label("Open source licenses", systemImage: "doc.text")
+                    }
+                    .accessibilityIdentifier("settings.licenses")
+                }
             }
             .formStyle(.grouped)   // grouped sections (not macOS right-aligned columns)
             .scrollContentBackground(.hidden)

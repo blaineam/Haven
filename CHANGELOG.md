@@ -9,6 +9,21 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Terms and notices
+- **Terms of use, version 2, on every platform.** Everyone is shown the updated ground rules once and
+  asked to agree, on iPhone, iPad, Mac, Android, desktop and the web client. The summary now states
+  plainly that blocking stays on your device and that a report leaves only an anonymous note
+  (reported identity, category and date, never who reported) kept for up to 90 days, replacing a
+  sentence that said actions were logged permanently with who acted against whom. It also covers the
+  minimum age, calls and emergencies, and that Haven is provided as is. The full terms and the privacy
+  section live on the website (`/terms/#haven`, `/privacy/#haven`); `docs/TERMS.md` now only points there.
+- **Android now asks for agreement too.** A new first-launch screen with the same rules, shown again
+  whenever the terms version goes up, with nothing reachable behind it until you agree.
+- **Open source licenses** under Settings, About on every app, with the notice and license text for
+  everything Haven is built with. The list is generated from the lockfiles (`THIRD_PARTY_NOTICES.md`,
+  `Scripts/gen-third-party-notices.mjs`) and a CI check fails when a lockfile changes without it.
+- The ground rules on Apple are now translated like the rest of the app.
+
 ## 2.3.2 (2026-12-07)
 
 A security hardening release, from our own review of every app, the core and the relay. Nothing here

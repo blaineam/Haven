@@ -971,6 +971,7 @@
     <string name="terms_read_full">Vollständige Nutzungsbedingungen lesen</string>
     <string name="terms_privacy_link">Datenschutzerklärung</string>
     <string name="terms_i_agree">Ich stimme zu</string>
+    <string name="settings_about">Über</string>
     <string name="licenses_title">Open-Source-Lizenzen</string>
     <string name="licenses_intro">Haven basiert auf Open-Source-Software. Urheberrechtshinweis und Lizenztext jedes Projekts stehen unten. Der Quellcode von Haven selbst ist in seinem öffentlichen Repository verfügbar.</string>
 </resources>

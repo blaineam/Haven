@@ -971,6 +971,7 @@
     <string name="terms_read_full">Leggi i termini d\'uso completi</string>
     <string name="terms_privacy_link">Informativa sulla privacy</string>
     <string name="terms_i_agree">Accetto</string>
+    <string name="settings_about">Info</string>
     <string name="licenses_title">Licenze open source</string>
     <string name="licenses_intro">Haven è costruito con software open source. Qui sotto trovi l’avviso di copyright e il testo della licenza di ogni progetto. Il codice sorgente di Haven è disponibile nel suo repository pubblico.</string>
 </resources>

@@ -971,6 +971,7 @@
     <string name="terms_read_full">阅读完整使用条款</string>
     <string name="terms_privacy_link">隐私政策</string>
     <string name="terms_i_agree">我同意</string>
+    <string name="settings_about">关于</string>
     <string name="licenses_title">开源许可证</string>
     <string name="licenses_intro">Haven 使用开源软件构建。每个项目的版权声明和许可证全文见下方。Haven 自身的源代码可在其公开仓库获取。</string>
 </resources>

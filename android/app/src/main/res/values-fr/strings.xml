@@ -972,6 +972,7 @@ Tout ce que vous publiez est chiffré de bout en bout pour votre cercle.</string
     <string name="terms_read_full">Lire les conditions d\'utilisation complètes</string>
     <string name="terms_privacy_link">Politique de confidentialité</string>
     <string name="terms_i_agree">J\'accepte</string>
+    <string name="settings_about">À propos</string>
     <string name="licenses_title">Licences open source</string>
     <string name="licenses_intro">Haven est construit avec des logiciels open source. L’avis de droit d’auteur et le texte de licence de chaque projet figurent ci-dessous. Le code source de Haven lui-même est disponible dans son dépôt public.</string>
 </resources>

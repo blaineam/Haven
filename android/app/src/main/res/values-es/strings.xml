@@ -977,6 +977,7 @@ Se configura para arrancar en cada reinicio y luego muestra un id de nodo. Añá
     <string name="terms_read_full">Leer los términos de uso completos</string>
     <string name="terms_privacy_link">Política de privacidad</string>
     <string name="terms_i_agree">Acepto</string>
+    <string name="settings_about">Acerca de</string>
     <string name="licenses_title">Licencias de código abierto</string>
     <string name="licenses_intro">Haven está hecho con software de código abierto. A continuación figuran el aviso de derechos de autor y el texto de la licencia de cada proyecto. El código fuente del propio Haven está disponible en su repositorio público.</string>
 </resources>

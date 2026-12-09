@@ -1012,6 +1012,7 @@
     <string name="terms_read_full">Read the full terms of use</string>
     <string name="terms_privacy_link">Privacy policy</string>
     <string name="terms_i_agree">I agree</string>
+    <string name="settings_about">About</string>
     <string name="licenses_title">Open source licenses</string>
     <string name="licenses_intro">Haven is built with open-source software. Each project\'s copyright notice and license text is below. Haven\'s own source code is available from its public repository.</string>
 </resources>

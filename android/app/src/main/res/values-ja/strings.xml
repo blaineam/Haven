@@ -971,6 +971,7 @@
     <string name="terms_read_full">利用規約の全文を読む</string>
     <string name="terms_privacy_link">プライバシーポリシー</string>
     <string name="terms_i_agree">同意する</string>
+    <string name="settings_about">情報</string>
     <string name="licenses_title">オープンソースライセンス</string>
     <string name="licenses_intro">Haven はオープンソースソフトウェアを使って作られています。各プロジェクトの著作権表示とライセンス文を以下に示します。Haven 自体のソースコードは公開リポジトリで入手できます。</string>
 </resources>

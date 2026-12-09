@@ -100,7 +100,8 @@ fun SettingsScreen(onBack: () -> Unit) {
         "blocked" -> stringResource(R.string.settings_section_blocked); "diagnostics" -> stringResource(R.string.settings_section_diagnostics)
         "identity" -> stringResource(R.string.settings_section_identity); "managemedia" -> stringResource(R.string.settings_section_managemedia)
         "appearance" -> stringResource(R.string.settings_section_appearance)
-        "support" -> stringResource(R.string.support_header); else -> stringResource(R.string.common_settings)
+        "support" -> stringResource(R.string.support_header)
+        "about" -> stringResource(R.string.settings_about); else -> stringResource(R.string.common_settings)
     }
 
     val options = listOf(
@@ -132,7 +133,7 @@ fun SettingsScreen(onBack: () -> Unit) {
         // (three-button nav) gets that too.
         Column(Modifier.fillMaxSize()
             .statusBarsPadding()
-            .then(if (manageMedia) Modifier else Modifier.verticalScroll(rememberScrollState()))
+            .then(if (manageMedia || section == "about") Modifier else Modifier.verticalScroll(rememberScrollState()))
             .navigationBarsPadding()
             .padding(20.dp)
             .padding(bottom = 56.dp)) {
@@ -172,12 +173,18 @@ fun SettingsScreen(onBack: () -> Unit) {
                     else stringResource(R.string.settings_blocked_count, HavenNet.blocked.size)) { section = "blocked" }
                 SettingsCategory(stringResource(R.string.support_header),
                     stringResource(R.string.support_category_subtitle)) { section = "support" }
+                SettingsCategory(stringResource(R.string.settings_about), stringResource(R.string.licenses_title)) { section = "about" }
             }
 
             if (section == "appearance") {
                 AppearanceSection()
                 Spacer(Modifier.height(12.dp))
                 MotionSettingsCard()
+            }
+
+            // ── About ▸ Open source licenses (owns its lazy scroll, like Manage media) ──
+            if (section == "about") {
+                Box(Modifier.weight(1f).fillMaxWidth()) { LicensesScreen() }
             }
 
             // ── Feedback & Support (MillerKit parity: guided email templates + rate/other apps) ──

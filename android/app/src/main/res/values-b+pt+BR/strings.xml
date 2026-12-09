@@ -1006,6 +1006,7 @@ O que já tentei:
     <string name="terms_read_full">Ler os termos de uso completos</string>
     <string name="terms_privacy_link">Política de privacidade</string>
     <string name="terms_i_agree">Concordo</string>
+    <string name="settings_about">Sobre</string>
     <string name="licenses_title">Licenças de código aberto</string>
     <string name="licenses_intro">O Haven é feito com software de código aberto. O aviso de direitos autorais e o texto da licença de cada projeto estão abaixo. O código-fonte do próprio Haven está disponível em seu repositório público.</string>
 </resources>

@@ -28,6 +28,12 @@ on:
       - "Scripts/play-review-state.rb"
       - "Scripts/supply-with-hold.sh"
       - "android/gradle/**"
+      - "apple/Package.resolved"
+      - "THIRD_PARTY_NOTICES.md"
+      - "Scripts/gen-third-party-notices.mjs"
+      - "Scripts/third-party/**"
+      - "android/third-party-runtime-deps.tsv"
+      - "desktop/ui/vendor/**"
       - "android/**/*.gradle.kts"
       - "tools/ci-node/**"
       - "relay/docker/**"
@@ -44,6 +50,12 @@ on:
       - "Scripts/play-review-state.rb"
       - "Scripts/supply-with-hold.sh"
       - "android/gradle/**"
+      - "apple/Package.resolved"
+      - "THIRD_PARTY_NOTICES.md"
+      - "Scripts/gen-third-party-notices.mjs"
+      - "Scripts/third-party/**"
+      - "android/third-party-runtime-deps.tsv"
+      - "desktop/ui/vendor/**"
       - "android/**/*.gradle.kts"
       - "tools/ci-node/**"
       - "relay/docker/**"
@@ -115,6 +127,10 @@ jobs:
         run: node --test Scripts/check-play-single-commit.test.mjs
       - name: The relay installer's download check
         run: node --test relay/install.test.mjs
+      - name: Third-party notices match the lockfiles (fails when a lockfile changed and THIRD_PARTY_NOTICES.md did not)
+        run: node Scripts/gen-third-party-notices.mjs --check
+      - name: The notices check still catches a stale file
+        run: node --test Scripts/third-party-notices.test.mjs
 
   npm-audit:
     name: npm-audit

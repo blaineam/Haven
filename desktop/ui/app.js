@@ -8323,8 +8323,22 @@ async function advancedSheet() {
     el("h3", {}, t("this_device")),
     el("div", { class: "muted small mono" }, "node id: " + state.node),
   );
+  const aboutHaven = el("div", { class: "card col" },
+    el("h3", {}, t("settings_about")),
+    el("button", { class: "btn", "data-testid": "open-licenses", onclick: () => licensesSheet() }, t("licenses_title")),
+  );
 
-  sheet(t("advanced"), el("div", { class: "col", style: "gap:16px" }, about, security, storage, danger));
+  sheet(t("advanced"), el("div", { class: "col", style: "gap:16px" }, about, aboutHaven, security, storage, danger));
+}
+
+/// Settings, About: the open-source notices (generated into third-party-notices.js by
+/// Scripts/gen-third-party-notices.mjs). Loaded on demand because it is large.
+async function licensesSheet() {
+  let text = "";
+  try { text = (await import("./third-party-notices.js")).NOTICES; } catch (_) { text = ""; }
+  sheet(t("licenses_title"), el("div", { class: "col", style: "gap:12px" },
+    el("p", { class: "muted small", style: "margin:0" }, t("licenses_intro")),
+    el("pre", { "data-testid": "licenses-text", style: "white-space:pre-wrap;word-break:break-word;font-size:11px;line-height:1.4;max-height:60vh;overflow:auto;user-select:text;margin:0" }, text)));
 }
 
 async function identitiesSheet() {

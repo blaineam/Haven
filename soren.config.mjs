@@ -371,13 +371,26 @@ export default {
     //    check (build/e2e-history.jsonl). The mac leg is ALWAYS the isolated
     //    HavenStub — the personal account/container is never touched.
     //    Needs: DEBUG builds of all four clients (see docs/QA.md "qa-cmd v2").
+    // The release gate runs in the Tart QA guest (silent: no audio pass-through) with the Android emulator
+    // in a container on a KVM host, so no simulator, emulator, stub, desktop app or sound device runs on
+    // this Mac (docs/QA.md, "e2e in the QA guest"). Only the builds stay here.
     e2e: {
       type: 'cmd',
       cmd: 'node',
-      args: ['Scripts/qa-e2e-full.mjs'],
-      description: 'Full cross-device E2E (iOS+Android+macStub+Tauri) with perf gates',
+      args: ['Scripts/qa-e2e-vm.mjs'],
+      description: 'Full cross-device E2E (iOS+Android+macStub+Tauri) with perf gates, run in the QA guest',
       tags: ['e2e', 'relay', 'perf'],
       // The release gate: the `responsive` step's perf fields must be present (absent = FAIL).
+      env: { E2E_REQUIRE_PERF: '1' },
+    },
+
+    // The same fleet on this Mac's own simulator/emulator. Not a gate: for debugging a guest-only problem.
+    'e2e-host': {
+      type: 'cmd',
+      cmd: 'node',
+      args: ['Scripts/qa-e2e-full.mjs'],
+      description: 'Full cross-device E2E run natively on this Mac (debugging only)',
+      tags: ['e2e-host'],
       env: { E2E_REQUIRE_PERF: '1' },
     },
 

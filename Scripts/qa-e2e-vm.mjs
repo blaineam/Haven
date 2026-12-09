@@ -22,12 +22,24 @@ import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSyn
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { acquireLock, ensureHostStartingVm, resolveVmConfig, sshBaseArgs, target } from '../../_shared/soren/lib/vm.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+// The shared tooling checkout sits next to the app folders; a worktree elsewhere names it with SOREN_SHARED.
+const SHARED = process.env.SOREN_SHARED || join(ROOT, '../_shared');
+const { acquireLock, ensureHostStartingVm, resolveVmConfig, sshBaseArgs, target } = await import(join(SHARED, 'soren/lib/vm.mjs'));
 const log = (m) => console.log(`[e2e-vm] ${m}`);
 const ANDROID = process.env.E2E_ANDROID !== '0';
-const EMU_PORT = 5580;                      // console 5580, adb 5581: clear of other sessions' emulators
+// Where the emulator runs. A Docker host with KVM (E2E_EMU_DOCKER=ssh://host, or "emulatorDocker" in
+// ~/.soren/vm.json) keeps it off this Mac entirely; without one it is cold-booted here, headless.
+function remoteEmulatorHost() {
+  if (process.env.E2E_EMU_DOCKER) return process.env.E2E_EMU_DOCKER;
+  try { return JSON.parse(readFileSync(join(homedir(), '.soren/vm.json'), 'utf8')).emulatorDocker || ''; } catch { return ''; }
+}
+const EMU_DOCKER = process.env.E2E_ANDROID === '0' ? '' : remoteEmulatorHost();
+// Console port N, adb N+1. Remote: 5600, clear of what a server runs (5580 was taken on the NAS and adb
+// then reports "offline"). Local: 5580, clear of other sessions' emulators.
+const EMU_PORT = Number(process.env.E2E_EMU_PORT) || (EMU_DOCKER ? 5600 : 5580);
+const EMU_SCRIPT = join(SHARED, 'hank/docker/android-emulator/emulator.sh');
 const SERIAL = `emulator-${EMU_PORT}`;
 const ANDROID_HOME = process.env.ANDROID_HOME || '/opt/homebrew/share/android-commandlinetools';
 
@@ -256,6 +268,22 @@ const cfgUser = (ssh) => ssh.at(-1).split('@')[0];
 
 const adb = (...a) => (quiet('adb', ['-s', SERIAL, ...a], { timeout: 30_000 }).stdout || '').trim();
 
+// The emulator lives in a container on a KVM host; this Mac only relays loopback bytes to the guest.
+async function bootRemoteEmulator(cleanups) {
+  if (!existsSync(EMU_SCRIPT)) throw new Error(`missing ${EMU_SCRIPT} (the Hank checkout)`);
+  const dockerEnv = { ...process.env, DOCKER_HOST: EMU_DOCKER, EMU_PORT: String(EMU_PORT) };
+  log(`booting the Android emulator on ${EMU_DOCKER} (cold, headless)`);
+  cleanups.push(() => quiet('bash', [EMU_SCRIPT, 'stop'], { env: dockerEnv }));
+  run('bash', [EMU_SCRIPT, 'start'], { env: dockerEnv });
+  const host = EMU_DOCKER.replace(/^ssh:\/\//, '');
+  const tunnel = spawn('ssh', ['-N', '-o', 'ExitOnForwardFailure=yes', '-o', 'ServerAliveInterval=15',
+    '-L', `127.0.0.1:${EMU_PORT}:127.0.0.1:${EMU_PORT}`, '-L', `127.0.0.1:${EMU_PORT + 1}:127.0.0.1:${EMU_PORT + 1}`, host],
+  { stdio: 'ignore' });
+  cleanups.push(() => tunnel.kill());
+  await sleep(3000);
+  if (tunnel.exitCode !== null) throw new Error(`could not tunnel to the emulator on ${host}`);
+}
+
 async function bootEmulator(outDir) {
   if (adb('get-state') === 'device') { log(`stopping the old ${SERIAL}`); adb('emu', 'kill'); await sleep(8000); }
   log(`booting ${SERIAL} (haven_phone, headless, cold)`);
@@ -336,8 +364,8 @@ async function main() {
 
   const forwards = [];
   if (ANDROID) {
-    await bootEmulator(outDir);
-    cleanups.push(() => adb('emu', 'kill'));
+    if (EMU_DOCKER) await bootRemoteEmulator(cleanups);
+    else { await bootEmulator(outDir); cleanups.push(() => adb('emu', 'kill')); }
     for (const p of [EMU_PORT, EMU_PORT + 1]) forwards.push('-R', `127.0.0.1:${p}:127.0.0.1:${p}`);
     forwards.push('-o', 'ExitOnForwardFailure=yes');
   }

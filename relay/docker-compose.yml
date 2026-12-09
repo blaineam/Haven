@@ -15,7 +15,9 @@
 # "Volunteer as tribute".
 services:
   haven-bridge:
-    image: rclone/rclone
+    # rclone 1.76.0, pinned by digest (the same version install.sh --native downloads with a checksum).
+    # Refresh: Scripts/docker-digest.sh rclone/rclone:<new version>, then edit here and in install.sh.
+    image: rclone/rclone:1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466
     container_name: haven-bridge
     restart: unless-stopped
     # No logs kept on the host.

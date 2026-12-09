@@ -266,11 +266,13 @@ start_bucket() {
 
   if [ "$BUCKET_MODE" = docker ]; then
     command -v docker >/dev/null 2>&1 || { echo "✗ Docker not found. Re-run with --native."; exit 1; }
+    # rclone 1.76.0 pinned by digest (same version as the native download below).
+    RCLONE_IMAGE="rclone/rclone:1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466"
     docker rm -f haven-bridge >/dev/null 2>&1 || true
     RCLONE_AUTH_KEY="$AKEY,$SKEY" docker run -d --name haven-bridge --restart unless-stopped \
-      --log-driver none -e RCLONE_AUTH_KEY \
+      --log-driver none --security-opt no-new-privileges:true -e RCLONE_AUTH_KEY \
       -p "$PORT:8333" -v "$DATADIR/data:/data" \
-      rclone/rclone serve s3 /data --addr :8333 >/dev/null
+      "$RCLONE_IMAGE" serve s3 /data --addr :8333 >/dev/null
     echo "✓ rclone serve s3 running in Docker (container: haven-bridge, auto-restarts)."
   else
     BIN="$DATADIR/rclone"

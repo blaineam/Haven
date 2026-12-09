@@ -11,7 +11,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign as edSign } from 'node:crypto';
 
-import worker, { resetFlagBudgets } from './worker.js';
+import worker, { resetFlagBudgets, purgeLedger } from './worker.js';
 import { readFileSync } from 'node:fs';
 
 // ── fakes ────────────────────────────────────────────────────────────────────────────────────────
@@ -438,6 +438,35 @@ test('/flag cannot bury one subject under sybil reports', async () => {
   await worker.fetch(post('/flag', signedFlag(identity(), identity().nodeId, 'spam')), env);
   assert.equal([...env.TOKENS.map.keys()].filter((k) => k.startsWith('ledger:')).length, 4);
   resetFlagBudgets();
+});
+
+test('the ledger sweep removes rows older than 90 days (even without a TTL) and keeps newer ones', async () => {
+  const env = fakeEnv();
+  const day = 86400e3;
+  const at = (d) => new Date(Date.now() - d * day).toISOString();
+  const row = JSON.stringify({ subject: 'a'.repeat(64), action: 'report', reason: 'spam' });
+  await env.TOKENS.put(`ledger:${at(120)}:aaaaaaaaaaaaaaaa`, row);   // legacy row, no TTL
+  await env.TOKENS.put(`ledger:${at(91)}:bbbbbbbbbbbbbbbb`, row);
+  await env.TOKENS.put(`ledger:${at(89)}:cccccccccccccccc`, row);
+  await env.TOKENS.put(`ledger:${at(1)}:dddddddddddddddd`, row);
+  await env.TOKENS.put('ledger:garbage', row);                         // unreadable time: not kept
+  const NODE_A = 'ab'.repeat(32);
+  await env.TOKENS.put(NODE_A, JSON.stringify({ tokens: [{ token: TOKEN_A }] }));   // registry untouched
+  await env.TOKENS.put(`owner:${NODE_A}`, '{}');
+  assert.equal(await purgeLedger(env), 3);
+  const left = [...env.TOKENS.map.keys()];
+  assert.equal(left.filter((k) => k.startsWith('ledger:')).length, 2);
+  assert.ok(left.includes(NODE_A) && left.includes(`owner:${NODE_A}`));
+});
+
+test('scheduled() runs the ledger sweep even when APNs is not configured', async () => {
+  const env = fakeEnv();
+  delete env.APNS_KEY;
+  await env.TOKENS.put(`ledger:${new Date(Date.now() - 200 * 86400e3).toISOString()}:eeeeeeeeeeeeeeee`, '{}');
+  const pending = [];
+  await worker.scheduled({}, env, { waitUntil: (p) => pending.push(p) });
+  await Promise.allSettled(pending);
+  assert.equal([...env.TOKENS.map.keys()].filter((k) => k.startsWith('ledger:')).length, 0);
 });
 
 test('the Cloudflare ruleset for /flag is valid and targets POST /flag only', () => {

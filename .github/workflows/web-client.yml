@@ -23,6 +23,10 @@ on:
         type: boolean
         default: false
   workflow_dispatch:
+  pull_request:
+    paths:
+      - "core/**"
+      - ".github/workflows/web-client.yml"
   push:
     branches: [main, feat/web-client]
     paths:
@@ -36,6 +40,28 @@ permissions:
   contents: read
 
 jobs:
+  # Cheap guard: native-only code that leaks into the browser build fails here, on every PR and push
+  # touching core/, before the full build below.
+  wasm-check:
+    if: ${{ inputs.packaging_only != true }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: 1.100.1
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: core
+          key: web-client-check
+      - name: cargo check haven-web for wasm32
+        working-directory: core
+        env:
+          CC_wasm32_unknown_unknown: clang
+          AR_wasm32_unknown_unknown: llvm-ar
+        run: cargo check -p haven-web --target wasm32-unknown-unknown --locked
+
   build:
     runs-on: ubuntu-latest
     outputs:

@@ -6537,13 +6537,18 @@ object HavenNet : InboundListener {
      *  2027-03-01; an install that already had an account when this was first recorded keeps it on). */
     private fun applyHostedLegacyAuth() {
         runCatching {
-            val now = System.currentTimeMillis()
-            val stored = if (prefs.contains(HostedRelayLegacyAuth.INSTALLED_KEY)) prefs.getLong(HostedRelayLegacyAuth.INSTALLED_KEY, 0L) else null
-            val installed = HostedRelayLegacyAuth.installedMs(stored, core.account != null, now)
-            if (stored == null) prefs.edit().putLong(HostedRelayLegacyAuth.INSTALLED_KEY, installed).apply()
+            // Recorded at the first run of the app (HavenApplication), before any account existed.
+            val installed = InstallRecord.ensure(appContext)
             val explicit = if (prefs.contains(HostedRelayLegacyAuth.EXPLICIT_KEY)) prefs.getBoolean(HostedRelayLegacyAuth.EXPLICIT_KEY, true) else null
             uniffi.haven_ffi.applyHostedRelayLegacyAuth(explicit, installed.toULong())
         }
+    }
+
+    /** `(accepted now, the owner's explicit choice)` for the hosted relay's older request signature. */
+    fun hostedRelayLegacyAuth(): Pair<Boolean, Boolean?> {
+        applyHostedLegacyAuth()
+        val explicit = if (prefs.contains(HostedRelayLegacyAuth.EXPLICIT_KEY)) prefs.getBoolean(HostedRelayLegacyAuth.EXPLICIT_KEY, true) else null
+        return runCatching { uniffi.haven_ffi.hostedRelayLegacyAuthAllowed() }.getOrDefault(true) to explicit
     }
 
     /** The owner's switch for the legacy request signature on the relay this phone hosts; `null` goes back
@@ -8730,22 +8735,31 @@ object HavenNet : InboundListener {
     }
 
     /**
-     * Connect-time rule for a relay reached by a DNS NAME. `HttpURLConnection` offers no resolver hook,
-     * so the name is resolved here first and the request goes ahead only when EVERY answer is one a
-     * relay may use (see [RelayUrls.refusedAnswer]): a public-looking name cannot be pointed at loopback,
-     * the local network or a metadata address (the owner's own relays may use a private one). The
-     * connection then resolves the name again itself, so a record that changes between the two lookups
-     * is not covered; core and desktop connect to exactly the addresses their own resolver returned.
-     * IP literals are not resolved and are judged by the URL rules. */
+     * Connect-time rule for a relay reached by a DNS NAME: the name is resolved here first and the
+     * request goes ahead only when EVERY answer is one a relay may use (see [RelayUrls.refusedAnswer]): a public-looking name cannot be pointed at loopback,
+     * the local network or a metadata address (the owner's own relays may use a private one). This
+     * up-front check keeps the failure cheap and the error plain; the connection itself is then made by
+     * [openRelayConn] to exactly the addresses [RelayPinnedDns] checked, with no second lookup, so a
+     * record that changes in between cannot redirect it. IP literals are not resolved and are judged by
+     * the URL rules. */
     private fun relayDnsGuard(base: String) {
         val host = runCatching { java.net.URI(base).host }.getOrNull()?.lowercase()?.trim('[', ']') ?: return
         if (RelayUrls.isIpLiteral(host)) return
-        val trusted = relayEntries.values.any { e ->
-            e.ownerAdded && (e.httpUrls + e.derpUrl).any { u -> runCatching { java.net.URI(u).host }.getOrNull()?.lowercase() == host }
-        }
-        val refused = RelayUrls.refusedAnswer(host, trusted) { h -> relayNameResolver(h) }
+        val refused = RelayUrls.refusedAnswer(host, relayHostOwnerTrusted(host)) { h -> relayNameResolver(h) }
         if (refused != null) throw java.io.IOException("relay name resolves to an address a relay may not use")
     }
+
+    /** Is [host] the name of a relay the owner added (its private or tailnet answer is then fine)? */
+    private fun relayHostOwnerTrusted(host: String): Boolean = relayEntries.values.any { e ->
+        e.ownerAdded && (e.httpUrls + e.derpUrl).any { u -> runCatching { java.net.URI(u).host }.getOrNull()?.lowercase() == host }
+    }
+
+    /** One relay request's connection. The name is resolved and checked once, by [RelayPinnedDns], and
+     *  the connection is made to exactly the addresses that were checked. */
+    private fun openRelayConn(url: String): RelayConn =
+        RelayConn(url, RelayPinnedDns(ownerTrusted = ::relayHostOwnerTrusted, resolve = { h ->
+            relayNameResolver(h).map { java.net.InetAddress.getByName(it) }
+        }))
 
     /** The resolver [relayDnsGuard] uses; a unit test swaps it (the JVM has no network to ask). */
     internal var relayNameResolver: (String) -> List<String> = { h ->
@@ -8786,7 +8800,7 @@ object HavenNet : InboundListener {
         if (HavenOffline.enabled) throw java.io.IOException("offline (haven_no_net)")
         relayDnsGuard(base)
         val auth = httpAuth(token, "GET", key, ByteArray(0)) ?: throw java.io.IOException("cannot sign relay GET")
-        val c = (java.net.URL(httpKeyUrl(base, key)).openConnection() as java.net.HttpURLConnection).apply {
+        val c = openRelayConn(httpKeyUrl(base, key)).apply {
             connectTimeout = 4000; readTimeout = 60000
             setRequestProperty("Authorization", auth)
         }
@@ -8813,7 +8827,7 @@ object HavenNet : InboundListener {
         if (HavenOffline.enabled) throw java.io.IOException("offline (haven_no_net)")
         relayDnsGuard(base)
         val auth = httpAuth(token, "GET", key, ByteArray(0)) ?: throw java.io.IOException("cannot sign relay GET")
-        val c = (java.net.URL(httpKeyUrl(base, key)).openConnection() as java.net.HttpURLConnection).apply {
+        val c = openRelayConn(httpKeyUrl(base, key)).apply {
             connectTimeout = 4000; readTimeout = 60000
             setRequestProperty("Authorization", auth)
             setRequestProperty("Range", "bytes=-${HistoryHandoffWire.KEY_TAIL_BYTES}")
@@ -8844,7 +8858,7 @@ object HavenNet : InboundListener {
         if (runCatching { relayDnsGuard(base) }.isFailure) return MediaHolding.Head.UNREACHABLE
         val auth = httpAuth(token, "HEAD", key, ByteArray(0)) ?: return MediaHolding.Head.UNREACHABLE
         return try {
-            val c = (java.net.URL(httpKeyUrl(base, key)).openConnection() as java.net.HttpURLConnection).apply {
+            val c = openRelayConn(httpKeyUrl(base, key)).apply {
                 requestMethod = "HEAD"
                 connectTimeout = 4000; readTimeout = 20000
                 setRequestProperty("Authorization", auth)
@@ -8931,7 +8945,7 @@ object HavenNet : InboundListener {
             ?: throw java.io.IOException("cannot sign relay LIST")
         val root = base.trimEnd('/')
         val url = "$root/l/${java.net.URLEncoder.encode(prefix, "UTF-8").replace("+", "%20")}"
-        val c = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+        val c = openRelayConn(url).apply {
             connectTimeout = 4000; readTimeout = 30000
             setRequestProperty("Authorization", auth)
             if (!digest.isNullOrEmpty()) setRequestProperty("X-Haven-List-Digest", digest)
@@ -9142,14 +9156,13 @@ object HavenNet : InboundListener {
         relayDnsGuard(base)
         // Digest over the EXACT bytes written below — `body` is streamed verbatim, unmodified.
         val auth = httpAuth(token, "PUT", key, body) ?: throw java.io.IOException("no device key to sign PUT")
-        val c = (java.net.URL(httpKeyUrl(base, key)).openConnection() as java.net.HttpURLConnection).apply {
+        val c = openRelayConn(httpKeyUrl(base, key)).apply {
             requestMethod = "PUT"; doOutput = true; connectTimeout = 4000; readTimeout = 120000
             setRequestProperty("Authorization", auth)
             setRequestProperty("Content-Type", "application/octet-stream")
-            setFixedLengthStreamingMode(body.size)
+            setBody(body)   // the exact bytes the signature's digest covers
         }
         try {
-            c.outputStream.use { it.write(body) }
             val code = c.responseCode
             when {
                 code in 200..299 -> qaCountHttp(base, "putOk")

@@ -85,4 +85,45 @@ final class HairpinMediaCryptoTests: XCTestCase {
         XCTAssertNotNil(HairpinMediaCrypto.validHalf(HairpinMediaCrypto.randomHalf()))
         XCTAssertNotEqual(HairpinMediaCrypto.randomHalf(), HairpinMediaCrypto.randomHalf())
     }
+
+    private func counter(of wire: Data) -> UInt64 {
+        wire.subdata(in: 7..<15).reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
+    }
+
+    /// A relay socket re-open, a peer re-offer or a relay -> direct -> relay switch re-runs activation
+    /// with the same halves: the counters must carry on, never restart under the same key.
+    func testKeyStoreKeepsCountersAcrossReactivation() throws {
+        let store = HairpinMediaCrypto.KeyStore()
+        XCTAssertFalse(store.install(remote: b, sessionId: sid, me: a, myHalf: halfA, peerHalf: halfB))
+        let first = try XCTUnwrap(store.sealer(b)?.seal(header: header(), payload: Data([1])))
+        let second = try XCTUnwrap(store.sealer(b)?.seal(header: header(), payload: Data([2])))
+        XCTAssertEqual(counter(of: first), 1); XCTAssertEqual(counter(of: second), 2)
+        // Re-open path: same halves again.
+        XCTAssertTrue(store.install(remote: b, sessionId: sid, me: a, myHalf: halfA, peerHalf: halfB))
+        let third = try XCTUnwrap(store.sealer(b)?.seal(header: header(), payload: Data([3])))
+        XCTAssertEqual(counter(of: third), 3, "the counter keeps rising after a re-install under the same key")
+        // The receiving side keeps its high-water mark too.
+        let peerSealer = HairpinMediaCrypto.Sealer(key: key(from: b, to: a, mine: a))
+        let f1 = try XCTUnwrap(peerSealer.seal(header: header(), payload: Data([9])))
+        XCTAssertNotNil(store.opener(b)?.open(f1))
+        store.install(remote: b, sessionId: sid, me: a, myHalf: halfA, peerHalf: halfB)
+        XCTAssertNil(store.opener(b)?.open(f1), "a replay after the re-open is refused")
+    }
+
+    /// A peer that left and re-joined has fresh halves: that is a different key, so state is rebuilt
+    /// (and a fresh counter is safe); a mixed-up old key would leave the call silent.
+    func testKeyStoreRebuildsOnlyWhenTheKeyChanges() throws {
+        let store = HairpinMediaCrypto.KeyStore()
+        store.install(remote: b, sessionId: sid, me: a, myHalf: halfA, peerHalf: halfB)
+        _ = store.sealer(b)?.seal(header: header(), payload: Data([1]))
+        let fresh = Data(repeating: 7, count: 32)
+        XCTAssertFalse(store.install(remote: b, sessionId: sid, me: a, myHalf: fresh, peerHalf: halfB))
+        let f = try XCTUnwrap(store.sealer(b)?.seal(header: header(), payload: Data([2])))
+        XCTAssertEqual(counter(of: f), 1)
+        let peerOpener = HairpinMediaCrypto.Opener(key: HairpinMediaCrypto.key(
+            sender: a, receiver: b, sessionId: sid, myHex: b, myHalf: halfB, peerHex: a, peerHalf: fresh))
+        XCTAssertNotNil(peerOpener.open(f), "the rebuilt sealer matches what the peer derives from the new halves")
+        store.removeAll()
+        XCTAssertNil(store.sealer(b)); XCTAssertNil(store.opener(b))
+    }
 }

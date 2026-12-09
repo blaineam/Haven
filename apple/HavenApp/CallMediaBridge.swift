@@ -28,8 +28,7 @@ final class CallMediaBridge {
     /// Remotes we are actively relaying to/from (ICE failed for these peers).
     private(set) var activePeers: Set<String> = []
     /// Per-peer sealing state for relayed frames (see HairpinMediaCrypto).
-    private var sealers: [String: HairpinMediaCrypto.Sealer] = [:]
-    private var openers: [String: HairpinMediaCrypto.Opener] = [:]
+    private let keyStore = HairpinMediaCrypto.KeyStore()
     #if DEBUG
     /// Tests only: peers attached through `qaAttachPeer`, which send plain frames to the tap.
     private var qaPlainPeers: Set<String> = []
@@ -40,7 +39,7 @@ final class CallMediaBridge {
         #if DEBUG
         if qaPlainPeers.contains(remote) { CallHairpin.shared.send(remote: remote, plain); return }
         #endif
-        guard let sealer = sealers[remote], plain.count >= HairpinMediaCrypto.headerBytes,
+        guard let sealer = keyStore.sealer(remote), plain.count >= HairpinMediaCrypto.headerBytes,
               let wire = sealer.seal(header: plain.prefix(HairpinMediaCrypto.headerBytes),
                                      payload: plain.dropFirst(HairpinMediaCrypto.headerBytes)) else { return }
         CallHairpin.shared.send(remote: remote, wire)
@@ -102,17 +101,11 @@ final class CallMediaBridge {
             HavenLog.call("hairpin media: no key from \(remote.prefix(8)) — not relaying unencrypted")
             return
         }
-        // Kept for the whole call, not per activation: the far side's counter check carries on across a
-        // relay -> direct -> relay switch, so ours must carry on counting too.
-        if sealers[remote] == nil {
-            sealers[remote] = HairpinMediaCrypto.Sealer(key: HairpinMediaCrypto.key(
-                sender: me, receiver: remote, sessionId: sessionId, myHex: me, myHalf: myHalf, peerHex: remote, peerHalf: peerHalf))
-            openers[remote] = HairpinMediaCrypto.Opener(key: HairpinMediaCrypto.key(
-                sender: remote, receiver: me, sessionId: sessionId, myHex: me, myHalf: myHalf, peerHex: remote, peerHalf: peerHalf))
-        }
+        // Kept for the whole call, not per activation (see HairpinMediaCrypto.KeyStore).
+        keyStore.install(remote: remote, sessionId: sessionId, me: me, myHalf: myHalf, peerHalf: peerHalf)
         CallHairpin.shared.onBinary = { [weak self] r, d in
             Task { @MainActor in
-                guard let self, let plain = self.openers[r]?.open(d) else { return }   // forged, altered, replayed: dropped
+                guard let self, let plain = self.keyStore.opener(r)?.open(d) else { return }   // forged, altered, replayed: dropped
                 self.ingest(remote: r, frame: plain.header + plain.payload)
             }
         }
@@ -147,7 +140,7 @@ final class CallMediaBridge {
     func stopAll() {
         let wasActive = !activePeers.isEmpty
         activePeers.removeAll()
-        sealers.removeAll(); openers.removeAll()
+        keyStore.removeAll()
         stopRelay(wasActive: wasActive)
     }
 
@@ -183,8 +176,8 @@ final class CallMediaBridge {
     /// Tests only: count `remote` as relayed without opening a hairpin or starting the audio engine.
     func qaAttachPeer(_ remote: String) { activePeers.insert(remote); qaPlainPeers.insert(remote) }
     /// Tests only: give `remote` a sealer so a test can check that its counter outlives `deactivate`.
-    func qaInstallSealer(_ remote: String, key: SymmetricKey) { sealers[remote] = HairpinMediaCrypto.Sealer(key: key) }
-    func qaSealerKept(_ remote: String) -> Bool { sealers[remote] != nil }
+    func qaInstallSealer(_ remote: String, key: SymmetricKey) { keyStore.qaInstallSealer(remote, key: key) }
+    func qaSealerKept(_ remote: String) -> Bool { keyStore.sealer(remote) != nil }
     /// Tests only: the capture-side converter the full-duplex engine builds, without starting an engine.
     func qaInstallCaptureConverter(from format: AVAudioFormat) {
         captureConverter = AVAudioConverter(from: format, to: wireFormat)

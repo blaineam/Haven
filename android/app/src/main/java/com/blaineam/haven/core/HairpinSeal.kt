@@ -90,4 +90,34 @@ object HairpinSeal {
             return frame.copyOfRange(0, headerBytes) to plain
         }
     }
+
+    /**
+     * Sealer and opener state per remote peer, for the whole call (not per relay socket and not per
+     * activation). The far side's counter check carries on across a relay/direct switch and a socket
+     * re-open, so ours must keep counting: a restart at counter 1 under the same key would reuse an
+     * AES-GCM nonce. State is rebuilt only when the key itself changes (new halves or session), which
+     * is a new key and so a safe fresh counter. Cleared only when the call ends.
+     */
+    class KeyStore {
+        private val sealers = java.util.concurrent.ConcurrentHashMap<String, Sealer>()
+        private val openers = java.util.concurrent.ConcurrentHashMap<String, Opener>()
+        private val identity = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+        fun sealer(remote: String): Sealer? = sealers[remote]
+        fun opener(remote: String): Opener? = openers[remote]
+
+        /** True if existing state was kept (same session and halves), false if it was (re)built. */
+        @Synchronized
+        fun install(remote: String, sessionId: String, me: String, myHalf: ByteArray, peerHalf: ByteArray): Boolean {
+            val id = sessionId + "|" + (myHalf + peerHalf).joinToString("") { "%02x".format(it) }
+            if (sealers.containsKey(remote) && openers.containsKey(remote) && identity[remote] == id) return true
+            sealers[remote] = Sealer(key(me, remote, sessionId, me, myHalf, remote, peerHalf))
+            openers[remote] = Opener(key(remote, me, sessionId, me, myHalf, remote, peerHalf))
+            identity[remote] = id
+            return false
+        }
+
+        @Synchronized
+        fun clear() { sealers.clear(); openers.clear(); identity.clear() }
+    }
 }

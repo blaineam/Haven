@@ -72,12 +72,11 @@ object CallMediaBridge {
     private var videoSeq: Int = 0
 
     /** Per-peer sealing state for relayed frames. See [HairpinSeal]. */
-    private val sealers = java.util.concurrent.ConcurrentHashMap<String, HairpinSeal.Sealer>()
-    private val openers = java.util.concurrent.ConcurrentHashMap<String, HairpinSeal.Opener>()
+    private val keyStore = HairpinSeal.KeyStore()
 
     /** Seal a plain frame (header + payload) for [remote] and put it on the relay. No key, no send. */
     internal fun relaySend(remote: String, plain: ByteArray) {
-        val sealer = sealers[remote] ?: return
+        val sealer = keyStore.sealer(remote) ?: return
         if (plain.size < HairpinFrame.HEADER_BYTES) return
         // Seal and enqueue under one lock: the mic and video threads share this sealer, and the far side
         // drops any counter that does not rise, so a frame sealed first but sent second would be lost.
@@ -183,13 +182,10 @@ object CallMediaBridge {
             Log.w(TAG, "hairpin media: no key from ${remote.take(8)} — not relaying unencrypted")
             return
         }
-        // Kept for the whole call: the far side's counter check carries on across a relay/direct switch.
-        if (!sealers.containsKey(remote)) {
-            sealers[remote] = HairpinSeal.Sealer(HairpinSeal.key(me, remote, sessionId, me, mine, remote, theirs))
-            openers[remote] = HairpinSeal.Opener(HairpinSeal.key(remote, me, sessionId, me, mine, remote, theirs))
-        }
+        // Kept for the whole call, not per activation (see HairpinSeal.KeyStore).
+        keyStore.install(remote, sessionId, me, mine, theirs)
         CallHairpin.onBinary = { r, d ->
-            openers[r]?.open(d)?.let { (header, payload) -> ingest(r, header + payload) }   // forged or replayed: dropped
+            keyStore.opener(r)?.open(d)?.let { (header, payload) -> ingest(r, header + payload) }   // forged or replayed: dropped
         }
         CallHairpin.open(appContext, sessionId, me, remote)
         if (!activePeers.add(remote)) return
@@ -233,7 +229,7 @@ object CallMediaBridge {
     fun stopAll() {
         val wasActive = activePeers.isNotEmpty()
         activePeers.clear()
-        sealers.clear(); openers.clear()
+        keyStore.clear()
         lastInboundAt.clear()
         stopAllInternal()
         if (wasActive) CallManager.setNativeAudioSuspendedForHairpin(false)

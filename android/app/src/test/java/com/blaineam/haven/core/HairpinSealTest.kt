@@ -66,4 +66,34 @@ class HairpinSealTest {
         assertArrayEquals(half, CallSignal.hairpinHalf(with))
         assertNull(CallSignal.hairpinHalf(CallSignal.encodeSdp("answer", "v=0")))
     }
+
+    private fun counterOf(wire: ByteArray) = wire.copyOfRange(7, 15).fold(0L) { acc, x -> (acc shl 8) or (x.toLong() and 0xFF) }
+
+    @Test fun keyStoreKeepsCountersAcrossReactivation() {
+        val store = HairpinSeal.KeyStore()
+        assertTrue(!store.install(b, "session-1", a, halfA, halfB))
+        assertEquals(1L, counterOf(store.sealer(b)!!.seal(header, byteArrayOf(1))))
+        assertEquals(2L, counterOf(store.sealer(b)!!.seal(header, byteArrayOf(2))))
+        // Relay socket re-open / peer re-offer / relay-direct-relay: activation runs again, same key.
+        assertTrue(store.install(b, "session-1", a, halfA, halfB))
+        assertEquals(3L, counterOf(store.sealer(b)!!.seal(header, byteArrayOf(3))), "the counter keeps rising")
+        val f1 = HairpinSeal.Sealer(key(b, a, a)).seal(header, byteArrayOf(9))
+        assertNotNull(store.opener(b)!!.open(f1))
+        store.install(b, "session-1", a, halfA, halfB)
+        assertNull(store.opener(b)!!.open(f1), "a replay after the re-open is refused")
+    }
+
+    @Test fun keyStoreRebuildsOnlyWhenTheKeyChanges() {
+        val store = HairpinSeal.KeyStore()
+        store.install(b, "session-1", a, halfA, halfB)
+        store.sealer(b)!!.seal(header, byteArrayOf(1))
+        val fresh = ByteArray(32) { 7 }
+        assertTrue(!store.install(b, "session-1", a, fresh, halfB))
+        val f = store.sealer(b)!!.seal(header, byteArrayOf(2))
+        assertEquals(1L, counterOf(f))
+        val peerOpener = HairpinSeal.Opener(HairpinSeal.key(a, b, "session-1", b, halfB, a, fresh))
+        assertNotNull(peerOpener.open(f))
+        store.clear()
+        assertNull(store.sealer(b)); assertNull(store.opener(b))
+    }
 }

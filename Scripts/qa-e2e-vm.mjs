@@ -96,32 +96,41 @@ function javaHome() {
   throw new Error('no JDK found for the Android build');
 }
 
+// Heavy host builds go through the machine-wide queue (~/.local/bin/buildq) when it exists, so they wait
+// their turn behind other sessions' builds instead of piling on.
+const BUILDQ = join(homedir(), '.local/bin/buildq');
+function buildRun(cmd, args, opts = {}) {
+  if (!existsSync(BUILDQ)) return run(cmd, args, opts);
+  const gradle = cmd.endsWith('gradlew') ? ['--gradle'] : [];
+  return run(BUILDQ, [...gradle, '--', cmd, ...args], opts);
+}
+
 function build() {
   if (process.env.E2E_VM_SKIP_BUILD === '1') { log('E2E_VM_SKIP_BUILD=1 — reusing the last builds'); return; }
   // Gitignored, and nothing downstream rebuilds it: a stale one puts yesterday's core (and in-app
   // relay) in the stub and the iOS app while every other leg runs today's.
-  log('building the Apple core'); run('bash', [join(ROOT, 'apple/build-rust-xcframework.sh')]);
-  log('building the stub'); run('bash', [join(ROOT, 'Scripts/qa-e2e-build-stub.sh')]);
+  log('building the Apple core'); buildRun('bash', [join(ROOT, 'apple/build-rust-xcframework.sh')]);
+  log('building the stub'); buildRun('bash', [join(ROOT, 'Scripts/qa-e2e-build-stub.sh')]);
   log('building the iOS simulator app');
   // Paths travel as environment values, never inside the script text.
   run('bash', ['-c', 'source "$HAVEN_DD_LIB" && haven_dd_prune "$HAVEN_DD_DIR"'], {
     env: { ...process.env, HAVEN_DD_LIB: join(ROOT, 'Scripts/lib/haven-dd.sh'), HAVEN_DD_DIR: IOS_DD },
   });
   run('xcodegen', ['generate'], { cwd: join(ROOT, 'apple'), stdio: 'ignore' });
-  run('xcodebuild', ['-quiet', '-project', 'Haven.xcodeproj', '-scheme', 'Haven', '-configuration', 'Debug',
+  buildRun('xcodebuild', ['-quiet', '-project', 'Haven.xcodeproj', '-scheme', 'Haven', '-configuration', 'Debug',
     '-destination', 'generic/platform=iOS Simulator', '-derivedDataPath', IOS_DD,
     'ARCHS=arm64', 'DEVELOPMENT_TEAM=8ZVSPZYSVF', 'build'], { cwd: join(ROOT, 'apple') });
-  log('building the desktop app'); run('cargo', ['build', '-q', '--profile', 'qa', '--bin', 'haven-desktop'], { cwd: join(ROOT, 'desktop/src-tauri') });
-  log('building the relay'); run('cargo', ['build', '-q', '-p', 'haven-relay'], { cwd: join(ROOT, 'core') });
+  log('building the desktop app'); buildRun('cargo', ['build', '-q', '--profile', 'qa', '--bin', 'haven-desktop'], { cwd: join(ROOT, 'desktop/src-tauri') });
+  log('building the relay'); buildRun('cargo', ['build', '-q', '-p', 'haven-relay'], { cwd: join(ROOT, 'core') });
   if (ANDROID) {
     // The native libraries and Kotlin bindings are gitignored build products: stale ones start an app that
     // dies on the first missing symbol. This also sweeps iCloud's "name 2.ext" copies out of both.
-    log('building the Android core and bindings'); run('bash', [join(ROOT, 'android/build-rust.sh')]);
+    log('building the Android core and bindings'); buildRun('bash', [join(ROOT, 'android/build-rust.sh')]);
     log('building the Android debug apk');
     mkdirSync(GRADLE_OUT, { recursive: true });
     const init = join(GRADLE_OUT, 'out-of-tree.gradle');
     writeFileSync(init, `allprojects { p -> p.layout.buildDirectory.set(new File(${JSON.stringify(GRADLE_OUT)}, p.path.replace(':', '_'))) }\n`);
-    run('./gradlew', ['-I', init, 'assembleDebug', '-q'], { cwd: join(ROOT, 'android'), env: { ...process.env, JAVA_HOME: javaHome() } });
+    buildRun('./gradlew', ['-I', init, 'assembleDebug', '-q'], { cwd: join(ROOT, 'android'), env: { ...process.env, JAVA_HOME: javaHome() } });
   }
 }
 
@@ -192,6 +201,13 @@ if ! xcrun simctl list devices available | grep -qE '^ +iPhone 17 Pro \\('; then
   xcrun simctl create 'iPhone 17 Pro' com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro "$rt" >/dev/null
 fi
 pkill -x adb 2>/dev/null || true
+# The stub is re-signed ad hoc every run, so it is a NEW identity to the keychain items its predecessors
+# made; reading one raises an "allow access" dialog that nobody answers, and the app waits on it forever
+# (the in-app relay never listens). Start every run without them.
+for svc in com.blaineam.haven com.blaineam.kith com.blaineam.kith.qa.stub; do
+  for _ in $(seq 1 40); do security delete-generic-password -s "$svc" >/dev/null 2>&1 || break; done
+done
+pkill -x SecurityAgent 2>/dev/null || true
 rm -rf $HOME/haven-e2e && mkdir -p $HOME/haven-e2e
 `;
 

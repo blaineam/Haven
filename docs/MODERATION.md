@@ -55,10 +55,12 @@ Three properties are deliberate, and the reasoning matters more than the row sha
 
 - **Signed.** The reporter's core signs `subject|action|category|ts` with the identity key and the
   Worker verifies it against `actor` (a node id *is* an Ed25519 public key), with a 5-minute
-  freshness window; the key is derived from the signed timestamp and the signature, so a replayed
-  flag rewrites the same row instead of inflating a count. Unauthenticated writes are refused
+  freshness window; the key is derived from the signed timestamp and a short tag of the row's own
+  contents (subject, action, category), so a replayed flag rewrites the same row instead of inflating
+  a count. The tag is made only from what the row already holds, so it adds no information (two
+  reports of the same subject in the same category in the same second are one row). Unauthenticated writes are refused
   (`401`). Without this, anyone with `curl` could plant reports in your name.
-- **No actor is stored — not even hashed.** The signature is checked and discarded. Node ids are
+- **No actor is stored — not even hashed.** The signature is checked and discarded: nothing derived from it, not even a hash, is kept. Node ids are
   enumerable (the Worker's own KV is full of them), so *any* deterministic function of the actor
   the Worker can compute is one the operator can invert; hashing would be theatre. Not storing it
   is the only way the developer genuinely does not hold a "who acted against whom" graph, which is

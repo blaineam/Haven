@@ -89,6 +89,10 @@ that this browser was rung and when — never by whom, about what, or which Have
   the account key's signature over `webpush-revoke-v1:<deviceId>`. The worker drops that browser's
   endpoint and remembers the device id (up to 64 per account), so its credential files nothing
   again. The apps send this when a browser is revoked, and keep sending until the worker answers.
+- `POST /unregister-web { nodeId, deviceId, token, ts, sig, cred, credSig }` — a browser turns its
+  OWN notifications off: the credential the account signed for it names its device key, and that key
+  signs `webpush-off-v1:<endpoint>`. Only that endpoint of that browser is removed; it is not a
+  revocation (the browser may register again) and the answer is the same whether or not the row existed.
 - **Limit:** the worker cannot see an account's device list, so until that notice arrives a
   revoked browser can still be rung — it learns that something happened, nothing else.
 - **Off until configured:** with no VAPID keys the worker never speaks Web Push, and the web
@@ -178,4 +182,4 @@ notification is about; the sealed payload it forwards is unreadable to it.
 
 ### Token registry hygiene
 
-Registrations leave in four ways: the app unregisters (`/unregister`, `/unregister-voip`) when notifications are turned off or the identity is erased; the push service reports the token dead; the 10-per-account cap; or the 120-day expiry. Native apps send the unregister signed by the identity key and, if offline, retry on the next launch; when an identity is erased there is nothing left to sign a retry with, so an unsent unregister falls back to the 120-day expiry. Browsers have no unregister route yet: a browser that turns notifications off unsubscribes at its push service, and the worker drops the endpoint at the next ring (404/410) or when its 30-day registration lapses.
+Registrations leave in four ways: the app unregisters (`/unregister`, `/unregister-voip`) when notifications are turned off or the identity is erased; the push service reports the token dead; the 10-per-account cap; or the 120-day expiry. Native apps send the unregister signed by the identity key and, if offline, retry on the next launch; when an identity is erased there is nothing left to sign a retry with, so an unsent unregister falls back to the 120-day expiry. A browser that turns notifications off sends `/unregister-web` signed with its own device key (below) and unsubscribes at its push service; if that request cannot be sent, the worker drops the endpoint at the next ring (404/410) or when its 30-day registration lapses.

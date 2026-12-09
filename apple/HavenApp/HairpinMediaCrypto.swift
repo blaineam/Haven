@@ -99,4 +99,38 @@ enum HairpinMediaCrypto {
             return (Data(header), plain)
         }
     }
+
+    /// Sealer and opener state per remote peer, for the whole call (not per relay socket, not per
+    /// activation). The far side's counter check carries on across a relay -> direct -> relay switch
+    /// and across a socket re-open, so ours must keep counting: a restart at counter 1 under the same
+    /// key would reuse an AES-GCM nonce. State is replaced only when the key itself changes (the peer
+    /// left and re-joined with fresh key halves), which is a new key and so a safe fresh counter.
+    /// Cleared only when the call ends.
+    final class KeyStore {
+        private var sealers: [String: Sealer] = [:]
+        private var openers: [String: Opener] = [:]
+        private var identity: [String: Data] = [:]
+        init() {}
+
+        func sealer(_ remote: String) -> Sealer? { sealers[remote] }
+        func opener(_ remote: String) -> Opener? { openers[remote] }
+
+        /// Returns true if existing state was kept (same session and halves), false if it was (re)built.
+        @discardableResult
+        func install(remote: String, sessionId: String, me: String, myHalf: Data, peerHalf: Data) -> Bool {
+            let id = Data(sessionId.utf8) + Data([0]) + myHalf + peerHalf
+            if sealers[remote] != nil, openers[remote] != nil, identity[remote] == id { return true }
+            sealers[remote] = Sealer(key: HairpinMediaCrypto.key(
+                sender: me, receiver: remote, sessionId: sessionId, myHex: me, myHalf: myHalf, peerHex: remote, peerHalf: peerHalf))
+            openers[remote] = Opener(key: HairpinMediaCrypto.key(
+                sender: remote, receiver: me, sessionId: sessionId, myHex: me, myHalf: myHalf, peerHex: remote, peerHalf: peerHalf))
+            identity[remote] = id
+            return false
+        }
+
+        func removeAll() { sealers.removeAll(); openers.removeAll(); identity.removeAll() }
+
+        /// Tests only.
+        func qaInstallSealer(_ remote: String, key: SymmetricKey) { sealers[remote] = Sealer(key: key) }
+    }
 }

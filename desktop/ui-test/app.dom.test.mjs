@@ -2341,6 +2341,50 @@ test('calls: relayed media is sealed between the peers (same vector as Apple and
   assert.equal(r.sameAsVector, true, 'sealing "voice" at counter 1 gives the shared vector');
 });
 
+test('calls: relayed-media counters and replay window survive a relay socket re-open mid-call', async () => {
+  const { app } = await boot();
+  const r = await app.ev(`(async () => {
+    const me = "a".repeat(64), peer = "b".repeat(64);
+    call.me = me; call.session = "session-reopen";
+    const ha = new Uint8Array(32).fill(1), hb = new Uint8Array(32).fill(2);
+    hairpinHalves.set(peer, ha); peerHairpinHalves.set(peer, hb);
+    const ctrOf = (wire) => { const dv = new DataView(wire); return dv.getUint32(7) * 0x100000000 + dv.getUint32(11); };
+    const nonceOf = (wire) => [...new Uint8Array(wire).subarray(7, 15)].join(",");
+    // First socket: seal three frames, open one frame from the peer.
+    const slot1 = {};
+    const k1 = await hairpinSetupKeys(slot1, peer);
+    const nonces = [];
+    for (let i = 0; i < 3; i++) nonces.push(nonceOf(await hairpinSeal(k1.send, k1.sendState, packHairpin(1, i, 0, new Uint8Array([i])))));
+    const peerKey = await hairpinKey(peer, me, call.session, me, ha, peer, hb);
+    const peerState = { counter: 0 };
+    const f1 = await hairpinSeal(peerKey, peerState, packHairpin(1, 1, 0, new Uint8Array([7])));
+    const f2 = await hairpinSeal(peerKey, peerState, packHairpin(1, 2, 0, new Uint8Array([8])));
+    const opened1 = !!(await hairpinOpen(k1.recv, k1.recvState, f1));
+    // The relay socket closes and is re-opened: a brand new slot for the same peer.
+    const slot2 = {};
+    const k2 = await hairpinSetupKeys(slot2, peer);
+    const sameState = k2 === k1 && k2.sendState === k1.sendState && k2.recvState === k1.recvState;
+    nonces.push(nonceOf(await hairpinSeal(k2.send, k2.sendState, packHairpin(1, 3, 0, new Uint8Array([3])))));
+    const replayAfter = await hairpinOpen(k2.recv, k2.recvState, f1);
+    const fresh = !!(await hairpinOpen(k2.recv, k2.recvState, f2));
+    // Concurrent setups share one state too.
+    closeHairpinAll();
+    call.me = me; call.session = "session-reopen";
+    hairpinHalves.set(peer, ha); peerHairpinHalves.set(peer, hb);
+    const [s3, s4] = [{}, {}];
+    const [k3, k4] = await Promise.all([hairpinSetupKeys(s3, peer), hairpinSetupKeys(s4, peer)]);
+    return { opened1, sameState, nonces, replayAfter, fresh, concurrentShared: k3 === k4, newCallFresh: k3 !== k1 && k3.sendState.counter === 0 && k3.recvState.highest === 0 };
+  })()`);
+  assert.equal(r.opened1, true);
+  assert.equal(r.sameState, true, 'a re-opened socket reuses the call+peer sealer and opener state');
+  assert.deepEqual(r.nonces.length, new Set(r.nonces).size, 'no nonce is ever repeated under the key');
+  assert.equal(r.nonces.at(-1), '0,0,0,0,0,0,0,4', 'the counter keeps rising across the re-open');
+  assert.equal(r.replayAfter, null, 'a frame already accepted is refused after the re-open');
+  assert.equal(r.fresh, true, 'a newer frame is still accepted');
+  assert.equal(r.concurrentShared, true);
+  assert.equal(r.newCallFresh, true, 'state is cleared when the call ends');
+});
+
 test('calls: the hairpin URL is derived from the fabric origin and only for https', async () => {
   const { app } = await boot();
   assert.equal(app.ev('hairpinWsUrl()'), '');

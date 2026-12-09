@@ -690,6 +690,22 @@ enum RelayErr {
     Forbidden,
 }
 
+/// Does `bytes` prove the answering host is relay `hex`: the relay's own interface document, which
+/// names its node id. A 404, an empty body, a CDN default page or another app's JSON proves nothing.
+fn relay_interface_proves(bytes: &[u8], hex: &str) -> bool {
+    serde_json::from_slice::<serde_json::Value>(bytes)
+        .ok()
+        .and_then(|v| v["node"].as_str().map(|n| n.trim().eq_ignore_ascii_case(hex)))
+        .unwrap_or(false)
+}
+
+/// The https upgrade of a stored cleartext URL is trusted only on a POSITIVE answer from the relay:
+/// a present interface document that names this relay. `Ok(None)` (HTTP 404: some other service
+/// answers on that host) and any error are not verification.
+fn https_upgrade_verified(answer: &Result<Option<Vec<u8>>, RelayErr>, hex: &str) -> bool {
+    matches!(answer, Ok(Some(doc)) if relay_interface_proves(doc, hex))
+}
+
 /// May a relay's self-published interface be fetched again? `last` = the previous fetch for that
 /// relay. The speculative path (no usable URL held) waits 5 minutes between fetches; a caller that
 /// watched the front door refuse to VERIFY us (`force`, a 401 on a rotated token) may ask once a
@@ -1355,6 +1371,23 @@ impl Engine {
         }))
     }
 
+    /// The body of this browser's request to end its registration for `endpoint` (notifications
+    /// turned off): the device key's signature over `webpush-off-v1:<endpoint>`, plus the credential.
+    fn web_push_unregistration_body(&self, endpoint: &str, ts_secs: u64) -> Option<serde_json::Value> {
+        let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+        let roster = self.roster.lock();
+        let reg = haven_ffi::multidevice::web_push_unregistration(&roster.device_seed, roster.credential.as_deref()?, endpoint, ts_secs)?;
+        Some(serde_json::json!({
+            "nodeId": reg.account_hex,
+            "deviceId": reg.device_hex,
+            "token": endpoint,
+            "ts": ts_secs,
+            "sig": b64(&reg.sig),
+            "cred": b64(&reg.cred),
+            "credSig": b64(&reg.cred_sig),
+        }))
+    }
+
     /// The key a browser subscribes to push with (the worker's VAPID public key). `None` when the
     /// worker has no Web Push configured, cannot be reached, or this process must not call it.
     pub async fn web_push_key(&self) -> Option<String> {
@@ -1392,6 +1425,31 @@ impl Engine {
             Ok(())
         } else {
             Err(format!("the push service refused the registration ({})", res.status().as_u16()))
+        }
+    }
+
+    /// Notifications turned off in this browser: tell the push worker to forget this browser's
+    /// endpoint now (the browser also unsubscribes locally). Not a revocation; it may register again.
+    pub async fn web_push_unregister(&self, endpoint: String) -> Result<(), String> {
+        if crate::netgate::push_off() {
+            return Err("push is turned off for this session".into());
+        }
+        let body = self
+            .web_push_unregistration_body(&endpoint, now_ms() / 1000)
+            .ok_or("only a linked browser registers for web push")?;
+        let res = self
+            .http
+            .post(format!("{PUSH_RELAY}/unregister-web"))
+            .header("content-type", "application/json")
+            .timeout(std::time::Duration::from_secs(15))
+            .body(body.to_string())
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if res.status().is_success() {
+            Ok(())
+        } else {
+            Err(format!("the push service refused the request ({})", res.status().as_u16()))
         }
     }
 
@@ -7220,18 +7278,21 @@ impl Engine {
             // relay's owner, the relay itself, or the account's own signed interface frame.
             let relay_known = p.relay_entries.contains_key(&node_hex) || p.relays.values().flatten().any(|h| *h == node_hex);
             let may_set_endpoints = announcer_owns_relay || !relay_known;
-            // An announce is not how this device learns a cleartext or local address. Only https
-            // endpoints on a non-loopback, non-link-local host are taken from one, whoever sent it;
-            // a relay reached over plain http (a home LAN relay) is added directly by the person
-            // on that network, and every other device reaches it over the iroh path.
-            announced_urls.retain(|u| {
-                u.len() >= 8 && u[..8].eq_ignore_ascii_case("https://") && !crate::store::host_is_loopback_or_linklocal(&crate::store::url_host(u))
-            });
-            if announced_derp.as_deref().is_some_and(|d| {
-                !(d.len() >= 8 && d[..8].eq_ignore_ascii_case("https://")) || crate::store::host_is_loopback_or_linklocal(&crate::store::url_host(d))
-            }) {
+            // An announce is REMOTE data: any member can send one naming any URL, and each device
+            // then makes signed requests there. So only https endpoints on a public host are taken
+            // from one (one shared predicate, haven-p2p `relayurl`: every numeric IPv4 form, mapped /
+            // transition / unique-local / link-local IPv6, RFC 1918, CGNAT, metadata, `.local` /
+            // `.internal` names, userinfo tricks, a port policy). A private or CGNAT literal is kept
+            // only when this device ALREADY holds that exact URL for that relay (a family NAS or
+            // Tailscale relay the owner typed in or scanned is not judged by this check, and other
+            // devices reach it over the iroh path). A relay reached over plain http (a home LAN relay)
+            // is added directly by the person on that network.
+            let held_urls: Vec<String> = p.relay_entries.get(&node_hex).map(|e| e.http_urls.clone()).unwrap_or_default();
+            announced_urls.retain(|u| haven_p2p::relayurl::announced_relay_url_ok_given(u, &held_urls));
+            if announced_derp.as_deref().is_some_and(|d| !haven_p2p::relayurl::announced_derp_url_ok(d)) {
                 announced_derp = None;
             }
+            announced_turn.retain(|u| haven_p2p::relayurl::announced_turn_url_ok(u));
             // Bounded learning: an announce may add a relay to a circle's pool only while the pool and the
             // account-wide table have room. A full pool REJECTS the newcomer (it never evicts a relay
             // the person or an earlier member set up), so no member can push the legitimate ones out
@@ -10488,7 +10549,8 @@ impl Engine {
     ///
     /// For each relay holding an `http://` URL on a public host, the `https://` form of the same host
     /// is tried with the usual signed request. Only a verified answer (a certificate the system
-    /// trusts, and the relay's own reply) replaces the http URL; otherwise the entry is left exactly
+    /// trusts, and the relay's own interface document naming this relay: a 404 or any other
+    /// service's reply does not count) replaces the http URL; otherwise the entry is left exactly
     /// as it was (it keeps working over the iroh path, and the http URL is not in the active set,
     /// see `Prefs::relay_http`). A relay entry is never removed. Rate-limited to once per ten minutes.
     pub async fn upgrade_relay_http(self: &Arc<Self>) {
@@ -10523,11 +10585,8 @@ impl Engine {
                     changed = true; // the https form is already held: just drop the cleartext one
                     continue;
                 }
-                let verified = matches!(
-                    self.http_get(https.trim_end_matches('/'), &token, crate::net::blobstore::RELAY_INTERFACE_KEY).await,
-                    Ok(_)
-                );
-                if verified {
+                let answer = self.http_get(https.trim_end_matches('/'), &token, crate::net::blobstore::RELAY_INTERFACE_KEY).await;
+                if https_upgrade_verified(&answer, &hex) {
                     next.push(https);
                     changed = true;
                 } else {

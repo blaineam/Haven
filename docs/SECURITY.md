@@ -207,6 +207,20 @@ a title — and it cannot happen at all without an explicit tap on that specific
   servers still see an address and timing while they move bytes. No analytics, telemetry, crash reporters,
   or ad SDKs — verified by audit.
 
+### Announced relay addresses, relayed call media, and operator switches
+
+- A relay, DERP or TURN address that arrives in a circle **announcement** is remote data. One shared
+  predicate (`core/haven-p2p/src/relayurl.rs`, used by core, desktop and web through the engine and by
+  Apple and Android through the FFI) accepts only https on a public host with no credentials in the URL
+  and a sane port. A private or shared-address (CGNAT, Tailscale) literal is kept only when the device
+  already holds that exact URL for that relay; relays the owner typed in or scanned are not judged by it.
+- Relayed call media keeps its sealing state (counter and replay window) per call and peer for the whole
+  call on every platform, so a relay reconnect never reuses a nonce under the same key.
+- Event ids are bound to the kind text as received. The relay's older request signature can be refused
+  with `--legacy-auth off`; it stays on by default until its planned default-off date (2027-03-01).
+  Stranger-writable relay shelves reserve space atomically. Push replay: payloads without a timestamp
+  are remembered 90 days and refused from 2027-03-01.
+
 ## Security review
 
 Haven's audit to date is an **internal adversarial review**: no critical or high findings in our latest security audit (<!-- claim:auditDate -->date set at release<!-- /claim -->). There is **no paid

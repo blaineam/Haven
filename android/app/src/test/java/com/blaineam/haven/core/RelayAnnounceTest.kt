@@ -8,6 +8,8 @@ import org.junit.Test
 
 /** Relay announce parsing and the "may this bring a deleted/inactive relay back?" rule. */
 class RelayAnnounceTest {
+    @org.junit.Before fun policy() = TestAnnouncePolicy.install()
+
     private val node = "ab".repeat(32)
     private val other = "cd".repeat(32)
 
@@ -86,5 +88,13 @@ class RelayAnnounceTest {
 
     @Test fun an_active_or_new_relay_needs_no_decision() {
         assertEquals(Decision.KEEP, decide(false, true, added = 0, forgotten = 0))
+    }
+
+    @Test fun held_urls_decide_whether_a_private_literal_survives() {
+        val json = """{"node":"$node","token":"t","urls":["https://r.example","https://192.168.1.5:8443"]}"""
+        assertEquals(listOf("https://r.example"), RelayAnnounce.parse(json)!!.urls)
+        // This device already holds that exact URL for that relay (the owner's own NAS): kept.
+        val held = RelayAnnounce.parse(json) { id -> if (id == node) listOf("https://192.168.1.5:8443") else emptyList() }!!
+        assertEquals(listOf("https://r.example", "https://192.168.1.5:8443"), held.urls)
     }
 }

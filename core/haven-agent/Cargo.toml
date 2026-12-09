@@ -15,7 +15,7 @@ name = "haven-agent"
 path = "src/main.rs"
 
 [dependencies]
-haven-client = { path = "../haven-client", features = ["qa-env"] }
+haven-client = { path = "../haven-client" }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -37,7 +37,9 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png"]
 libc = "0.2"
 
 [dev-dependencies]
-haven-client = { path = "../haven-client", features = ["test-util"] }
+# `qa-env` (HAVEN_QA_SEED_* can replace the identity) is for tests only: it must never be on in a
+# build that ships. A release build gets it from neither this crate nor a dependency.
+haven-client = { path = "../haven-client", features = ["test-util", "qa-env"] }
 tokio = { version = "1", features = ["full", "test-util"] }
 rcgen = "0.14"
 haven_ffi = { path = "../haven-ffi" }

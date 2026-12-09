@@ -945,7 +945,11 @@ function webRecord(tokens, revokedWeb, seen) {
 /// The account revokes a browser. Signed by the ACCOUNT key (the node id), like a phone's
 /// registration — a browser cannot do this to another browser, and nobody can do it to an account
 /// that is not theirs. Idempotent, and answers the same whether or not the device was registered.
-async function unregisterWeb(env, request, { nodeId, deviceId, ts, sig }) {
+async function unregisterWeb(env, request, body) {
+  // A browser turning its OWN notifications off carries its credential (see unregisterWebSelf); the
+  // account's revocation of a browser carries none.
+  if (body.cred !== undefined) return unregisterWebSelf(env, request, body);
+  const { nodeId, deviceId, ts, sig } = body;
   const gated = await registrationGate(env, request, nodeId);
   if (gated) return gated;
   const device = String(deviceId || "").toLowerCase();
@@ -957,6 +961,26 @@ async function unregisterWeb(env, request, { nodeId, deviceId, ts, sig }) {
   if (JSON.stringify(webRecord(tokens, revokedWeb)) !== JSON.stringify(webRecord(rec.tokens || [], rec.revokedWeb))) {
     await putRecord(env, nodeId, webRecord(tokens, revokedWeb, rec.seen));
   }
+  return json({ ok: true });
+}
+
+/// A browser turns its own notifications off: it proves it is the device the account linked (the
+/// account-signed credential names its key, and the key signs `webpush-off-v1:<endpoint>`, a message
+/// disjoint from registration and revocation) and its endpoint is removed at once, instead of lingering
+/// until the push service reports it dead or its registration lapses. It is NOT a revocation: the
+/// browser may register again later. Idempotent, and answers the same whether or not the row existed.
+async function unregisterWebSelf(env, request, { nodeId, deviceId, token, ts, sig, cred, credSig }) {
+  const gated = await registrationGate(env, request, nodeId);
+  if (gated) return gated;
+  if (!deviceId || !webEndpoint(token)) return json({ error: "nodeId + deviceId + endpoint required" }, 400);
+  const named = await webDeviceOf(nodeId, cred, credSig);
+  if (!named || named !== String(deviceId).toLowerCase() || !(await verifyReg(named, `webpush-off-v1:${token}`, ts, sig))) {
+    return json({ error: "unauthorized" }, 401);
+  }
+  const rec = await env.TOKENS.get(nodeId, "json");
+  const before = (rec && rec.tokens) || [];
+  const tokens = before.filter((t) => !(t.platform === "web" && t.token === token && t.device === named));
+  if (rec && tokens.length !== before.length) await putOrDelete(env, nodeId, tokens, rec.revokedWeb, rec.seen);
   return json({ ok: true });
 }
 

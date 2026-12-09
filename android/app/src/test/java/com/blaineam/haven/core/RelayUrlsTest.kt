@@ -13,6 +13,7 @@ import org.junit.Test
  * the bug because it announces nothing unless told.
  */
 class RelayUrlsTest {
+    @org.junit.Before fun policy() = TestAnnouncePolicy.install()
 
     private val onTenDotZero = RelayUrls.prefixes(listOf("10.0.0.7"))
 
@@ -99,7 +100,9 @@ class RelayUrlsTest {
 
     @Test fun an_announced_endpoint_must_be_https_and_not_loopback_or_link_local() {
         assertTrue(RelayUrls.announcedOk("https://relay.example.org:8443"))
-        assertTrue(RelayUrls.announcedOk("https://192.168.1.5:8443"))
+        // A private literal in an ANNOUNCEMENT is ignored unless this device already holds that URL.
+        assertFalse(RelayUrls.announcedOk("https://192.168.1.5:8443"))
+        assertTrue(RelayUrls.announcedOk("https://192.168.1.5:8443", listOf("https://192.168.1.5:8443")))
         assertFalse(RelayUrls.announcedOk("http://relay.example.org"))
         assertFalse(RelayUrls.announcedOk("http://192.168.1.5:8674"))
         assertFalse(RelayUrls.announcedOk("ftp://relay.example.org"))

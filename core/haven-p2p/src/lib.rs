@@ -41,6 +41,7 @@ pub mod mediavariants;
 pub mod notifguard;
 pub mod pair;
 pub mod pushbanner;
+pub mod relayurl;
 pub mod selfsync;
 pub mod social;
 pub mod statebox;

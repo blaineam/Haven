@@ -1302,6 +1302,12 @@ pub async fn web_push_register(engine: Eng<'_>, endpoint: String) -> R<()> {
     engine.web_push_register(endpoint).await
 }
 
+/// BROWSER: notifications turned off. Ask the push worker to forget this browser's endpoint now
+/// (signed with this browser's device key); the page also unsubscribes locally.
+pub async fn web_push_unregister(engine: Eng<'_>, endpoint: String) -> R<()> {
+    engine.web_push_unregister(endpoint).await
+}
+
 /// The current admin accounts (node hex) of a circle — the creator plus creator-delegated admins.
 pub fn circle_admins(engine: Eng, circle_id: String) -> Vec<String> {
     engine.circle_admins(&circle_id)

@@ -9460,7 +9460,7 @@ final class FeedStore: ObservableObject {
                   // never adopt a doc whose node field disagrees with who we asked.
                   (obj["node"] as? String)?.lowercased() == lower,
                   // The relay describes itself, but its URLs still get the same vetting as an announce.
-                  let urls = (obj["urls"] as? [String])?.filter({ RelayAnnounceTrust.acceptableHttpUrl($0) }),
+                  let urls = (obj["urls"] as? [String])?.filter({ RelayAnnounceTrust.acceptableHttpUrl($0, alreadyHeld: RelayMailboxStore.shared.entries[lower]?.httpUrls ?? []) }),
                   !urls.isEmpty,
                   let token = obj["token"] as? String, !token.isEmpty
             else { return }

@@ -220,6 +220,20 @@ fn web_push_registration_matches_the_worker_vector() {
         std::fs::write(&path, &vector).unwrap();
     }
     assert_eq!(std::fs::read_to_string(&path).unwrap_or_default(), vector, "push/webpush-vector.json is out of date");
+
+    // Turning notifications off: same device and credential, its own purpose tag, bound to the endpoint.
+    let off = haven_ffi::multidevice::web_push_unregistration(&device_seed, &cred, ENDPOINT, PUSH_VECTOR_TS).expect("a web device can unregister");
+    assert_ne!(off.sig, reg.sig, "an off is not a registration");
+    assert!(haven_ffi::multidevice::web_push_unregistration(&device_seed, &web("Blaine's iPhone"), ENDPOINT, PUSH_VECTOR_TS).is_none());
+    let off_vector = format!(
+        "{{\n  \"nodeId\": \"{}\",\n  \"deviceId\": \"{}\",\n  \"token\": \"{}\",\n  \"ts\": {},\n  \"sig\": \"{}\",\n  \"credSig\": \"{}\",\n  \"cred\": \"{}\"\n}}\n",
+        off.account_hex, off.device_hex, ENDPOINT, PUSH_VECTOR_TS, b64(&off.sig), b64(&off.cred_sig), b64(&off.cred)
+    );
+    let off_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../push/webpush-off-vector.json");
+    if std::env::var("HAVEN_WRITE_VECTORS").is_ok() {
+        std::fs::write(&off_path, &off_vector).unwrap();
+    }
+    assert_eq!(std::fs::read_to_string(&off_path).unwrap_or_default(), off_vector, "push/webpush-off-vector.json is out of date");
 }
 
 // ── moderation ─────────────────────────────────────────────────────────────────────────────────

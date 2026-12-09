@@ -143,11 +143,10 @@ try {
   await loaded();
   const off = await host("web_push_set", { on: false });
   if (off.ok?.enabled !== false) throw new Error(`could not turn web push off: ${JSON.stringify(off)}`);
-  await until("the worker to forget the endpoint", async () => {
-    await toWorker("/notify", { nodeId: account, ciphertext: "c2VhbGVk" });
-    return !kv.has(account);
-  }, 120000, 5000);
-  step("switched off: the browser unsubscribed, and the worker dropped the endpoint the next time it tried it");
+  // The browser itself asked the worker to forget the endpoint (signed with its device key): the
+  // row is gone without any ring having to fail first.
+  await until("the worker to forget the endpoint", async () => !kv.has(account), 30000, 1000);
+  step("switched off: the browser unsubscribed and its own signed request made the worker drop the endpoint");
 
   if (crashes.length) throw new Error(`the page crashed: ${crashes.join(" | ")}`);
   console.log("PASS");

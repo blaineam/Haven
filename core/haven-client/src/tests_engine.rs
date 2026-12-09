@@ -609,8 +609,16 @@ async fn only_a_linked_browser_builds_a_web_push_registration() {
     for k in ["sig", "cred", "credSig"] {
         assert!(!body[k].as_str().unwrap().is_empty(), "{k}");
     }
+    // Turning notifications off signs a message of its own: the same device, a different purpose.
+    let off = e.web_push_unregistration_body(ENDPOINT, 1_800_000_000).expect("a linked browser can unregister");
+    assert_eq!((off["nodeId"].clone(), off["deviceId"].clone(), off["token"].clone()), (body["nodeId"].clone(), body["deviceId"].clone(), body["token"].clone()));
+    assert!(off.get("platform").is_none());
+    assert_ne!(off["sig"], body["sig"], "an off is not a registration signature");
+    e.roster.lock().credential = Some(cred("Laptop"));
+    assert!(e.web_push_unregistration_body(ENDPOINT, 1_800_000_000).is_none(), "a linked app is not a web device");
     // The harness keeps every test engine off the production worker.
     crate::netgate::set_push_off(true);
+    assert!(e.web_push_unregister(ENDPOINT.into()).await.is_err());
     assert!(e.web_push_register(ENDPOINT.into()).await.is_err());
     assert!(e.web_push_key().await.is_none());
 }

@@ -16,6 +16,27 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   HKDF key per direction with a rising counter. Apple, Android and desktop share one wire format and
   one test vector. A peer on an older build sends no key, so it gets no relayed media. The normal
   paths (direct and TURN) were already DTLS-SRTP with signalling sealed and signed.
+- **Desktop calls: the relayed-media counter no longer restarts after a relay reconnect.** On desktop the
+  sealing counter and the receive window were tied to the relay socket, so a reconnect mid-call started
+  again at 1 under the same key. They are now kept per call and peer until the call ends, as Apple and
+  Android already did; Apple and Android also rebuild their state only when the key itself changes
+  (a peer who leaves and re-joins). Tests on all three. A re-join by the same member now replaces its
+  parked relay socket at once instead of being refused for up to 90 seconds.
+- **One address check for announced relays.** A relay, DERP or TURN address learned from a circle
+  announcement is judged by one parser-based check in core (every numeric IPv4 spelling, mapped and
+  transition IPv6, private, shared-address, link-local and local names, user-info tricks, ports);
+  Apple and Android call it through the FFI. It applies to announcements only: a relay you typed in or
+  scanned keeps working on a LAN or Tailscale address, and an announced private address is ignored
+  unless this device already holds that exact URL for that relay.
+- **Smaller hardening.** The event id is bound to the content even when an event has fields this build
+  does not know. The relay has `--legacy-auth on|off` (`HAVEN_RELAY_LEGACY_AUTH`) for the older request
+  signature, on by default until it is planned to default off on 2027-03-01. Moving a stored http relay
+  address to https needs the relay's own answer, not just a reply. Stranger-writable relay lanes
+  reserve space atomically from an index instead of walking the disk per request. Notifications with no
+  timestamp are remembered 90 days and refused after 2027-03-01 (older senders only). Android keeps the
+  call Answer token across process restarts. The agent's QA identity override is tests only. A browser
+  tells the push worker when its notifications are turned off. The relay installer checks the release
+  signature without trusting the same-origin checksum.
 - **Report ledger: 90-day expiry is enforced twice.** Rows keep their key-value expiry, and the push
   worker's cron now also deletes any `ledger:` row older than 90 days or with an unreadable time,
   which removes rows written before the expiry existed. Tests added. The ledger gains no field.

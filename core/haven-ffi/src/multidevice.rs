@@ -66,6 +66,17 @@ pub struct WebPushRegistration {
 /// device holding a credential for `device_seed`'s key. Not a signing oracle: the only message
 /// signed is the purpose-tagged registration, exactly as `Account::sign_push_registration`.
 pub fn web_push_registration(device_seed: &[u8], credential: &[u8], endpoint: &str, ts_secs: u64) -> Option<WebPushRegistration> {
+    web_push_signed(device_seed, credential, "webpush-v1", endpoint, ts_secs)
+}
+
+/// The same, for a browser turning its notifications OFF: the device key signs
+/// `haven-push-register-v1:<device>:webpush-off-v1:<endpoint>:<ts>` (a purpose tag disjoint from
+/// registration), which the push worker's `/unregister-web` checks before dropping that endpoint.
+pub fn web_push_unregistration(device_seed: &[u8], credential: &[u8], endpoint: &str, ts_secs: u64) -> Option<WebPushRegistration> {
+    web_push_signed(device_seed, credential, "webpush-off-v1", endpoint, ts_secs)
+}
+
+fn web_push_signed(device_seed: &[u8], credential: &[u8], purpose: &str, endpoint: &str, ts_secs: u64) -> Option<WebPushRegistration> {
     let seed: [u8; 32] = device_seed.try_into().ok()?;
     let device = Identity::from_seed(&seed);
     let cred = DeviceCredential::from_bytes(credential).ok()?;
@@ -73,7 +84,7 @@ pub fn web_push_registration(device_seed: &[u8], credential: &[u8], endpoint: &s
         return None;
     }
     let device_hex = hex(&cred.device_id());
-    let msg = format!("haven-push-register-v1:{device_hex}:webpush-v1:{endpoint}:{ts_secs}");
+    let msg = format!("haven-push-register-v1:{device_hex}:{purpose}:{endpoint}:{ts_secs}");
     let sig = device.sign(msg.as_bytes());
     let (signed, cred_sig) = cred.ed25519_proof();
     Some(WebPushRegistration {

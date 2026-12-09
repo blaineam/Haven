@@ -574,6 +574,8 @@ pub mod contact_sync;
 /// `pub` so the desktop backend can call the shared seed-drop S4 enrollment codec directly.
 pub mod enroll;
 pub mod friend_invite;
+/// The relay-address predicate for circle announcements, shared with Apple and Android.
+pub mod relay_url;
 /// "Load history from your relays": the deep mailbox resync's planner + ingested-key journal.
 /// `pub` so the desktop backend drives the same planner directly.
 pub mod history_resync;
@@ -1065,6 +1067,22 @@ pub fn http_auth_header(seed: Vec<u8>, token: String, method: String, key: Strin
     let seed: [u8; 32] = seed.try_into().map_err(|_| HavenError::Invalid { msg: "seed must be 32 bytes".into() })?;
     let ts = clock::SystemTime::now().duration_since(clock::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     Ok(haven_p2p::httpauth::auth_header_at(&auth_node_secret(&seed), &token, &method, &key, &body, ts))
+}
+
+/// Accept or refuse the legacy (`Haven`, node-id-free) request signature on a relay THIS app hosts.
+/// On by default through 2.3.x for members still on an older build; an owner whose members have all
+/// updated turns it off. Process-wide. (The standalone relay uses `--legacy-auth off`.)
+#[cfg(not(target_arch = "wasm32"))]
+#[uniffi::export]
+pub fn set_hosted_relay_legacy_auth(allowed: bool) {
+    haven_net::httprelay::set_legacy_auth_allowed(allowed);
+}
+
+/// Is the legacy request signature currently accepted by a relay this app hosts?
+#[cfg(not(target_arch = "wasm32"))]
+#[uniffi::export]
+pub fn hosted_relay_legacy_auth_allowed() -> bool {
+    haven_net::httprelay::legacy_auth_allowed()
 }
 
 /// seed → node-signing-secret, cached. `Identity::from_seed` derives the FULL hybrid identity —

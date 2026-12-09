@@ -93,7 +93,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 
 use crate::blobstore::{
-    blob_forbidden, devroster_room, discovery_room, invite_room, listing_retain, local_list,
+    blob_forbidden, devroster_room, listing_retain, local_list,
     local_put, local_touch, max_put_len, note_media_read, plock, put_allowed, record_devroster, safe_path,
     verify_devroster_put, DevrosterPut, RelayAuth, DEVROSTER_PREFIX, VERB_GET, VERB_HAS, VERB_LIST, VERB_PUT,
     VERB_TOUCH,
@@ -111,14 +111,42 @@ pub use haven_p2p::httpauth::REQUEST_DOMAIN;
 use haven_p2p::httpauth::{body_digest, transcript, transcript_v2, SCHEME_V1, SCHEME_V2};
 
 /// Whether the node-id-free request signature (`Authorization: Haven …`, sent by builds that
-/// predate `Haven2`) is still accepted. On by default so apps already in the field keep working;
-/// an operator whose members have all updated turns it off with [`set_legacy_auth_allowed`]. Even
-/// while on, the legacy form is held to strict verification and refuses weak keys.
-static LEGACY_AUTH_ALLOWED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+/// predate `Haven2`) is still accepted. ON by default through 2.3.x so apps already in the field
+/// keep working; an operator whose members have all updated turns it off, with the relay's
+/// `--legacy-auth off` / `HAVEN_RELAY_LEGACY_AUTH=0` / `"legacy_auth": false`, or an app-hosted relay
+/// through [`set_legacy_auth_allowed`] (the FFI exposes it, and the same environment variable is
+/// read when nothing set it). Even while on, the legacy form is held to strict verification and
+/// refuses weak keys.
+///
+/// Planned removal: the default flips to OFF from the first release on or after
+/// [`LEGACY_AUTH_DEFAULT_OFF_FROM`] and the legacy form is then deleted one release later.
+pub const LEGACY_AUTH_DEFAULT_OFF_FROM: &str = "2027-03-01";
 
-/// Allow or refuse the legacy (node-id-free) request signature. Process-wide.
+/// 0 = never set (consult the environment, else allowed), 1 = allowed, 2 = refused.
+static LEGACY_AUTH_STATE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// Allow or refuse the legacy (node-id-free) request signature. Process-wide; an explicit setting
+/// wins over `HAVEN_RELAY_LEGACY_AUTH`.
 pub fn set_legacy_auth_allowed(allowed: bool) {
-    LEGACY_AUTH_ALLOWED.store(allowed, std::sync::atomic::Ordering::Relaxed);
+    LEGACY_AUTH_STATE.store(if allowed { 1 } else { 2 }, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Parse an on/off setting: `0 off false no` refuse, `1 on true yes` allow, anything else `None`.
+pub fn parse_legacy_auth(v: &str) -> Option<bool> {
+    match v.trim().to_ascii_lowercase().as_str() {
+        "0" | "off" | "false" | "no" => Some(false),
+        "1" | "on" | "true" | "yes" => Some(true),
+        _ => None,
+    }
+}
+
+/// Is the legacy request signature accepted right now?
+pub fn legacy_auth_allowed() -> bool {
+    match LEGACY_AUTH_STATE.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => true,
+        2 => false,
+        _ => std::env::var("HAVEN_RELAY_LEGACY_AUTH").ok().and_then(|v| parse_legacy_auth(&v)).unwrap_or(true),
+    }
 }
 /// LIST delta header (request AND response): a hex digest of a prefix's sorted key set. Echoing
 /// the last-seen value turns an unchanged LIST into a bodiless `204` (the radio saver).
@@ -259,7 +287,7 @@ fn verify_header(
         // Legacy: the signature does not cover the node id, so the key itself is held to a higher
         // bar. A small-order or otherwise weak key (for which one signature can fit many messages)
         // is refused, and verification is strict. Refused outright once the operator turns it off.
-        if !LEGACY_AUTH_ALLOWED.load(std::sync::atomic::Ordering::Relaxed) || vk.is_weak() {
+        if !legacy_auth_allowed() || vk.is_weak() {
             return None;
         }
         vk.verify_strict(&transcript(token, method, key, ts, nonce, digest), &sig).ok()?;
@@ -745,12 +773,15 @@ async fn handle_conn(
                 if let Some(node) = crate::discovery::discovery_node(&key).map(str::to_string) {
                     let known = plock(auth).is_known(&peer);
                     match crate::discovery::verify_discovery_put(root, &node, &body) {
-                        Some(_) if !discovery_room(root, &key, known) => {
-                            respond(&mut w, 507, "insufficient storage", keep_alive, b"").await?
-                        }
-                        Some(_) => match local_put(root, &key, &body) {
-                            Ok(()) => respond(&mut w, 200, "OK", keep_alive, b"OK").await?,
-                            Err(_) => respond(&mut w, 500, "write failed", keep_alive, b"").await?,
+                        Some(_) => match crate::blobstore::shelf::discovery_reserve(root, &key, known) {
+                            None => respond(&mut w, 507, "insufficient storage", keep_alive, b"").await?,
+                            Some(hold) => match local_put(root, &key, &body) {
+                                Ok(()) => {
+                                    hold.commit();
+                                    respond(&mut w, 200, "OK", keep_alive, b"OK").await?
+                                }
+                                Err(_) => respond(&mut w, 500, "write failed", keep_alive, b"").await?,
+                            },
                         },
                         None => respond(&mut w, 403, "forbidden", keep_alive, b"").await?,
                     }
@@ -763,13 +794,16 @@ async fn handle_conn(
                         .unwrap_or(0);
                     if !crate::blobstore::verify_invite_put(&key, &body, now) {
                         respond(&mut w, 403, "forbidden", keep_alive, b"").await?;
-                    } else if !invite_room(root, &key) {
-                        respond(&mut w, 507, "insufficient storage", keep_alive, b"").await?;
-                    } else {
+                    } else if let Some(hold) = crate::blobstore::shelf::invite_reserve(root, &key) {
                         match local_put(root, &key, &body) {
-                            Ok(()) => respond(&mut w, 200, "OK", keep_alive, b"OK").await?,
+                            Ok(()) => {
+                                hold.commit();
+                                respond(&mut w, 200, "OK", keep_alive, b"OK").await?
+                            }
                             Err(_) => respond(&mut w, 500, "write failed", keep_alive, b"").await?,
                         }
+                    } else {
+                        respond(&mut w, 507, "insufficient storage", keep_alive, b"").await?;
                     }
                 } else if let Some(acct) = key.strip_prefix(DEVROSTER_PREFIX) {
                     match verify_devroster_put(root, acct, &body) {
@@ -805,17 +839,26 @@ async fn handle_conn(
                             respond(&mut w, 403, "forbidden", keep_alive, b"").await?
                         }
                     }
-                } else if crate::blobstore::self_sync_account(&key).is_some() && {
+                } else if crate::blobstore::self_sync_account(&key).is_some() {
                     let (r2, k2, a2, p2, n) = (root.to_path_buf(), key.clone(), auth.clone(), peer.clone(), body.len() as u64);
-                    !tokio::task::spawn_blocking(move || {
-                        crate::blobstore::self_room(&r2, &k2, n, &|owner| {
+                    // Reserved atomically (check and count in one step), held across the write.
+                    let hold = tokio::task::spawn_blocking(move || {
+                        crate::blobstore::shelf::self_reserve(&r2, &k2, n, &|owner| {
                             crate::blobstore::serves_self_account(&a2, owner, &p2)
                         })
                     })
                     .await
-                    .unwrap_or(false)
-                } {
-                    respond(&mut w, 507, "insufficient storage", keep_alive, b"").await?
+                    .unwrap_or(None);
+                    match hold {
+                        None => respond(&mut w, 507, "insufficient storage", keep_alive, b"").await?,
+                        Some(hold) => match local_put(root, &key, &body) {
+                            Ok(()) => {
+                                hold.commit();
+                                respond(&mut w, 200, "OK", keep_alive, b"OK").await?
+                            }
+                            Err(_) => respond(&mut w, 500, "write failed", keep_alive, b"").await?,
+                        },
+                    }
                 } else {
                     match local_put(root, &key, &body) {
                         Ok(()) => respond(&mut w, 200, "OK", keep_alive, b"OK").await?,
@@ -1253,9 +1296,11 @@ mod tests {
         assert!(verify_header(&weak_hdr, "tok", "GET", key, &nonces).is_none());
         // ...and the operator can switch the legacy form off entirely (restored after the check).
         set_legacy_auth_allowed(false);
+        assert!(!legacy_auth_allowed());
         let refused = verify_header(&haven_p2p::httpauth::auth_header_legacy_at(&a, "tok", "GET", key, b"", now()), "tok", "GET", key, &nonces);
         let still_ok = verify_header(&auth_header(&a, "tok", "GET", key, b""), "tok", "GET", key, &nonces);
         set_legacy_auth_allowed(true);
+        assert!(legacy_auth_allowed());
         assert!(refused.is_none() && still_ok.is_some());
     }
 
@@ -1859,4 +1904,21 @@ mod tests {
         srv.stop();
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// The operator switch: a setting parses strictly, an explicit call wins over the environment,
+    /// the default stays allowed for this release, and the planned removal date is on record.
+    #[test]
+    fn legacy_auth_switch_parses_and_defaults_on() {
+        assert_eq!(parse_legacy_auth("0"), Some(false));
+        assert_eq!(parse_legacy_auth(" OFF "), Some(false));
+        assert_eq!(parse_legacy_auth("false"), Some(false));
+        assert_eq!(parse_legacy_auth("on"), Some(true));
+        assert_eq!(parse_legacy_auth("yes"), Some(true));
+        assert_eq!(parse_legacy_auth(""), None);
+        assert_eq!(parse_legacy_auth("maybe"), None);
+        // `YYYY-MM-DD`, and in the future of this release (2.3.2).
+        assert_eq!(LEGACY_AUTH_DEFAULT_OFF_FROM.len(), 10);
+        assert!(LEGACY_AUTH_DEFAULT_OFF_FROM > "2026-12-08");
+    }
 }
+

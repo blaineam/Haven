@@ -5642,7 +5642,7 @@ object HavenNet : InboundListener {
         val announcerHex = opened.senderHex.lowercase()   // authenticated envelope sender (account id)
         val text = String(opened.data, Charsets.UTF_8).trim()
         // Extended announce: JSON {node, urls, token, derp, turn, turnUser, turnPass} — see [RelayAnnounce].
-        val ann = RelayAnnounce.parse(text) ?: return
+        val ann = RelayAnnounce.parse(text) { relayEntries[it]?.httpUrls ?: emptyList() } ?: return
         val nodeHex = ann.nodeHex
         val announcedUrls = ann.urls
         val announcedToken = ann.token
@@ -5808,7 +5808,7 @@ object HavenNet : InboundListener {
             // never adopt a doc whose node field disagrees with who we asked.
             if (o.optString("node", "").trim().lowercase() != lower) return@launch
             val urls = o.optJSONArray("urls")?.let { a ->
-                (0 until a.length()).mapNotNull { i -> a.optString(i).takeIf { u -> RelayUrls.announcedOk(u) } }
+                (0 until a.length()).mapNotNull { i -> a.optString(i).takeIf { u -> RelayUrls.announcedOk(u, relayEntries[lower]?.httpUrls ?: emptyList()) } }
             } ?: emptyList()
             val token = o.optString("token", "")
             if (urls.isEmpty() || token.isEmpty()) return@launch
@@ -5827,7 +5827,7 @@ object HavenNet : InboundListener {
             // Rotated hostname — stop skipping the old cool-down window.
             for (u in urls) httpUrlBad.remove(u)
             val derp = o.optString("derp", "").trim()
-            if (RelayUrls.announcedOk(derp)) {
+            if (RelayUrls.announcedDerpOk(derp)) {
                 relayEntries[lower]?.let { relayEntries[lower] = it.copy(derpUrl = derp.trimEnd('/')) }
             }
             val turn = o.optJSONArray("turn")?.let { a ->

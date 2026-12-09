@@ -108,13 +108,18 @@ impl Event {
     pub fn new(author_node_id: &[u8; 32], created_at: u64, kind: EventKind) -> Self {
         let author = hex(author_node_id);
         let kind_bytes = serde_json::to_vec(&kind).expect("event kind serializes");
+        let id = Self::id_for(&author, created_at, &kind_bytes);
+        Self { id, author, created_at, kind }
+    }
+
+    /// The id for an author, time and the canonical (compact JSON) bytes of the event's `kind`.
+    fn id_for(author: &str, created_at: u64, kind_bytes: &[u8]) -> String {
         let mut h = blake3::Hasher::new();
         h.update(b"haven-event-v1");
         h.update(author.as_bytes());
         h.update(&created_at.to_le_bytes());
-        h.update(&kind_bytes);
-        let id = hex(&h.finalize().as_bytes()[..16]);
-        Self { id, author, created_at, kind }
+        h.update(kind_bytes);
+        hex(&h.finalize().as_bytes()[..16])
     }
 
     /// Drop every entry of this event's `media` list that is not a well-formed media ref or a known
@@ -146,31 +151,33 @@ impl Event {
     ///
     /// The id names the event for dedupe and for every later reaction/comment/edit that targets it,
     /// so a member must not be able to send an event that carries somebody else's id. When the
-    /// plaintext parsed without losing anything (no fields this build does not know), the id must be
-    /// the one [`Event::new`] computes for the author, time and kind. An event from a newer build
-    /// with extra fields cannot be recomputed here, so it is accepted on a bounded, well-formed id
-    /// only. Media refs are stripped as in [`Event::strip_unsafe_media`].
+    /// plaintext is read, the id must be the hash [`Event::new`] computes for the author, time and the
+    /// `kind` text as received: also for an event from a newer build with fields this one does not
+    /// know (its id covers those bytes, which are hashed as sent). Media refs are stripped as in
+    /// [`Event::strip_unsafe_media`].
     pub fn from_plaintext(plaintext: &[u8]) -> Result<Event> {
         // One event is text and refs. A member must not be able to grow every recipient's state or
         // exported document without bound with a single oversized event.
         if plaintext.len() > MAX_EVENT_PLAINTEXT {
             return Err(CoreError::Encoding("event too large"));
         }
-        let raw: serde_json::Value =
-            serde_json::from_slice(plaintext).map_err(|_| CoreError::Encoding("event decode"))?;
         let mut event: Event =
-            serde_json::from_value(raw.clone()).map_err(|_| CoreError::Encoding("event decode"))?;
+            serde_json::from_slice(plaintext).map_err(|_| CoreError::Encoding("event decode"))?;
         if event.id.is_empty() || event.id.len() > 64 || !event.id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
             return Err(CoreError::Encoding("event id"));
         }
-        let faithful = serde_json::to_value(&event.kind).map(|k| Some(&k) == raw.get("kind")).unwrap_or(false);
-        if faithful {
-            let author = hex_to_32(&event.author);
-            if let Some(a) = author {
-                if Event::new(&a, event.created_at, event.kind.clone()).id != event.id {
-                    return Err(CoreError::Crypto("event id mismatch"));
-                }
-            }
+        // Bind the id to the content as RECEIVED: the hash is taken over the `kind` text exactly as it
+        // arrived (the sender hashed the same compact bytes), so an event that carries fields this
+        // build does not know is bound just the same as one it fully understands. Nothing is skipped
+        // for a newer sender: a member cannot attach an unknown field to dodge the check.
+        #[derive(serde::Deserialize)]
+        struct KindText<'a> {
+            #[serde(borrow)]
+            kind: &'a serde_json::value::RawValue,
+        }
+        let text: KindText = serde_json::from_slice(plaintext).map_err(|_| CoreError::Encoding("event decode"))?;
+        if Event::id_for(&event.author, event.created_at, text.kind.get().as_bytes()) != event.id {
+            return Err(CoreError::Crypto("event id mismatch"));
         }
         event.strip_unsafe_media();
         event.enforce_caps()?;
@@ -209,17 +216,6 @@ impl Event {
 const MAX_EVENT_PLAINTEXT: usize = 8 * 1024 * 1024;
 const MAX_EVENT_MEDIA: usize = 200;
 const MAX_POLL_OPTIONS: usize = 64;
-
-fn hex_to_32(s: &str) -> Option<[u8; 32]> {
-    if s.len() != 64 {
-        return None;
-    }
-    let mut out = [0u8; 32];
-    for i in 0..32 {
-        out[i] = u8::from_str_radix(s.get(2 * i..2 * i + 2)?, 16).ok()?;
-    }
-    Some(out)
-}
 
 /// A group of members (their public identities). 1:1 is just two members.
 #[derive(Clone)]
@@ -1219,10 +1215,18 @@ mod edit_tests {
         let mut long = genuine.clone();
         long.id = "a".repeat(200);
         assert!(Event::from_plaintext(&serde_json::to_vec(&long).unwrap()).is_err());
-        // A field this build does not know (a newer client) keeps working on a bounded id.
+        // A field this build does not know (a newer client) is bound too: the id covers the kind
+        // text as sent, so the sender's own id (hash of its richer kind) is accepted...
+        let newer_kind = r#"{"Message":{"body":"hi","future":1}}"#;
+        let newer_id = Event::id_for(&genuine.author, genuine.created_at, newer_kind.as_bytes());
+        let newer = format!(r#"{{"id":"{newer_id}","author":"{}","created_at":{},"kind":{newer_kind}}}"#, genuine.author, genuine.created_at);
+        assert!(Event::from_plaintext(newer.as_bytes()).is_ok(), "an unknown field with the id its sender computed");
+        // ...and an unknown field cannot be used to carry somebody else's id (this used to slip through).
         let mut v: serde_json::Value = serde_json::from_slice(&ok).unwrap();
         v["kind"]["Message"]["future"] = serde_json::json!(1);
-        assert!(Event::from_plaintext(&serde_json::to_vec(&v).unwrap()).is_ok());
+        assert!(Event::from_plaintext(&serde_json::to_vec(&v).unwrap()).is_err(), "genuine id on altered kind text");
+        let stolen = newer.replace(&newer_id, &ev(7, 1, EventKind::Message { body: "victim".into() }).id);
+        assert!(Event::from_plaintext(stolen.as_bytes()).is_err(), "another event's id with an unknown field");
     }
 
     fn post_with_media(author: u8, t: u64, media: Vec<String>) -> Event {

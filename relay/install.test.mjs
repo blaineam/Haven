@@ -8,7 +8,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -38,16 +38,18 @@ function release({ bytes = Buffer.from('relay binary'), asset = ASSET, signer = 
   return { dir, file };
 }
 
-function check(r, keys = trusted.hex) {
+function check(r, keys = trusted.hex, backend) {
   const script = `. "${INSTALL}"; TRUSTED_KEYS="${keys}"; verify_release "${r.file}" "${ASSET}" "${r.dir}"`;
-  const out = spawnSync(process.env.TEST_SH || "sh", ['-c', script], { env: { ...process.env, HAVEN_INSTALL_SOURCE_ONLY: '1' }, encoding: 'utf8' });
+  const env = { ...process.env, HAVEN_INSTALL_SOURCE_ONLY: '1' };
+  if (backend) env.HAVEN_ED25519_BACKEND = backend;
+  const out = spawnSync(process.env.TEST_SH || "sh", ['-c', script], { env, encoding: 'utf8' });
   return { code: out.status, text: out.stdout + out.stderr };
 }
 
 test('a correctly signed release passes', () => {
   const out = check(release());
   assert.equal(out.code, 0, out.text);
-  assert.match(out.text, /signature verified|cannot check Ed25519/);
+  assert.match(out.text, /signature verified/);
 });
 
 test('a binary that is not the one listed is refused', () => {
@@ -68,7 +70,61 @@ test('a missing checksum line, a missing signature and a wrong asset name are re
 
 test('a signature by a key the installer does not trust is refused', () => {
   const out = check(release({ signer: keyPair() }));
-  if (!/cannot check Ed25519/.test(out.text)) { assert.notEqual(out.code, 0); assert.match(out.text, /does not verify/); }
+  assert.notEqual(out.code, 0);
+  assert.match(out.text, /does not verify/);
+});
+
+// The signature is ALWAYS checked: with openssl, with the pure-Python RFC 8032 verifier (what a Mac
+// whose openssl is LibreSSL falls back to), and never skipped. python3 is needed for the second.
+const hasPython = spawnSync('python3', ['-c', 'pass']).status === 0;
+const hasOpenssl = /OpenSSL (1\.1\.1|[3-9])/.test(spawnSync('openssl', ['version'], { encoding: 'utf8' }).stdout || '');
+
+for (const backend of ['openssl', 'python3']) {
+  const available = backend === 'python3' ? hasPython : hasOpenssl;
+  test(`${backend} backend: accepts a good release, refuses every bad one`, { skip: !available && `${backend} not available here` }, () => {
+    const good = check(release(), trusted.hex, backend);
+    assert.equal(good.code, 0, good.text);
+    assert.match(good.text, new RegExp(`signature verified \\(${backend}\\)`));
+    // untrusted key, flipped signature bit, signature for other bytes, trusted list of the wrong key
+    const other = check(release({ signer: keyPair() }), trusted.hex, backend);
+    assert.notEqual(other.code, 0); assert.match(other.text, /does not verify/);
+    assert.notEqual(check(release(), keyPair().hex, backend).code, 0);
+    const r = release();
+    const sigPath = join(r.dir, `${ASSET}.sig`);
+    const lines = readFileSync(sigPath, 'utf8').split('\n');
+    const i = lines.findIndex((l) => l.startsWith('sig '));
+    const hex = lines[i].slice(4);
+    lines[i] = 'sig ' + (hex[0] === '0' ? '1' : '0') + hex.slice(1);
+    writeFileSync(sigPath, lines.join('\n'));
+    const flipped = check(r, trusted.hex, backend);
+    assert.notEqual(flipped.code, 0); assert.match(flipped.text, /does not verify/);
+  });
+}
+
+test('python3 backend: a malleated signature (S + group order) and a zero signature are refused', { skip: !hasPython }, () => {
+  const L = (1n << 252n) + 27742317777372353535851937790883648493n;
+  const r = release();
+  const sigPath = join(r.dir, `${ASSET}.sig`);
+  const lines = readFileSync(sigPath, 'utf8').split('\n');
+  const i = lines.findIndex((l) => l.startsWith('sig '));
+  const raw = Buffer.from(lines[i].slice(4), 'hex');
+  const s = BigInt('0x' + Buffer.from(raw.subarray(32)).reverse().toString('hex'));
+  const bigS = (s + L).toString(16).padStart(64, '0');
+  const mall = Buffer.concat([raw.subarray(0, 32), Buffer.from(bigS, 'hex').reverse().subarray(0, 32)]);
+  lines[i] = 'sig ' + mall.toString('hex');
+  writeFileSync(sigPath, lines.join('\n'));
+  assert.notEqual(check(r, trusted.hex, 'python3').code, 0);
+  lines[i] = 'sig ' + '0'.repeat(128);
+  writeFileSync(sigPath, lines.join('\n'));
+  assert.notEqual(check(r, trusted.hex, 'python3').code, 0);
+});
+
+test('with nothing able to check Ed25519 the install stops with instructions, it does not fall back to the checksum', () => {
+  const out = check(release(), trusted.hex, 'none');
+  assert.notEqual(out.code, 0);
+  assert.match(out.text, /nothing that can check the release signature/);
+  assert.match(out.text, /brew install openssl@3/);
+  assert.match(out.text, /Nothing was installed/);
 });
 
 test('the key list in install.sh is the one the relay trusts', () => {

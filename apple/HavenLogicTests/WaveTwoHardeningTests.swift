@@ -284,6 +284,22 @@ struct StandInAnnouncePolicy: RelayAnnounceTrust.AnnouncePolicy {
     }
 }
 
+final class HostedRelayLegacyAuthTests: XCTestCase {
+    func testTheOwnersChoiceIsReadOnlyWhenItIsABoolean() {
+        XCTAssertNil(HostedRelayLegacyAuth.explicit(stored: nil))
+        XCTAssertNil(HostedRelayLegacyAuth.explicit(stored: "off"))
+        XCTAssertEqual(HostedRelayLegacyAuth.explicit(stored: false), false)
+        XCTAssertEqual(HostedRelayLegacyAuth.explicit(stored: true), true)
+    }
+
+    func testAnInstallThatAlreadyHadAnAccountPredatesTheRecordAndANewOneDoesNot() {
+        XCTAssertEqual(HostedRelayLegacyAuth.installedMs(stored: nil, hasAccount: true, nowMs: 1_900_000_000_000), 0)
+        XCTAssertEqual(HostedRelayLegacyAuth.installedMs(stored: nil, hasAccount: false, nowMs: 1_900_000_000_000), 1_900_000_000_000)
+        XCTAssertEqual(HostedRelayLegacyAuth.installedMs(stored: 5, hasAccount: false, nowMs: 9), 5, "a recorded date never moves")
+        XCTAssertEqual(HostedRelayLegacyAuth.installedMs(stored: 0, hasAccount: false, nowMs: 9), 0)
+    }
+}
+
 final class RelayAnnounceTrustTests: XCTestCase {
     override func setUp() { RelayAnnounceTrust.announcePolicy = StandInAnnouncePolicy() }
 

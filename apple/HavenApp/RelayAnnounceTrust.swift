@@ -205,3 +205,22 @@ enum RelayAnnounceTrust {
         return out
     }
 }
+
+
+/// The legacy request-signature setting of a relay this device hosts, decided before it serves. Pure
+/// rules here (unit-tested); `RelayHost` reads and writes the stored values and calls the core.
+enum HostedRelayLegacyAuth {
+    static let explicitKey = "haven.hostedRelay.legacyAuth"
+    static let installedKey = "haven.install.firstRunMs"
+
+    /// The owner's explicit choice, or nil when they never set the switch.
+    static func explicit(stored: Any?) -> Bool? { stored as? Bool }
+
+    /// When this install first ran, in ms. An install that already held an account when this record
+    /// was first made predates it (`0`, so the dated default keeps the legacy form ON for it); a new
+    /// one is stamped with `now`. A stored value is never changed.
+    static func installedMs(stored: UInt64?, hasAccount: Bool, nowMs: UInt64) -> UInt64 {
+        if let stored { return stored }
+        return hasAccount ? 0 : nowMs
+    }
+}

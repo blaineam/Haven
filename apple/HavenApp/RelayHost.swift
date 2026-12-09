@@ -234,6 +234,7 @@ final class RelayHost: ObservableObject {
         Task { [weak self] in
             guard let self else { return }
             let token = self.httpToken()
+            RelayMailboxStore.applyHostedLegacyAuth()
             let bound = await RelayPortBind.bind(serve: { try await h.serveHttp(bind: $0, token: token) })
             guard let port = bound?.port else { HavenLog.relay("reattach http FAILED"); return }
             if bound?.preferred == false { HavenLog.relay("relay http: :\(RelayPortBind.preferredPort) stayed taken — ephemeral :\(port)") }
@@ -320,6 +321,7 @@ final class RelayHost: ObservableObject {
         Task { [weak self] in
             // Well-known port, retried while our own previous listener lets go; ephemeral only if
             // it stays taken (RelayPortBind).
+            RelayMailboxStore.applyHostedLegacyAuth()
             let bound = await RelayPortBind.bind(serve: { try await h.serveHttp(bind: $0, token: token) })
             guard let self, let port = bound?.port else { HavenLog.relay("relay http serve FAILED"); return }
             if bound?.preferred == false { HavenLog.relay("relay http: :\(RelayPortBind.preferredPort) stayed taken — ephemeral :\(port)") }
@@ -1653,6 +1655,27 @@ final class RelayMailboxStore: ObservableObject {
         e.ownerAdded = true
         entries[hex] = e
         persistEntries()
+    }
+
+    /// Decide and apply the legacy request-signature setting before the hosted relay serves: the owner's
+    /// stored choice (none = the default), else the dated default (off for an install created on or
+    /// after 2027-03-01; an install that already had an account when this was first recorded keeps it on).
+    static func applyHostedLegacyAuth() {
+        let d = UserDefaults.standard
+        let now = UInt64(Date().timeIntervalSince1970 * 1000)
+        let stored = d.object(forKey: HostedRelayLegacyAuth.installedKey) as? NSNumber
+        let installed = HostedRelayLegacyAuth.installedMs(stored: stored?.uint64Value,
+                                                          hasAccount: AccountStore.storedSeed() != nil, nowMs: now)
+        if stored == nil { d.set(NSNumber(value: installed), forKey: HostedRelayLegacyAuth.installedKey) }
+        _ = applyHostedRelayLegacyAuth(explicit: HostedRelayLegacyAuth.explicit(stored: d.object(forKey: HostedRelayLegacyAuth.explicitKey)),
+                                       installedMs: installed)
+    }
+
+    /// The owner's switch: `nil` goes back to the default. Applies on the next start of the hosted relay.
+    static func setHostedLegacyAuth(_ choice: Bool?) {
+        if let choice { UserDefaults.standard.set(choice, forKey: HostedRelayLegacyAuth.explicitKey) }
+        else { UserDefaults.standard.removeObject(forKey: HostedRelayLegacyAuth.explicitKey) }
+        applyHostedLegacyAuth()
     }
 
     /// `ownerAdded: true` only from the owner's own paths (a pasted/scanned relay, the relay this

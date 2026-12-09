@@ -154,23 +154,10 @@ impl GrantedPaths {
     }
 }
 
-/// Load the master seed from the secure store, or mint + persist a new identity.
-fn ensure_seed() -> Result<[u8; 32]> {
-    if let Some(s) = store::load_seed()? {
-        return Ok(s);
-    }
-    let acct: Arc<Account> = Account::generate();
-    let seed: [u8; 32] = acct
-        .secret_seed()
-        .try_into()
-        .map_err(|_| anyhow!("generated seed is not 32 bytes"))?;
-    store::save_seed(&seed)?;
-    Ok(seed)
-}
-
 /// When matrix QA injects a seed, force THAT account (not the prior active roster entry).
 /// Uses a dedicated `qa-matrix` data dir so we never clobber the user's daily-driver identity state.
 /// Minimal percent-decoding for the two path segments — refs can contain ':' (legacy `v:`/`a:`).
+#[cfg(test)]
 fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());

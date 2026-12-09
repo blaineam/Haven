@@ -7621,6 +7621,7 @@ impl Engine {
                     http_token: token.clone(),
                     web_app,
                     // The hosted relay's own circle members and devices may join a call hairpin.
+                    #[cfg(not(target_arch = "wasm32"))]
                     members: haven_net::members::Gate::Global,
                 };
                 // Prefer path proxy (one free cloudflared). Retry once on ephemeral bind if :8675 busy.
@@ -14630,6 +14631,7 @@ impl Engine {
     /// The join object a relay's hairpin endpoint requires: `ts` (unix seconds) and `sig` (lowercase hex
     /// Ed25519 by this node's key over the join transcript). `None` when an id is malformed, the account
     /// seed is not on this device (a seedless device cannot sign), or the signing identity is not `me`.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn hairpin_join(&self, session: &str, remote: &str, ts: u64) -> Option<serde_json::Value> {
         let seed = self.seed?;
         let acct = Account::from_seed(seed.to_vec()).ok()?;
@@ -14643,8 +14645,15 @@ impl Engine {
         Some(serde_json::json!({ "v": 1, "session": session, "peer": peer, "remote": far, "ts": ts, "sig": sig }))
     }
 
+    /// A browser never hosts or joins a relay hairpin (no relay process, no account seed).
+    #[cfg(target_arch = "wasm32")]
+    pub fn hairpin_join(&self, _session: &str, _remote: &str, _ts: u64) -> Option<serde_json::Value> {
+        None
+    }
+
     /// Relays offering TURN whose time-limited credentials have under 10 minutes left, are expired or are
     /// not the REST shape.
+    #[cfg(not(target_arch = "wasm32"))]
     fn relays_needing_turn_refresh(&self) -> Vec<String> {
         let now = now_ms() / 1000;
         self.prefs
@@ -14660,6 +14669,7 @@ impl Engine {
 
     /// Before a call: re-read each such relay's own interface for fresh `turnUser` / `turnPass` (bounded;
     /// on failure the call goes ahead STUN-only) and push the result to the UI's ICE config.
+    #[cfg(not(target_arch = "wasm32"))]
     pub async fn refresh_turn_credentials(self: &Arc<Self>) {
         let targets = self.relays_needing_turn_refresh();
         if targets.is_empty() {
@@ -14696,6 +14706,10 @@ impl Engine {
         .await;
         self.refresh_haven_fabric();
     }
+
+    /// Browsers take TURN credentials from the page's own ICE config; nothing to refresh here.
+    #[cfg(target_arch = "wasm32")]
+    pub async fn refresh_turn_credentials(self: &Arc<Self>) {}
 
     pub fn call_signal(self: &Arc<Self>, kind: String, session_id: String, json: String, to: String) {
         let t = match kind.as_str() {

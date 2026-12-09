@@ -3,6 +3,7 @@ import AVFoundation
 import VideoToolbox
 import CoreVideo
 import WebRTC
+import CryptoKit
 
 /// Real call media over the `/webrtc/hairpin` WebSocket — the TCP/TLS path that free Cloudflare
 /// tunnels front (WSS is an HTTPS upgrade; only UDP TURN is impossible over the tunnel). When
@@ -135,15 +136,23 @@ final class CallMediaBridge {
         remoteTracks[remote] = nil
         remoteSources[remote] = nil
         if activePeers.isEmpty {
-            stopAll()
+            // Not `stopAll`: the sealing counters must survive a relay -> direct -> relay switch within
+            // the call. Restarting a sealer at counter 1 under the same key would reuse an AES-GCM nonce.
+            stopRelay()
             CallManager.shared.setNativeAudioSuspendedForHairpin(false)   // give the mic back
         }
     }
 
+    /// End of the call: stop relaying and forget the sealing keys and counters.
     func stopAll() {
         let wasActive = !activePeers.isEmpty
         activePeers.removeAll()
         sealers.removeAll(); openers.removeAll()
+        stopRelay(wasActive: wasActive)
+    }
+
+    private func stopRelay(wasActive: Bool = false) {
+        activePeers.removeAll()
         lastInboundAt.removeAll()
         stopAudio()
         if wasActive { CallManager.shared.setNativeAudioSuspendedForHairpin(false) }
@@ -173,6 +182,9 @@ final class CallMediaBridge {
     func qaResetCallStats() { qaInboundBytes.removeAll(); qaDecoded.removeAll() }
     /// Tests only: count `remote` as relayed without opening a hairpin or starting the audio engine.
     func qaAttachPeer(_ remote: String) { activePeers.insert(remote); qaPlainPeers.insert(remote) }
+    /// Tests only: give `remote` a sealer so a test can check that its counter outlives `deactivate`.
+    func qaInstallSealer(_ remote: String, key: SymmetricKey) { sealers[remote] = HairpinMediaCrypto.Sealer(key: key) }
+    func qaSealerKept(_ remote: String) -> Bool { sealers[remote] != nil }
     /// Tests only: the capture-side converter the full-duplex engine builds, without starting an engine.
     func qaInstallCaptureConverter(from format: AVAudioFormat) {
         captureConverter = AVAudioConverter(from: format, to: wireFormat)

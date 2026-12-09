@@ -138,6 +138,22 @@ fn garbage_relay_links_are_none() {
     assert!(parse_relay_link(format!("haven-relay://circle#{v9}")).is_none());
 }
 
+/// A call-hairpin join signature made by the account verifies at the relay for exactly that session,
+/// remote and time, and for nothing else.
+#[test]
+fn hairpin_join_signature_verifies_at_the_relay() {
+    use haven_net::ws_hairpin::join_signature_valid;
+    let acct = Account::from_seed(vec![7u8; 32]).unwrap();
+    let peer = acct.node_id_hex();
+    let remote = "b".repeat(64);
+    let ts = 1_800_000_000u64;
+    let sig = acct.sign_hairpin_join("sess".into(), remote.clone(), ts);
+    assert!(join_signature_valid("sess", &peer, &remote, ts, &sig, ts + 5));
+    assert!(!join_signature_valid("other", &peer, &remote, ts, &sig, ts + 5));
+    assert!(!join_signature_valid("sess", &peer, &"c".repeat(64), ts, &sig, ts + 5));
+    assert!(!join_signature_valid("sess", &peer, &remote, ts, &sig, ts + 3600), "stale");
+}
+
 // ── push registration signature (shared vector with push/worker.test.mjs) ───────────────────────
 
 /// The blind push worker accepts a registration only if it carries an Ed25519 signature by the

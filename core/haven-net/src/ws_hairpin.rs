@@ -114,6 +114,14 @@ fn verify_join(j: &Join, now: u64) -> bool {
     vk.verify(&join_transcript(&j.session, &j.peer, &j.remote, j.ts), &sig).is_ok()
 }
 
+/// Does `sig` (hex) prove that the node `peer` signed this join at `ts`, within the allowed skew of `now`?
+pub fn join_signature_valid(session: &str, peer: &str, remote: &str, ts: u64, sig: &str, now: u64) -> bool {
+    verify_join(
+        &Join { session: session.into(), peer: peer.into(), remote: remote.into(), token: String::new(), ts, sig: sig.into() },
+        now,
+    )
+}
+
 fn unix_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }

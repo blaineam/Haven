@@ -680,6 +680,18 @@ impl Account {
         sig[..64.min(sig.len())].to_vec() // the Ed25519 half — what the worker can verify
     }
 
+    /// Signature (lowercase hex) for a call-hairpin join: put it in the join JSON as `"sig"` together
+    /// with the same `ts` (unix seconds) and `"peer"` = this node id. Purpose-specific and domain
+    /// separated (`haven-hairpin-join-v1`), covers session, peer, remote and ts. The relay accepts
+    /// the join only from circle members and devices it serves.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn sign_hairpin_join(&self, session: String, remote: String, ts_secs: u64) -> String {
+        let peer = hex(&self.inner.public().node_id_bytes());
+        let t = haven_net::ws_hairpin::join_transcript(&session, &peer, &remote, ts_secs);
+        let sig = self.inner.sign(&t);
+        hex(&sig[..64.min(sig.len())])
+    }
+
     // NOTE: a raw `sign(msg)` was deliberately removed (audit H3). Exposing an unrestricted hybrid
     // signing oracle over the FFI let any caller obtain a signature over chosen bytes, which could be
     // replayed into a domain that expects a signature of the same shape. Signing now happens only

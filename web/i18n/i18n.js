@@ -126,6 +126,29 @@
     return 'en';
   }
 
+  // Claims that carry a date (the security audit) read it from one file, /data/claims.json, so a
+  // single edit updates every page. <span data-claim="auditDate"> is filled with that date in the
+  // visitor's language; the baked-in English date is kept in step by Scripts/stamp-audit-date.sh.
+  var claimsPromise = null;
+  function fillClaims(lang) {
+    var spans = document.querySelectorAll('[data-claim="auditDate"]');
+    if (!spans.length) return;
+    if (!claimsPromise) {
+      claimsPromise = fetch(new URL('../data/claims.json', BASE).href)
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .catch(function () { return null; });
+    }
+    claimsPromise.then(function (c) {
+      var m = c && /^(\d{4})-(\d{2})-(\d{2})$/.exec(c.auditDate || '');
+      if (!m) return;
+      var d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+      var text;
+      try { text = new Intl.DateTimeFormat(lang, { dateStyle: 'long', timeZone: 'UTC' }).format(d); }
+      catch (e) { return; }
+      for (var i = 0; i < spans.length; i++) spans[i].textContent = text;
+    });
+  }
+
   function applyDict(dict, lang) {
     if (dict._title) document.title = dict._title;
     if (dict['_meta.description']) {
@@ -601,6 +624,7 @@
     window.wemillerI18n = { lang: lang, applyScreens: applyScreens };
     if (lang === 'en') {
       document.documentElement.setAttribute('lang', 'en');
+      fillClaims('en');
       return;
     }
     fetch(BASE + PAGE + '.' + lang + '.json')
@@ -608,7 +632,7 @@
         if (!res.ok) throw new Error('missing dictionary: ' + PAGE + '.' + lang);
         return res.json();
       })
-      .then(function (dict) { applyDict(dict, lang); })
+      .then(function (dict) { applyDict(dict, lang); fillClaims(lang); })
       .catch(function () { /* fall back to baked-in English */ });
   }
 

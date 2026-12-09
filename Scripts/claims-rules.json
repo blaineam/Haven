@@ -1,0 +1,136 @@
+{
+  "_about": "Absolutes that public copy must not make. Data, not code: Scripts/check-claims.mjs reads it, and so can any other auditing tool. Each rule is {id, pattern, flags, why, hint}. `pattern` is a JavaScript regular expression matched per line (and per paragraph for needsNear). Optional: `allowPaths` (path prefixes the rule skips), `needsNear` (a regex that must appear within 400 characters of every match, or the match is a finding), `lang` (the copy is English only; other languages are checked by key parity, see check-claims.mjs).",
+  "version": 1,
+  "rules": [
+    {
+      "id": "runs-no-servers",
+      "pattern": "\\b(runs?|operates?|has|have|uses?)\\s+no\\s+servers?\\b(?!\\s+(that|you|which))",
+      "flags": "i",
+      "why": "Haven runs a small serverless push function, a static site and a web client host. 'No servers' is not accurate.",
+      "hint": "Say what is true: 'no Haven-operated server you have to trust'; relays are run by people in your circle (or you); push uses a serverless function that stores anonymous ids."
+    },
+    {
+      "id": "no-servers-bare",
+      "pattern": "\\bno\\s+servers\\b(?!\\s+(that|you|which|to\\s+(babysit|pay|bill)))",
+      "flags": "i",
+      "why": "Same as runs-no-servers; 'no servers' as a feature claim overstates.",
+      "hint": "'No Haven-run server holds your content', or name the mechanism."
+    },
+    {
+      "id": "no-company-server",
+      "pattern": "\\bno\\s+company\\s+server\\b",
+      "flags": "i",
+      "why": "Reads as 'no server of ours at all'.",
+      "hint": "'No server of ours holding your memories.'"
+    },
+    {
+      "id": "serverless-product",
+      "pattern": "\\bHaven\\s+is\\s+(a|an)\\s+(\\w+,\\s+)*serverless\\b",
+      "flags": "i",
+      "why": "The push function is a serverless function we operate.",
+      "hint": "'peer-to-peer', 'no central server'."
+    },
+    {
+      "id": "no-personal-data",
+      "pattern": "\\b(no|any)\\s+personal\\s+data\\b",
+      "flags": "i",
+      "why": "The push registry holds node id -> device push token (anonymous, but stored).",
+      "hint": "'no phone number, no email'; 'anonymous identifiers, shared only with the platform push services'."
+    },
+    {
+      "id": "unhackable",
+      "pattern": "\\b(un(hack|break|crack)able|impossible\\s+to\\s+(hack|break|intercept|tap)|military[- ]grade|bullet-?proof)\\b",
+      "flags": "i",
+      "why": "Security absolutes cannot be proven.",
+      "hint": "Name the mechanism: 'end-to-end encrypted', 'hybrid post-quantum'."
+    },
+    {
+      "id": "no-one-can",
+      "pattern": "\\b(no\\s*one|nobody)\\s+(\\W+\\s+)?(can|could|ever)\\s+(read|tap|listen|intercept|see|get\\s+between|snoop|spy|eavesdrop)",
+      "flags": "i",
+      "why": "Endpoint compromise, a malicious member and metadata exist.",
+      "hint": "'relays carry ciphertext they cannot read'; 'advertisers and data brokers have no way into your circle's content'."
+    },
+    {
+      "id": "no-one-between",
+      "pattern": "\\bno\\s+one\\b[^.\\n]{0,80}\\bcan\\s+get\\s+between\\b",
+      "flags": "i",
+      "why": "Overbroad.",
+      "hint": "See no-one-can."
+    },
+    {
+      "id": "calls-tap",
+      "pattern": "\\b(calls?|conversations?)\\s+(that\\s+)?(no\\s*one|nobody)\\s+can\\s+(tap|hear|listen)|\\buntappable\\b",
+      "flags": "i",
+      "why": "Call content is end-to-end encrypted; metadata and endpoint compromise are not covered.",
+      "hint": "'Calls are end-to-end encrypted.'"
+    },
+    {
+      "id": "completely-private",
+      "pattern": "\\b(completely|totally|100%|fully|perfectly)\\s+(private|anonymous|secure|safe)\\b",
+      "flags": "i",
+      "why": "Absolute.",
+      "hint": "Say what is private from whom."
+    },
+    {
+      "id": "never-logs",
+      "pattern": "\\bnever\\s+(logs?|logged)\\b(?!\\s+(or\\s+stored?\\s+)?[^.\\n]{0,20}(token|key|seed))",
+      "flags": "i",
+      "allowPaths": [
+        "docs/HAVEN-AGENT.md"
+      ],
+      "why": "True of the Haven relay software, not of every relay or of a proxy in front of one.",
+      "hint": "'The Haven relay software is built not to log; relays run by others are theirs to configure.'"
+    },
+    {
+      "id": "never-persisted",
+      "pattern": "\\bnever\\s+persisted\\b",
+      "flags": "i",
+      "why": "Same as never-logs.",
+      "hint": "'built not to log or persist'.",
+      "allowPaths": [
+        "docs/TREEKEM-DESIGN.md"
+      ]
+    },
+    {
+      "id": "no-critical-high-undated",
+      "pattern": "\\b(no\\s+critical\\s+or\\s+high|0\\s+critical\\s*(/|,|and)\\s*0\\s+high|zero\\s+critical)",
+      "flags": "i",
+      "needsNear": "(data-claim=\\\\?\"auditDate\\\\?\"|claim:auditDate|\\b20\\d\\d-\\d\\d-\\d\\d\\b)",
+      "why": "Only defensible as a dated statement about the latest audit.",
+      "hint": "'No critical or high findings in our latest security audit (<span data-claim=\"auditDate\">...</span>); report: link'. Scripts/stamp-audit-date.sh fills the date."
+    },
+    {
+      "id": "quantum-safe",
+      "pattern": "(?<!post-)\\bquantum[- ](safe|proof|secure)\\b",
+      "flags": "i",
+      "why": "Strong word; the design is a hybrid.",
+      "hint": "'post-quantum hybrid'."
+    },
+    {
+      "id": "truly-legal",
+      "pattern": "\\b(truly|totally|completely)\\s+legal\\b|\\bpiracy[- ]free\\b",
+      "flags": "i",
+      "why": "A legal conclusion about music licensing.",
+      "hint": "'Haven only shares a reference to the track, never the audio; each person plays it through their own Apple Music.'"
+    },
+    {
+      "id": "zero-knowledge",
+      "pattern": "\\bzero[- ]knowledge\\b",
+      "flags": "i",
+      "allowPaths": [
+        "docs/NOTIFICATIONS.md",
+        "docs/formal/"
+      ],
+      "why": "A term of art with a precise meaning that the push relay does not meet.",
+      "hint": "'content-blind', 'cannot read the content'."
+    },
+    {
+      "id": "even-we-cant-hear",
+      "pattern": "\\bwe\\s+(can't|cannot|never)\\s+(see|hear|read)\\s+your\\s+(calls?|metadata|ip)\\b",
+      "flags": "i",
+      "why": "Relays see an address and timing while moving bytes.",
+      "hint": "Limit the claim to content."
+    }
+  ]
+}

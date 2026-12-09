@@ -136,7 +136,7 @@ fn print_help() {
          --turn-bind <addr>        local UDP bind (default 0.0.0.0:3478)\n  \
          --turn-public-ip <ip>     IP advertised in ALLOCATE (defaults to LAN / media host)\n  \
          --turn-url <turn:host:p>  public TURN URI to announce (repeatable)\n  \
-         Auth: username `haven` + long-lived secret in <data>/turn_token (like http_token).\n  \
+         Auth: time-limited credentials derived from the secret in <data>/turn_token (never published).\n  \
          UDP cannot ride free trycloudflare — port-forward 3478 or use LAN for local peers.\n\n\
          RETENTION (your choice; default = keep media forever, prune mailbox after 30 days):\n  \
          --media-max-age-days N    prune media not touched for N days (0 = keep forever)\n  \

@@ -75,8 +75,10 @@ pub async fn run(cfg: Config, probation: bool) -> Result<bool> {
     let mut _turn_guard: Option<haven_net::TurnServer> = None;
     let mut derp_public: Option<String> = cfg.derp_url.clone();
     let mut turn_public: Vec<String> = cfg.turn_urls.clone();
-    let mut turn_user = haven_net::DEFAULT_TURN_USER.to_string();
-    let mut turn_pass = cfg.turn_token.clone();
+    // Time-limited credentials (HMAC of expiry + label under the relay's secret); the secret itself is
+    // never published. See `haven_net::turn`.
+    let (mut turn_user, mut turn_pass) =
+        haven_net::mint_credentials(&cfg.turn_token, haven_net::DEFAULT_TURN_USER, haven_net::CREDENTIAL_TTL);
     // What the self health check probes (filled in as each piece comes up).
     let mut health_http: Option<SocketAddr> = None;
     let mut health_store: Option<std::path::PathBuf> = None;
@@ -630,6 +632,7 @@ pub async fn run(cfg: Config, probation: bool) -> Result<bool> {
                 if let Ok(bytes) = serde_json::to_vec_pretty(&interface) {
                     write_private(&path, &bytes);
                 }
+                let turn_refresh_base = interface.clone();
                 // The interface carries the HTTP token and the TURN password, so it is written to
                 // the (private) data dir only — never printed, since stdout of a service ends up in
                 // a journal or a container log.
@@ -653,6 +656,40 @@ pub async fn run(cfg: Config, probation: bool) -> Result<bool> {
                     if node.relay_local_put(haven_net::blobstore::RELAY_INTERFACE_KEY, &bytes) {
                         println!("  interface  : published to fleet/members over the relay channel");
                     }
+                }
+                // TURN credentials are time-limited: re-mint and re-publish well before they lapse,
+                // so members who fetch the interface always get a usable pair.
+                if !turn_public.is_empty() {
+                    let node = node.clone();
+                    let mut base = turn_refresh_base;
+                    let secret = cfg.turn_token.clone();
+                    let path = path.clone();
+                    tokio::spawn(async move {
+                        loop {
+                            tokio::time::sleep(haven_net::CREDENTIAL_REFRESH).await;
+                            let (u, p) = haven_net::mint_credentials(
+                                &secret,
+                                haven_net::DEFAULT_TURN_USER,
+                                haven_net::CREDENTIAL_TTL,
+                            );
+                            base["turnUser"] = serde_json::json!(u);
+                            base["turnPass"] = serde_json::json!(p);
+                            if let Ok(bytes) = serde_json::to_vec_pretty(&base) {
+                                write_private(&path, &bytes);
+                            }
+                            let mut published = base.clone();
+                            published["v"] = serde_json::json!(1);
+                            published["gen"] = serde_json::json!(
+                                std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .map(|d| d.as_millis() as u64)
+                                    .unwrap_or(0)
+                            );
+                            if let Ok(bytes) = serde_json::to_vec(&published) {
+                                node.relay_local_put(haven_net::blobstore::RELAY_INTERFACE_KEY, &bytes);
+                            }
+                        }
+                    });
                 }
             }
         }

@@ -51,13 +51,33 @@ changes how circles, posts or calls work day to day.
 - **Relay provenance can no longer be laundered.** The frame that teaches your other devices a relay
   now carries only relays you added, with a signed per-relay owner flag, and receivers trust the flag
   only on a frame signed by your account. Relays saved by an older version are settled once: they stay
-  owner-added only if their addresses are private, shared-address or `http` (which an announcement could
-  not have supplied) or they are this device's hosted relay; the rest become announced. Core, desktop,
-  web, Android and Apple agree; typed LAN and tailnet relays keep working. An announced relay never
-  gains private-address privileges.
+  owner-added if an address is private, shared-address, `http`, a `.local`-style name or a Tailscale
+  `*.ts.net` name (an announcement could not have supplied those) or they are this device's hosted
+  relay; the rest become announced. Core, desktop, web, Android and Apple agree; typed LAN and tailnet
+  relays keep working. An announced relay never gains private-address privileges. Nothing older records
+  how a relay was added, so one case cannot be told apart: a relay addressed only by an ordinary-looking
+  name that your home network resolves to a private address (split-horizon DNS on a NAS, for example)
+  is treated as announced after the update, and its media over HTTP fails until you say otherwise. When
+  that happens Settings, Relays shows one short question for it ("We could not tell how this relay was
+  added. Tap to keep using it on your home network."), on Apple, Android and desktop, in every language
+  the app has; either answer settles it and it is not asked again. Adding the relay again does the same.
+- **Relays reached from an IPv6-only network.** A DNS64 answer (the `64:ff9b::/96` range) is judged by
+  the IPv4 address inside it, so an IPv4-only relay name works there; loopback, private and other
+  non-public addresses inside it are refused exactly as the IPv4 address would be.
+- **Android relay requests share one connection pool** again (one client with the same pinned resolver,
+  no proxy and no redirects), so a large sync no longer pays a TLS handshake per request.
+- **Older devices and LAN-only relays.** A device on an older version sends its other devices every relay
+  it knows, with nothing saying which ones it added itself and which only a circle announced, so a
+  relay at a LAN or tailnet address that an older device sends to this version is not taken as yours: it
+  arrives only if its address is a public one. Update the older device, or add the relay on this one
+  (type or scan it); relays you add here reach your other updated devices as before.
 - **Push worker source buckets** are keyed by IPv6 /64 (IPv4 as is), hashed with a per-day salt, with
   no address stored; a shared carrier address gets a larger slice of new keys while the daily total
-  still fails closed. The README no longer says "very many addresses".
+  still fails closed. The README no longer says "very many addresses". Without the `SOURCE_SALT`
+  secret the worker now makes a random secret per isolate instead of using a constant in the code, so
+  the short tags cannot be reversed; set the secret at deploy (`push/README.md`) so the per-source limits
+  hold across isolates too. A school, an office or a carrier address shares one slice, which the
+  README now says plainly.
 - **Apple: a legacy-token cleanup that fails is retried on the next launch**, and a cleanup token is
   removed only while notifications are still off. **Android** re-checks the switch when Google answers
   before removing anything.

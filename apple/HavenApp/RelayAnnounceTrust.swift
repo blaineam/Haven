@@ -113,8 +113,9 @@ enum RelayAnnounceTrust {
     /// entry saved before the flag existed (`stored == nil`) may have come from a circle announcement,
     /// so it keeps owner trust only when an address it stores could NOT have been taught by one (it
     /// fails the public-https rule: a LAN, tailnet, plain-http or bare-name address can only have been
-    /// typed, scanned or hosted by the owner). Every other legacy entry becomes an announced relay; a
-    /// public-https relay loses nothing by that.
+    /// typed, scanned or hosted by the owner). A Tailscale name (`*.ts.net`) counts as typed too.
+    /// Every other legacy entry becomes an announced relay; one addressed only by a public-looking DNS name
+    /// is also marked unsure (see `settledOwnerTrustUnsure`), because it may be a home-network relay.
     static func settledOwnerAdded(stored: Bool?, httpUrls: [String], derpUrl: String, turnUrls: [String]) -> Bool {
         if let stored { return stored }
         return announcePolicy.legacyKeepsOwnerTrust(httpUrls: httpUrls, derpUrl: derpUrl, turnUrls: turnUrls)

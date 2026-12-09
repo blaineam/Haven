@@ -222,13 +222,23 @@ a title — and it cannot happen at all without an explicit tap on that specific
   flag, and only for a frame signed by your own account key, so an announced relay cannot be promoted by
   being re-sent. A relay saved by an older version has no recorded provenance: on first start it stays
   owner-added only if its addresses could not have come from an announcement (a private, shared-address
-  or `http` address) or it is the relay this device hosts; every other saved relay becomes announced.
-  Typed, scanned and hosted LAN or tailnet relays keep working. A frame from an older sender without the
-  flag no longer teaches a private address to your other devices, and a relay a device hosts is marked
-  owner-added again when hosting starts.
+  or `http` address, a `.local`-style name, or a Tailscale `*.ts.net` name) or it is the relay this device
+  hosts; every other saved relay becomes announced. Typed, scanned and hosted LAN or tailnet relays keep
+  working. One case cannot be told apart, because nothing older records how an entry arrived: a relay
+  addressed by an ordinary-looking name that only your home network resolves to a private address
+  (split-horizon DNS). It becomes announced, and is marked so the app can ask once, in Settings, Relays,
+  after a connection to it was refused for exactly that reason; "keep using it" makes it yours, "leave it"
+  keeps it announced, and adding it again also settles it. A `*.ts.net` name that a circle announcement
+  taught an older version keeps owner trust through this step, which only matters if that name resolves
+  to a private address on your network (a name on someone else's tailnet does not). A frame from an older
+  sender without the flag does not teach a private address to your other devices: such a sender also sent
+  relays that only a circle had announced, with nothing to tell them apart, so accepting its LAN or tailnet
+  addresses would let an announcement through; add the relay on the newer device instead. A relay a device
+  hosts is marked owner-added again when hosting starts.
 - When a relay is reached by a DNS name, the address the name resolves to is checked at connect time:
   loopback, link-local (metadata), unspecified, multicast and reserved answers are refused for every name,
   and private or shared-address answers unless the relay is owner-added; redirects are checked the same way.
+  An IPv6 answer in the DNS64 range (`64:ff9b::/96`) is judged by the IPv4 address inside it.
   Core and desktop make the check inside their own resolver, so the connection goes to exactly the checked
   address. Android now does the same for relay requests: the connection is made through a resolver that
   returns exactly the addresses it checked (no second lookup, no proxy, no redirects followed). Apple's

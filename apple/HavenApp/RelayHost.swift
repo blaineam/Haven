@@ -1519,8 +1519,10 @@ final class RelayMailboxStore: ObservableObject {
     /// owner's. They used to count as owner-added, which promoted every relay a circle ever announced.
     /// An entry keeps owner trust only when an address it stores fails the public-https rule, because
     /// only the owner could have typed, scanned or hosted such an address (a relay this device hosts
-    /// is marked again each time hosting starts). A public-https relay needs no owner trust, so
-    /// becoming "announced" costs it nothing. The result is written back, so this runs once per entry.
+    /// is marked again each time hosting starts). Tailscale names (`*.ts.net`) count as typed.
+    /// An entry addressed only by a public-looking DNS name cannot be told from a home-network relay behind
+    /// split-horizon DNS, so it becomes announced and is marked unsure: the owner is asked once if its name
+    /// is ever refused for a private answer. The result is written back, so this runs once per entry.
     nonisolated static func settleLegacyProvenance(_ entries: [String: RelayEntry]) -> ([String: RelayEntry], Bool) {
         var out = entries
         var changed = false

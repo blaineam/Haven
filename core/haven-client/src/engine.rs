@@ -445,6 +445,9 @@ enum EnrollAnswer {
 
 /// How long a legacy link session (and a request made for it) stays valid.
 const LEGACY_LINK_TTL_SECS: u64 = 600;
+/// A relay announce carries a handful of endpoints; anything beyond these bounds is ignored.
+const MAX_ANNOUNCED_ENDPOINTS: usize = 4;
+const MAX_ANNOUNCED_FIELD: usize = 512;
 
 #[derive(Default)]
 struct LegacyLink {
@@ -1980,6 +1983,7 @@ impl Engine {
         self.reconcile_superseded_circles(); // collapse any upgraded/duplicated circle at launch (LWW tombstone)
         self.fire_due_scheduled(); // flush anything overdue from while the app was closed
         self.purge_stale_relays().await; // erase relays inactive AND unseen > 7 days (config else survives)
+        self.migrate_media_names(); // files stored before names carried the kind (once, off-thread)
         self.maybe_weekly_media_sweep(); // orphaned media blobs (at most once a week; runs off-thread)
         self.enforce_local_limits(false); // #4 device-local age/size caps (throttled; no-op if both off)
         self.enforce_web_media_budget();
@@ -2861,6 +2865,18 @@ impl Engine {
     }
 
     /// PRIMARY: the person closed the link session (or it is done).
+    /// The person restored an older copy of this device's saved state on purpose (a backup): take the
+    /// files on disk as the new baseline. The files a load refused as older than what this device last
+    /// wrote are otherwise left alone for good. Takes effect on the next launch; returns true when at
+    /// least one file was accepted.
+    pub fn accept_restored_state(&self) -> bool {
+        let mut any = false;
+        for f in [self.paths.state_file(), self.paths.prefs_file()] {
+            any |= crate::store::at_rest::accept_restored_state(&self.paths, &f);
+        }
+        any
+    }
+
     pub fn legacy_link_close(&self) {
         let mut l = self.legacy_link.lock();
         l.open_until = 0;
@@ -3871,6 +3887,42 @@ impl Engine {
         res
     }
 
+    /// Every non-synthetic media ref a live event, scheduled send or device pin names. Blocking
+    /// (`feed` re-opens every envelope).
+    fn all_media_refs(&self) -> Vec<String> {
+        let mut refs: Vec<String> = Vec::new();
+        for c in self.social.circles() {
+            for item in self.social.feed(c.id, now_ms(), None) {
+                refs.extend(item.media.iter().cloned());
+                for cm in &item.comments {
+                    refs.extend(cm.media.iter().cloned());
+                }
+            }
+        }
+        for s in &self.scheduled.lock().items {
+            refs.extend(s.media.iter().cloned());
+        }
+        refs.extend(self.prefs.lock().pinned_media.iter().cloned());
+        refs.retain(|r| !LocalMedia::is_synthetic(r));
+        refs
+    }
+
+    /// Automatic, lossless migration of stored media to kind-qualified file names: every file a live
+    /// ref points at that still carries its old bare-id name is moved (renamed, never rewritten) to
+    /// the qualified name. Runs once per install (a marker records it); anything it misses is moved
+    /// the first time it is read or swept.
+    fn migrate_media_names(self: &Arc<Self>) {
+        if self.media.names_migrated() {
+            return;
+        }
+        let me = self.clone();
+        crate::rt::spawn_blocking(move || {
+            let refs = me.all_media_refs();
+            me.media.adopt_legacy_names(refs.iter());
+            me.media.mark_names_migrated();
+        });
+    }
+
     /// Run the orphan sweep at most once a week (persisted stamp), kicked from startup.
     fn maybe_weekly_media_sweep(self: &Arc<Self>) {
         if !self.media.gc_due(7 * 24 * 3600) {
@@ -4005,6 +4057,7 @@ impl Engine {
         let p = self.prefs.lock();
         p.evicted_media.contains_key(reference)
             || p.evicted_media.contains_key(&LocalMedia::storage_name(reference))
+            || p.evicted_media.contains_key(&LocalMedia::legacy_storage_name(reference))
     }
 
     /// Last-known bytes of an evicted ref (for the "Download N" placeholder), by ref or storage name.
@@ -4013,6 +4066,7 @@ impl Engine {
         p.evicted_media
             .get(reference)
             .or_else(|| p.evicted_media.get(&LocalMedia::storage_name(reference)))
+            .or_else(|| p.evicted_media.get(&LocalMedia::legacy_storage_name(reference)))
             .copied()
     }
 
@@ -4034,6 +4088,9 @@ impl Engine {
         let mut p = self.prefs.lock();
         let mut changed = p.evicted_media.remove(reference).is_some();
         if p.evicted_media.remove(&LocalMedia::storage_name(reference)).is_some() {
+            changed = true;
+        }
+        if p.evicted_media.remove(&LocalMedia::legacy_storage_name(reference)).is_some() {
             changed = true;
         }
         if changed {
@@ -4443,6 +4500,8 @@ impl Engine {
             }
         }
         let pinned = self.pinned_names();
+        // Names are kind-qualified now; make sure nothing a live ref names is still under its old one.
+        self.media.adopt_legacy_names(self.all_media_refs().iter());
         let mut rows: Vec<MediaRow> = self
             .media
             .stored_blobs()
@@ -5665,6 +5724,8 @@ impl Engine {
             // `{t,b,bp,c,k,e?,p?}` — the cross-platform sealed-banner wire (Apple PushBanner.jsonObject).
             let mut o = serde_json::json!({
                 "t": title, "b": b.body, "bp": b.private_body, "c": circle_id, "k": b.kind,
+                // Send time (unix ms): lets a receiving extension refuse a copy replayed much later.
+                "ts": now_ms(),
             });
             if let Some(e) = &b.emoji {
                 o["e"] = e.clone().into();
@@ -7086,22 +7147,33 @@ impl Engine {
                 .map(|a| {
                     a.iter()
                         .filter_map(|u| u.as_str())
-                        .filter(|u| u.starts_with("http"))
+                        .filter(|u| u.starts_with("http") && u.len() <= MAX_ANNOUNCED_FIELD)
+                        .take(MAX_ANNOUNCED_ENDPOINTS)
                         .map(|u| u.to_string())
                         .collect()
                 })
                 .unwrap_or_default();
             announced_token = v["token"].as_str().unwrap_or_default().to_string();
+            if announced_token.len() > MAX_ANNOUNCED_FIELD {
+                announced_token.clear();
+            }
             announced_added_at = v["addedAt"].as_u64().unwrap_or(0);
             if let Some(d) = v["derp"].as_str() {
                 let d = d.trim().trim_end_matches('/');
-                if d.starts_with("http") {
+                if d.starts_with("http") && d.len() <= MAX_ANNOUNCED_FIELD {
                     announced_derp = Some(d.to_string());
                 }
             }
             announced_turn = crate::net::parse_turn_urls(&v["turn"]);
+            announced_turn.retain(|u| u.len() <= MAX_ANNOUNCED_FIELD);
+            announced_turn.truncate(MAX_ANNOUNCED_ENDPOINTS);
             announced_turn_user = v["turnUser"].as_str().unwrap_or_default().to_string();
             announced_turn_pass = v["turnPass"].as_str().unwrap_or_default().to_string();
+            if announced_turn_user.len() > MAX_ANNOUNCED_FIELD || announced_turn_pass.len() > MAX_ANNOUNCED_FIELD {
+                announced_turn.clear();
+                announced_turn_user.clear();
+                announced_turn_pass.clear();
+            }
             // Fallback: reuse media token as TURN password when user/pass omitted.
             if announced_turn_user.is_empty() && !announced_turn.is_empty() {
                 announced_turn_user = crate::net::DEFAULT_TURN_USER.to_string();
@@ -7159,6 +7231,13 @@ impl Engine {
                 !(d.len() >= 8 && d[..8].eq_ignore_ascii_case("https://")) || crate::store::host_is_loopback_or_linklocal(&crate::store::url_host(d))
             }) {
                 announced_derp = None;
+            }
+            // Bounded learning: an announce may add a relay to a circle's pool only while the pool and the
+            // account-wide table have room. A full pool REJECTS the newcomer (it never evicts a relay
+            // the person or an earlier member set up), so no member can push the legitimate ones out
+            // or make this device track an unbounded set of hosts. Relays already held are unaffected.
+            if !p.announce_has_room_for_relay(&circle_id, &node_hex) {
+                return None;
             }
             let is_forgotten = p.suppressed_relays.contains(&node_hex);
             let is_inactive = !p.relay_is_active(&node_hex);
@@ -14241,6 +14320,27 @@ impl Engine {
         }
     }
 
+    /// Whether `dest_hex` is somewhere this device may forward a frame-9 payload: a contact's account
+    /// id, a device the contact's signed roster names, a dial hint recorded for a contact, or one of
+    /// this device's relays.
+    pub(crate) fn forward_target_trusted(&self, dest_hex: &str) -> bool {
+        let dest = dest_hex.to_lowercase();
+        if self.is_my_relay(&dest) {
+            return true;
+        }
+        let contacts: Vec<String> = self.prefs.lock().contacts.iter().map(|c| c.id_hex.to_lowercase()).collect();
+        if contacts.iter().any(|c| *c == dest) {
+            return true;
+        }
+        if let Some(acct) = self.social.account_for_device(dest.clone()) {
+            if contacts.iter().any(|c| c.eq_ignore_ascii_case(&acct)) {
+                return true;
+            }
+        }
+        let p = self.prefs.lock();
+        contacts.iter().any(|c| p.device_hints.get(c).is_some_and(|h| h.iter().any(|d| d.eq_ignore_ascii_case(&dest))))
+    }
+
     /// Frame-9 mesh relay: process the inner frame if we're a destination, and forward it onward to
     /// the other destinations over our own connections (we may be the relay host the sender hopped
     /// through). Dedup by msgId (loop protection, parity with iOS handleRelay).
@@ -14294,6 +14394,12 @@ impl Engine {
         for dest in dests {
             let l = dest.to_lowercase();
             if l == me_acct || l == me_dev {
+                continue;
+            }
+            // Pass a frame on only toward addresses this device already trusts: a contact, one of a
+            // contact's devices, or one of this device's relays. An instruction naming anyone else is
+            // not carried out, so a forwarded frame cannot make this device dial third parties.
+            if !self.forward_target_trusted(&l) {
                 continue;
             }
             let node = node.clone();

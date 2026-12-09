@@ -108,7 +108,18 @@ const MAX_TOUCH_BODY: u64 = 256 * 1024;
 
 /// Domain tag on the request signature (defined with the client half, in the IO-free core).
 pub use haven_p2p::httpauth::REQUEST_DOMAIN;
-use haven_p2p::httpauth::{body_digest, transcript};
+use haven_p2p::httpauth::{body_digest, transcript, transcript_v2, SCHEME_V1, SCHEME_V2};
+
+/// Whether the node-id-free request signature (`Authorization: Haven …`, sent by builds that
+/// predate `Haven2`) is still accepted. On by default so apps already in the field keep working;
+/// an operator whose members have all updated turns it off with [`set_legacy_auth_allowed`]. Even
+/// while on, the legacy form is held to strict verification and refuses weak keys.
+static LEGACY_AUTH_ALLOWED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Allow or refuse the legacy (node-id-free) request signature. Process-wide.
+pub fn set_legacy_auth_allowed(allowed: bool) {
+    LEGACY_AUTH_ALLOWED.store(allowed, std::sync::atomic::Ordering::Relaxed);
+}
 /// LIST delta header (request AND response): a hex digest of a prefix's sorted key set. Echoing
 /// the last-seen value turns an unchanged LIST into a bodiless `204` (the radio saver).
 pub const LIST_DIGEST_HEADER: &str = "X-Haven-List-Digest";
@@ -208,8 +219,12 @@ fn verify_header(
     key: &str,
     _nonces: &Mutex<NonceCache>,
 ) -> Option<(String, String, u64, String)> {
-    use ed25519_dalek::{Signature, Verifier, VerifyingKey};
-    let rest = value.trim().strip_prefix("Haven ")?;
+    use ed25519_dalek::{Signature, VerifyingKey};
+    let value = value.trim();
+    let (v2, rest) = match value.strip_prefix(SCHEME_V2).and_then(|r| r.strip_prefix(' ')) {
+        Some(r) => (true, r),
+        None => (false, value.strip_prefix(SCHEME_V1)?.strip_prefix(' ')?),
+    };
     let mut parts = rest.trim().split('.');
     let (node, ts, nonce, digest, sig) =
         (parts.next()?, parts.next()?, parts.next()?, parts.next()?, parts.next()?);
@@ -226,9 +241,10 @@ fn verify_header(
     if nonce.len() != 32 || unhex(nonce).is_none() || digest.len() != 64 || unhex(digest).is_none() {
         return None;
     }
-    // The node id is NOT part of the signed transcript, so it must have exactly one spelling: hex
-    // parses either case, and an upper-case copy of a captured header used to be a "new" signer to
-    // the nonce cache below — a replay inside the skew window. Every signer emits lowercase.
+    // One spelling of the node id: hex parses either case, and an upper-case copy of a captured
+    // header used to be a "new" signer to the nonce cache below — a replay inside the skew window.
+    // (`Haven2` signs the id, so a changed spelling would fail anyway; the legacy form does not.)
+    // Every signer emits lowercase.
     if !is_lower_hex64(node) {
         return None;
     }
@@ -236,7 +252,18 @@ fn verify_header(
     let node_bytes: [u8; 32] = unhex(node)?.try_into().ok()?;
     let vk = VerifyingKey::from_bytes(&node_bytes).ok()?;
     let sig = Signature::from_slice(&unhex(sig)?).ok()?;
-    vk.verify(&transcript(token, method, key, ts, nonce, digest), &sig).ok()?;
+    if v2 {
+        // The node id is part of what was signed.
+        vk.verify_strict(&transcript_v2(node, token, method, key, ts, nonce, digest), &sig).ok()?;
+    } else {
+        // Legacy: the signature does not cover the node id, so the key itself is held to a higher
+        // bar. A small-order or otherwise weak key (for which one signature can fit many messages)
+        // is refused, and verification is strict. Refused outright once the operator turns it off.
+        if !LEGACY_AUTH_ALLOWED.load(std::sync::atomic::Ordering::Relaxed) || vk.is_weak() {
+            return None;
+        }
+        vk.verify_strict(&transcript(token, method, key, ts, nonce, digest), &sig).ok()?;
+    }
 
     // The signature is good, but the nonce is NOT burnt here: it is burnt by [`burn_nonce`] only
     // once the request has passed the membership gate, so a flood of freshly minted (valid but
@@ -1182,14 +1209,54 @@ mod tests {
         let secret = [7u8; 32];
         let nonces: Mutex<NonceCache> = Mutex::new(NonceCache::default());
         let h = auth_header(&secret, "tok", "GET", "haven/mailbox/fam/x", b"");
-        let rest = h.strip_prefix("Haven ").unwrap();
+        let rest = h.strip_prefix("Haven2 ").unwrap();
         let (node, tail) = rest.split_once('.').unwrap();
-        let upper = format!("Haven {}.{tail}", node.to_uppercase());
+        let upper = format!("Haven2 {}.{tail}", node.to_uppercase());
         assert!(verify_header(&upper, "tok", "GET", "haven/mailbox/fam/x", &nonces).is_none());
         let (who, _, ts, nonce) = verify_header(&h, "tok", "GET", "haven/mailbox/fam/x", &nonces).expect("valid");
         assert_eq!(who, node);
         assert!(burn_nonce(&nonces, &who, &nonce, ts, true));
         assert!(!burn_nonce(&nonces, &who, &nonce, ts, true), "replay");
+    }
+
+    /// The signer's node id is part of the signed bytes (`Haven2`): a header whose id was swapped
+    /// for another key's does not verify, and the old `Haven` form is only taken from a normal key,
+    /// while the operator switch is on.
+    #[test]
+    fn the_node_id_is_signed_and_the_legacy_form_is_held_to_a_higher_bar() {
+        let nonces: Mutex<NonceCache> = Mutex::new(NonceCache::default());
+        let (a, b) = ([1u8; 32], [2u8; 32]);
+        let key = "haven/mailbox/fam/x";
+        // A's signature with B's id put in front is not B's request.
+        let h = auth_header(&a, "tok", "GET", key, b"");
+        let b_id = ed25519_dalek::SigningKey::from_bytes(&b).verifying_key().to_bytes();
+        let (_, tail) = h.strip_prefix("Haven2 ").unwrap().split_once('.').unwrap();
+        let swapped = format!("Haven2 {}.{tail}", hex(&b_id));
+        assert!(verify_header(&swapped, "tok", "GET", key, &nonces).is_none());
+        assert!(verify_header(&h, "tok", "GET", key, &nonces).is_some());
+        // A legacy-form header from a build already in the field still works...
+        let old = haven_p2p::httpauth::auth_header_legacy_at(&a, "tok", "GET", key, b"", now());
+        assert!(verify_header(&old, "tok", "GET", key, &nonces).is_some());
+        // ...a legacy header cannot be re-labelled as the new form, nor the new one as the old...
+        let relabel = format!("Haven2 {}", old.strip_prefix("Haven ").unwrap());
+        assert!(verify_header(&relabel, "tok", "GET", key, &nonces).is_none());
+        let downgrade = format!("Haven {}", h.strip_prefix("Haven2 ").unwrap());
+        assert!(verify_header(&downgrade, "tok", "GET", key, &nonces).is_none());
+        // ...a weak (small-order) key is refused in the legacy form...
+        let weak = {
+            let mut y = [0u8; 32];
+            y[0] = 1; // the identity point
+            hex(&y)
+        };
+        let nonce = "ab".repeat(16);
+        let weak_hdr = format!("Haven {weak}.{}.{nonce}.{}.{}", now(), body_digest(b""), "00".repeat(64));
+        assert!(verify_header(&weak_hdr, "tok", "GET", key, &nonces).is_none());
+        // ...and the operator can switch the legacy form off entirely (restored after the check).
+        set_legacy_auth_allowed(false);
+        let refused = verify_header(&haven_p2p::httpauth::auth_header_legacy_at(&a, "tok", "GET", key, b"", now()), "tok", "GET", key, &nonces);
+        let still_ok = verify_header(&auth_header(&a, "tok", "GET", key, b""), "tok", "GET", key, &nonces);
+        set_legacy_auth_allowed(true);
+        assert!(refused.is_none() && still_ok.is_some());
     }
 
     /// A flood of fresh unauthorized signers fills nothing (nothing is burnt before the gate), and a

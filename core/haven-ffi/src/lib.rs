@@ -921,6 +921,57 @@ pub fn open_signed_notification_with_seed(seed: Vec<u8>, blob: Vec<u8>) -> Optio
     Some(SignedNotification { sender_hex: hex(&node_id), data: plaintext })
 }
 
+/// Replay guard for signed push notifications (see `haven_p2p::notifguard`). The notification
+/// extension is a short-lived process, so the guard is keyed state the platform keeps in its shared
+/// container: `from_state(stored)` at the start of a push, `to_state()` after, stored again.
+#[derive(uniffi::Object)]
+pub struct NotificationReplayGuard {
+    inner: std::sync::Mutex<haven_p2p::notifguard::ReplayGuard>,
+}
+
+#[uniffi::export]
+impl NotificationReplayGuard {
+    /// An empty guard.
+    #[uniffi::constructor]
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self { inner: std::sync::Mutex::new(haven_p2p::notifguard::ReplayGuard::new()) })
+    }
+
+    /// A guard loaded from bytes previously returned by `to_state`. Empty or damaged bytes give an
+    /// empty guard (never an error).
+    #[uniffi::constructor]
+    pub fn from_state(state: Vec<u8>) -> Arc<Self> {
+        Arc::new(Self { inner: std::sync::Mutex::new(haven_p2p::notifguard::ReplayGuard::from_bytes(&state)) })
+    }
+
+    /// The bytes to store for the next launch (bounded: at most 512 senders x 256 digests).
+    pub fn to_state(&self) -> Vec<u8> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).to_bytes()
+    }
+
+    /// Check one already-verified notification: `sender_hex` from `open_signed_notification_with_seed`,
+    /// `blob` the sealed bytes as delivered, `data` the opened plaintext, `now_ms` the device clock
+    /// (unix ms). Returns 0 = fresh (now recorded), 1 = replay, 2 = stale (its own `"ts"` is too old
+    /// or too far ahead). Show the notification only on 0.
+    pub fn check(&self, sender_hex: String, blob: Vec<u8>, data: Vec<u8>, now_ms: u64) -> u8 {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).check(&sender_hex, &blob, &data, now_ms).code()
+    }
+}
+
+/// [`open_signed_notification_with_seed`] plus the replay/freshness check in one call: opens and
+/// verifies the push, then returns it only when `guard` judges it fresh. `None` for anything that
+/// does not verify, was already shown, or is stale. The caller stores `guard.to_state()` afterwards.
+#[uniffi::export]
+pub fn open_signed_notification_guarded(
+    seed: Vec<u8>,
+    blob: Vec<u8>,
+    guard: Arc<NotificationReplayGuard>,
+    now_ms: u64,
+) -> Option<SignedNotification> {
+    let n = open_signed_notification_with_seed(seed, blob.clone())?;
+    (guard.check(n.sender_hex.clone(), blob, n.data.clone(), now_ms) == 0).then_some(n)
+}
+
 // ===== Circle relay / mailbox (haven-relay blob store over Haven Net) =====
 
 /// A parsed relay link: which circle, and the member node ids the relay serves.
@@ -12610,6 +12661,36 @@ mod net_tests {
         // A plain (unsigned) seal_media blob — the old spoofable form — can't pass as signed.
         let plain = alice.seal_media(bob.my_node_hex(), b"spoof".to_vec()).unwrap();
         assert!(open_signed_notification_with_seed([31u8; 32].to_vec(), plain).is_none());
+    }
+
+    #[test]
+    fn a_captured_notification_shows_once_and_a_stale_ring_not_at_all() {
+        let alice = HavenSocial::new([32u8; 32].to_vec()).unwrap();
+        let bob = HavenSocial::new([33u8; 32].to_vec()).unwrap();
+        let cid = DEFAULT_CIRCLE.to_string();
+        let bob_hex = alice.add_contact_bundle(cid.clone(), bob.my_bundle()).unwrap();
+        bob.add_contact_bundle(cid, alice.my_bundle()).unwrap();
+        let seed = [33u8; 32].to_vec();
+        let now = 1_800_000_000_000u64;
+        let guard = NotificationReplayGuard::new();
+
+        let banner = alice.seal_signed_notification(bob_hex.clone(), format!("{{\"t\":\"Alice\",\"ts\":{now}}}").into_bytes()).unwrap();
+        assert!(open_signed_notification_guarded(seed.clone(), banner.clone(), guard.clone(), now).is_some(), "first sight shows");
+        assert!(open_signed_notification_guarded(seed.clone(), banner.clone(), guard.clone(), now + 5).is_none(), "the captured copy does not show again");
+        // The extension is a new process each time: the kept state still remembers it.
+        let reloaded = NotificationReplayGuard::from_state(guard.to_state());
+        assert!(open_signed_notification_guarded(seed.clone(), banner.clone(), reloaded, now + 9).is_none());
+        // A second, distinct push of the same words is a different notification.
+        let again = alice.seal_signed_notification(bob_hex.clone(), format!("{{\"t\":\"Alice\",\"ts\":{now}}}").into_bytes()).unwrap();
+        assert!(open_signed_notification_guarded(seed.clone(), again, guard.clone(), now + 10).is_some());
+        // A doorbell delivered an hour late is stale; a forged blob never reaches the guard.
+        let ring = alice.seal_signed_notification(bob_hex, format!("{{\"h\":\"Alice\",\"ts\":{now}}}").into_bytes()).unwrap();
+        assert!(open_signed_notification_guarded(seed.clone(), ring.clone(), guard.clone(), now + 3_600_000).is_none());
+        let mut bad = ring;
+        let n = bad.len() - 1;
+        bad[n] ^= 1;
+        assert!(open_signed_notification_guarded(seed, bad, guard, now).is_none());
+        assert!(NotificationReplayGuard::from_state(vec![1, 2, 3]).to_state().len() < 16, "bad state is an empty guard");
     }
 
     /// APNs rejects any payload over 4 KiB (5 KiB for VoIP) with 413 PayloadTooLarge, and the push

@@ -609,3 +609,27 @@ What this says about Haven:
   as ideal. A salt collision between two different events under one epoch key (about 2⁻⁶⁴ per
   pair) would reuse a GCM key and nonce; that bound, and the PRF/KDF assumptions, belong to the
   computational analysis in §10-4.
+
+## 19. Signed relay requests, state at rest, push replay (transport-adjacent rules)
+
+Not modelled in Tamarin; recorded here so the rules are written down next to the keying spec.
+
+- **Relay request signature (`Haven2`).** `Authorization: Haven2 <node>.<ts>.<nonce>.<blake3(body)>.<sig>`.
+  The signature (Ed25519, verified strictly) covers
+  `"haven-httprelay-v2" ‖ node ‖ token ‖ method ‖ key ‖ ts ‖ nonce ‖ blake3(body)`, so the signer's own node id
+  is part of the signed transcript and a signature can only be read as coming from the key that made it.
+  The earlier `Haven` form (domain `haven-httprelay-v1`, no node id) is still accepted from builds already in
+  the field, only with strict verification and never for a weak (small-order) key, and an operator can refuse
+  it outright (`httprelay::set_legacy_auth_allowed(false)`). The two forms use different domain tags and
+  scheme words, so neither can be presented as the other. The discovery record transcript already includes
+  its node id.
+- **State at rest.** `HSS2` binds a per-file generation into the AEAD associated data; the device keeps the
+  last generation it wrote in the OS key store. Load rule (`statebox::check_load`): plaintext where the device
+  sealed before = refuse; sealed but older than the record = refuse; legacy plaintext never sealed here =
+  import and seal; `HSS1` reads as generation 0 and is upgraded in place.
+- **Push notifications.** Each sealed push is unique (fresh KEM ephemeral); the receiver records a digest per
+  authenticated sender (bounded: 256 per sender, 512 senders, 7 days) and shows a given blob once. A signed
+  `"ts"` (unix ms) bounds freshness: doorbells 10 minutes, banners 7 days, 5 minutes of clock skew ahead.
+- **Relay pools.** An announce may add a relay to a circle only while the circle holds fewer than 16 and the
+  device fewer than 64; a full pool rejects the newcomer (never evicts). A relay forwards only toward circle
+  members; a device forwards a relayed frame only toward a contact, a contact's device, or one of its relays.

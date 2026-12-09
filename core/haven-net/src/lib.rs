@@ -1012,17 +1012,17 @@ impl RelayNode {
     /// member sends, and we forward toward a member. A locally-injected frame (`from` all-zeros,
     /// i.e. our own `forward()`) is ours by definition.
     ///
-    /// Returns which destinations may receive the frame: all of them when the sender is a member
-    /// (or the frame is local), only member destinations when it is not — so a stranger who lists
-    /// one member next to arbitrary third parties reaches the member alone. Empty = drop.
+    /// Returns which destinations may receive the frame: all of them for a locally injected frame, only
+    /// member destinations otherwise (member sender or not) — so a sender who lists one member next to
+    /// arbitrary third parties reaches the member alone. Empty = drop.
     fn forward_targets(&self, from: [u8; 32], frame: &relay::RoutingFrame) -> Vec<[u8; 32]> {
         if from == [0u8; 32] {
             return frame.dest.clone();
         }
         let members = lock(&self.fwd_members);
-        if members.contains(&relay::RoutingFrame::dest_hex(&from)) {
-            return frame.dest.clone();
-        }
+        // Whoever the sender is, a forward only ever goes toward a circle member: a member may not
+        // aim this relay at third parties either (the relay is a switchboard for its circle, not
+        // a reflector). A sender that is not a member still reaches the members it names.
         frame
             .dest
             .iter()

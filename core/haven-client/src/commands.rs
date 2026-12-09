@@ -1610,6 +1610,12 @@ pub fn legacy_link_open(engine: Eng) -> bool {
     engine.legacy_link_open()
 }
 
+/// "Use the restored copy": accept the saved-state files on disk as they are (see
+/// `Engine::accept_restored_state`). The app should then relaunch.
+pub fn accept_restored_state(engine: Eng) -> bool {
+    engine.accept_restored_state()
+}
+
 pub fn legacy_link_close(engine: Eng) {
     engine.legacy_link_close();
 }

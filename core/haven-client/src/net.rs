@@ -466,7 +466,7 @@ pub mod portable {
             // Same builder underneath (`haven_p2p::httpauth`); the shapes must agree field for field.
             let ours = auth_header(&[9u8; 32], "tok", "GET", "haven/x", b"");
             let theirs = haven_net::httprelay::auth_header(&[9u8; 32], "tok", "GET", "haven/x", b"");
-            let fields = |h: &str| h.strip_prefix("Haven ").unwrap().split('.').map(|p| p.len()).collect::<Vec<_>>();
+            let fields = |h: &str| h.strip_prefix("Haven2 ").unwrap().split('.').map(|p| p.len()).collect::<Vec<_>>();
             assert_eq!(fields(&ours), fields(&theirs));
             assert_eq!(ours.split('.').next(), theirs.split('.').next(), "same node id");
         }

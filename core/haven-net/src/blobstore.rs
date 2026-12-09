@@ -3085,7 +3085,7 @@ pub fn load_learned_siblings(root: &Path) -> Vec<(String, Vec<String>)> {
                 .filter_map(|r| r.as_str())
                 .filter(|r| r.len() == 64 && r.bytes().all(|b| b.is_ascii_hexdigit()))
                 .map(|r| r.to_lowercase())
-                .take(MAX_LEARNED_RELAYS)
+                .take(MAX_LEARNED_RELAYS_PER_CIRCLE)
                 .collect();
             (!rs.is_empty()).then(|| (c.clone(), rs))
         })
@@ -3102,22 +3102,31 @@ pub fn save_learned_relays(root: &Path, relays: &[String]) {
 /// [`save_learned_relays`], remembering which circle the relays were taught for.
 pub fn save_learned_siblings(root: &Path, circle: Option<&str>, relays: &[String]) {
     let mut all = load_learned_relays(root);
-    for r in relays {
-        let r = r.to_lowercase();
-        if r.len() == 64 && !all.contains(&r) && all.len() < MAX_LEARNED_RELAYS {
-            all.push(r);
-        }
-    }
     let mut by_circle: std::collections::BTreeMap<String, Vec<String>> = load_learned_siblings(root).into_iter().collect();
-    if let Some(c) = circle.filter(|c| !c.is_empty() && c.len() <= MAX_CIRCLE_ID) {
-        if by_circle.contains_key(c) || by_circle.len() < MAX_LEARNED_CIRCLES {
+    let valid = |r: &String| r.len() == 64 && r.bytes().all(|b| b.is_ascii_hexdigit());
+    // Per-circle accounting: what a circle's members teach counts against THAT circle's allowance
+    // ([`MAX_LEARNED_RELAYS_PER_CIRCLE`]), so one circle filling its pool never blocks another's.
+    // A relay joins the flat dial list only once some circle (or the legacy, circle-less path)
+    // accepted it, and the flat list has its own ceiling.
+    let mut admitted: Vec<String> = Vec::new();
+    match circle.filter(|c| !c.is_empty() && c.len() <= MAX_CIRCLE_ID) {
+        Some(c) if by_circle.contains_key(c) || by_circle.len() < MAX_LEARNED_CIRCLES => {
             let set = by_circle.entry(c.to_string()).or_default();
-            for r in relays {
-                let r = r.to_lowercase();
-                if r.len() == 64 && !set.contains(&r) && set.len() < MAX_LEARNED_RELAYS {
-                    set.push(r);
+            for r in relays.iter().map(|r| r.to_lowercase()).filter(valid) {
+                if set.contains(&r) {
+                    admitted.push(r);
+                } else if set.len() < MAX_LEARNED_RELAYS_PER_CIRCLE {
+                    set.push(r.clone());
+                    admitted.push(r);
                 }
             }
+        }
+        Some(_) => {}
+        None => admitted = relays.iter().map(|r| r.to_lowercase()).filter(valid).take(MAX_LEARNED_RELAYS_PER_CIRCLE).collect(),
+    }
+    for r in admitted {
+        if !all.contains(&r) && all.len() < MAX_LEARNED_RELAYS {
+            all.push(r);
         }
     }
     let doc = serde_json::json!({ "v": 2, "relays": all, "by_circle": by_circle });
@@ -3144,7 +3153,7 @@ pub fn load_sibling_teachers(root: &Path) -> Vec<(String, String, Vec<String>)> 
     let mut out = Vec::new();
     for (c, relays) in map.iter().filter(|(c, _)| !c.is_empty() && c.len() <= MAX_CIRCLE_ID).take(MAX_LEARNED_CIRCLES) {
         let Some(relays) = relays.as_object() else { continue };
-        for (r, ts) in relays.iter().filter(|(r, _)| is_hex(r)).take(MAX_LEARNED_RELAYS) {
+        for (r, ts) in relays.iter().filter(|(r, _)| is_hex(r)).take(MAX_LEARNED_RELAYS_PER_CIRCLE) {
             let ts: Vec<String> = ts
                 .as_array()
                 .map(|a| a.iter().filter_map(|t| t.as_str()).filter(|t| is_hex(t)).map(|t| t.to_lowercase()).take(MAX_ENROLL_MEMBERS).collect())
@@ -3174,7 +3183,7 @@ pub fn save_sibling_teacher(root: &Path, circle: &str, relays: &[String], teache
     let teacher = teacher.to_lowercase();
     for r in relays {
         let r = r.to_lowercase();
-        if r.len() != 64 || (!by_relay.contains_key(&r) && by_relay.len() >= MAX_LEARNED_RELAYS) {
+        if r.len() != 64 || (!by_relay.contains_key(&r) && by_relay.len() >= MAX_LEARNED_RELAYS_PER_CIRCLE) {
             continue;
         }
         let ts = by_relay.entry(r).or_default();
@@ -3196,7 +3205,10 @@ pub fn save_sibling_teacher(root: &Path, circle: &str, relays: &[String], teache
 
 /// Cap on remembered siblings. A circle's relay pool is a handful of hosts; the cap exists only so
 /// a compromised member can't grow the file (and our dial loop) without bound.
-const MAX_LEARNED_RELAYS: usize = 32;
+const MAX_LEARNED_RELAYS: usize = 128;
+/// What one circle's members may teach this relay, so a single circle cannot use up the pool every
+/// other circle depends on.
+const MAX_LEARNED_RELAYS_PER_CIRCLE: usize = 16;
 
 pub(crate) fn rehydrate_learned_grants(root: &Path, auth: &Arc<Mutex<RelayAuth>>) {
     let grants = load_learned_grants(root);
@@ -3859,6 +3871,13 @@ pub(crate) async fn handle_request(
                 && plock(&auth).is_member_of(&circle, &peer);
             if ok {
                 save_learned_siblings(&root, Some(&circle), &relays);
+                // Only what the circle's allowance admitted is taught on (see `save_learned_siblings`).
+                let kept: std::collections::HashSet<String> = load_learned_siblings(&root)
+                    .into_iter()
+                    .find(|(c, _)| *c == circle)
+                    .map(|(_, rs)| rs.into_iter().collect())
+                    .unwrap_or_default();
+                let relays: Vec<String> = relays.into_iter().filter(|r| kept.contains(r)).collect();
                 save_sibling_teacher(&root, &circle, &relays, &peer);
                 // Records the siblings (and who vouched for them), lifts their dial cooldown and —
                 // for a sibling new to this circle — pulls from it NOW (the mesh loop wakes).
@@ -5291,6 +5310,35 @@ mod tests {
         a2.teach_siblings("cR", std::slice::from_ref(&rc), &a_acct);
         assert!(a2.is_sibling_for(&rc, "cR"));
         drop(a2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// One circle teaching many relays fills ITS OWN allowance only: another circle can still
+    /// teach its relays, and the flat dial list never grows past its ceiling.
+    #[test]
+    fn learned_relays_are_accounted_per_circle() {
+        let dir = std::env::temp_dir().join(format!("haven-learn-cap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let junk: Vec<String> = (0..100).map(|n| format!("{:064x}", n + 1)).collect();
+        save_learned_siblings(&dir, Some("cBad"), &junk);
+        let by: std::collections::HashMap<_, _> = load_learned_siblings(&dir).into_iter().collect();
+        assert_eq!(by["cBad"].len(), MAX_LEARNED_RELAYS_PER_CIRCLE, "one circle stops at its allowance");
+        assert_eq!(by["cBad"][0], junk[0], "the earliest stay (nothing is evicted to make room)");
+        // A different circle is unaffected by the first one's flood.
+        let mine = "ee".repeat(32);
+        save_learned_siblings(&dir, Some("cGood"), std::slice::from_ref(&mine));
+        let by: std::collections::HashMap<_, _> = load_learned_siblings(&dir).into_iter().collect();
+        assert_eq!(by["cGood"], vec![mine.clone()]);
+        assert!(load_learned_relays(&dir).contains(&mine));
+        assert!(load_learned_relays(&dir).len() <= MAX_LEARNED_RELAYS);
+        // Many circles flooding cannot push the flat list past its ceiling.
+        for c in 0..40 {
+            let rs: Vec<String> = (0..16).map(|n| format!("{:064x}", 10_000 + c * 100 + n)).collect();
+            save_learned_siblings(&dir, Some(&format!("c{c}")), &rs);
+        }
+        assert!(load_learned_relays(&dir).len() <= MAX_LEARNED_RELAYS);
+        assert!(load_learned_relays(&dir).contains(&mine), "an admitted relay is never evicted");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

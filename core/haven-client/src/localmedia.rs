@@ -73,6 +73,19 @@ pub fn bare_id(reference: &str) -> &str {
     reference
 }
 
+/// The kind-qualified storage name of a ref: the modern prefix of its kind plus the id
+/// (`i:X` -> `img_X`, `v:X` -> `vid_X`, `a:X` -> `aud_X`); a ref with no kind prefix is its own name.
+pub fn qualified_name(reference: &str) -> String {
+    for (p, q) in [("img_", "img_"), ("vid_", "vid_"), ("aud_", "aud_"), ("file_", "file_"), ("i:", "img_"), ("v:", "vid_"), ("a:", "aud_")] {
+        if let Some(rest) = reference.strip_prefix(p) {
+            return format!("{q}{rest}");
+        }
+    }
+    reference.to_string()
+}
+
+const PREFIXES: [&str; 4] = ["img_", "vid_", "aud_", "file_"];
+
 pub fn is_file(reference: &str) -> bool {
     reference.starts_with("file_")
 }
@@ -118,8 +131,70 @@ impl LocalMedia {
     /// The file name a ref is stored under, or `None` when the ref is not a well-formed media ref
     /// ([`mediaref::is_safe`]). Refs come from peers; nothing here builds a path from one that has
     /// not passed this, so a malformed ref can never name a file outside the media directory.
-    fn file_name(reference: &str) -> Option<&str> {
-        mediaref::is_safe(reference).then(|| bare_id(reference))
+    ///
+    /// The name is KIND-QUALIFIED (`img_X`, `vid_X`, `aud_X`, `file_X`; legacy `i:`/`v:`/`a:` map to
+    /// the same modern prefix), so a photo and a video that share a hash string can never share, read
+    /// or overwrite one another's file. Files written before this (named by the bare id alone) are
+    /// moved to the qualified name the first time a ref of that kind touches them
+    /// ([`Self::adopt_legacy_name`]) and during the sweeps.
+    fn file_name(reference: &str) -> Option<String> {
+        mediaref::is_safe(reference).then(|| qualified_name(reference))
+    }
+
+    /// Move a pre-qualification file (named by the bare id) to `reference`'s qualified name, if that
+    /// name is free and the old file is there. A move, not a copy: nothing is read or rewritten, and
+    /// nothing is lost — the data is the same file under its new name. No-op once migrated.
+    fn adopt_legacy_name(&self, reference: &str) {
+        let Some(q) = Self::file_name(reference) else { return };
+        let legacy = bare_id(reference);
+        if q == legacy {
+            return;
+        }
+        let (qp, lp) = (self.dir.join(&q), self.dir.join(legacy));
+        if !fs::exists(&qp) && fs::is_file(&lp) {
+            let _ = fs::rename(&lp, &qp);
+        }
+    }
+
+    /// The name a LEGACY (bare-id) file should now carry, judged by `wanted` (the caller's keep/pin
+    /// sets, which hold qualified names): moves it there and returns the new name. `None` when the
+    /// file is not legacy-named or nothing wants it (it then stays a plain orphan candidate).
+    fn promote_legacy(&self, name: &str, wanted: &dyn Fn(&str) -> bool) -> Option<String> {
+        if PREFIXES.iter().any(|p| name.starts_with(p)) {
+            return None;
+        }
+        let lp = self.dir.join(name);
+        if wanted(name) {
+            return None; // a kind-less ref names it as it is
+        }
+        for p in ["img_", "vid_", "aud_", "file_"] {
+            let cand = format!("{p}{name}");
+            if wanted(&cand) {
+                let cp = self.dir.join(&cand);
+                if !fs::exists(&cp) && fs::rename(&lp, &cp).is_ok() {
+                    return Some(cand);
+                }
+                return None;
+            }
+        }
+        None
+    }
+
+    /// One-time marker: every referenced legacy file has been moved to its qualified name.
+    pub fn names_migrated(&self) -> bool {
+        fs::exists(self.dir.join(".names-qualified"))
+    }
+
+    pub fn mark_names_migrated(&self) {
+        let _ = fs::write(self.dir.join(".names-qualified"), b"");
+    }
+
+    /// Migrate every legacy-named file the given refs point at (called with the refs of the live
+    /// feed/comments/scheduled sends before an inventory or sweep, and once at startup).
+    pub fn adopt_legacy_names<'a>(&self, refs: impl IntoIterator<Item = &'a String>) {
+        for r in refs {
+            self.adopt_legacy_name(r);
+        }
     }
 
     /// A scratch-file stem for a ref: its file name when it is safe, else a digest of it (which can
@@ -144,7 +219,7 @@ impl LocalMedia {
     /// open-check read a half-written blob, declared it corrupt and blacklisted the ref for the
     /// session. One fetch per ref; the others wait for it (see [`Self::fetch_in_flight`]).
     pub fn claim_fetch(&self, reference: &str) -> Option<FetchClaim<'_>> {
-        let key = bare_id(reference).to_string();
+        let key = qualified_name(reference);
         if self.fetching.lock().insert(key.clone()) {
             Some(FetchClaim { media: self, reference: key })
         } else {
@@ -154,7 +229,7 @@ impl LocalMedia {
 
     /// Whether some task currently holds [`Self::claim_fetch`] for `reference`.
     pub fn fetch_in_flight(&self, reference: &str) -> bool {
-        self.fetching.lock().contains(bare_id(reference))
+        self.fetching.lock().contains(&qualified_name(reference))
     }
 
     pub fn is_video(reference: &str) -> bool {
@@ -187,7 +262,7 @@ impl LocalMedia {
         let to_write = social
             .seal_circle_media(circle_id.to_string(), bytes.to_vec())
             .unwrap_or_else(|_| bytes.to_vec());
-        let _ = fs::write(self.dir.join(&hash), &to_write);
+        let _ = fs::write(self.dir.join(format!("{}{hash}", kind.prefix())), &to_write);
         format!("{}{hash}", kind.prefix())
     }
 
@@ -222,7 +297,7 @@ impl LocalMedia {
             hasher.update(&buf[..n]);
         }
         let hash: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
-        let dst = self.dir.join(&hash);
+        let dst = self.dir.join(format!("{}{hash}", kind.prefix()));
         let sealed = social.seal_circle_media_file(
             circle_id.to_string(),
             src.to_string_lossy().into_owned(),
@@ -249,6 +324,7 @@ impl LocalMedia {
     /// is USED, so tampering with the at-rest file is caught too, not just tampering in flight. The
     /// digest is a few ms against a decrypt of the same bytes we just did.
     pub fn load(&self, social: &Arc<HavenSocial>, circle_id: &str, reference: &str) -> Option<Vec<u8>> {
+        self.adopt_legacy_name(reference);
         let f = self.dir.join(Self::file_name(reference)?);
         let stored = fs::read(&f).ok()?;
         let opened = social
@@ -274,6 +350,7 @@ impl LocalMedia {
     }
 
     pub fn has(&self, reference: &str) -> bool {
+        self.adopt_legacy_name(reference);
         Self::file_name(reference).is_some_and(|n| fs::exists(self.dir.join(n)))
     }
 
@@ -281,6 +358,7 @@ impl LocalMedia {
     /// we must never RE-SERVE a substituted blob onward as if it were the ref it claims — that would
     /// make every honest device a second-hop launderer for the relay's swap.
     pub fn load_any_circle(&self, social: &Arc<HavenSocial>, reference: &str) -> Option<Vec<u8>> {
+        self.adopt_legacy_name(reference);
         let f = self.dir.join(Self::file_name(reference)?);
         let stored = fs::read(&f).ok()?;
         for c in social.circles() {
@@ -294,12 +372,14 @@ impl LocalMedia {
     /// The on-disk path of the at-rest SEALED blob for a ref, when we hold it. For callers that must
     /// work off the file rather than read it into RAM (a several-hundred-MB video).
     pub fn sealed_path(&self, reference: &str) -> Option<PathBuf> {
+        self.adopt_legacy_name(reference);
         let p = self.dir.join(Self::file_name(reference)?);
         if fs::exists(&p) { Some(p) } else { None }
     }
 
     /// The at-rest sealed blob for a ref — uploaded to the relay verbatim.
     pub fn raw_sealed(&self, reference: &str) -> Option<Vec<u8>> {
+        self.adopt_legacy_name(reference);
         fs::read(self.dir.join(Self::file_name(reference)?)).ok()
     }
 
@@ -504,7 +584,8 @@ impl LocalMedia {
             }
         }
         let Some(name) = Self::file_name(reference) else { return false };
-        let dst = self.dir.join(name);
+        self.adopt_legacy_name(reference);
+        let dst = self.dir.join(name.as_str());
         let Ok(md) = fs::metadata(&dst) else { return false };
         let n = SEQ.fetch_add(1, Ordering::Relaxed);
         let tag = format!("{}-{n}", proc_tag());
@@ -565,6 +646,12 @@ impl LocalMedia {
     /// (desktop mints strip `v:`/`a:`/`i:`; inbound `img_`/`vid_`/`aud_` refs keep their prefix), so
     /// this is the one mapping both [`Self::delete`] and the sweep's keep-set must share.
     pub fn storage_name(reference: &str) -> String {
+        qualified_name(reference)
+    }
+
+    /// The key a ref was stored under before names carried the kind (the bare id). Only for reading
+    /// state written by an older build (the evicted-media map); nothing new is ever written under it.
+    pub fn legacy_storage_name(reference: &str) -> String {
         bare_id(reference).to_string()
     }
 
@@ -575,6 +662,7 @@ impl LocalMedia {
             return 0;
         }
         let Some(name) = Self::file_name(reference) else { return 0 };
+        self.adopt_legacy_name(reference);
         let p = self.dir.join(name);
         let len = fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
         if fs::remove_file(&p).is_ok() {
@@ -623,6 +711,11 @@ impl LocalMedia {
                 }
                 let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
                 if name.starts_with('.') || keep.contains(name) {
+                    continue;
+                }
+                // A file still under its pre-qualification name that a live ref wants is MOVED to
+                // that ref's qualified name, never judged an orphan.
+                if self.promote_legacy(name, &|n| keep.contains(n)).is_some() {
                     continue;
                 }
                 match live_parts.get(name) {
@@ -754,6 +847,13 @@ impl LocalMedia {
                 if name.starts_with('.') || name.starts_with("incoming_") {
                     continue;
                 }
+                let (name, path) = match self.promote_legacy(&name, &|n| pinned.contains(n) || in_use.contains(n)) {
+                    Some(q) => {
+                        let p = self.dir.join(&q);
+                        (q, p)
+                    }
+                    None => (name, path),
+                };
                 let bytes = md.len();
                 if pinned.contains(&name) {
                     pinned_bytes += bytes; // device-pinned: never evict, but still counts toward the size cap
@@ -1053,8 +1153,8 @@ mod tests {
         assert!(m.stored_blobs().is_empty(), "nor appear in the media inventory");
         // Built on `bare_id` / `storage_name`, which strips modern img_/vid_/aud_/file_ and legacy
         // v:/a:/i: so the part name matches the on-disk content hash the finished blob is stored under.
-        assert_eq!(LocalMedia::part_name(reference), "incoming_p2p_deadbeef.part");
-        assert_eq!(LocalMedia::part_name("v:deadbeef"), "incoming_p2p_deadbeef.part");
+        assert_eq!(LocalMedia::part_name(reference), "incoming_p2p_vid_deadbeef.part");
+        assert_eq!(LocalMedia::part_name("v:deadbeef"), "incoming_p2p_vid_deadbeef.part");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1155,16 +1255,19 @@ mod tests {
 
     #[test]
     fn bare_id_matches_prefixed_and_bare_refs() {
-        // The evicted/pinned matching in the engine keys on storage_name == bare_id.
-        // On-disk blobs are content hashes only; every kind prefix must strip for lookup.
-        assert_eq!(LocalMedia::storage_name("v:deadbeef"), "deadbeef");
-        assert_eq!(LocalMedia::storage_name("a:deadbeef"), "deadbeef");
-        assert_eq!(LocalMedia::storage_name("i:deadbeef"), "deadbeef");
+        // Storage names carry the KIND: legacy single-letter refs map to their modern prefix, and
+        // `legacy_storage_name` is the bare id older builds keyed their state on.
+        assert_eq!(LocalMedia::storage_name("v:deadbeef"), "vid_deadbeef");
+        assert_eq!(LocalMedia::storage_name("a:deadbeef"), "aud_deadbeef");
+        assert_eq!(LocalMedia::storage_name("i:deadbeef"), "img_deadbeef");
         assert_eq!(LocalMedia::storage_name("deadbeef"), "deadbeef");
-        assert_eq!(LocalMedia::storage_name("img_deadbeef"), "deadbeef");
-        assert_eq!(LocalMedia::storage_name("vid_deadbeef"), "deadbeef");
-        assert_eq!(LocalMedia::storage_name("aud_deadbeef"), "deadbeef");
-        assert_eq!(LocalMedia::storage_name("file_deadbeef"), "deadbeef");
+        assert_eq!(LocalMedia::storage_name("img_deadbeef"), "img_deadbeef");
+        assert_eq!(LocalMedia::storage_name("vid_deadbeef"), "vid_deadbeef");
+        assert_eq!(LocalMedia::storage_name("aud_deadbeef"), "aud_deadbeef");
+        assert_eq!(LocalMedia::storage_name("file_deadbeef"), "file_deadbeef");
+        for r in ["v:deadbeef", "a:deadbeef", "i:deadbeef", "deadbeef", "img_deadbeef", "vid_deadbeef", "aud_deadbeef", "file_deadbeef"] {
+            assert_eq!(LocalMedia::legacy_storage_name(r), "deadbeef");
+        }
         assert_eq!(bare_id("v:deadbeef"), "deadbeef");
         assert_eq!(bare_id("img_deadbeef"), "deadbeef");
         assert_eq!(bare_id("vid_abc"), "abc");
@@ -1204,7 +1307,7 @@ mod tests {
             .flatten()
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
-        assert_eq!(names, vec!["cafef00d".to_string()], "stray temp files: {names:?}");
+        assert_eq!(names, vec!["img_cafef00d".to_string()], "stray temp files: {names:?}");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1223,14 +1326,73 @@ mod tests {
         let (m, dir) = tmp_media();
         let first = m.claim_fetch("img_abc").expect("first claim wins");
         assert!(m.fetch_in_flight("img_abc"));
-        // Same storage key regardless of prefix — they would race on the same file.
-        assert!(m.claim_fetch("abc").is_none());
+        // Same storage key for a modern and a legacy spelling of one kind — they race on one file.
+        assert!(m.claim_fetch("i:abc").is_none());
+        // A different kind is a different file, so it is its own claim.
+        assert!(m.claim_fetch("vid_abc").is_some());
         assert!(m.claim_fetch("img_abc").is_none());
         // Other refs are independent.
         assert!(m.claim_fetch("img_def").is_some());
         drop(first); // also what a cancelled (timed-out) future does
         assert!(!m.fetch_in_flight("img_abc"));
         assert!(m.claim_fetch("img_abc").is_some());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_photo_and_a_video_with_one_id_never_share_a_file() {
+        let (m, dir) = tmp_media();
+        let id = "ab".repeat(32);
+        assert!(m.write_raw_sealed(&format!("img_{id}"), b"photo-bytes"));
+        assert!(!m.has(&format!("vid_{id}")), "a video ref must not find the photo's file");
+        assert!(m.write_raw_sealed(&format!("vid_{id}"), b"video-bytes"));
+        assert_eq!(m.raw_sealed(&format!("img_{id}")).unwrap(), b"photo-bytes");
+        assert_eq!(m.raw_sealed(&format!("vid_{id}")).unwrap(), b"video-bytes");
+        // Legacy single-letter refs of a kind are the same file as the modern ref of that kind.
+        assert_eq!(m.raw_sealed(&format!("i:{id}")).unwrap(), b"photo-bytes");
+        assert_eq!(m.raw_sealed(&format!("v:{id}")).unwrap(), b"video-bytes");
+        assert_eq!(LocalMedia::storage_name(&format!("v:{id}")), format!("vid_{id}"));
+        let mut names: Vec<String> = m.stored_blobs().into_iter().map(|b| b.0).collect();
+        names.sort();
+        assert_eq!(names, vec![format!("img_{id}"), format!("vid_{id}")]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn files_stored_under_the_old_bare_name_are_moved_without_loss() {
+        let (m, dir) = tmp_media();
+        fs::create_dir_all(&dir).unwrap();
+        let id = "cd".repeat(32);
+        // Three pre-migration files, named by the bare id only.
+        let (a, b, c) = ("11".repeat(32), "22".repeat(32), "33".repeat(32));
+        for (n, bytes) in [(&id, &b"sealed-photo"[..]), (&a, &b"sealed-a"[..]), (&b, &b"sealed-b"[..]), (&c, &b"orphan"[..])] {
+            fs::write(dir.join(n), bytes).unwrap();
+        }
+        // Read path: the first ref that asks moves the file; the other kind then misses.
+        assert!(m.has(&format!("img_{id}")));
+        assert_eq!(m.raw_sealed(&format!("img_{id}")).unwrap(), b"sealed-photo", "no data lost");
+        assert!(!fs::exists(dir.join(&id)), "the old name is gone");
+        assert!(!m.has(&format!("vid_{id}")), "and the file does not answer for another kind");
+        // Startup path: referenced refs are moved in bulk, by their own kind.
+        let refs = vec![format!("v:{a}"), format!("aud_{b}")];
+        m.adopt_legacy_names(refs.iter());
+        assert_eq!(m.raw_sealed(&format!("vid_{a}")).unwrap(), b"sealed-a");
+        assert_eq!(m.raw_sealed(&format!("aud_{b}")).unwrap(), b"sealed-b");
+        // Sweep path: a still-bare file that a live ref wants is moved, not deleted; a true orphan goes.
+        let d = "44".repeat(32);
+        fs::write(dir.join(&d), b"sealed-d").unwrap();
+        let keep: HashSet<String> =
+            [format!("file_{d}"), format!("img_{id}"), format!("vid_{a}"), format!("aud_{b}")].into_iter().collect();
+        let (_, files) = m.sweep_orphans(&keep, 0, &std::collections::HashMap::new());
+        assert_eq!(files, 1, "only the unreferenced bare file {c} is removed");
+        assert!(!fs::exists(dir.join(&c)));
+        assert_eq!(m.raw_sealed(&format!("file_{d}")).unwrap(), b"sealed-d");
+        // Limit sweep: a pinned bare-named file is recognised through its qualified pin and survives.
+        let e = "55".repeat(32);
+        fs::write(dir.join(&e), b"sealed-e").unwrap();
+        let pinned: HashSet<String> = [format!("img_{e}")].into_iter().collect();
+        let (_, removed, _) = m.limit_sweep_raw(0, 1, &pinned, &HashSet::new(), 0);
+        assert!(fs::exists(dir.join(format!("img_{e}"))), "the pinned file was kept ({removed} others went)");
         let _ = fs::remove_dir_all(&dir);
     }
 }

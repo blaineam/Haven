@@ -82,6 +82,11 @@ pub struct Config {
     /// members and their devices may use them). `--derp-open` / `HAVEN_RELAY_DERP_OPEN=1` /
     /// `"derp_open": true`.
     pub derp_open: bool,
+    /// Accept the legacy (`Haven`, node-id-free) request signature. Default true through 2.3.x (apps
+    /// already in the field); `--legacy-auth off` / `HAVEN_RELAY_LEGACY_AUTH=0` / `"legacy_auth": false`
+    /// refuses it once every member has updated. Planned default-off date:
+    /// `haven_net::httprelay::LEGACY_AUTH_DEFAULT_OFF_FROM`.
+    pub legacy_auth: bool,
     /// Local bind for iroh-relay HTTP (TLS off — front door terminates). Default 127.0.0.1:3340.
     pub derp_bind: String,
     /// Public HTTPS URL for DERP (defaults to the media `http_url` / tunnel URL when empty).
@@ -206,6 +211,8 @@ struct FileConfig {
     derp: Option<bool>,
     #[serde(default)]
     derp_open: Option<bool>,
+    #[serde(default)]
+    legacy_auth: Option<bool>,
     #[serde(default)]
     derp_bind: Option<String>,
     #[serde(default)]
@@ -349,6 +356,7 @@ impl Config {
             matches!(backend, StoreBackend::Local)
         };
         let derp_open = derp_open_from(args.iter().any(|a| a == "--derp-open"), process_env("HAVEN_RELAY_DERP_OPEN"));
+        let legacy_auth = legacy_auth_from(arg_value(args, "--legacy-auth"), process_env("HAVEN_RELAY_LEGACY_AUTH"), None)?;
         let derp_bind =
             arg_value(args, "--derp-bind").unwrap_or_else(|| "127.0.0.1:3340".to_string());
         let derp_url = arg_value(args, "--derp-url");
@@ -399,7 +407,7 @@ impl Config {
         Ok(Self {
             link, data_dir, seed, backend, s3_port, rclone_bin, rclone_config, peers,
             http_bind, http_url, auto_tunnel, tunnel_token, http_token, retention,
-            derp_enabled, derp_open, derp_bind, derp_url, proxy_bind, web_app_dir, web_origins,
+            derp_enabled, derp_open, legacy_auth, derp_bind, derp_url, proxy_bind, web_app_dir, web_origins,
             turn_enabled, turn_bind, turn_public_ip, turn_urls, turn_token, maintenance,
         })
     }
@@ -442,6 +450,7 @@ impl Config {
         )?;
         let derp_enabled = fc.derp.unwrap_or(matches!(&backend, StoreBackend::Local));
         let derp_open = derp_open_from(fc.derp_open.unwrap_or(false), process_env("HAVEN_RELAY_DERP_OPEN"));
+        let legacy_auth = legacy_auth_from(None, process_env("HAVEN_RELAY_LEGACY_AUTH"), fc.legacy_auth)?;
         let derp_bind = fc.derp_bind.unwrap_or_else(|| "127.0.0.1:3340".to_string());
         let derp_url = fc.derp_url.filter(|u| !u.trim().is_empty());
         let proxy_bind = match fc.proxy_bind.as_deref() {
@@ -494,6 +503,7 @@ impl Config {
             retention,
             derp_enabled,
             derp_open,
+            legacy_auth,
             derp_bind,
             derp_url,
             proxy_bind,
@@ -783,6 +793,20 @@ fn derp_open_from(flag: bool, env: Option<String>) -> bool {
     flag || env.is_some_and(|v| matches!(v.trim(), "1" | "true" | "yes"))
 }
 
+/// Whether the legacy request signature is accepted: the flag wins, then the environment, then the
+/// config file, else allowed. A value that is not on/off is an error (a typo must not silently keep
+/// the weaker form on).
+fn legacy_auth_from(flag: Option<String>, env: Option<String>, file: Option<bool>) -> Result<bool> {
+    for v in [flag, env].into_iter().flatten() {
+        if v.trim().is_empty() {
+            continue;
+        }
+        return haven_net::httprelay::parse_legacy_auth(&v)
+            .ok_or_else(|| anyhow!("--legacy-auth / HAVEN_RELAY_LEGACY_AUTH takes on or off (got {v:?})"));
+    }
+    Ok(file.unwrap_or(true))
+}
+
 fn decode_hex32(s: &str) -> Result<[u8; 32]> {
     let s = s.trim();
     if s.len() != 64 {
@@ -807,6 +831,17 @@ mod tests {
         assert!(derp_open_from(true, None));
         assert!(derp_open_from(false, Some("1".into())));
         assert!(derp_open_from(false, Some(" true ".into())));
+    }
+
+    #[test]
+    fn legacy_auth_is_on_by_default_and_the_operator_can_turn_it_off() {
+        assert!(legacy_auth_from(None, None, None).unwrap());
+        assert!(!legacy_auth_from(Some("off".into()), None, None).unwrap());
+        assert!(!legacy_auth_from(None, Some("0".into()), None).unwrap());
+        assert!(!legacy_auth_from(None, None, Some(false)).unwrap());
+        assert!(legacy_auth_from(Some("on".into()), Some("0".into()), Some(false)).unwrap(), "the flag wins");
+        assert!(!legacy_auth_from(None, Some("off".into()), Some(true)).unwrap(), "the environment beats the file");
+        assert!(legacy_auth_from(Some("maybe".into()), None, None).is_err(), "a typo is an error, not a silent default");
     }
 
     #[test]

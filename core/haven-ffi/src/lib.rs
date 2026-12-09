@@ -1069,6 +1069,20 @@ pub fn http_auth_header(seed: Vec<u8>, token: String, method: String, key: Strin
     Ok(haven_p2p::httpauth::auth_header_at(&auth_node_secret(&seed), &token, &method, &key, &body, ts))
 }
 
+/// Accept or refuse the legacy (`Haven`, node-id-free) request signature on a relay THIS app hosts.
+/// On by default through 2.3.x for members still on an older build; an owner whose members have all
+/// updated turns it off. Process-wide. (The standalone relay uses `--legacy-auth off`.)
+#[uniffi::export]
+pub fn set_hosted_relay_legacy_auth(allowed: bool) {
+    haven_net::httprelay::set_legacy_auth_allowed(allowed);
+}
+
+/// Is the legacy request signature currently accepted by a relay this app hosts?
+#[uniffi::export]
+pub fn hosted_relay_legacy_auth_allowed() -> bool {
+    haven_net::httprelay::legacy_auth_allowed()
+}
+
 /// seed → node-signing-secret, cached. `Identity::from_seed` derives the FULL hybrid identity —
 /// classical + post-quantum keypairs, real CPU and a burst of small allocations — and clients sign
 /// EVERY HTTP request (per-request transcripts are the design; see `http_auth_header`). Deriving

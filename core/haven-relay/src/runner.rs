@@ -52,6 +52,10 @@ pub async fn run(cfg: Config, probation: bool) -> Result<bool> {
     if cfg.derp_open {
         println!("⚠ --derp-open: DERP and the call hairpin accept ANY node id (not just circle members).");
     }
+    haven_net::httprelay::set_legacy_auth_allowed(cfg.legacy_auth);
+    if !cfg.legacy_auth {
+        println!("▸ legacy request signatures refused (--legacy-auth off).");
+    }
     println!("▸ Haven relay starting (no logs are written).");
     // No circle ids or member counts: stdout of a service is a journal somewhere, and which
     // circles a relay serves (and how big they are) is exactly what it promises not to record.

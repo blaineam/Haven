@@ -157,6 +157,10 @@ object CallManager {
     private var mediaStarted = false
     private val roster = HashSet<String>()                 // includes me
     private val peers = HashMap<String, WebRTCPeer>()
+    /** Our random half of each pair's hairpin media key, and the peer's once its offer or answer
+     *  arrives (first one kept, so a later frame cannot swap the key mid-call). See [HairpinSeal]. */
+    private val hairpinHalves = HashMap<String, ByteArray>()
+    private val peerHairpinHalves = HashMap<String, ByteArray>()
 
     // Callee-side bounded ring (iOS parity). The caller gives up dialing at ~30s, but its hangup
     // (frame 12) is fire-and-forget — if it never arrives (caller offline, dropped frame, or a
@@ -845,6 +849,7 @@ object CallManager {
         if (!validSession(s.sessionId) || s.from !in roster) return   // only a participant negotiates (F3)
         if (!mediaStarted) startMesh()
         val sdp = CallSignal.decodeSdp(s.json) ?: return
+        CallSignal.hairpinHalf(s.json)?.let { peerHairpinHalves.putIfAbsent(s.from, it) }
         peerFor(s.from).onRemoteOffer(sdp.sdp)
     }
 
@@ -852,6 +857,7 @@ object CallManager {
         val s = CallWire.parseSignal(body, sessionId) ?: return
         if (!validSession(s.sessionId) || s.from !in roster) return
         val sdp = CallSignal.decodeSdp(s.json) ?: return
+        CallSignal.hairpinHalf(s.json)?.let { peerHairpinHalves.putIfAbsent(s.from, it) }
         peers[s.from]?.onRemoteAnswer(sdp.sdp)
     }
 
@@ -1021,7 +1027,7 @@ object CallManager {
             localVideo = localVideo,
             onLocalSdp = { type, sdp ->
                 val t = if (type == "offer") CallWire.OFFER else CallWire.ANSWER
-                send(t, CallWire.signal(myHex, sessionId, CallSignal.encodeSdp(type, sdp)), peer)
+                send(t, CallWire.signal(myHex, sessionId, CallSignal.encodeSdp(type, sdp, hairpinHalves.getOrPut(peer) { HairpinSeal.randomHalf() })), peer)
             },
             onLocalIce = { cand, m, mid ->
                 send(CallWire.ICE, CallWire.signal(myHex, sessionId, CallSignal.encodeCandidate(cand, m, mid)), peer)
@@ -1211,6 +1217,11 @@ object CallManager {
     /** Bring the hairpin relay up for a peer whose ICE cannot pair. Idempotent. */
     private fun startHairpin(peer: String) {
         if (ringing.value) return   // never relay-activate an unanswered call (early-media poison)
+        // Relayed media is sealed between the peers; a peer that sent no key (an older build) gets none.
+        if (hairpinHalves[peer] == null || peerHairpinHalves[peer] == null) {
+            Log.w(TAG, "no hairpin key for ${peer.take(8)} — not relaying unencrypted")
+            return
+        }
         if (!hairpinPeers.add(peer)) return
         Log.i(TAG, "ice failed ${peer.take(8)} — relaying media over /webrtc/hairpin")
         // The relay IS the media path now, so the call is CONNECTED. Without saying so the UI sits on
@@ -1226,6 +1237,8 @@ object CallManager {
             localVideoTrack = screenTrack ?: localVideo,
             eglBase = eglBase,
             factory = ensureFactory(),
+            myHalf = hairpinHalves[peer],
+            peerHalf = peerHairpinHalves[peer],
         )
     }
 
@@ -1685,6 +1698,7 @@ object CallManager {
         runCatching { CallMediaBridge.stopAll() }
         runCatching { CallHairpin.closeAll() }
         hairpinPeers.clear()
+        hairpinHalves.clear(); peerHairpinHalves.clear()
         lastIce.clear()
         cameraStampSeen.clear()
         peers.values.forEach { it.close() }; peers.clear()

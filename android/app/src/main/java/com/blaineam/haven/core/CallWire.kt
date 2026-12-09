@@ -210,8 +210,19 @@ object CallWire {
  *   candidate : { "c": "<candidate>", "m": <sdpMLineIndex>, "i": "<sdpMid>"? }
  */
 object CallSignal {
-    fun encodeSdp(type: String, sdp: String): ByteArray =
-        org.json.JSONObject().put("t", type).put("sdp", sdp).toString().toByteArray(Charsets.UTF_8)
+    /** [hairpinHalf] is this side's 32 random bytes for sealing relayed call media (see [HairpinSeal]);
+     *  it rides only inside the sealed, signed signalling frame, as base64 under `hk`. */
+    fun encodeSdp(type: String, sdp: String, hairpinHalf: ByteArray? = null): ByteArray {
+        val o = org.json.JSONObject().put("t", type).put("sdp", sdp)
+        if (hairpinHalf != null) o.put("hk", android.util.Base64.encodeToString(hairpinHalf, android.util.Base64.NO_WRAP))
+        return o.toString().toByteArray(Charsets.UTF_8)
+    }
+
+    /** The peer's hairpin key half from an offer or answer, if it sent a well-formed one. */
+    fun hairpinHalf(json: ByteArray): ByteArray? = runCatching {
+        val b64 = org.json.JSONObject(String(json, Charsets.UTF_8)).getString("hk")
+        HairpinSeal.validHalf(java.util.Base64.getDecoder().decode(b64))
+    }.getOrNull()
 
     data class Sdp(val type: String, val sdp: String)
 

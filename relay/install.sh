@@ -71,25 +71,121 @@ hex2bin() {
   done
 }
 
-# Can this machine's openssl check an Ed25519 signature? (Apple's LibreSSL may not.)
+# Which tool can check an Ed25519 signature on THIS machine? Tried in order, first that works wins:
+#   openssl     the system openssl (OpenSSL 1.1.1+ and 3.x; Apple's LibreSSL cannot),
+#   openssl@3   Homebrew's openssl@3, if installed (Apple silicon or Intel prefix),
+#   python3     RFC 8032 verification in plain Python (standard library only; no packages needed).
+# If none can, the install STOPS with instructions. A signature that cannot be checked is not skipped.
+ED_OPENSSL=openssl
+ED_BACKEND=""
+
+# Can the openssl named by $1 check an Ed25519 signature?
 openssl_has_ed25519() {
-  command -v openssl >/dev/null 2>&1 || return 1
+  command -v "$1" >/dev/null 2>&1 || [ -x "$1" ] || return 1
   _t="$(mktemp -d)"
-  openssl genpkey -algorithm ED25519 -out "$_t/k.pem" >/dev/null 2>&1 \
+  "$1" genpkey -algorithm ED25519 -out "$_t/k.pem" >/dev/null 2>&1 \
     && printf x > "$_t/m" \
-    && openssl pkeyutl -sign -inkey "$_t/k.pem" -rawin -in "$_t/m" -out "$_t/s" >/dev/null 2>&1 \
-    && openssl pkeyutl -verify -inkey "$_t/k.pem" -rawin -in "$_t/m" -sigfile "$_t/s" >/dev/null 2>&1
+    && "$1" pkeyutl -sign -inkey "$_t/k.pem" -rawin -in "$_t/m" -out "$_t/s" >/dev/null 2>&1 \
+    && "$1" pkeyutl -verify -inkey "$_t/k.pem" -rawin -in "$_t/m" -sigfile "$_t/s" >/dev/null 2>&1
   _rc=$?
   rm -rf "$_t"
   return $_rc
+}
+
+# Is a working python3 here (3.6+, for hashlib and int.from_bytes)?
+python_ok() {
+  command -v python3 >/dev/null 2>&1 && python3 -I -c 'import sys, hashlib; assert sys.version_info >= (3, 6)' >/dev/null 2>&1
+}
+
+# HAVEN_ED25519_BACKEND (openssl | python3 | anything else = none) restricts the choice; the tests use it to
+# exercise each path. It can only remove options, never skip the check.
+pick_ed25519_backend() {
+  [ -n "$ED_BACKEND" ] && return 0
+  _only="${HAVEN_ED25519_BACKEND:-}"
+  if [ -z "$_only" ] || [ "$_only" = openssl ]; then
+    if openssl_has_ed25519 openssl; then ED_OPENSSL=openssl; ED_BACKEND=openssl
+    else
+      for _o in /opt/homebrew/opt/openssl@3/bin/openssl /usr/local/opt/openssl@3/bin/openssl; do
+        if openssl_has_ed25519 "$_o"; then ED_OPENSSL="$_o"; ED_BACKEND=openssl; break; fi
+      done
+    fi
+  fi
+  if [ -z "$ED_BACKEND" ] && { [ -z "$_only" ] || [ "$_only" = python3 ]; } && python_ok; then ED_BACKEND=python3; fi
+  [ -n "$ED_BACKEND" ] && return 0
+  fail "this machine has nothing that can check the release signature (its openssl lacks Ed25519 and there is no python3). Nothing was installed.
+  Install one and run this again:   brew install openssl@3     (macOS)   |   install python3 or OpenSSL 1.1.1+ (Linux)"
+}
+
+# ed25519_verify <public key hex> <message file> <signature file (raw 64 bytes)>; returns 0 when valid.
+ed25519_verify() {
+  _pk="$1"; _msg="$2"; _sgf="$3"
+  case "$ED_BACKEND" in
+    openssl)
+      _kd="$(mktemp -d)"
+      hex2bin "302a300506032b6570032100$_pk" > "$_kd/key.der"
+      "$ED_OPENSSL" pkeyutl -verify -pubin -inkey "$_kd/key.der" -keyform DER -rawin -in "$_msg" -sigfile "$_sgf" >/dev/null 2>&1
+      _vr=$?
+      rm -rf "$_kd"
+      return $_vr ;;
+    python3)
+      python3 -I - "$_pk" "$_msg" "$_sgf" <<'PY'
+# RFC 8032 section 6 verification (Ed25519, cofactorless check [S]B == R + [k]A), standard library only.
+import sys, hashlib
+p = 2**255 - 19
+q = 2**252 + 27742317777372353535851937790883648493
+d = -121665 * pow(121666, p - 2, p) % p
+I = pow(2, (p - 1) // 4, p)
+def inv(x): return pow(x, p - 2, p)
+def add(P, Q):
+    A = (P[1] - P[0]) * (Q[1] - Q[0]) % p; B = (P[1] + P[0]) * (Q[1] + Q[0]) % p
+    C = 2 * P[3] * Q[3] * d % p; D = 2 * P[2] * Q[2] % p
+    E, F, G, H = B - A, D - C, D + C, B + A
+    return (E * F % p, G * H % p, F * G % p, E * H % p)
+def mul(s, P):
+    Q = (0, 1, 1, 0)
+    while s > 0:
+        if s & 1: Q = add(Q, P)
+        P = add(P, P); s >>= 1
+    return Q
+def same(P, Q):
+    return (P[0] * Q[2] - Q[0] * P[2]) % p == 0 and (P[1] * Q[2] - Q[1] * P[2]) % p == 0
+def recover_x(y, sign):
+    if y >= p: return None
+    x2 = (y * y - 1) * inv(d * y * y + 1) % p
+    if x2 == 0: return None if sign else 0
+    x = pow(x2, (p + 3) // 8, p)
+    if (x * x - x2) % p != 0: x = x * I % p
+    if (x * x - x2) % p != 0: return None
+    if (x & 1) != sign: x = p - x
+    return x
+def decompress(s):
+    if len(s) != 32: return None
+    y = int.from_bytes(s, "little"); sign = y >> 255; y &= (1 << 255) - 1
+    x = recover_x(y, sign)
+    return None if x is None else (x, y, 1, x * y % p)
+gy = 4 * inv(5) % p; gx = recover_x(gy, 0); G = (gx, gy, 1, gx * gy % p)
+try:
+    pub = bytes.fromhex(sys.argv[1]); msg = open(sys.argv[2], "rb").read(); sig = open(sys.argv[3], "rb").read()
+    A = decompress(pub); R = decompress(sig[:32])
+    ok = len(sig) == 64 and A is not None and R is not None and int.from_bytes(sig[32:], "little") < q
+    if ok:
+        h = int.from_bytes(hashlib.sha512(sig[:32] + pub + msg).digest(), "little") % q
+        ok = same(mul(int.from_bytes(sig[32:], "little"), G), add(R, mul(h, A)))
+except Exception:
+    ok = False
+sys.exit(0 if ok else 1)
+PY
+      ;;
+    *) return 1 ;;
+  esac
 }
 
 # verify_release <file> <asset-name> <dir holding SHA256SUMS and <asset>.sig>
 # 1. the file's SHA-256 must be the one SHA256SUMS lists for that asset name;
 # 2. the .sig must name the same asset and hash, and carry a valid Ed25519 signature by a trusted
 #    release key over (version, asset, hash): the message the relay's own updater verifies.
-# Fails closed. If the signature cannot be checked here (no Ed25519 in openssl) the checksum still
-# must match, and the relay re-verifies every later update itself; say so rather than pretend.
+# Fails closed: if no tool here can check an Ed25519 signature (see pick_ed25519_backend) the install
+# aborts with instructions; it never falls back to the same-origin checksum alone.
 verify_release() {
   _f="$1"; _asset="$2"; _d="$3"
   _got="$(sha256_of "$_f")"
@@ -108,22 +204,17 @@ verify_release() {
   case "$_sv$_sg" in *[!A-Za-z0-9.+_-]*) fail "malformed signature file" ;; esac
   [ -n "$_sv" ] && [ "${#_sg}" = 128 ] || fail "malformed signature"
 
-  if ! openssl_has_ed25519; then
-    echo "  (this machine's openssl cannot check Ed25519 signatures: the checksum matched, and the relay"
-    echo "   itself verifies the signature of every later update.)"
-    return 0
-  fi
+  pick_ed25519_backend
   _w="$(mktemp -d)"
   { printf 'haven-relay/release-signature/v1\000%s\000%s\000' "$_sv" "$_asset"; hex2bin "$_got"; } > "$_w/msg"
   hex2bin "$_sg" > "$_w/sig"
   _ok=1
   for _k in $TRUSTED_KEYS; do
-    hex2bin "302a300506032b6570032100$_k" > "$_w/key.der"
-    if openssl pkeyutl -verify -pubin -inkey "$_w/key.der" -keyform DER -rawin -in "$_w/msg" -sigfile "$_w/sig" >/dev/null 2>&1; then _ok=0; break; fi
+    if ed25519_verify "$_k" "$_w/msg" "$_w/sig"; then _ok=0; break; fi
   done
   rm -rf "$_w"
   [ "$_ok" = 0 ] || fail "the release signature does not verify against Haven's release key. Nothing was installed."
-  echo "✓ Checksum and release signature verified."
+  echo "✓ Checksum and release signature verified ($ED_BACKEND)."
 }
 
 # ─────────────────────────────────────────────────────────────────────────────────────

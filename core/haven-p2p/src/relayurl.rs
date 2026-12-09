@@ -360,6 +360,16 @@ pub fn interface_turn_ok(url: &str, owner_added: bool) -> bool {
     if owner_added { owner_turn_url_ok(url) } else { announced_turn_url_ok(url) }
 }
 
+/// The IPv4 address inside a NAT64 (`64:ff9b::/96`, RFC 6052) answer, if `ip` is one.
+fn nat64_embedded_v4(ip: std::net::IpAddr) -> Option<[u8; 4]> {
+    let std::net::IpAddr::V6(a) = ip else { return None };
+    let s = a.segments();
+    (s[0] == 0x0064 && s[1] == 0xff9b && s[2..6].iter().all(|x| *x == 0)).then(|| {
+        let o = a.octets();
+        [o[12], o[13], o[14], o[15]]
+    })
+}
+
 /// What a resolved IP address is.
 pub fn classify_ip(ip: std::net::IpAddr) -> HostKind {
     match ip {
@@ -377,8 +387,17 @@ pub fn classify_ip(ip: std::net::IpAddr) -> HostKind {
 /// is allowed only for a name the owner added (a NAS behind split-horizon DNS). The literal name
 /// `localhost` keeps resolving to loopback because an announce can never teach it (see
 /// [`announced_relay_url_ok`]); it is how a developer reaches a relay on the same machine.
+///
+/// An answer in the NAT64 range `64:ff9b::/96` (an IPv6-only network whose DNS64 synthesised it for
+/// an IPv4-only host) is judged by the IPv4 address embedded in its last 32 bits: a public one is
+/// fine, anything else is refused exactly as the plain IPv4 address would be. Other transition
+/// ranges stay refused.
 pub fn dns_answer_ok(name: &str, ip: std::net::IpAddr, owner_trusted: bool) -> bool {
-    match classify_ip(ip) {
+    let kind = match nat64_embedded_v4(ip) {
+        Some(v4) => ipv4_kind(v4),
+        None => classify_ip(ip),
+    };
+    match kind {
         HostKind::Public => true,
         HostKind::Private | HostKind::Cgnat => owner_trusted,
         HostKind::Loopback => owner_trusted || name.eq_ignore_ascii_case("localhost"),
@@ -552,6 +571,26 @@ mod tests {
         assert!(interface_turn_ok("turn:192.168.1.5:3478", true));
         for bad in ["turn:127.0.0.1", "turn:169.254.169.254:3478", "turn:localhost:3478", "stun:192.168.1.5"] {
             assert!(!interface_turn_ok(bad, true), "owner turn: {bad}");
+        }
+    }
+
+    #[test]
+    fn nat64_answers_follow_the_embedded_ipv4_address() {
+        use std::net::IpAddr;
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        // 8.8.8.8 and 93.184.216.34 inside 64:ff9b::/96: a DNS64 answer for an IPv4-only relay name.
+        assert!(dns_answer_ok("relay.example.org", ip("64:ff9b::808:808"), false));
+        assert!(dns_answer_ok("relay.example.org", ip("64:ff9b::5db8:d822"), false));
+        // The same range hiding loopback, the LAN, CGNAT, metadata, multicast or "this network".
+        for bad in ["64:ff9b::7f00:1", "64:ff9b::a00:1", "64:ff9b::c0a8:101", "64:ff9b::6440:1", "64:ff9b::a9fe:a9fe", "64:ff9b::e000:1", "64:ff9b::1"] {
+            assert!(!dns_answer_ok("relay.example.org", ip(bad), false), "{bad}");
+        }
+        // An owner-added name may use a private embedded address, never a metadata one.
+        assert!(dns_answer_ok("nas.example.org", ip("64:ff9b::c0a8:101"), true));
+        assert!(!dns_answer_ok("nas.example.org", ip("64:ff9b::a9fe:a9fe"), true));
+        // Other transition ranges stay refused, and the range is exactly /96.
+        for bad in ["64:ff9b:1::808:808", "2002:808:808::1", "64:ff9a::808:808"] {
+            assert!(!dns_answer_ok("relay.example.org", ip(bad), false), "{bad}");
         }
     }
 

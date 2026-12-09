@@ -105,6 +105,14 @@ mod tests {
     }
 
     #[test]
+    fn a_mixed_answer_set_keeps_public_and_nat64_public_and_drops_the_rest() {
+        let mixed = vec![sa("64:ff9b::808:808"), sa("64:ff9b::7f00:1"), sa("64:ff9b::c0a8:101"), sa("127.0.0.1"), sa("2606:4700:4700::1111")];
+        assert_eq!(filter_answers("relay.example.org", mixed, false), vec![sa("64:ff9b::808:808"), sa("2606:4700:4700::1111")]);
+        // Only embedded private / loopback addresses: nothing is left, so the name is refused.
+        assert!(filter_answers("relay.example.org", vec![sa("64:ff9b::7f00:1"), sa("64:ff9b::a00:1")], false).is_empty());
+    }
+
+    #[test]
     fn owner_host_set_is_what_trusts_private_answers() {
         set_owner_hosts(["nas.example.org".to_string()].into_iter().collect());
         assert!(owner_trusts("NAS.example.org"));

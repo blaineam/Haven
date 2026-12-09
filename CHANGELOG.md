@@ -28,7 +28,9 @@ changes how circles, posts or calls work day to day.
   are budgeted (and the stamp no longer undoes a removal made at the same moment); a request's rate is
   charged to a node only after its signature verifies; a browser-only record now lives 30 days, as the
   privacy page says; and a removal signed before a newer registration is ignored, so a captured request
-  cannot be replayed and turning notifications off and on again keeps the device registered. Apple and
+  cannot be replayed for the next 700 seconds and turning notifications off and on again keeps the
+  device registered; after that a removal applies, so a phone whose clock was rolled back can still turn
+  notifications off, and a renewal refreshes the registration's time. Apple and
   Android keep a removal until the worker answers `200` (a 404 or 401 is retried with backoff, then
   given up), cancel a queued removal when notifications are turned back on, and register again on return
   to the foreground. A device that had notifications off before this update removes the token the system
@@ -40,8 +42,27 @@ changes how circles, posts or calls work day to day.
   private answers. Limits are in `docs/SECURITY.md`.
 - **Relay storage and hairpin fixes.** Rewriting a held stranger slot now counts against the byte
   budgets; replacing a parked call socket needs a signed join even when the relay is open; the legacy
-  request signature can be switched off for app-hosted relays and defaults to off for relays and
-  installs created on or after 2027-03-01.
+  request signature can be switched off for app-hosted relays (Settings, Advanced, Relay, "Accept older
+  request signatures" on Apple, Android and desktop) and defaults to off for relays built, and for
+  installs first run, on or after 2027-03-01. The install date is recorded the first time the app runs,
+  before any account exists, in storage that is not synced or backed up (Apple keychain, this device
+  only; Android app-private; desktop preferences); an install that already had data counts as older and
+  keeps it on.
+- **Relay provenance can no longer be laundered.** The frame that teaches your other devices a relay
+  now carries only relays you added, with a signed per-relay owner flag, and receivers trust the flag
+  only on a frame signed by your account. Relays saved by an older version are settled once: they stay
+  owner-added only if their addresses are private, shared-address or `http` (which an announcement could
+  not have supplied) or they are this device's hosted relay; the rest become announced. Core, desktop,
+  web, Android and Apple agree; typed LAN and tailnet relays keep working. An announced relay never
+  gains private-address privileges.
+- **Push worker source buckets** are keyed by IPv6 /64 (IPv4 as is), hashed with a per-day salt, with
+  no address stored; a shared carrier address gets a larger slice of new keys while the daily total
+  still fails closed. The README no longer says "very many addresses".
+- **Apple: a legacy-token cleanup that fails is retried on the next launch**, and a cleanup token is
+  removed only while notifications are still off. **Android** re-checks the switch when Google answers
+  before removing anything.
+- **Android relay connections go to the addresses that were checked** (no second DNS lookup, no proxy,
+  no redirects). Apple cannot pin a URLSession connection; that window is stated in `docs/SECURITY.md`.
 - **Report ledger keeps nothing derived from the signature.** The row key used a short hash of the
   report signature; it now uses a tag made from the row's own subject, action and category, so the
   signature really is checked and discarded.

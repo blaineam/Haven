@@ -217,21 +217,62 @@ a title — and it cannot happen at all without an explicit tap on that specific
   a frame signed by their own account): every relay records who added it, and a relay that was only announced
   is judged by the public rule every time, even if its address was later saved. A relay's own interface
   document (urls, DERP, TURN) is remote data and goes through the same predicate on every platform.
+  The device-to-device frame that teaches your other devices a relay's address carries only relays you
+  added, with an explicit signed `ownerAdded` flag; a receiver marks a relay owner-added only from that
+  flag, and only for a frame signed by your own account key, so an announced relay cannot be promoted by
+  being re-sent. A relay saved by an older version has no recorded provenance: on first start it stays
+  owner-added only if its addresses could not have come from an announcement (a private, shared-address
+  or `http` address) or it is the relay this device hosts; every other saved relay becomes announced.
+  Typed, scanned and hosted LAN or tailnet relays keep working. A frame from an older sender without the
+  flag no longer teaches a private address to your other devices, and a relay a device hosts is marked
+  owner-added again when hosting starts.
 - When a relay is reached by a DNS name, the address the name resolves to is checked at connect time:
   loopback, link-local (metadata), unspecified, multicast and reserved answers are refused for every name,
   and private or shared-address answers unless the relay is owner-added; redirects are checked the same way.
   Core and desktop make the check inside their own resolver, so the connection goes to exactly the checked
-  address. Android resolves and checks, then connects, so a name that changes answer in between is not
-  covered; Apple does the same with a pre-connect lookup. Browsers cannot hook DNS, so the web client relies
-  on the browser's own rules. These are known limits, not claims.
+  address. Android now does the same for relay requests: the connection is made through a resolver that
+  returns exactly the addresses it checked (no second lookup, no proxy, no redirects followed). Apple's
+  URLSession offers no way to pin the address it dials, so Apple resolves and checks just before the request
+  and the connection resolves the name again: a name that changes its answer in that window is not covered
+  there (a rebind needs a record that flips within a request's start-up, against a relay name an attacker
+  controls). Browsers cannot hook DNS, so the web client relies on the browser's own rules. These are known
+  limits, not claims.
 - Relayed call media keeps its sealing state (counter and replay window) per call and peer for the whole
   call on every platform, so a relay reconnect never reuses a nonce under the same key.
 - Event ids are bound to the kind text as received. The relay's older request signature can be refused
-  with `--legacy-auth off` (also available for relays hosted by the apps and the desktop); for relays and
-  installs created on or after 2027-03-01 it is off by default, in code, and anyone can still turn it on.
+  with `--legacy-auth off` (also available for relays hosted by the apps and the desktop, as the owner
+  switch "Accept older request signatures" under Settings, Advanced, Relay on Apple, Android and
+  desktop). For relays built on or after 2027-03-01 it is off by default. For a relay hosted by an app, the
+  app records its install date the first time it runs, before any account exists (Apple: a keychain item
+  that is not synced to other devices and does not move with a backup restore to another device; Android:
+  app-private storage that is not backed up; desktop: the preferences file), and an install first run on or
+  after that date starts with it off; an install that already had an account or settings when this version
+  first ran counts as older and keeps it on. The owner's explicit choice always wins, and the switch has a
+  "use the default" button. Limits: Apple's record survives a reinstall (the first date stays); Android's
+  and desktop's records are removed by "Start over" or by deleting the app data, which starts a new install;
+  an install that already had data is dated by that fact, not by when it was really installed.
   Older relays keep it on until the operator changes it.
   Stranger-writable relay shelves reserve space atomically. Push replay: payloads without a timestamp
   are remembered 90 days and refused from 2027-03-01.
+
+### Push registrations
+
+- Registrations are bucketed by source for rate limiting: an IPv4 address as is, an IPv6 address by its
+  /64 prefix (a /48 total cap catches a rotating prefix), hashed together with a per-day secret salt, so a
+  bucket name is never an address and does not link one day to the next. Nothing about an address is stored
+  beyond that day's counter. Many phones behind one carrier address share a bucket, so the slice for new keys
+  is larger than for a single phone (20 per bucket, 30 per network, 40 and 60 writes) while the daily total
+  still fails closed. This limits abuse; it does not stop a determined attacker with many networks.
+- A removal is signed with a time, and the worker keeps the time of the signed registration. A removal
+  signed before the registration it targets is ignored for 700 seconds after the registration was received,
+  which defeats a captured removal replayed after notifications were turned back on; after that window a
+  removal applies even if the signing clock was behind (a phone whose clock was rolled back can still turn
+  notifications off). Renewals refresh the stamp when the row is rewritten, and a token registered by an older
+  version is stamped on its first signed contact. Residual: a renewal that changes nothing does not refresh
+  the stamp, and a removal held back by a network middlebox for under five minutes and then replayed still applies.
+- On Apple, a notification token requested only to remove an older registration is removed only if
+  notifications are still off when it arrives; a failed request is dropped and asked again on the next launch.
+  On Android the same check is made when Google's answer arrives.
 
 ## Security review
 

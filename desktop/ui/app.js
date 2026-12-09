@@ -8664,7 +8664,7 @@ const hairpin = {
   byPeer: new Map(),
 };
 function closeHairpinAll() {
-  hairpinHalves.clear(); peerHairpinHalves.clear();
+  hairpinHalves.clear(); peerHairpinHalves.clear(); hairpinKeyStore.clear();
   for (const [, h] of hairpin.byPeer) {
     try { h.ws && h.ws.close(); } catch (_) {}
     try { h.processor && h.processor.disconnect(); } catch (_) {}
@@ -8712,7 +8712,7 @@ function openHairpinForPeer(peer) {
     // s16le mono 16 kHz once the header is off; video frames are dropped (no desktop decoder).
     if (slot.usingMedia && slot.keys && ev.data instanceof ArrayBuffer) {
       // In order, and only what opens under the key we share with this peer.
-      slot.chain = slot.chain.then(async () => {
+      slot.chain = slot.keys.chain = slot.keys.chain.then(async () => {
         const plain = await hairpinOpen(slot.keys.recv, slot.keys.recvState, ev.data);
         if (plain) hairpinPlayPcm(slot, plain);
       });
@@ -8884,17 +8884,31 @@ async function hairpinOpen(key, state, wire) {
     return out.buffer;
   } catch (_) { return null; }
 }
+// Sealer and opener state live per (call, peer) for the whole call, NOT per relay socket. The key is
+// fixed by the two halves + session for the call, so the send counter (GCM nonce) must keep rising
+// and the receive high-water mark must survive a WebSocket re-open; both are cleared only in
+// closeHairpinAll() when the call ends (Apple CallMediaBridge / Android keep their Sealer the same way).
+const hairpinKeyStore = new Map();     // peer → Promise<{send, sendState, recv, recvState, chain}>
 /** Derive both directions for `peer`; null while either half is missing (an older build sent none). */
 async function hairpinSetupKeys(slot, peer) {
   if (slot.keys) return slot.keys;
-  const mine = hairpinHalves.get(peer), theirs = peerHairpinHalves.get(peer);
-  if (!mine || !theirs) return null;
-  slot.keys = {
-    send: await hairpinKey(call.me, peer, call.session, call.me, mine, peer, theirs), sendState: { counter: 0 },
-    recv: await hairpinKey(peer, call.me, call.session, call.me, mine, peer, theirs), recvState: { highest: 0 },
-  };
-  slot.chain = Promise.resolve();
-  return slot.keys;
+  let pending = hairpinKeyStore.get(peer);
+  if (!pending) {
+    const mine = hairpinHalves.get(peer), theirs = peerHairpinHalves.get(peer);
+    if (!mine || !theirs) return null;
+    const sessionId = call.session, me = call.me;
+    pending = (async () => ({
+      send: await hairpinKey(me, peer, sessionId, me, mine, peer, theirs), sendState: { counter: 0 },
+      recv: await hairpinKey(peer, me, sessionId, me, mine, peer, theirs), recvState: { highest: 0 },
+      chain: Promise.resolve(),
+    }))();
+    hairpinKeyStore.set(peer, pending);
+  }
+  const keys = await pending;
+  slot.keys = keys;
+  // One serial queue per peer (not per socket) so a re-opened socket cannot interleave seals.
+  slot.chain = keys.chain;
+  return keys;
 }
 
 function packHairpin(type, seq, ptsMs, payload) {
@@ -8947,7 +8961,7 @@ async function hairpinStartMedia(peer) {
       }
       slot.audioSeq = ((slot.audioSeq || 0) + 1) & 0xffff;
       const plain = packHairpin(HAIRPIN_AUDIO, slot.audioSeq, 0, new Uint8Array(pcm.buffer));
-      slot.chain = slot.chain.then(async () => {
+      slot.chain = slot.keys.chain = slot.keys.chain.then(async () => {
         try { slot.ws.send(await hairpinSeal(slot.keys.send, slot.keys.sendState, plain)); } catch (_) {}
       });
     };

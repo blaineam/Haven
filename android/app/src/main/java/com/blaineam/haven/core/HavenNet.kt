@@ -6510,6 +6510,7 @@ object HavenNet : InboundListener {
      */
     private suspend fun startRelayHttp(h: uniffi.haven_ffi.RelayServerHandle, nodeHex: String) {
         val token = relayHttpToken()
+        applyHostedLegacyAuth()
         // serveHttp returns the bound port (UShort). Try the fixed port first; if it's taken, fall
         // back to an ephemeral one (0.0.0.0:0). null from BOTH → serve failed.
         val port: Int = (runCatching { h.serveHttp("0.0.0.0:$RELAY_HTTP_PORT", token) }.getOrNull()
@@ -6527,6 +6528,27 @@ object HavenNet : InboundListener {
     private val RELAY_HTTP_PORT = 8674
 
     @Volatile private var relayHttpTokenMem: String? = null
+
+    /** Decide and apply the legacy request-signature setting before the hosted relay serves: the owner's
+     *  stored choice (none = the default), else the dated default (off for an install created on or after
+     *  2027-03-01; an install that already had an account when this was first recorded keeps it on). */
+    private fun applyHostedLegacyAuth() {
+        runCatching {
+            val now = System.currentTimeMillis()
+            val stored = if (prefs.contains(HostedRelayLegacyAuth.INSTALLED_KEY)) prefs.getLong(HostedRelayLegacyAuth.INSTALLED_KEY, 0L) else null
+            val installed = HostedRelayLegacyAuth.installedMs(stored, core.account != null, now)
+            if (stored == null) prefs.edit().putLong(HostedRelayLegacyAuth.INSTALLED_KEY, installed).apply()
+            val explicit = if (prefs.contains(HostedRelayLegacyAuth.EXPLICIT_KEY)) prefs.getBoolean(HostedRelayLegacyAuth.EXPLICIT_KEY, true) else null
+            uniffi.haven_ffi.applyHostedRelayLegacyAuth(explicit, installed.toULong())
+        }
+    }
+
+    /** The owner's switch for the legacy request signature on the relay this phone hosts; `null` goes back
+     *  to the default. Applies at once. */
+    fun setHostedRelayLegacyAuth(choice: Boolean?) {
+        prefs.edit().apply { if (choice == null) remove(HostedRelayLegacyAuth.EXPLICIT_KEY) else putBoolean(HostedRelayLegacyAuth.EXPLICIT_KEY, choice) }.apply()
+        applyHostedLegacyAuth()
+    }
 
     /** The persisted bearer token for OUR hosted relay's HTTP interface (generated once, sealed at rest). */
     private fun relayHttpToken(): String {
@@ -11175,6 +11197,7 @@ object HavenNet : InboundListener {
                         withContext(Dispatchers.Main) { hosting.value = true }
                         authorizeMembership()
                         val token = relayHttpToken()
+                        applyHostedLegacyAuth()
                         runCatching { h.serveHttp("0.0.0.0:$RELAY_HTTP_PORT", token) }
                             .recoverCatching { h.serveHttp("0.0.0.0:0", token) }
                         reannounceOwnRelay()

@@ -30,50 +30,32 @@ export default {
       if (url.pathname === "/register") {
         // A node id can have MULTIPLE devices (multi-device / linked devices) — keep a list of
         // tokens, not one, so a push reaches every device on that identity.
-        const reg = await request.json();
+        const reg = await registrationBody(request);
         // A browser registers a Web Push endpoint, under its own device key (see registerWeb).
-        if (reg.platform === "web") return await registerWeb(env, reg);
-        const { nodeId, token, sandbox, platform, ts, sig } = reg;
-        // Android registers an FCM token (not hex). Its signature covers `fcm-v1:<token>` so a
-        // signature made for an APNs token or a /flag can never be replayed as an Android
-        // registration (the prefix keeps the message spaces disjoint — see flagMaterial).
-        const android = platform === "android";
-        if (!nodeId || !(android ? fcmToken(token) : hexToken(token))) return json({ error: "nodeId + token required" }, 400);
-        // The registration must be signed by the identity (audit F5) — stops anyone registering
-        // their token under someone else's node id (token hijack / eviction of the real device).
-        if (!(await verifyReg(nodeId, android ? `fcm-v1:${token}` : token, ts, sig))) return json({ error: "unauthorized" }, 401);
-        const rec = (await env.TOKENS.get(nodeId, "json")) || { tokens: [] };
-        const tokens = (rec.tokens || (rec.token ? [{ token: rec.token, sandbox: rec.sandbox }] : []))
-          .filter((t) => t.token !== token);
-        // platform ("ios" | "macos") lets the push step pick alert+NSE (iOS) vs a silent
-        // content-available push the macOS app decrypts in-process (macOS has no NSE).
-        tokens.push({ token, sandbox: !!sandbox, platform: platform || "ios" });
-        if (tokens.length > 10) tokens.splice(0, tokens.length - 10);   // cap per identity
-        // Write ONLY when the record actually changes. Every app launch re-registers, so an
-        // unconditional put spent a KV WRITE per launch per device for a byte-identical record —
-        // and the free tier allows just 1,000 writes/day, so idle relaunch churn alone could exhaust
-        // it. Reads are 100x cheaper than writes here; compare first.
-        const next = JSON.stringify(webRecord(tokens, rec.revokedWeb));
-        if (next !== JSON.stringify(webRecord(rec.tokens || [], rec.revokedWeb))) await env.TOKENS.put(nodeId, next);
-        return json({ ok: true, devices: tokens.length });
+        if (reg.platform === "web") return (await registrationGate(env, request, reg.nodeId)) || await registerWeb(env, reg);
+        return await registerDevice(env, request, reg);
+      }
+
+      if (url.pathname === "/unregister") {
+        // The device is turning notifications off (or its identity is being erased): forget its token
+        // now instead of waiting for the push service to report it dead. Proven the same way a
+        // registration is — the identity key's signature — over `unregister-v1:<token>`.
+        return await unregisterDevice(env, request, await registrationBody(request), false);
+      }
+
+      if (url.pathname === "/unregister-voip") {
+        return await unregisterDevice(env, request, await registrationBody(request), true);
       }
 
       if (url.pathname === "/unregister-web") {
         // The ACCOUNT revoked a browser: forget its endpoint and refuse it from now on.
-        return await unregisterWeb(env, await request.json());
+        return await unregisterWeb(env, request, await registrationBody(request));
       }
 
       if (url.pathname === "/register-owner") {
         // A member who shares an S3 bucket as their circle's mailbox registers here, so the cron
         // can nudge them (silently) to re-mint fresh pre-signed URLs before the old ones expire.
-        const { nodeId, token, sandbox, ts, sig } = await request.json();
-        if (!nodeId || !hexToken(token)) return json({ error: "nodeId + token required" }, 400);
-        if (!(await verifyReg(nodeId, token, ts, sig))) return json({ error: "unauthorized" }, 401);
-        // Unchanged → no write (this is also re-sent on launch). See /register.
-        const ownerNext = JSON.stringify({ token, sandbox: !!sandbox });
-        const ownerCur = await env.TOKENS.get(`owner:${nodeId}`);
-        if (ownerCur !== ownerNext) await env.TOKENS.put(`owner:${nodeId}`, ownerNext);
-        return json({ ok: true });
+        return await registerOwner(env, request, await registrationBody(request));
       }
 
       if (url.pathname === "/register-voip") {
@@ -82,21 +64,7 @@ export default {
         // keep a LIST like /register does. The old single-record shape silently broke ringing
         // for every device except whichever registered last (each launch of any linked device
         // clobbered the one slot), which reads as "calls never ring in the background".
-        const { nodeId, token, sandbox, ts, sig } = await request.json();
-        if (!nodeId || !hexToken(token)) return json({ error: "nodeId + token required" }, 400);
-        if (!(await verifyReg(nodeId, token, ts, sig))) return json({ error: "unauthorized" }, 401);
-        const rec = (await env.TOKENS.get(`voip:${nodeId}`, "json")) || {};
-        const tokens = (rec.tokens || (rec.token ? [{ token: rec.token, sandbox: rec.sandbox }] : []))
-          .filter((t) => t.token !== token);
-        tokens.push({ token, sandbox: !!sandbox });
-        if (tokens.length > 5) tokens.splice(0, tokens.length - 5);   // cap per identity
-        // Unchanged record → no write. See /register above: every launch re-registers, and the KV
-        // free tier is 1,000 writes/day.
-        const nextVoip = JSON.stringify({ tokens });
-        if (nextVoip !== JSON.stringify({ tokens: rec.tokens || [] })) {
-          await env.TOKENS.put(`voip:${nodeId}`, nextVoip);
-        }
-        return json({ ok: true, devices: tokens.length });
+        return await registerVoip(env, request, await registrationBody(request));
       }
 
       if (url.pathname === "/call") {
@@ -152,7 +120,7 @@ export default {
           if (res.status !== 410) survivors.push(t);   // drop tokens APNs says are dead
         }
         if (survivors.length !== voip.length) {
-          if (survivors.length) await env.TOKENS.put(`voip:${nodeId}`, JSON.stringify({ tokens: survivors }));
+          if (survivors.length) await putRecord(env, `voip:${nodeId}`, { tokens: survivors, seen: rec?.seen });
           else await env.TOKENS.delete(`voip:${nodeId}`);
         }
         // FALLBACK: no live VoIP token (registration failed / old build / token pruned) → ring
@@ -233,9 +201,10 @@ export default {
           const { success } = await env.FLAG_LIMITER.limit({ key: ip });
           if (!success) return json({ ok: true }, 200);
         }
-        // Key is derived from the SIGNED ts + the signature, never a fresh uuid: re-POSTing a captured
-        // flag inside the freshness window rewrites the identical row instead of inflating the count.
-        const key = `ledger:${new Date(Number(ts) * 1000).toISOString()}:${await sigTag(sig)}`;
+        // Key is derived from the SIGNED ts + the row's own contents, never a fresh uuid and never
+        // the signature: re-POSTing a captured flag inside the freshness window rewrites the identical
+        // row instead of inflating the count, and nothing derived from the signature is kept.
+        const key = `ledger:${new Date(Number(ts) * 1000).toISOString()}:${await rowTag(subject, action, category)}`;
         await env.TOKENS.put(key, JSON.stringify({ subject, action, reason: category }),
                              { expirationTtl: LEDGER_TTL_SECONDS });
         return json({ ok: true });
@@ -337,13 +306,14 @@ export default {
           // Re-read so a concurrent Android prune above isn't undone, then keep every live token.
           const cur = await env.TOKENS.get(nodeId, "json");
           const keep = [...survivors, ...(cur?.tokens || []).filter((t) => t.platform === "android" || t.platform === "web")];
-          await putOrDelete(env, nodeId, keep, cur?.revokedWeb);
+          await putOrDelete(env, nodeId, keep, cur?.revokedWeb, cur?.seen);
         }
         return json({ ok: true }, 200);
       }
 
       return json({ error: "not found" }, 404);
     } catch (e) {
+      if (e instanceof HttpError) return json({ error: e.message }, e.status);
       console.error(`request failed: ${String(e).slice(0, 200)}`);
       // A delivery error on /notify must look like every other answer (no registration oracle).
       if (url.pathname === "/notify" || url.pathname === "/call") return json({ ok: true }, 200);
@@ -359,6 +329,7 @@ export default {
     // The report ledger expires on its own (KV expirationTtl); this sweep is the belt to that brace:
     // it removes any row that predates the TTL or somehow outlived it. Independent of APNs.
     ctx.waitUntil(purgeLedger(env).catch((e) => console.error(`ledger purge failed: ${String(e).slice(0, 200)}`)));
+    ctx.waitUntil(stampLegacyExpiry(env).catch((e) => console.error(`expiry stamp failed: ${String(e).slice(0, 200)}`)));
     ctx.waitUntil((async () => {
       const jwt = await providerToken(env);
       let cursor;
@@ -439,12 +410,14 @@ function flagMaterial(subject, action, reason) {
 
 /// Device tokens are hex, always (both platforms format them `%02x`). Enforcing that is what keeps a
 /// /flag signature from being replayable as a registration — see flagMaterial.
-const hexToken = (t) => /^[0-9a-f]{8,256}$/.test(t || "");
+const hexToken = (t) => typeof t === "string" && /^(?:[0-9a-f]{2}){16,100}$/.test(t);
 
-/// Short, non-invertible tag for a ledger key. The signature is never stored, so its hash reveals
-/// nothing about the reporter — it only makes a replayed flag idempotent.
-async function sigTag(sigB64) {
-  const d = await crypto.subtle.digest("SHA-256", base64ToBytes(sigB64));
+/// Short tag for a ledger key, made ONLY from what the row itself already holds (subject, action,
+/// category). It adds no information: its job is to make a replayed flag land on the same key, so the
+/// row is idempotent. Nothing derived from the reporter or from the signature is kept — the signature
+/// is checked and discarded.
+async function rowTag(subject, action, category) {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${subject}:${action}:${category}`));
   return [...new Uint8Array(d).slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
@@ -562,6 +535,284 @@ function rateLimited(env, request, bucket, limit = 60, target = null) {
   return cur.n > limit;
 }
 
+// ---- Registration safety: shape, rate, budget, expiry ----
+//
+// The registration routes are open to anyone who can mint an Ed25519 key (a key costs nothing), and
+// every accepted registration is a KV write on a plan that allows 1,000 a day. So they are bounded
+// four ways, none of which stores an address:
+//
+//  1. SHAPE: a body over REG_BODY_MAX, a node id that is not 64 hex digits, a token that is not the
+//     right format for its platform, or an unknown platform is refused before any signature work.
+//  2. RATE: per source and per node id, in memory only. The source is a BUCKET — the first 128 bits of
+//     SHA-256(address ‖ UTC date) — never the address; it is held in this isolate's memory, handed to
+//     the optional Cloudflare rate-limit binding (REG_LIMITER), which is what makes the limit hold
+//     across isolates, and forgotten. It rotates every UTC day, so it cannot follow anyone.
+//  3. BUDGET: a hard per-day ceiling on new keys and on total registration writes, counted in the
+//     RegistrationBudget Durable Object (strongly consistent, stores two integers and a date). When it
+//     says no — or cannot be reached — a NEW key is refused with 503 (the app retries next launch);
+//     a mere renewal is skipped quietly, since the existing row still has weeks left. Fails closed.
+//  4. EXPIRY: every registration row carries a KV expirationTtl of REG_TTL_SECONDS, refreshed when the
+//     device re-registers (every launch does, but a write is spent at most once per REG_REFRESH_DAYS,
+//     recorded as a day number in the row's `seen`). An abandoned registration disappears by itself;
+//     a device in use renews long before it could.
+const REG_TTL_SECONDS = 120 * 24 * 3600;
+const REG_REFRESH_DAYS = 30;
+const REG_BODY_MAX = 40_000;            // web credentials are the large case (~22 KB)
+const REG_PER_SOURCE = 30;              // registration-family requests per source bucket per minute
+const REG_PER_NODE = 20;                // per node id per minute (one device re-registers a handful of times)
+const REG_DEFAULT_NEW_PER_DAY = 300;    // new keys per UTC day, whole service
+const REG_DEFAULT_WRITES_PER_DAY = 600; // registration writes per UTC day, whole service
+const PLATFORMS = new Set(["ios", "macos", "android", "web"]);
+
+class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }
+
+const today = () => Math.floor(Date.now() / 86_400_000);
+const isFresh = (rec) => Number.isFinite(rec?.seen) && rec.seen >= today() - REG_REFRESH_DAYS;
+
+/// Write a registration row with its expiry. `seen` (a day number) is what a client's renewal bumps.
+function putRecord(env, key, value) {
+  const body = Number.isFinite(value.seen) ? value : { ...value, seen: undefined };
+  return env.TOKENS.put(key, JSON.stringify(body), { expirationTtl: REG_TTL_SECONDS });
+}
+
+/// Parse a registration-family body: bounded, a JSON object, and a node id that is exactly a node id.
+async function registrationBody(request) {
+  const text = await request.text();
+  if (text.length > REG_BODY_MAX) throw new HttpError(413, "too large");
+  let body;
+  try { body = JSON.parse(text); } catch { throw new HttpError(400, "bad json"); }
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new HttpError(400, "bad request");
+  if (body.platform !== undefined && !PLATFORMS.has(body.platform)) throw new HttpError(400, "unknown platform");
+  return body;
+}
+
+const busy = () => new Response(JSON.stringify({ error: "busy, try again later" }), {
+  status: 503,
+  headers: { "content-type": "application/json", "access-control-allow-origin": "*", "retry-after": "3600" },
+});
+const tooMany = () => new Response(JSON.stringify({ error: "slow down" }), {
+  status: 429,
+  headers: { "content-type": "application/json", "access-control-allow-origin": "*", "retry-after": "60" },
+});
+
+const regSources = new Map();   // bucket → { n, resetAt }, in memory only
+const regNodes = new Map();
+function windowHit(map, key, limit, now = Date.now()) {
+  if (map.size > 10_000) {
+    for (const [k, v] of map) if (v.resetAt <= now) map.delete(k);
+    if (map.size > 10_000) map.clear();
+  }
+  const cur = map.get(key);
+  if (!cur || cur.resetAt <= now) { map.set(key, { n: 1, resetAt: now + 60_000 }); return false; }
+  cur.n += 1;
+  return cur.n > limit;
+}
+
+/// The ephemeral source bucket (see above). Never the address, never stored by this worker.
+async function sourceBucket(request) {
+  const ip = request.headers.get("cf-connecting-ip") || "unknown";
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${ip}|${new Date().toISOString().slice(0, 10)}`));
+  return [...new Uint8Array(d).slice(0, 16)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/// Shape + rate checks every registration-family route runs first. Returns a Response to stop, or null.
+async function registrationGate(env, request, nodeId) {
+  if (!isNodeId(nodeId)) return json({ error: "nodeId required" }, 400);
+  const bucket = await sourceBucket(request);
+  if (windowHit(regSources, bucket, REG_PER_SOURCE)) return tooMany();
+  if (env.REG_LIMITER) {
+    try {
+      const { success } = await env.REG_LIMITER.limit({ key: bucket });
+      if (!success) return tooMany();
+    } catch { /* an unreachable limiter must not turn the others off: they already ran */ }
+  }
+  if (windowHit(regNodes, nodeId, REG_PER_NODE)) return tooMany();
+  return null;
+}
+
+/// Pure step of the daily budget, shared by the Durable Object and the in-isolate fallback.
+/// `kind`: "new" (a key that did not exist), "change" (an existing key gains/loses a token), "refresh"
+/// (a renewal of an unchanged row — allowed only while half the daily writes remain, so new and changed
+/// registrations keep room). Returns { ok, state }.
+export function budgetStep(state, kind, limits, day) {
+  const cur = state && state.day === day ? { ...state } : { day, fresh: 0, writes: 0 };
+  const ok = cur.writes < (kind === "refresh" ? Math.floor(limits.writes / 2) : limits.writes)
+    && (kind !== "new" || cur.fresh < limits.fresh);
+  if (ok) { cur.writes += 1; if (kind === "new") cur.fresh += 1; }
+  return { ok, state: cur };
+}
+
+const budgetLimits = (env) => ({
+  fresh: Number(env.REG_MAX_NEW_PER_DAY) > 0 ? Number(env.REG_MAX_NEW_PER_DAY) : REG_DEFAULT_NEW_PER_DAY,
+  writes: Number(env.REG_MAX_WRITES_PER_DAY) > 0 ? Number(env.REG_MAX_WRITES_PER_DAY) : REG_DEFAULT_WRITES_PER_DAY,
+});
+
+let localBudget = null;   // fallback when no Durable Object is bound: per isolate only (weaker; see README)
+/// Test hook: forget every in-memory registration limit and budget.
+export function resetRegistrationLimits() { regSources.clear(); regNodes.clear(); localBudget = null; }
+
+/// Ask whether one more registration write may happen today. Fails closed on any error.
+async function takeBudget(env, kind) {
+  const limits = budgetLimits(env);
+  if (!env.REG_BUDGET) {
+    const r = budgetStep(localBudget, kind, limits, today());
+    localBudget = r.state;
+    return r.ok;
+  }
+  try {
+    const stub = env.REG_BUDGET.get(env.REG_BUDGET.idFromName("registrations"));
+    const res = await stub.fetch("https://budget/take", { method: "POST", body: JSON.stringify({ kind, limits }) });
+    return res.ok && (await res.json()).ok === true;
+  } catch {
+    return false;
+  }
+}
+
+/// The Durable Object that holds the daily counters: two integers and a day number — no address, no
+/// node id, no token. Declared in wrangler.toml (binding REG_BUDGET, migration new_sqlite_classes).
+export class RegistrationBudget {
+  constructor(state) { this.state = state; }
+  async fetch(request) {
+    const { kind, limits } = await request.json();
+    const prior = await this.state.storage.get("budget");
+    const r = budgetStep(prior, String(kind), { fresh: Number(limits?.fresh) || 0, writes: Number(limits?.writes) || 0 }, today());
+    await this.state.storage.put("budget", r.state);
+    return new Response(JSON.stringify({ ok: r.ok }), { headers: { "content-type": "application/json" } });
+  }
+}
+
+/// Add `token` to a list, drop any older copy of it, and cap the list (oldest evicted).
+const withToken = (list, entry, cap) => {
+  const next = list.filter((t) => t.token !== entry.token);
+  next.push(entry);
+  if (next.length > cap) next.splice(0, next.length - cap);
+  return next;
+};
+const tokenList = (rec) => (rec ? (rec.tokens || (rec.token ? [{ token: rec.token, sandbox: rec.sandbox }] : [])) : []);
+
+async function registerDevice(env, request, reg) {
+  const { nodeId, token, sandbox, platform, ts, sig } = reg;
+  // Android registers an FCM token (not hex). Its signature covers `fcm-v1:<token>` so a
+  // signature made for an APNs token or a /flag can never be replayed as an Android
+  // registration (the prefix keeps the message spaces disjoint — see flagMaterial).
+  const android = platform === "android";
+  if (!isNodeId(nodeId) || !(android ? fcmToken(token) : hexToken(token))) return json({ error: "nodeId + token required" }, 400);
+  const gated = await registrationGate(env, request, nodeId);
+  if (gated) return gated;
+  // The registration must be signed by the identity (audit F5) — stops anyone registering
+  // their token under someone else's node id (token hijack / eviction of the real device).
+  if (!(await verifyReg(nodeId, android ? `fcm-v1:${token}` : token, ts, sig))) return json({ error: "unauthorized" }, 401);
+  const rec = await env.TOKENS.get(nodeId, "json");
+  // platform ("ios" | "macos") lets the push step pick alert+NSE (iOS) vs a silent
+  // content-available push the macOS app decrypts in-process (macOS has no NSE).
+  const tokens = withToken(tokenList(rec), { token, sandbox: !!sandbox, platform: platform || "ios" }, 10);   // cap per identity
+  // Write only when the record changes, or when its `seen` day has gone stale (REG_REFRESH_DAYS).
+  // Every app launch re-registers, so an unconditional put spent a KV WRITE per launch per device for
+  // a byte-identical record — and the free tier allows just 1,000 writes/day. Reads are 100x cheaper.
+  const next = webRecord(tokens, rec?.revokedWeb);
+  const changed = JSON.stringify(next) !== JSON.stringify(webRecord(rec?.tokens || [], rec?.revokedWeb));
+  if (changed || !isFresh(rec)) {
+    if (!(await takeBudget(env, !rec ? "new" : changed ? "change" : "refresh"))) {
+      if (!changed) return json({ ok: true, devices: tokens.length });   // a renewal can wait
+      return busy();
+    }
+    await putRecord(env, nodeId, { ...next, seen: today() });
+  }
+  return json({ ok: true, devices: tokens.length });
+}
+
+async function registerOwner(env, request, { nodeId, token, sandbox, ts, sig }) {
+  if (!isNodeId(nodeId) || !hexToken(token)) return json({ error: "nodeId + token required" }, 400);
+  const gated = await registrationGate(env, request, nodeId);
+  if (gated) return gated;
+  if (!(await verifyReg(nodeId, token, ts, sig))) return json({ error: "unauthorized" }, 401);
+  // Unchanged and recently renewed → no write (this is also re-sent on launch). See registerDevice.
+  const key = `owner:${nodeId}`;
+  const cur = await env.TOKENS.get(key, "json");
+  const changed = !cur || cur.token !== token || !!cur.sandbox !== !!sandbox;
+  if (changed || !isFresh(cur)) {
+    if (!(await takeBudget(env, !cur ? "new" : changed ? "change" : "refresh"))) {
+      if (!changed) return json({ ok: true });
+      return busy();
+    }
+    await putRecord(env, key, { token, sandbox: !!sandbox, seen: today() });
+  }
+  return json({ ok: true });
+}
+
+async function registerVoip(env, request, { nodeId, token, sandbox, ts, sig }) {
+  if (!isNodeId(nodeId) || !hexToken(token)) return json({ error: "nodeId + token required" }, 400);
+  const gated = await registrationGate(env, request, nodeId);
+  if (gated) return gated;
+  if (!(await verifyReg(nodeId, token, ts, sig))) return json({ error: "unauthorized" }, 401);
+  const key = `voip:${nodeId}`;
+  const rec = await env.TOKENS.get(key, "json");
+  const tokens = withToken(tokenList(rec), { token, sandbox: !!sandbox }, 5);   // cap per identity
+  const changed = JSON.stringify(tokens) !== JSON.stringify(rec ? tokenList(rec) : []) || !!rec?.token;
+  if (changed || !isFresh(rec)) {
+    if (!(await takeBudget(env, !rec ? "new" : changed ? "change" : "refresh"))) {
+      if (!changed) return json({ ok: true, devices: tokens.length });
+      return busy();
+    }
+    await putRecord(env, key, { tokens, seen: today() });
+  }
+  return json({ ok: true, devices: tokens.length });
+}
+
+/// Real unregister: the device proves it holds the identity key (signature over `unregister-v1:<token>`,
+/// or `unregister-voip-v1:<token>` for a PushKit token — disjoint from every registration message),
+/// and its token is removed. Idempotent, and answers the same whether or not the token was there.
+async function unregisterDevice(env, request, { nodeId, token, ts, sig }, voip) {
+  const valid = voip ? hexToken(token) : (hexToken(token) || fcmToken(token));
+  if (!isNodeId(nodeId) || !valid) return json({ error: "nodeId + token required" }, 400);
+  const gated = await registrationGate(env, request, nodeId);
+  if (gated) return gated;
+  if (!(await verifyReg(nodeId, `${voip ? "unregister-voip-v1" : "unregister-v1"}:${token}`, ts, sig))) {
+    return json({ error: "unauthorized" }, 401);
+  }
+  if (voip) {
+    const key = `voip:${nodeId}`;
+    const rec = await env.TOKENS.get(key, "json");
+    const before = tokenList(rec);
+    const tokens = before.filter((t) => t.token !== token);
+    if (rec && tokens.length !== before.length) {
+      if (tokens.length) await putRecord(env, key, { tokens, seen: rec.seen });
+      else await env.TOKENS.delete(key);
+    }
+    return json({ ok: true });
+  }
+  const rec = await env.TOKENS.get(nodeId, "json");
+  const before = tokenList(rec);
+  const tokens = before.filter((t) => t.token !== token);
+  if (rec && tokens.length !== before.length) await putOrDelete(env, nodeId, tokens, rec.revokedWeb, rec.seen);
+  // The storage-owner nudge uses the same APNs token: stop it too.
+  const owner = await env.TOKENS.get(`owner:${nodeId}`, "json");
+  if (owner && owner.token === token) await env.TOKENS.delete(`owner:${nodeId}`);
+  return json({ ok: true });
+}
+
+/// Rows written before registrations expired have no TTL. The cron gives each one a clock (the full
+/// REG_TTL_SECONDS from now), at most `max` per run so it stays inside the write budget; a device in
+/// use renews its row long before that clock runs out, and an abandoned one finally goes. Rewrites the
+/// stored value byte for byte — it reads nothing but key names and the value it is re-putting.
+export async function stampLegacyExpiry(env, max = 150) {
+  let cursor, stamped = 0;
+  do {
+    const page = await env.TOKENS.list({ cursor });
+    cursor = page.list_complete ? undefined : page.cursor;
+    for (const k of page.keys) {
+      if (stamped >= max) return stamped;
+      if (k.expiration || k.name.startsWith("ledger:")) continue;
+      if (!(await takeBudget(env, "refresh"))) return stamped;
+      const raw = await env.TOKENS.get(k.name);
+      if (raw == null) continue;
+      await env.TOKENS.put(k.name, raw, { expirationTtl: REG_TTL_SECONDS });
+      stamped++;
+    }
+  } while (cursor);
+  return stamped;
+}
+
 // ---- APNs failure reporting ----
 // Every send site checked `res.ok` and then threw the answer away, so a push that APNs refused was
 // indistinguishable from one it delivered — from the worker, from the device, from anywhere. APNs
@@ -569,19 +820,19 @@ function rateLimited(env, request, bucket, limit = 60, target = null) {
 // InvalidProviderToken …), which is exactly the thing needed to tell "this one token is stale" apart
 // from "no push has worked for anyone since the credentials changed". `wrangler tail` surfaces it.
 /// FCM registration tokens: URL-safe base64 plus `:` and `-`, ~150-200 chars in practice.
-const fcmToken = (t) => /^[A-Za-z0-9_:\-]{50,4096}$/.test(t || "");
+const fcmToken = (t) => typeof t === "string" && /^[A-Za-z0-9_:\-]{100,512}$/.test(t);
 
 /// Drop the given tokens from a node's list (a token the provider reported dead).
 async function pruneTokens(env, nodeId, dead) {
   const rec = await env.TOKENS.get(nodeId, "json");
   const keep = (rec?.tokens || []).filter((t) => !dead.includes(t.token));
-  await putOrDelete(env, nodeId, keep, rec?.revokedWeb);
+  await putOrDelete(env, nodeId, keep, rec?.revokedWeb, rec?.seen);
 }
 
 /// Write a node's record, or delete it when nothing is left to remember — no tokens AND no revoked
 /// browsers (that list must outlive the last token, or a revoked browser could simply file again).
-async function putOrDelete(env, nodeId, tokens, revokedWeb) {
-  if (tokens.length || (revokedWeb && revokedWeb.length)) await env.TOKENS.put(nodeId, JSON.stringify(webRecord(tokens, revokedWeb)));
+async function putOrDelete(env, nodeId, tokens, revokedWeb, seen) {
+  if (tokens.length || (revokedWeb && revokedWeb.length)) await putRecord(env, nodeId, webRecord(tokens, revokedWeb, seen));
   else await env.TOKENS.delete(nodeId);
 }
 
@@ -605,6 +856,7 @@ async function putOrDelete(env, nodeId, tokens, revokedWeb) {
 // once — a revoked browser can still be rung: it learns that something happened, nothing else.
 // A registration also lapses on its own (WEB_REG_TTL_SECS; a live browser renews it each visit).
 const WEB_REG_TTL_SECS = 30 * 24 * 3600;
+const WEB_RENEW_SECS = 7 * 24 * 3600;   // a live browser renews at most weekly
 const WEB_REVOKED_MAX = 64;   // revoked browsers remembered per account (newest kept)
 const CRED_DOMAIN = new TextEncoder().encode("haven-device-cred-v1");   // core/haven-p2p/src/device.rs
 const WEB_MARK = new Uint8Array([0xf0, 0x9f, 0x8c, 0x90, 0x20]);        // "🌐 " — webpolicy::WEB_DEVICE_MARK
@@ -661,40 +913,50 @@ async function registerWeb(env, { nodeId, token, ts, sig, deviceId, cred, credSi
     return json({ error: "unauthorized" }, 401);
   }
   const now = Math.floor(Date.now() / 1000);
-  const rec = (await env.TOKENS.get(nodeId, "json")) || { tokens: [] };
+  const existing = await env.TOKENS.get(nodeId, "json");
+  const rec = existing || { tokens: [] };
   // The account has revoked this browser: its credential is still a valid signature, and is no
   // longer the account's word.
   if ((rec.revokedWeb || []).includes(named)) return json({ error: "unauthorized" }, 401);
   const before = rec.tokens || [];
   const same = before.find((t) => t.platform === "web" && t.token === token && t.device === named);
-  // Renewing an unchanged registration costs a KV write only once a day (see /register).
-  if (same && same.exp - now > WEB_REG_TTL_SECS - 86400) return json({ ok: true, devices: before.length });
+  // Renewing an unchanged registration costs a KV write only once a week (see /register).
+  if (same && same.exp - now > WEB_REG_TTL_SECS - WEB_RENEW_SECS) return json({ ok: true, devices: before.length });
   // One endpoint per browser: a new subscription replaces that device's old one.
   const tokens = before.filter((t) => t.token !== token && !(t.platform === "web" && t.device === named));
   tokens.push({ token, platform: "web", device: named, exp: now + WEB_REG_TTL_SECS });
   if (tokens.length > 10) tokens.splice(0, tokens.length - 10);
-  await env.TOKENS.put(nodeId, JSON.stringify(webRecord(tokens, rec.revokedWeb)));
+  if (!(await takeBudget(env, !existing ? "new" : same ? "refresh" : "change"))) {
+    if (same) return json({ ok: true, devices: before.length });   // a renewal can wait; the old one still has days left
+    return busy();
+  }
+  await putRecord(env, nodeId, webRecord(tokens, rec.revokedWeb, today()));
   return json({ ok: true, devices: tokens.length });
 }
 
 /// A node's record: its tokens, plus the browsers its account has revoked (only when there are any,
 /// so a record with none is byte-identical to what it always was).
-function webRecord(tokens, revokedWeb) {
-  return revokedWeb && revokedWeb.length ? { tokens, revokedWeb } : { tokens };
+function webRecord(tokens, revokedWeb, seen) {
+  const rec = revokedWeb && revokedWeb.length ? { tokens, revokedWeb } : { tokens };
+  if (Number.isFinite(seen)) rec.seen = seen;
+  return rec;
 }
 
 /// The account revokes a browser. Signed by the ACCOUNT key (the node id), like a phone's
 /// registration — a browser cannot do this to another browser, and nobody can do it to an account
 /// that is not theirs. Idempotent, and answers the same whether or not the device was registered.
-async function unregisterWeb(env, { nodeId, deviceId, ts, sig }) {
+async function unregisterWeb(env, request, { nodeId, deviceId, ts, sig }) {
+  const gated = await registrationGate(env, request, nodeId);
+  if (gated) return gated;
   const device = String(deviceId || "").toLowerCase();
   if (!nodeId || !/^[0-9a-f]{64}$/.test(device)) return json({ error: "nodeId + deviceId required" }, 400);
   if (!(await verifyReg(nodeId, `webpush-revoke-v1:${device}`, ts, sig))) return json({ error: "unauthorized" }, 401);
   const rec = (await env.TOKENS.get(nodeId, "json")) || { tokens: [] };
   const tokens = (rec.tokens || []).filter((t) => !(t.platform === "web" && t.device === device));
   const revokedWeb = [...(rec.revokedWeb || []).filter((d) => d !== device), device].slice(-WEB_REVOKED_MAX);
-  const next = JSON.stringify(webRecord(tokens, revokedWeb));
-  if (next !== JSON.stringify(webRecord(rec.tokens || [], rec.revokedWeb))) await env.TOKENS.put(nodeId, next);
+  if (JSON.stringify(webRecord(tokens, revokedWeb)) !== JSON.stringify(webRecord(rec.tokens || [], rec.revokedWeb))) {
+    await putRecord(env, nodeId, webRecord(tokens, revokedWeb, rec.seen));
+  }
   return json({ ok: true });
 }
 

@@ -117,6 +117,7 @@ fn print_help() {
          HAVEN FABRIC / iroh DERP (default ON for local-disk — replaces n0 when members use your link):\n  \
          --derp                    force-enable embedded iroh-relay (default on for --local)\n  \
          --no-derp                 disable embedded DERP (n0 remains the only NAT fallback)\n  \
+         --derp-open               let ANY node id use DERP and the call hairpin (default: circle members only)\n  \
          --derp-bind <addr>        local iroh-relay bind (default 127.0.0.1:3340)\n  \
          --derp-url <https://…>    public HTTPS URL for DERP (defaults to media front-door URL)\n  \
          PATH PROXY (default ON with HTTP — one origin routes by path):\n  \

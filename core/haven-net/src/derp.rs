@@ -23,6 +23,7 @@ use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{anyhow, Context, Result};
+use crate::members::Gate;
 use iroh_relay::server::{
     Access, AccessControl, ClientRateLimit, ClientRequest, ConnectionId, RelayConfig as IrohRelayConfig,
     Server, ServerConfig,
@@ -37,10 +38,12 @@ pub const MAX_DERP_CONNS_PER_ENDPOINT: usize = 8;
 pub const DERP_CLIENT_BYTES_PER_SEC: u32 = 8 * 1024 * 1024;
 pub const DERP_CLIENT_BURST_BYTES: u32 = 16 * 1024 * 1024;
 
-/// Admission for the embedded DERP: anyone who reaches the front door may connect (membership is
-/// not checked here — see the module notes), but within connection caps.
+/// Admission for the embedded DERP: only node ids the relay serves (circle members and their
+/// devices, see [`crate::members`]) may connect — the handshake has already proven the client
+/// holds that node key — and within connection caps. A refused connection is closed with no record.
 #[derive(Debug, Default)]
 struct ConnCaps {
+    gate: Gate,
     /// (total connections, connections per endpoint id)
     held: Mutex<(usize, HashMap<iroh::EndpointId, usize>)>,
 }
@@ -71,7 +74,11 @@ impl ConnCaps {
 
 impl AccessControl for ConnCaps {
     async fn on_connect(&self, request: &ClientRequest) -> Access {
-        if self.admit(request.endpoint_id()) {
+        let id = request.endpoint_id();
+        if !self.gate.allows(&data_encoding::HEXLOWER.encode(id.as_bytes())) {
+            return Access::Deny { reason: Some("members only".into()) };
+        }
+        if self.admit(id) {
             Access::Allow
         } else {
             Access::Deny { reason: Some("busy".into()) }
@@ -126,6 +133,11 @@ pub struct DerpServer {
 impl DerpServer {
     /// Start the embedded iroh-relay when `cfg.enabled`.
     pub async fn spawn(cfg: &DerpConfig) -> Result<Option<Self>> {
+        Self::spawn_gated(cfg, Gate::Global).await
+    }
+
+    /// [`Self::spawn`] with an explicit membership [`Gate`].
+    pub async fn spawn_gated(cfg: &DerpConfig, gate: Gate) -> Result<Option<Self>> {
         if !cfg.is_enabled() {
             return Ok(None);
         }
@@ -134,12 +146,11 @@ impl DerpServer {
             .parse()
             .with_context(|| format!("invalid derp bind {}", cfg.bind))?;
 
-        // Plain HTTP; cloudflared / nginx supplies TLS. Access = any peer that can reach the front
-        // door (circle membership is enforced by who learns the URL via sealed announce — same
-        // trust model as n0 public relays, federated per circle), bounded by connection caps and
-        // a per-connection inbound rate so one stranger cannot monopolise the relay.
+        // Plain HTTP; cloudflared / nginx supplies TLS. Access = circle members and their devices
+        // only (the relay's own membership set, no extra token and nothing recorded), bounded by
+        // connection caps and a per-connection inbound rate so one member cannot monopolise it.
         let mut relay = IrohRelayConfig::new(bind);
-        relay.access = Arc::new(ConnCaps::default());
+        relay.access = Arc::new(ConnCaps { gate, ..ConnCaps::default() });
         let mut rate = ClientRateLimit::new(NonZeroU32::new(DERP_CLIENT_BYTES_PER_SEC).expect("nonzero"));
         rate.max_burst_bytes = NonZeroU32::new(DERP_CLIENT_BURST_BYTES);
         relay.limits.client_rx = Some(rate);
@@ -172,7 +183,7 @@ mod tests {
 
     #[test]
     fn derp_connection_caps_hold_and_release() {
-        let caps = ConnCaps::default();
+        let caps = ConnCaps { gate: Gate::Open, ..ConnCaps::default() };
         let a = iroh::SecretKey::from_bytes(&[1u8; 32]).public();
         let b = iroh::SecretKey::from_bytes(&[2u8; 32]).public();
         for _ in 0..MAX_DERP_CONNS_PER_ENDPOINT {
@@ -182,5 +193,46 @@ mod tests {
         assert!(caps.admit(b), "another endpoint is unaffected");
         caps.release(a);
         assert!(caps.admit(a), "a closed connection frees its slot");
+    }
+
+    fn request_from(seed: u8) -> (ClientRequest, String) {
+        let id = iroh::SecretKey::from_bytes(&[seed; 32]).public();
+        let parts = http::Request::new(()).into_parts().0;
+        let hex = data_encoding::HEXLOWER.encode(id.as_bytes());
+        (ClientRequest::new(id, iroh_relay::http::ProtocolVersion::V2, parts), hex)
+    }
+
+    #[tokio::test]
+    async fn only_members_may_connect_and_a_refusal_holds_no_slot() {
+        let (member, member_hex) = request_from(1);
+        let (stranger, _) = request_from(2);
+        let allowed = member_hex.clone();
+        let caps = ConnCaps {
+            gate: Gate::Fixed(Arc::new(move |p: &str| p == allowed)),
+            ..ConnCaps::default()
+        };
+        assert!(matches!(caps.on_connect(&member).await, Access::Allow));
+        assert!(matches!(caps.on_connect(&stranger).await, Access::Deny { .. }));
+        // many refused strangers hold nothing
+        for _ in 0..(MAX_DERP_CONNS_PER_ENDPOINT * 3) {
+            assert!(matches!(caps.on_connect(&stranger).await, Access::Deny { .. }));
+        }
+        assert_eq!(caps.held.lock().unwrap().0, 1, "only the member's connection is held");
+    }
+
+    #[tokio::test]
+    async fn the_default_gate_refuses_everyone_until_a_relay_is_hosted_or_the_operator_opts_out() {
+        let (req, hex) = request_from(9);
+        let caps = ConnCaps::default(); // Gate::Global
+        crate::members::set_global(None);
+        crate::members::set_open(false);
+        assert!(matches!(caps.on_connect(&req).await, Access::Deny { .. }));
+        crate::members::set_global(Some(Arc::new(move |p: &str| p == hex)));
+        assert!(matches!(caps.on_connect(&req).await, Access::Allow));
+        crate::members::set_global(None);
+        let (other, _) = request_from(10);
+        crate::members::set_open(true);
+        assert!(matches!(caps.on_connect(&other).await, Access::Allow), "operator opt-out");
+        crate::members::set_open(false);
     }
 }

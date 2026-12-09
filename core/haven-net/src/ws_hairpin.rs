@@ -25,10 +25,14 @@
 //! Pairing key: `session` + sorted(`peer`,`remote`). First arrival waits up to
 //! [`PAIR_TIMEOUT`]; second completes the pair. Drop unpaired slots on timeout.
 //!
-//! Auth is deliberately light: knowing the session id (from sealed call signaling) is the
-//! gate — same trust model as learning a DERP URL via frame 19. Shipped clients send no token,
-//! so none is required; instead every resource is bounded: the join's size and arrival time, the
-//! number of waiting and active pairs, each frame's size, and each pair's duration and volume.
+//! Auth: members only. The join carries `ts` (unix seconds) and `sig`, an Ed25519 signature by the
+//! `peer` node key over [`join_transcript`] (session, peer, remote, ts). The relay accepts it when
+//! the signature verifies, the timestamp is within five minutes, and `peer` is a circle member or
+//! device it serves ([`crate::members`]); it learns nothing it did not already hold and records
+//! nothing. Every resource is also bounded: the join's size and arrival time, the number of
+//! waiting and active pairs (overall and per member), each frame's size, idle time, throughput,
+//! and each pair's duration and volume. A relay whose operator opted out of the members-only
+//! check ([`crate::members::set_open`]) also accepts unsigned joins, as before.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -41,6 +45,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::{oneshot, Mutex};
 use tokio::time::timeout;
+
+use crate::members::Gate;
 
 /// How long the first peer waits for its remote before giving up.
 pub const PAIR_TIMEOUT: Duration = Duration::from_secs(90);
@@ -59,6 +65,68 @@ const MAX_PAIR_DURATION: Duration = Duration::from_secs(24 * 3600);
 /// Most bytes one paired hairpin may carry in each direction (many hours of HD video fit).
 const MAX_PAIR_BYTES: u64 = 32 * 1024 * 1024 * 1024;
 
+/// Most hairpins (waiting or piping) one member may hold at once.
+const MAX_PER_PEER: usize = 4;
+/// A paired hairpin that carries no frame in either direction for this long is closed.
+const PAIR_IDLE: Duration = Duration::from_secs(10 * 60);
+/// Sustained bytes per second one direction of a pair may carry (about 48 Mbit/s), burst 2 s of it.
+const PAIR_BYTES_PER_SEC: f64 = 6.0 * 1024.0 * 1024.0;
+/// How far a join's timestamp may be from the relay's clock.
+const JOIN_SKEW: u64 = 300;
+/// Domain tag of the join signature.
+const JOIN_DOMAIN: &[u8] = b"haven-hairpin-join-v1";
+
+/// The bytes a join signature covers: domain tag, then each field length-prefixed (so no choice of
+/// fields can be read as a different choice), then the timestamp.
+pub fn join_transcript(session: &str, peer: &str, remote: &str, ts: u64) -> Vec<u8> {
+    let mut t = Vec::with_capacity(JOIN_DOMAIN.len() + session.len() + peer.len() + remote.len() + 20);
+    t.extend_from_slice(JOIN_DOMAIN);
+    for f in [session, peer, remote] {
+        t.extend_from_slice(&(f.len() as u32).to_be_bytes());
+        t.extend_from_slice(f.as_bytes());
+    }
+    t.extend_from_slice(&ts.to_be_bytes());
+    t
+}
+
+/// Client half: the lowercase-hex `sig` for a join, signed with this node's Ed25519 node secret
+/// (`Identity::node_secret_bytes`, the key behind `peer`). `peer` must be the lowercase hex node id.
+pub fn join_signature(node_secret: &[u8; 32], session: &str, peer: &str, remote: &str, ts: u64) -> String {
+    use ed25519_dalek::{Signer, SigningKey};
+    let sig = SigningKey::from_bytes(node_secret).sign(&join_transcript(session, peer, remote, ts));
+    data_encoding::HEXLOWER.encode(&sig.to_bytes())
+}
+
+fn is_lower_hex64(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn verify_join(j: &Join, now: u64) -> bool {
+    use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+    if !is_lower_hex64(&j.peer) || j.ts.abs_diff(now) > JOIN_SKEW {
+        return false;
+    }
+    let Ok(pk) = data_encoding::HEXLOWER.decode(j.peer.as_bytes()) else { return false };
+    let Ok(pk): std::result::Result<[u8; 32], _> = pk.try_into() else { return false };
+    let Ok(vk) = VerifyingKey::from_bytes(&pk) else { return false };
+    let Ok(sig) = data_encoding::HEXLOWER.decode(j.sig.as_bytes()) else { return false };
+    let Ok(sig) = Signature::from_slice(&sig) else { return false };
+    vk.verify(&join_transcript(&j.session, &j.peer, &j.remote, j.ts), &sig).is_ok()
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+struct Join {
+    session: String,
+    peer: String,
+    remote: String,
+    token: String,
+    ts: u64,
+    sig: String,
+}
+
 /// WebSocket magic GUID (RFC 6455).
 const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
@@ -76,6 +144,26 @@ pub struct HairpinHub {
     inner: Mutex<HashMap<String, Waiting>>,
     /// Paired hairpins currently piping (see [`MAX_ACTIVE_PAIRS`]).
     active: std::sync::atomic::AtomicUsize,
+    /// Hairpins (waiting or piping) per member (see [`MAX_PER_PEER`]).
+    per_peer: std::sync::Mutex<HashMap<String, usize>>,
+}
+
+/// One member's claim on [`MAX_PER_PEER`]; released on drop.
+struct PeerSlot<'a> {
+    hub: &'a HairpinHub,
+    peer: String,
+}
+
+impl Drop for PeerSlot<'_> {
+    fn drop(&mut self) {
+        let mut m = self.hub.per_peer.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(n) = m.get_mut(&self.peer) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                m.remove(&self.peer);
+            }
+        }
+    }
 }
 
 /// One paired hairpin's claim on [`MAX_ACTIVE_PAIRS`]; released on drop.
@@ -90,6 +178,16 @@ impl Drop for ActivePair<'_> {
 impl HairpinHub {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    fn take_peer_slot(&self, peer: &str) -> Option<PeerSlot<'_>> {
+        let mut m = self.per_peer.lock().unwrap_or_else(|p| p.into_inner());
+        let n = m.entry(peer.to_string()).or_insert(0);
+        if *n >= MAX_PER_PEER {
+            return None;
+        }
+        *n += 1;
+        Some(PeerSlot { hub: self, peer: peer.to_string() })
     }
 
     fn pair_key(session: &str, a: &str, b: &str) -> String {
@@ -114,6 +212,7 @@ pub async fn handle_hairpin(
     head: &[u8],
     hub: Arc<HairpinHub>,
     http_token: &str,
+    gate: &Gate,
 ) -> Result<()> {
     if !is_websocket_upgrade(head) {
         write_http(
@@ -140,7 +239,9 @@ pub async fn handle_hairpin(
             return Err(e);
         }
     };
-    let (session, peer, remote, token) = parse_join(&join)?;
+    let joined = parse_join(&join)?;
+    let (session, peer, remote, token) =
+        (joined.session.clone(), joined.peer.to_lowercase(), joined.remote.clone(), joined.token.clone());
     if session.is_empty() || peer.is_empty() || remote.is_empty() {
         let _ = send_ws_text(&mut client, r#"{"ok":false,"err":"session, peer, remote required"}"#).await;
         let _ = send_ws_close(&mut client).await;
@@ -157,6 +258,18 @@ pub async fn handle_hairpin(
         let _ = send_ws_close(&mut client).await;
         bail!("self join");
     }
+    // Members only: a valid signature by `peer`'s node key, and `peer` is served by this relay. The
+    // refusal is the same whichever half failed, and nothing about it is kept.
+    if !matches!(gate, Gate::Open) && !(verify_join(&Join { peer: peer.clone(), ..joined }, unix_now()) && gate.allows(&peer)) {
+        let _ = send_ws_text(&mut client, r#"{"ok":false,"err":"members only"}"#).await;
+        let _ = send_ws_close(&mut client).await;
+        bail!("not a member");
+    }
+    let Some(_peer_slot) = hub.take_peer_slot(&peer) else {
+        let _ = send_ws_text(&mut client, r#"{"ok":false,"err":"busy"}"#).await;
+        let _ = send_ws_close(&mut client).await;
+        bail!("too many hairpins for one member");
+    };
     if !http_token.is_empty() {
         // Optional: if client sends token it must match; if omitted, session knowledge is enough.
         if !token.is_empty() && token != http_token {
@@ -411,22 +524,67 @@ async fn bipipe_ws(mut a: TcpStream, mut b: TcpStream) -> Result<()> {
     let aw = Arc::new(Mutex::new(aw));
     let bw = Arc::new(Mutex::new(bw));
 
+    // Shared by both directions: when a frame last crossed (for the idle watchdog).
+    let last = Arc::new(std::sync::atomic::AtomicU64::new(unix_now()));
     let a2b = {
         let aw = Arc::clone(&aw);
         let bw = Arc::clone(&bw);
-        async move { relay_one_way(&mut ar, bw, aw).await }
+        let last = Arc::clone(&last);
+        async move { relay_one_way(&mut ar, bw, aw, last).await }
     };
     let b2a = {
         let aw = Arc::clone(&aw);
         let bw = Arc::clone(&bw);
-        async move { relay_one_way(&mut br, aw, bw).await }
+        let last = Arc::clone(&last);
+        async move { relay_one_way(&mut br, aw, bw, last).await }
+    };
+    // Idle watchdog: a call carries media or at least keepalives, so a pair in which nothing has
+    // moved for [`PAIR_IDLE`] is dead and must not hold its slot. (A separate arm, not a read
+    // timeout: abandoning a half-read frame would corrupt the stream.)
+    let idle = {
+        let last = Arc::clone(&last);
+        async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                if unix_now().saturating_sub(last.load(std::sync::atomic::Ordering::Acquire)) >= PAIR_IDLE.as_secs() {
+                    return;
+                }
+            }
+        }
     };
 
     tokio::select! {
         r = a2b => { let _ = r; }
         r = b2a => { let _ = r; }
+        _ = idle => {}
     }
     Ok(())
+}
+
+/// Leaky-bucket pacing for one direction: burst of two seconds at the sustained rate.
+struct Pace {
+    per_sec: f64,
+    tokens: f64,
+    at: std::time::Instant,
+}
+
+impl Pace {
+    fn new(per_sec: f64) -> Self {
+        Self { per_sec, tokens: per_sec * 2.0, at: std::time::Instant::now() }
+    }
+
+    /// Charge `bytes`; how long the caller should pause before moving on.
+    fn wait_for(&mut self, bytes: usize) -> Duration {
+        let now = std::time::Instant::now();
+        self.tokens = (self.tokens + now.duration_since(self.at).as_secs_f64() * self.per_sec).min(self.per_sec * 2.0);
+        self.at = now;
+        self.tokens -= bytes as f64;
+        if self.tokens >= 0.0 {
+            Duration::ZERO
+        } else {
+            Duration::from_secs_f64(-self.tokens / self.per_sec)
+        }
+    }
 }
 
 /// `fwd` = write half toward the peer; `pong` = write half back to the reader side.
@@ -434,6 +592,7 @@ async fn relay_one_way<R, W, W2>(
     reader: &mut R,
     fwd: Arc<Mutex<W>>,
     pong: Arc<Mutex<W2>>,
+    last: Arc<std::sync::atomic::AtomicU64>,
 ) -> Result<()>
 where
     R: AsyncReadExt + Unpin,
@@ -441,11 +600,18 @@ where
     W2: AsyncWriteExt + Unpin,
 {
     let mut carried = 0u64;
+    let mut pace = Pace::new(PAIR_BYTES_PER_SEC);
     loop {
         // Volume bound: no single direction may carry more than many hours of one call's media.
         // (No idle timeout: a muted participant with the camera off may legitimately send nothing.)
         let (opcode, payload, _fin) = read_ws_frame_rw(reader).await?;
+        last.store(unix_now(), std::sync::atomic::Ordering::Release);
         carried = carried.saturating_add(payload.len() as u64);
+        // Throughput bound: slow the sender down (TCP back-pressure) rather than drop media.
+        let wait = pace.wait_for(payload.len());
+        if !wait.is_zero() {
+            tokio::time::sleep(wait).await;
+        }
         if carried > MAX_PAIR_BYTES {
             bail!("hairpin byte cap reached");
         }
@@ -528,30 +694,18 @@ async fn send_ws_frame_rw<W: AsyncWriteExt + Unpin>(
     Ok(())
 }
 
-fn parse_join(text: &str) -> Result<(String, String, String, String)> {
+fn parse_join(text: &str) -> Result<Join> {
     let v: serde_json::Value =
         serde_json::from_str(text).map_err(|e| anyhow!("join json: {e}"))?;
-    let session = v
-        .get("session")
-        .and_then(|x| x.as_str())
-        .unwrap_or("")
-        .to_string();
-    let peer = v
-        .get("peer")
-        .and_then(|x| x.as_str())
-        .unwrap_or("")
-        .to_string();
-    let remote = v
-        .get("remote")
-        .and_then(|x| x.as_str())
-        .unwrap_or("")
-        .to_string();
-    let token = v
-        .get("token")
-        .and_then(|x| x.as_str())
-        .unwrap_or("")
-        .to_string();
-    Ok((session, peer, remote, token))
+    let field = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    Ok(Join {
+        session: field("session"),
+        peer: field("peer"),
+        remote: field("remote"),
+        token: field("token"),
+        ts: v.get("ts").and_then(|x| x.as_u64()).unwrap_or(0),
+        sig: field("sig"),
+    })
 }
 
 #[cfg(test)]
@@ -603,13 +757,11 @@ mod tests {
 
     #[test]
     fn parse_join_ok() {
-        let (s, p, r, t) = parse_join(
-            r#"{"v":1,"session":"abc","peer":"aa","remote":"bb","token":"tok"}"#,
+        let j = parse_join(
+            r#"{"v":1,"session":"abc","peer":"aa","remote":"bb","token":"tok","ts":7,"sig":"cc"}"#,
         )
         .unwrap();
-        assert_eq!(s, "abc");
-        assert_eq!(p, "aa");
-        assert_eq!(r, "bb");
-        assert_eq!(t, "tok");
+        assert_eq!((j.session.as_str(), j.peer.as_str(), j.remote.as_str()), ("abc", "aa", "bb"));
+        assert_eq!((j.token.as_str(), j.ts, j.sig.as_str()), ("tok", 7, "cc"));
     }
 }

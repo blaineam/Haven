@@ -1709,6 +1709,7 @@ dependencies = [
  "ed25519-dalek",
  "flate2",
  "haven-p2p",
+ "http",
  "iroh",
  "iroh-relay",
  "libc",

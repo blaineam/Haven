@@ -123,6 +123,9 @@ pub struct PathRouterConfig {
     /// The web client to serve under `/app/`, or `None` (the default) for a relay that does not
     /// offer web access — then `/app/…` is a 404 like any unknown path.
     pub web_app: Option<Arc<crate::webbundle::WebBundle>>,
+    /// Who may join a call hairpin. Default: the hosted relay's circle members and devices (see
+    /// [`crate::members`]); refuses everyone until a relay is hosted in this process.
+    pub members: crate::members::Gate,
 }
 
 impl Default for PathRouterConfig {
@@ -133,6 +136,7 @@ impl Default for PathRouterConfig {
             derp_backend: "127.0.0.1:3340".into(),
             http_token: String::new(),
             web_app: None,
+            members: crate::members::Gate::Global,
         }
     }
 }
@@ -168,6 +172,7 @@ impl PathRouter {
             http_token,
             hairpin: Arc::new(HairpinHub::new()),
             web_app,
+            members: cfg.members.clone(),
         });
         let task = tokio::spawn(async move {
             // Connections live in a JoinSet owned by THIS task, so stopping the router (aborting
@@ -220,6 +225,7 @@ struct ProxyState {
     http_token: String,
     hairpin: Arc<HairpinHub>,
     web_app: Option<Arc<crate::webbundle::WebBundle>>,
+    members: crate::members::Gate,
 }
 
 impl ProxyState {
@@ -318,6 +324,7 @@ async fn handle_client(mut client: TcpStream, state: &ProxyState) -> Result<()> 
                 &head,
                 Arc::clone(&state.hairpin),
                 &state.http_token,
+                &state.members,
             )
             .await?;
         }

@@ -46,6 +46,12 @@ pub async fn run(cfg: Config, probation: bool) -> Result<bool> {
         seen.into_iter().collect()
     };
 
+    // DERP and the call hairpin serve circle members and their devices only, unless the operator
+    // explicitly opted out.
+    haven_net::members::set_open(cfg.derp_open);
+    if cfg.derp_open {
+        println!("⚠ --derp-open: DERP and the call hairpin accept ANY node id (not just circle members).");
+    }
     println!("▸ Haven relay starting (no logs are written).");
     // No circle ids or member counts: stdout of a service is a journal somewhere, and which
     // circles a relay serves (and how big they are) is exactly what it promises not to record.
@@ -294,6 +300,7 @@ pub async fn run(cfg: Config, probation: bool) -> Result<bool> {
                         derp_backend,
                         http_token: cfg.http_token.clone(),
                         web_app,
+                        members: haven_net::members::Gate::Global,
                     };
                     match haven_net::PathRouter::spawn(&rcfg).await {
                         Ok(Some(router)) => {

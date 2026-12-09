@@ -1983,6 +1983,7 @@ impl Engine {
         self.reconcile_superseded_circles(); // collapse any upgraded/duplicated circle at launch (LWW tombstone)
         self.fire_due_scheduled(); // flush anything overdue from while the app was closed
         self.purge_stale_relays().await; // erase relays inactive AND unseen > 7 days (config else survives)
+        self.migrate_media_names(); // files stored before names carried the kind (once, off-thread)
         self.maybe_weekly_media_sweep(); // orphaned media blobs (at most once a week; runs off-thread)
         self.enforce_local_limits(false); // #4 device-local age/size caps (throttled; no-op if both off)
         self.enforce_web_media_budget();
@@ -3874,6 +3875,42 @@ impl Engine {
         res
     }
 
+    /// Every non-synthetic media ref a live event, scheduled send or device pin names. Blocking
+    /// (`feed` re-opens every envelope).
+    fn all_media_refs(&self) -> Vec<String> {
+        let mut refs: Vec<String> = Vec::new();
+        for c in self.social.circles() {
+            for item in self.social.feed(c.id, now_ms(), None) {
+                refs.extend(item.media.iter().cloned());
+                for cm in &item.comments {
+                    refs.extend(cm.media.iter().cloned());
+                }
+            }
+        }
+        for s in &self.scheduled.lock().items {
+            refs.extend(s.media.iter().cloned());
+        }
+        refs.extend(self.prefs.lock().pinned_media.iter().cloned());
+        refs.retain(|r| !LocalMedia::is_synthetic(r));
+        refs
+    }
+
+    /// Automatic, lossless migration of stored media to kind-qualified file names: every file a live
+    /// ref points at that still carries its old bare-id name is moved (renamed, never rewritten) to
+    /// the qualified name. Runs once per install (a marker records it); anything it misses is moved
+    /// the first time it is read or swept.
+    fn migrate_media_names(self: &Arc<Self>) {
+        if self.media.names_migrated() {
+            return;
+        }
+        let me = self.clone();
+        crate::rt::spawn_blocking(move || {
+            let refs = me.all_media_refs();
+            me.media.adopt_legacy_names(refs.iter());
+            me.media.mark_names_migrated();
+        });
+    }
+
     /// Run the orphan sweep at most once a week (persisted stamp), kicked from startup.
     fn maybe_weekly_media_sweep(self: &Arc<Self>) {
         if !self.media.gc_due(7 * 24 * 3600) {
@@ -4008,6 +4045,7 @@ impl Engine {
         let p = self.prefs.lock();
         p.evicted_media.contains_key(reference)
             || p.evicted_media.contains_key(&LocalMedia::storage_name(reference))
+            || p.evicted_media.contains_key(&LocalMedia::legacy_storage_name(reference))
     }
 
     /// Last-known bytes of an evicted ref (for the "Download N" placeholder), by ref or storage name.
@@ -4016,6 +4054,7 @@ impl Engine {
         p.evicted_media
             .get(reference)
             .or_else(|| p.evicted_media.get(&LocalMedia::storage_name(reference)))
+            .or_else(|| p.evicted_media.get(&LocalMedia::legacy_storage_name(reference)))
             .copied()
     }
 
@@ -4037,6 +4076,9 @@ impl Engine {
         let mut p = self.prefs.lock();
         let mut changed = p.evicted_media.remove(reference).is_some();
         if p.evicted_media.remove(&LocalMedia::storage_name(reference)).is_some() {
+            changed = true;
+        }
+        if p.evicted_media.remove(&LocalMedia::legacy_storage_name(reference)).is_some() {
             changed = true;
         }
         if changed {
@@ -4446,6 +4488,8 @@ impl Engine {
             }
         }
         let pinned = self.pinned_names();
+        // Names are kind-qualified now; make sure nothing a live ref names is still under its old one.
+        self.media.adopt_legacy_names(self.all_media_refs().iter());
         let mut rows: Vec<MediaRow> = self
             .media
             .stored_blobs()

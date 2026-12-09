@@ -1373,11 +1373,11 @@ async fn resealed_media_opens_under_every_selected_circle_and_the_ref_never_chan
         assert_eq!(e.social.open_circle_media(cid.into(), after.clone()).as_deref(), Some(&bytes[..]), "opens under {cid}");
         assert_eq!(e.media.load(&e.social, cid, &r).as_deref(), Some(&bytes[..]), "load verifies under {cid}");
     }
-    // Same ref, same file name (the plaintext's sha-256), one file, no scratch left behind.
+    // Same ref, same file name (kind + the plaintext's sha-256), one file, no scratch left behind.
     assert_eq!(r, format!("img_{}", crate::localmedia::bare_id(&r)));
     let names: Vec<String> = std::fs::read_dir(paths.media_dir()).unwrap().flatten()
         .map(|d| d.file_name().to_string_lossy().into_owned()).collect();
-    assert_eq!(names, vec![crate::localmedia::bare_id(&r).to_string()]);
+    assert_eq!(names, vec![r.clone()]);
 }
 
 #[tokio::test]

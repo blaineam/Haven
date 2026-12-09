@@ -7,59 +7,6 @@ by dated waves (a batch of work committed together and rolled into the next buil
 
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
-## Unreleased
-
-- **Calls: media over the relay fallback is now sealed between the two peers.** When a call cannot
-  pair directly and falls back to the relay's WebSocket path, audio and video used to travel as
-  plain frames, so that relay (or a proxy in front of it) could hear and see the call. Each side now
-  sends 32 random bytes inside its sealed, signed offer or answer; frames are AES-256-GCM under an
-  HKDF key per direction with a rising counter. Apple, Android and desktop share one wire format and
-  one test vector. A peer on an older build sends no key, so it gets no relayed media. The normal
-  paths (direct and TURN) were already DTLS-SRTP with signalling sealed and signed.
-- **Desktop calls: the relayed-media counter no longer restarts after a relay reconnect.** On desktop the
-  sealing counter and the receive window were tied to the relay socket, so a reconnect mid-call started
-  again at 1 under the same key. They are now kept per call and peer until the call ends, as Apple and
-  Android already did; Apple and Android also rebuild their state only when the key itself changes
-  (a peer who leaves and re-joins). Tests on all three. A re-join by the same member now replaces its
-  parked relay socket at once instead of being refused for up to 90 seconds.
-- **One address check for announced relays.** A relay, DERP or TURN address learned from a circle
-  announcement is judged by one parser-based check in core (every numeric IPv4 spelling, mapped and
-  transition IPv6, private, shared-address, link-local and local names, user-info tricks, ports);
-  Apple and Android call it through the FFI. It applies to announcements only: a relay you typed in or
-  scanned keeps working on a LAN or Tailscale address, and an announced private address is ignored
-  unless this device already holds that exact URL for that relay.
-- **Smaller hardening.** The event id is bound to the content even when an event has fields this build
-  does not know. The relay has `--legacy-auth on|off` (`HAVEN_RELAY_LEGACY_AUTH`) for the older request
-  signature, on by default until it is planned to default off on 2027-03-01. Moving a stored http relay
-  address to https needs the relay's own answer, not just a reply. Stranger-writable relay lanes
-  reserve space atomically from an index instead of walking the disk per request. Notifications with no
-  timestamp are remembered 90 days and refused after 2027-03-01 (older senders only). Android keeps the
-  call Answer token across process restarts. The agent's QA identity override is tests only. A browser
-  tells the push worker when its notifications are turned off. The relay installer checks the release
-  signature without trusting the same-origin checksum.
-- **Report ledger: 90-day expiry is enforced twice.** Rows keep their key-value expiry, and the push
-  worker's cron now also deletes any `ledger:` row older than 90 days or with an unreadable time,
-  which removes rows written before the expiry existed. Tests added. The ledger gains no field.
-- **Public copy says what the code proves.** Server, relay-log, IP, call, membership, post-quantum and
-  music wording now names the mechanism; the audit sentence is dated from one source
-  (`web/data/claims.json`, set with `Scripts/stamp-audit-date.sh`). `Scripts/check-claims.mjs` and
-  `Scripts/claims-rules.json` fail CI on absolutes; `--release` refuses a stale date.
-
-### Terms and notices
-- **Terms of use, version 2, on every platform.** Everyone is shown the updated ground rules once and
-  asked to agree, on iPhone, iPad, Mac, Android, desktop and the web client. The summary now states
-  plainly that blocking stays on your device and that a report leaves only an anonymous note
-  (reported identity, category and date, never who reported) kept for up to 90 days, replacing a
-  sentence that said actions were logged permanently with who acted against whom. It also covers the
-  minimum age, calls and emergencies, and that Haven is provided as is. The full terms and the privacy
-  section live on the website (`/terms/#haven`, `/privacy/#haven`); `docs/TERMS.md` now only points there.
-- **Android now asks for agreement too.** A new first-launch screen with the same rules, shown again
-  whenever the terms version goes up, with nothing reachable behind it until you agree.
-- **Open source licenses** under Settings, About on every app, with the notice and license text for
-  everything Haven is built with. The list is generated from the lockfiles (`THIRD_PARTY_NOTICES.md`,
-  `Scripts/gen-third-party-notices.mjs`) and a CI check fails when a lockfile changes without it.
-- The ground rules on Apple are now translated like the rest of the app.
-
 ## 2.3.2 (2026-12-07)
 
 A security hardening release, from our own review of every app, the core and the relay. Nothing here
@@ -118,6 +65,56 @@ changes how circles, posts or calls work day to day.
 - **Dependencies and releases:** `serde_json` is updated (a stack-overflow advisory), key material is
   wiped on drop and no longer printed by Debug, Ed25519 signatures use strict verification, and CI now
   pins every action to a commit, runs `cargo-deny`, and publishes `SHA256SUMS` with build provenance.
+- **Calls: media over the relay fallback is now sealed between the two peers.** When a call cannot
+  pair directly and falls back to the relay's WebSocket path, audio and video used to travel as
+  plain frames, so that relay (or a proxy in front of it) could hear and see the call. Each side now
+  sends 32 random bytes inside its sealed, signed offer or answer; frames are AES-256-GCM under an
+  HKDF key per direction with a rising counter. Apple, Android and desktop share one wire format and
+  one test vector. A peer on an older build sends no key, so it gets no relayed media. The normal
+  paths (direct and TURN) were already DTLS-SRTP with signalling sealed and signed.
+- **Desktop calls: the relayed-media counter no longer restarts after a relay reconnect.** On desktop the
+  sealing counter and the receive window were tied to the relay socket, so a reconnect mid-call started
+  again at 1 under the same key. They are now kept per call and peer until the call ends, as Apple and
+  Android already did; Apple and Android also rebuild their state only when the key itself changes
+  (a peer who leaves and re-joins). Tests on all three. A re-join by the same member now replaces its
+  parked relay socket at once instead of being refused for up to 90 seconds.
+- **One address check for announced relays.** A relay, DERP or TURN address learned from a circle
+  announcement is judged by one parser-based check in core (every numeric IPv4 spelling, mapped and
+  transition IPv6, private, shared-address, link-local and local names, user-info tricks, ports);
+  Apple and Android call it through the FFI. It applies to announcements only: a relay you typed in or
+  scanned keeps working on a LAN or Tailscale address, and an announced private address is ignored
+  unless this device already holds that exact URL for that relay.
+- **Smaller hardening.** The event id is bound to the content even when an event has fields this build
+  does not know. The relay has `--legacy-auth on|off` (`HAVEN_RELAY_LEGACY_AUTH`) for the older request
+  signature, on by default until it is planned to default off on 2027-03-01. Moving a stored http relay
+  address to https needs the relay's own answer, not just a reply. Stranger-writable relay lanes
+  reserve space atomically from an index instead of walking the disk per request. Notifications with no
+  timestamp are remembered 90 days and refused after 2027-03-01 (older senders only). Android keeps the
+  call Answer token across process restarts. The agent's QA identity override is tests only. A browser
+  tells the push worker when its notifications are turned off. The relay installer checks the release
+  signature without trusting the same-origin checksum.
+- **Report ledger: 90-day expiry is enforced twice.** Rows keep their key-value expiry, and the push
+  worker's cron now also deletes any `ledger:` row older than 90 days or with an unreadable time,
+  which removes rows written before the expiry existed. Tests added. The ledger gains no field.
+- **Public copy says what the code proves.** Server, relay-log, IP, call, membership, post-quantum and
+  music wording now names the mechanism; the audit sentence is dated from one source
+  (`web/data/claims.json`, set with `Scripts/stamp-audit-date.sh`). `Scripts/check-claims.mjs` and
+  `Scripts/claims-rules.json` fail CI on absolutes; `--release` refuses a stale date.
+
+### Terms and notices
+- **Terms of use, version 2, on every platform.** Everyone is shown the updated ground rules once and
+  asked to agree, on iPhone, iPad, Mac, Android, desktop and the web client. The summary now states
+  plainly that blocking stays on your device and that a report leaves only an anonymous note
+  (reported identity, category and date, never who reported) kept for up to 90 days, replacing a
+  sentence that said actions were logged permanently with who acted against whom. It also covers the
+  minimum age, calls and emergencies, and that Haven is provided as is. The full terms and the privacy
+  section live on the website (`/terms/#haven`, `/privacy/#haven`); `docs/TERMS.md` now only points there.
+- **Android now asks for agreement too.** A new first-launch screen with the same rules, shown again
+  whenever the terms version goes up, with nothing reachable behind it until you agree.
+- **Open source licenses** under Settings, About on every app, with the notice and license text for
+  everything Haven is built with. The list is generated from the lockfiles (`THIRD_PARTY_NOTICES.md`,
+  `Scripts/gen-third-party-notices.mjs`) and a CI check fails when a lockfile changes without it.
+- The ground rules on Apple are now translated like the rest of the app.
 
 ### Known limits
 - Still open and tracked: per-member time-limited TURN credentials, members-only DERP, create-only

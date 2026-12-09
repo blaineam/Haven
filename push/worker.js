@@ -575,8 +575,10 @@ const REG_DEFAULT_NEW_PER_DAY = 200;    // new keys per UTC day, whole service
 const REG_DEFAULT_WRITES_PER_DAY = 300; // new + changed registrations per UTC day, whole service
 const REG_DEFAULT_RENEWALS_PER_DAY = 400; // renewals per UTC day: a reserve new/changed registrations cannot touch
 const REG_DEFAULT_LEGACY_PER_DAY = 150; // the cron's legacy-expiry stamping: its own allowance
-const REG_DEFAULT_NEW_PER_SOURCE = 10;  // new keys per source bucket per UTC day (5% of the default day)
-const REG_DEFAULT_WRITES_PER_SOURCE = 20; // new + changed per source bucket per UTC day
+const REG_DEFAULT_NEW_PER_SOURCE = 20;  // new keys per source bucket per UTC day (10% of the default day)
+const REG_DEFAULT_WRITES_PER_SOURCE = 40; // new + changed per source bucket per UTC day
+const REG_DEFAULT_NEW_PER_NET = 30;     // new keys per IPv6 /48 per UTC day (15% of the default day)
+const REG_DEFAULT_WRITES_PER_NET = 60;  // new + changed per IPv6 /48 per UTC day
 const REG_DEFAULT_WRITES_PER_NODE = 12; // new + changed per node id per UTC day
 const WEB_REG_TTL_SECS = 30 * 24 * 3600;
 const PLATFORMS = new Set(["ios", "macos", "android", "web"]);
@@ -635,11 +637,64 @@ function windowHit(map, key, limit, now = Date.now()) {
   return cur.n > limit;
 }
 
-/// The ephemeral source bucket (see above). Never the address, never stored by this worker.
-async function sourceBucket(request) {
-  const ip = request.headers.get("cf-connecting-ip") || "unknown";
-  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${ip}|${new Date().toISOString().slice(0, 10)}`));
-  return [...new Uint8Array(d).slice(0, 16)].map((b) => b.toString(16).padStart(2, "0")).join("");
+/// Expand an IPv6 text address to eight 16-bit groups (numbers), or null when it is not one. Accepts a
+/// `::` run, a dotted IPv4 tail and a `%zone` suffix.
+function ipv6Groups(text) {
+  let t = text.trim().replace(/^\[|\]$/g, "").split("%")[0].toLowerCase();
+  if (!t.includes(":")) return null;
+  const v4 = t.match(/(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+  if (v4) {
+    const o = v4.slice(1).map(Number);
+    if (o.some((n) => n > 255)) return null;
+    t = t.slice(0, v4.index) + ((o[0] << 8) | o[1]).toString(16) + ":" + ((o[2] << 8) | o[3]).toString(16);
+  }
+  const halves = t.split("::");
+  if (halves.length > 2) return null;
+  const parse = (h) => (h === "" ? [] : h.split(":"));
+  const head = parse(halves[0]);
+  const tail = halves.length === 2 ? parse(halves[1]) : [];
+  const fill = 8 - head.length - tail.length;
+  if (halves.length === 2 ? fill < 1 : fill !== 0) return null;
+  const all = [...head, ...Array(halves.length === 2 ? fill : 0).fill("0"), ...tail];
+  if (all.length !== 8 || !all.every((g) => /^[0-9a-f]{1,4}$/.test(g))) return null;
+  return all.map((g) => parseInt(g, 16));
+}
+
+/// What counts as ONE source. An IPv4 address is one source (as is). An IPv6 host owns a whole /64 (and
+/// often far more), so every address in the same /64 is the same source, and a /48 is the wider
+/// neighbourhood `net` that gets its own, larger cap. An IPv4-mapped IPv6 address is the IPv4 it maps.
+/// Returns { src, net } as plain strings (never stored): `net` is null for IPv4.
+export function sourceKeys(ip) {
+  const raw = String(ip || "unknown").trim();
+  const g = ipv6Groups(raw);
+  if (!g) return { src: `v4|${raw}`, net: null };
+  if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff) {
+    return { src: `v4|${g[6] >> 8}.${g[6] & 255}.${g[7] >> 8}.${g[7] & 255}`, net: null };
+  }
+  const hx = (a) => a.map((x) => x.toString(16)).join(":");
+  return { src: `v6|${hx(g.slice(0, 4))}`, net: `v6|${hx(g.slice(0, 3))}` };
+}
+
+/// SHA-256 of a message under the day's salt. The salt is HMAC(SOURCE_SALT, UTC date): a Worker secret
+/// (`wrangler secret put SOURCE_SALT`, optional) that never leaves the Worker, mixed with the date, so
+/// it rotates daily and the short tags below cannot be reversed by trying every IPv4 address. Without
+/// the secret the salt is the date alone (the tags still rotate daily and are never an address, but a
+/// reader of the day's counters could test guesses). Nothing here is written anywhere.
+async function saltedDigest(env, message) {
+  const day = new Date().toISOString().slice(0, 10);
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(String((env && env.SOURCE_SALT) || "haven-push-no-secret")),
+    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const daySalt = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`haven-push|${day}`)));
+  const hex = [...daySalt].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${hex}|${message}`)));
+}
+const toHex = (bytes) => [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+/// The ephemeral source bucket (see above): the salted hash of the source (IPv4 address, or IPv6 /64).
+/// Never the address, never stored by this worker.
+async function sourceBucket(request, env) {
+  const { src } = sourceKeys(request.headers.get("cf-connecting-ip"));
+  return toHex((await saltedDigest(env, src)).slice(0, 16));
 }
 
 /// Shape + SOURCE rate checks every registration-family route runs first. Returns a Response to
@@ -648,7 +703,7 @@ async function sourceBucket(request) {
 /// else's registration at 429 (see `chargeNode`, which every route calls after `verifyReg`).
 async function registrationGate(env, request, nodeId) {
   if (!isNodeId(nodeId)) return json({ error: "nodeId required" }, 400);
-  const bucket = await sourceBucket(request);
+  const bucket = await sourceBucket(request, env);
   if (windowHit(regSources, bucket, REG_PER_SOURCE)) return tooMany();
   if (env.REG_LIMITER) {
     try {
@@ -671,12 +726,13 @@ function chargeNode(nodeId) {
 ///   "renew"   a re-signing of an unchanged row: its own reserve, which "new" and "change" cannot touch
 ///             (and "refresh" is the old name of the same thing);
 ///   "legacy"  the cron stamping an expiry on an old row: its own allowance.
-/// `who` = { src, node } are short tags (a 32-bit slice of the ephemeral source bucket, of a node tag)
-/// that cap how much of the day ONE source or ONE node id may use for "new"/"change". Returns { ok, state }.
+/// `who` = { src, net, node } are short tags (a 32-bit slice of the salted source bucket, of the salted
+/// IPv6 /48, of a node tag) that cap how much of the day ONE source (an IPv4 address or an IPv6 /64),
+/// ONE IPv6 /48 or ONE node id may use for "new"/"change". Returns { ok, state }.
 export function budgetStep(state, kind, limits, day, who = {}) {
   const cur = state && state.day === day
-    ? { ...state, src: { ...(state.src || {}) }, node: { ...(state.node || {}) } }
-    : { day, fresh: 0, writes: 0, renew: 0, legacy: 0, src: {}, node: {} };
+    ? { ...state, src: { ...(state.src || {}) }, net: { ...(state.net || {}) }, node: { ...(state.node || {}) } }
+    : { day, fresh: 0, writes: 0, renew: 0, legacy: 0, src: {}, net: {}, node: {} };
   for (const k of ["fresh", "writes", "renew", "legacy"]) if (!Number.isFinite(cur[k])) cur[k] = 0;
   let ok;
   if (kind === "renew" || kind === "refresh") {
@@ -692,11 +748,16 @@ export function budgetStep(state, kind, limits, day, who = {}) {
       const used = cur.src[who.src] || { n: 0, w: 0 };
       ok = used.w < (limits.srcWrites ?? Infinity) && (!isNew || used.n < (limits.srcNew ?? Infinity));
     }
+    if (ok && who.net) {
+      const used = cur.net[who.net] || { n: 0, w: 0 };
+      ok = used.w < (limits.netWrites ?? Infinity) && (!isNew || used.n < (limits.netNew ?? Infinity));
+    }
     if (ok && who.node) ok = (cur.node[who.node] || 0) < (limits.nodeWrites ?? Infinity);
     if (ok) {
       cur.writes += 1;
       if (isNew) cur.fresh += 1;
       if (who.src) { const u = cur.src[who.src] || { n: 0, w: 0 }; cur.src[who.src] = { n: u.n + (isNew ? 1 : 0), w: u.w + 1 }; }
+      if (who.net) { const u = cur.net[who.net] || { n: 0, w: 0 }; cur.net[who.net] = { n: u.n + (isNew ? 1 : 0), w: u.w + 1 }; }
       if (who.node) cur.node[who.node] = (cur.node[who.node] || 0) + 1;
     }
   }
@@ -711,6 +772,8 @@ const budgetLimits = (env) => ({
   legacy: positive(env.REG_MAX_LEGACY_PER_DAY, REG_DEFAULT_LEGACY_PER_DAY),
   srcNew: positive(env.REG_MAX_NEW_PER_SOURCE, REG_DEFAULT_NEW_PER_SOURCE),
   srcWrites: positive(env.REG_MAX_WRITES_PER_SOURCE, REG_DEFAULT_WRITES_PER_SOURCE),
+  netNew: positive(env.REG_MAX_NEW_PER_NET, REG_DEFAULT_NEW_PER_NET),
+  netWrites: positive(env.REG_MAX_WRITES_PER_NET, REG_DEFAULT_WRITES_PER_NET),
   nodeWrites: positive(env.REG_MAX_WRITES_PER_NODE, REG_DEFAULT_WRITES_PER_NODE),
 });
 
@@ -721,13 +784,14 @@ export function resetRegistrationLimits() { regSources.clear(); regNodes.clear()
 /// Short, ephemeral tags for the per-source / per-node slices. A 32-bit slice of a hash that already
 /// rotates every UTC day: it cannot be turned back into an address or a node id, and it is dropped
 /// with the day's counters. `request` may be omitted (the cron has no source).
-async function budgetWho(request, nodeId) {
+async function budgetWho(env, request, nodeId) {
   const who = {};
-  if (request && request.headers.get("cf-connecting-ip")) who.src = (await sourceBucket(request)).slice(0, 8);
-  if (nodeId) {
-    const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`node|${nodeId}|${new Date().toISOString().slice(0, 10)}`));
-    who.node = [...new Uint8Array(d).slice(0, 4)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  if (request && request.headers.get("cf-connecting-ip")) {
+    const { src, net } = sourceKeys(request.headers.get("cf-connecting-ip"));
+    who.src = toHex((await saltedDigest(env, src)).slice(0, 4));
+    if (net) who.net = toHex((await saltedDigest(env, net)).slice(0, 4));
   }
+  if (nodeId) who.node = toHex((await saltedDigest(env, `node|${nodeId}`)).slice(0, 4));
   return who;
 }
 
@@ -757,27 +821,52 @@ export class RegistrationBudget {
     const { kind, limits, who } = await request.json();
     const num = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : 0);
     const lim = { fresh: num(limits?.fresh), writes: num(limits?.writes), renew: num(limits?.renew), legacy: num(limits?.legacy),
-      srcNew: num(limits?.srcNew) || Infinity, srcWrites: num(limits?.srcWrites) || Infinity, nodeWrites: num(limits?.nodeWrites) || Infinity };
+      srcNew: num(limits?.srcNew) || Infinity, srcWrites: num(limits?.srcWrites) || Infinity,
+      netNew: num(limits?.netNew) || Infinity, netWrites: num(limits?.netWrites) || Infinity, nodeWrites: num(limits?.nodeWrites) || Infinity };
     const tag = (v) => (typeof v === "string" && /^[0-9a-f]{8}$/.test(v) ? v : undefined);
     const prior = await this.state.storage.get("budget");
-    const r = budgetStep(prior, String(kind), lim, today(), { src: tag(who?.src), node: tag(who?.node) });
+    const r = budgetStep(prior, String(kind), lim, today(), { src: tag(who?.src), net: tag(who?.net), node: tag(who?.node) });
     await this.state.storage.put("budget", r.state);
     return new Response(JSON.stringify({ ok: r.ok }), { headers: { "content-type": "application/json" } });
   }
 }
 
+/// The filing stamp of a registration: `rts` is the client-signed time it was filed, `rseen` the time
+/// THIS worker received it (both in seconds). A removal is compared with `rts` (see `removalApplies`).
+const REG_STAMP_GRACE_SECS = 700;   // 2 x the 300 s signature window + margin
+const nowSecs = () => Math.floor(Date.now() / 1000);
+const stampFor = (ts) => ({ rts: Number(ts), rseen: nowSecs() });
+const withoutStamp = (t) => { const { rts, rseen, ...rest } = t; return rest; };   // eslint-disable-line no-unused-vars
+
+/// May a verified removal signed at `ts` remove this registration? Yes when it was signed no earlier
+/// than the registration was filed (the replay rule: a removal captured before the device filed again
+/// cannot remove the newer registration), when the registration carries no stamp (a row written before
+/// stamps; the 5-minute signature window is then its only bound), or when the registration was
+/// received more than REG_STAMP_GRACE_SECS ago. The last case is the clock rollback: a signature is
+/// only accepted within 300 s of this worker's clock, so a registration filed by a clock that ran
+/// fast carries a stamp at most 300 s ahead, and any removal signed later than the grace period after
+/// it was received is a genuine later action of the device, never a replay of something signed before.
+export function removalApplies(entry, ts, now = nowSecs()) {
+  if (entry.rts === undefined) return true;
+  if (Number(ts) >= Number(entry.rts)) return true;
+  const filedAt = Number.isFinite(entry.rseen) ? entry.rseen : Number(entry.rts);
+  return now - filedAt > REG_STAMP_GRACE_SECS;
+}
+
 /// Add `token` to a list, drop any older copy of it, and cap the list (oldest evicted).
-const withToken = (list, entry, cap) => {
+/// A renewal of a token that is already held keeps the stamp it had, so an unchanged launch stays free
+/// (no write), unless `refresh` (the row is being rewritten anyway, because its `seen` day went stale)
+/// or the held copy has no stamp yet (a row from before stamps: it gets one the first time the device
+/// is heard from with a valid signature). A token that was removed and files again gets a new stamp.
+const withToken = (list, entry, cap, refresh = false) => {
   const prev = list.find((t) => t.token === entry.token);
   const next = list.filter((t) => t.token !== entry.token);
-  // `rts` is the client-signed time this token was filed (see unregisterDevice). A renewal of a token
-  // that is already held keeps the stamp it had (so an unchanged launch stays free); a token that was
-  // removed and files again gets a new, later one. Rows written before this field have none.
-  if (prev) { entry = { ...entry }; if (prev.rts === undefined) delete entry.rts; else entry.rts = prev.rts; }
+  if (prev && prev.rts !== undefined && !refresh) { entry = { ...entry, rts: prev.rts }; if (prev.rseen !== undefined) entry.rseen = prev.rseen; else delete entry.rseen; }
   next.push(entry);
   if (next.length > cap) next.splice(0, next.length - cap);
   return next;
 };
+const sameBesidesStamps = (a, b) => JSON.stringify((a || []).map(withoutStamp)) === JSON.stringify((b || []).map(withoutStamp));
 const tokenList = (rec) => (rec ? (rec.tokens || (rec.token ? [{ token: rec.token, sandbox: rec.sandbox }] : [])) : []);
 /// A browser registration past its own `exp` is dead weight: drop it whenever the row is rewritten.
 const liveTokens = (list) => { const n = Math.floor(Date.now() / 1000); return list.filter((t) => t.platform !== "web" || t.exp > n); };
@@ -799,14 +888,16 @@ async function registerDevice(env, request, reg) {
   const rec = await env.TOKENS.get(nodeId, "json");
   // platform ("ios" | "macos") lets the push step pick alert+NSE (iOS) vs a silent
   // content-available push the macOS app decrypts in-process (macOS has no NSE).
-  const tokens = withToken(liveTokens(tokenList(rec)), { token, sandbox: !!sandbox, platform: platform || "ios", rts: Number(ts) }, 10);   // cap per identity
-  // Write only when the record changes, or when its `seen` day has gone stale (REG_REFRESH_DAYS).
-  // Every app launch re-registers, so an unconditional put spent a KV WRITE per launch per device for
-  // a byte-identical record — and the free tier allows just 1,000 writes/day. Reads are 100x cheaper.
+  const held = tokenList(rec).find((t) => t.token === token);
+  const tokens = withToken(liveTokens(tokenList(rec)), { token, sandbox: !!sandbox, platform: platform || "ios", ...stampFor(ts) }, 10, !isFresh(rec));   // cap per identity
+  // Write only when the record changes, or when its `seen` day has gone stale (REG_REFRESH_DAYS), or
+  // to give a token held from before stamps its first stamp. Every app launch re-registers, so an
+  // unconditional put spent a KV WRITE per launch per device for a byte-identical record — and the
+  // free tier allows just 1,000 writes/day. Reads are 100x cheaper. A stamp alone is not a change.
   const next = webRecord(tokens, rec?.revokedWeb);
-  const changed = JSON.stringify(next) !== JSON.stringify(webRecord(rec?.tokens || [], rec?.revokedWeb));
-  if (changed || !isFresh(rec)) {
-    if (!(await takeBudget(env, !rec ? "new" : changed ? "change" : "renew", await budgetWho(request, nodeId)))) {
+  const changed = !sameBesidesStamps(next.tokens, rec?.tokens || []) || JSON.stringify(next.revokedWeb || []) !== JSON.stringify(rec?.revokedWeb || []);
+  if (changed || !isFresh(rec) || (held && held.rts === undefined)) {
+    if (!(await takeBudget(env, !rec ? "new" : changed ? "change" : "renew", await budgetWho(env, request, nodeId)))) {
       if (!changed) return json({ ok: true, devices: tokens.length });   // a renewal can wait
       return busy();
     }
@@ -826,14 +917,16 @@ async function registerOwner(env, request, { nodeId, token, sandbox, ts, sig }) 
   const key = `owner:${nodeId}`;
   const cur = await env.TOKENS.get(key, "json");
   const changed = !cur || cur.token !== token || !!cur.sandbox !== !!sandbox;
-  if (changed || !isFresh(cur)) {
-    if (!(await takeBudget(env, !cur ? "new" : changed ? "change" : "renew", await budgetWho(request, nodeId)))) {
+  if (changed || !isFresh(cur) || (cur && cur.rts === undefined)) {
+    if (!(await takeBudget(env, !cur ? "new" : changed ? "change" : "renew", await budgetWho(env, request, nodeId)))) {
       if (!changed) return json({ ok: true });
       return busy();
     }
     const next = { token, sandbox: !!sandbox, seen: today() };
-    if (!cur || cur.token !== token) next.rts = Number(ts);   // a token filed (again): a new, later stamp
-    else if (cur.rts !== undefined) next.rts = cur.rts;       // a renewal keeps the one it had
+    // A token filed (again), a stale row being renewed, or one held from before stamps gets a fresh
+    // stamp; an unchanged, fresh row keeps the one it had.
+    if (!cur || cur.token !== token || cur.rts === undefined || !isFresh(cur)) Object.assign(next, stampFor(ts));
+    else { next.rts = cur.rts; if (cur.rseen !== undefined) next.rseen = cur.rseen; }
     await putRecord(env, key, next);
   }
   return json({ ok: true });
@@ -848,10 +941,11 @@ async function registerVoip(env, request, { nodeId, token, sandbox, ts, sig }) {
   if (nodeLimited) return nodeLimited;
   const key = `voip:${nodeId}`;
   const rec = await env.TOKENS.get(key, "json");
-  const tokens = withToken(tokenList(rec), { token, sandbox: !!sandbox, rts: Number(ts) }, 5);   // cap per identity
-  const changed = JSON.stringify(tokens) !== JSON.stringify(rec ? tokenList(rec) : []) || !!rec?.token;
-  if (changed || !isFresh(rec)) {
-    if (!(await takeBudget(env, !rec ? "new" : changed ? "change" : "renew", await budgetWho(request, nodeId)))) {
+  const held = tokenList(rec).find((t) => t.token === token);
+  const tokens = withToken(tokenList(rec), { token, sandbox: !!sandbox, ...stampFor(ts) }, 5, !isFresh(rec));   // cap per identity
+  const changed = !sameBesidesStamps(tokens, rec ? tokenList(rec) : []) || !!rec?.token;
+  if (changed || !isFresh(rec) || (held && held.rts === undefined)) {
+    if (!(await takeBudget(env, !rec ? "new" : changed ? "change" : "renew", await budgetWho(env, request, nodeId)))) {
       if (!changed) return json({ ok: true, devices: tokens.length });
       return busy();
     }
@@ -880,7 +974,7 @@ async function unregisterDevice(env, request, { nodeId, token, ts, sig }, voip) 
   }
   const nodeLimited = chargeNode(nodeId);
   if (nodeLimited) return nodeLimited;
-  const older = (t) => t.rts === undefined || Number(ts) >= Number(t.rts);   // filed no later than this removal was signed
+  const older = (t) => removalApplies(t, ts);   // see removalApplies: replay-safe, tolerant of a clock that stepped back
   if (voip) {
     const key = `voip:${nodeId}`;
     const rec = await env.TOKENS.get(key, "json");
@@ -1043,9 +1137,9 @@ async function registerWeb(env, request, { nodeId, token, ts, sig, deviceId, cre
   if (same && same.exp - now > WEB_REG_TTL_SECS - WEB_RENEW_SECS) return json({ ok: true, devices: before.length });
   // One endpoint per browser: a new subscription replaces that device's old one.
   const tokens = liveTokens(before).filter((t) => t.token !== token && !(t.platform === "web" && t.device === named));
-  tokens.push({ token, platform: "web", device: named, exp: now + WEB_REG_TTL_SECS, rts: same ? same.rts : Number(ts) });
+  tokens.push({ token, platform: "web", device: named, exp: now + WEB_REG_TTL_SECS, ...stampFor(ts) });   // a renewal write refreshes the stamp
   if (tokens.length > 10) tokens.splice(0, tokens.length - 10);
-  if (!(await takeBudget(env, !existing ? "new" : same ? "renew" : "change", await budgetWho(request, nodeId)))) {
+  if (!(await takeBudget(env, !existing ? "new" : same ? "renew" : "change", await budgetWho(env, request, nodeId)))) {
     if (same) return json({ ok: true, devices: before.length });   // a renewal can wait; the old one still has days left
     return busy();
   }
@@ -1086,7 +1180,7 @@ async function unregisterWeb(env, request, body) {
   const tokens = (rec.tokens || []).filter((t) => !(t.platform === "web" && t.device === device));
   const revokedWeb = [...(rec.revokedWeb || []).filter((d) => d !== device), device].slice(-WEB_REVOKED_MAX);
   if (JSON.stringify(webRecord(tokens, revokedWeb)) !== JSON.stringify(webRecord(rec.tokens || [], rec.revokedWeb))) {
-    if (!(await takeBudget(env, "change", await budgetWho(request, nodeId)))) return busy();
+    if (!(await takeBudget(env, "change", await budgetWho(env, request, nodeId)))) return busy();
     await putRecord(env, nodeId, webRecord(tokens, revokedWeb, rec.seen));
   }
   return json({ ok: true });
@@ -1110,7 +1204,7 @@ async function unregisterWebSelf(env, request, { nodeId, deviceId, token, ts, si
   const rec = await env.TOKENS.get(nodeId, "json");
   const before = (rec && rec.tokens) || [];
   // As unregisterDevice: a removal signed before the browser filed again does not remove the newer one.
-  const tokens = before.filter((t) => !(t.platform === "web" && t.token === token && t.device === named && (t.rts === undefined || Number(ts) >= Number(t.rts))));
+  const tokens = before.filter((t) => !(t.platform === "web" && t.token === token && t.device === named && removalApplies(t, ts)));
   if (rec && tokens.length !== before.length) await putOrDelete(env, nodeId, tokens, rec.revokedWeb, rec.seen);
   return json({ ok: true });
 }

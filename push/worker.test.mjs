@@ -11,7 +11,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign as edSign } from 'node:crypto';
 
-import worker, { resetFlagBudgets, purgeLedger, resetRegistrationLimits, budgetStep, RegistrationBudget, stampLegacyExpiry } from './worker.js';
+import worker, { resetFlagBudgets, purgeLedger, resetRegistrationLimits, budgetStep, RegistrationBudget, stampLegacyExpiry, sourceKeys, removalApplies } from './worker.js';
 import { readFileSync } from 'node:fs';
 
 // ── fakes ────────────────────────────────────────────────────────────────────────────────────────
@@ -112,7 +112,8 @@ test('/register accepts a registration signed by the identity key and stores the
   assert.equal(body.devices, 1);
   const stored = await env.TOKENS.get(id.nodeId, 'json');
   assert.ok(Math.abs(stored.tokens[0].rts - now()) <= 2, 'the signed filing time is kept for replay protection');
-  delete stored.tokens[0].rts;
+  assert.ok(Math.abs(stored.tokens[0].rseen - now()) <= 2, 'and when this worker received it');
+  delete stored.tokens[0].rts; delete stored.tokens[0].rseen;
   assert.deepEqual(stored, { tokens: [{ token: TOKEN_A, sandbox: true, platform: 'macos' }], seen: Math.floor(Date.now() / 86400000) });
 });
 
@@ -1250,6 +1251,75 @@ test('one source cannot use up the day: its slice of new keys is small, other so
   assert.equal(ok.status, 200);
 });
 
+test('an IPv6 host is ONE source however many addresses it has: the /64 is the bucket (audit L1)', async () => {
+  const env = fakeEnv();
+  env.REG_MAX_NEW_PER_SOURCE = '3';
+  const results = [];
+  for (let i = 0; i < 8; i++) {
+    const id = identity(), ts = now();
+    // Eight different addresses inside the same /64.
+    results.push((await worker.fetch(post('/register', { nodeId: id.nodeId, token: TOKEN_A, ts, sig: id.sign(TOKEN_A, ts) }, `2001:db8:1:2:${i}:abcd::${i + 1}`), env)).status);
+  }
+  assert.deepEqual(results, [200, 200, 200, 503, 503, 503, 503, 503]);
+  assert.equal(env.TOKENS.map.size, 3);
+});
+
+test('many /64s inside one /48 share a wider cap, and a different /48 is untouched (audit L1)', async () => {
+  const env = fakeEnv();
+  env.REG_MAX_NEW_PER_SOURCE = '3'; env.REG_MAX_NEW_PER_NET = '5';
+  const results = [];
+  for (let i = 0; i < 8; i++) {
+    const id = identity(), ts = now();
+    results.push((await worker.fetch(post('/register', { nodeId: id.nodeId, token: TOKEN_A, ts, sig: id.sign(TOKEN_A, ts) }, `2001:db8:7:${i}::1`), env)).status);
+  }
+  assert.deepEqual(results, [200, 200, 200, 200, 200, 503, 503, 503], 'one /48 may take its larger slice and no more');
+  const id = identity(), ts = now();
+  assert.equal((await worker.fetch(post('/register', { nodeId: id.nodeId, token: TOKEN_A, ts, sig: id.sign(TOKEN_A, ts) }, '2001:db8:8::1'), env)).status, 200);
+});
+
+test('sourceKeys: IPv4 as is, IPv6 by /64 (and /48), IPv4-mapped IPv6 as the IPv4 it carries', () => {
+  assert.deepEqual(sourceKeys('203.0.113.7'), { src: 'v4|203.0.113.7', net: null });
+  const a = sourceKeys('2001:db8:1:2:3:4:5:6');
+  assert.deepEqual(a, { src: 'v6|2001:db8:1:2', net: 'v6|2001:db8:1' });
+  assert.deepEqual(sourceKeys('2001:0DB8:1:2::ffff'), a);
+  assert.deepEqual(sourceKeys('[2001:db8:1:2::1]'), a);
+  assert.deepEqual(sourceKeys('2001:db8:1:2::1%eth0'), a);
+  assert.notDeepEqual(sourceKeys('2001:db8:1:3::1'), a);
+  assert.deepEqual(sourceKeys('::ffff:203.0.113.7'), { src: 'v4|203.0.113.7', net: null });
+  assert.deepEqual(sourceKeys('::ffff:cb00:7107'), { src: 'v4|203.0.113.7', net: null });
+  assert.deepEqual(sourceKeys('::1'), { src: 'v6|0:0:0:0', net: 'v6|0:0:0' });
+  assert.equal(sourceKeys(null).src, 'v4|unknown');
+  assert.equal(sourceKeys('2001:db8::1::2').src, 'v4|2001:db8::1::2', 'garbage is one verbatim source, never a crash');
+});
+
+test('a shared IPv4 address (carrier-grade NAT, an office) keeps a slice big enough for ordinary installs (audit L1)', async () => {
+  const env = fakeEnv();
+  const results = [];
+  for (let i = 0; i < 22; i++) {
+    const id = identity(), ts = now();
+    results.push((await worker.fetch(post('/register', { nodeId: id.nodeId, token: TOKEN_A, ts, sig: id.sign(TOKEN_A, ts) }, '100.64.9.9'), env)).status);
+  }
+  assert.equal(results.filter((s) => s === 200).length, 20, 'twenty new installs a day from one shared address');
+  assert.deepEqual(results.slice(20), [503, 503]);
+  assert.ok(20 * 10 <= 200, 'and ten such sources are what it takes to use the default day, not one');
+});
+
+test('the source tags are salted with a Worker secret, so they cannot be reversed by trying every address (audit L1)', async () => {
+  const keys = async (salt) => {
+    const env = fakeEnv();
+    if (salt) env.SOURCE_SALT = salt;
+    const seen = [];
+    env.REG_LIMITER = { async limit({ key }) { seen.push(key); return { success: true }; } };
+    await worker.fetch(post('/register', { nodeId: identity().nodeId, token: TOKEN_A, ts: now(), sig: 'AA==' }, '203.0.113.77'), env);
+    return seen[0];
+  };
+  const [none, a, b, a2] = [await keys(null), await keys('secret-a'), await keys('secret-b'), await keys('secret-a')];
+  assert.match(a, /^[0-9a-f]{32}$/);
+  assert.equal(a, a2, 'stable within a day for one secret');
+  assert.notEqual(a, b);
+  assert.notEqual(a, none);
+});
+
 test('one node id cannot burn the change allowance by rotating tokens (per-node cap)', async () => {
   const env = fakeEnv();
   env.REG_MAX_WRITES_PER_NODE = '3';
@@ -1296,7 +1366,10 @@ test('budgetStep: separate allowances, per-source and per-node slices, and a fre
   r = budgetStep(st, 'legacy', limits, 100); assert.ok(r.ok); st = r.state;
   r = budgetStep(st, 'legacy', limits, 100); assert.ok(!r.ok, 'legacy allowance ceiling'); st = r.state;
   r = budgetStep(st, 'new', limits, 101, { src: 'aaaaaaaa', node: 'n1n1n1n1' }); assert.ok(r.ok, 'next day');
-  assert.deepEqual(r.state, { day: 101, fresh: 1, writes: 1, renew: 0, legacy: 0, src: { aaaaaaaa: { n: 1, w: 1 } }, node: { n1n1n1n1: 1 } });
+  r = budgetStep(null, 'new', { fresh: 9, writes: 9, netNew: 1 }, 7, { net: 'nnnnnnnn' }); assert.ok(r.ok);
+  r = budgetStep(r.state, 'new', { fresh: 9, writes: 9, netNew: 1 }, 7, { net: 'nnnnnnnn' }); assert.ok(!r.ok, 'a /48 gets only its slice of new keys');
+  r = budgetStep(null, 'new', limits, 101, { src: 'aaaaaaaa', node: 'n1n1n1n1' });
+  assert.deepEqual(r.state, { day: 101, fresh: 1, writes: 1, renew: 0, legacy: 0, src: { aaaaaaaa: { n: 1, w: 1 } }, net: {}, node: { n1n1n1n1: 1 } });
 });
 
 function fakeBudgetNamespace({ broken = false } = {}) {
@@ -1324,7 +1397,7 @@ test('the Durable Object budget holds only counters, and an unreachable one fail
   assert.equal((await register(env, identity(), TOKEN_A)).res.status, 503);
   const stored = JSON.stringify([...env.REG_BUDGET.storage.entries()]);
   assert.ok(!stored.includes(a.nodeId) && !stored.includes(TOKEN_A), 'no node id or token in the budget');
-  assert.deepEqual(Object.keys(env.REG_BUDGET.storage.get('budget')).sort(), ['day', 'fresh', 'legacy', 'node', 'renew', 'src', 'writes']);
+  assert.deepEqual(Object.keys(env.REG_BUDGET.storage.get('budget')).sort(), ['day', 'fresh', 'legacy', 'net', 'node', 'renew', 'src', 'writes']);
   for (const tag of [...Object.keys(env.REG_BUDGET.storage.get('budget').src), ...Object.keys(env.REG_BUDGET.storage.get('budget').node)]) assert.match(tag, /^[0-9a-f]{8}$/, 'only 32-bit slices of ephemeral hashes');
   assert.ok(!stored.includes('10.0.'), 'no address in the budget');
 
@@ -1623,6 +1696,85 @@ test('a renewal of a held token keeps its filing time, so an unchanged launch st
   await registerAt(env, id, TOKEN_A, now());
   assert.equal(env.TOKENS.writes.length, w, 'no write for an unchanged registration');
   assert.equal((await env.TOKENS.get(id.nodeId, 'json')).tokens[0].rts, t0);
+});
+
+test('removalApplies: replay-safe inside the grace period, tolerant of a clock that stepped back after it (audit L4)', () => {
+  const entry = { rts: 1000, rseen: 995 };
+  assert.ok(removalApplies(entry, 1000, 1010), 'signed no earlier than filed');
+  assert.ok(!removalApplies(entry, 990, 1010), 'signed before it was filed, just received: a replay');
+  assert.ok(!removalApplies(entry, 990, 995 + 700), 'still inside the grace period');
+  assert.ok(removalApplies(entry, 990, 995 + 701), 'past it, a removal signed "earlier" is a clock that stepped back, not a replay');
+  assert.ok(removalApplies({}, 5, 10), 'no stamp: bounded by the signature window only');
+  assert.ok(!removalApplies({ rts: 1000 }, 990, 1100), 'a stamp without a receive time uses the filing time');
+  assert.ok(removalApplies({ rts: 1000 }, 990, 1701), 'and the same grace period');
+});
+
+test('a device whose clock ran fast can still turn notifications off once the grace period has passed (audit L4)', async () => {
+  const env = fakeEnv();
+  const id = identity();
+  // Filed by a clock 4 minutes fast (inside the 5-minute window).
+  assert.equal(await registerAt(env, id, TOKEN_A, now() + 240), 200);
+  // The clock is corrected and the user switches notifications off straight away: signed "earlier"
+  // than the stored stamp, inside the grace period. Answered 200, row kept (indistinguishable from a replay).
+  assert.equal((await unregister(env, id, TOKEN_A, { ts: now() })).res.status, 200);
+  assert.deepEqual((await env.TOKENS.get(id.nodeId, 'json')).tokens.map((t) => t.token), [TOKEN_A]);
+  // Later (the registration was received 20 minutes ago) the same request removes it.
+  const rec = await env.TOKENS.get(id.nodeId, 'json');
+  rec.tokens[0].rseen -= 20 * 60;
+  env.TOKENS.map.set(id.nodeId, { value: JSON.stringify(rec), opts: { expirationTtl: TTL_120D } });
+  assert.equal((await unregister(env, id, TOKEN_A, { ts: now() })).res.status, 200);
+  assert.equal(await env.TOKENS.get(id.nodeId, 'json'), null, 'the removal is no longer ignored until the row expires');
+});
+
+test('the same tolerance covers PushKit tokens and the storage-owner row (audit L4)', async () => {
+  const env = fakeEnv();
+  const id = identity();
+  assert.equal(await registerAt(env, id, TOKEN_A, now() + 240, '/register-voip'), 200);
+  assert.equal(await registerAt(env, id, TOKEN_A, now() + 240, '/register-owner'), 200);
+  await unregister(env, id, TOKEN_A, { voip: true, ts: now() });
+  assert.ok(await env.TOKENS.get(`voip:${id.nodeId}`, 'json'), 'inside the grace period nothing is removed');
+  for (const key of [`voip:${id.nodeId}`, `owner:${id.nodeId}`]) {
+    const rec = await env.TOKENS.get(key, 'json');
+    if (rec.tokens) rec.tokens[0].rseen -= 1200; else rec.rseen -= 1200;
+    env.TOKENS.map.set(key, { value: JSON.stringify(rec), opts: { expirationTtl: TTL_120D } });
+  }
+  await unregister(env, id, TOKEN_A, { voip: true, ts: now() });
+  await unregister(env, id, TOKEN_A, { ts: now() });
+  assert.equal(await env.TOKENS.get(`voip:${id.nodeId}`, 'json'), null);
+  assert.equal(await env.TOKENS.get(`owner:${id.nodeId}`, 'json'), null);
+});
+
+test('a token held from before stamps gets one the first time its device is heard from, and a stamp is not a change (audit L4)', async () => {
+  const env = fakeEnv();
+  const id = identity();
+  env.TOKENS.map.set(id.nodeId, { value: JSON.stringify({ tokens: [{ token: TOKEN_A, sandbox: false, platform: 'ios' }], seen: Math.floor(Date.now() / 86400000) }), opts: { expirationTtl: TTL_120D } });
+  const w = env.TOKENS.writes.length;
+  assert.equal(await registerAt(env, id, TOKEN_A, now()), 200);
+  assert.equal(env.TOKENS.writes.length, w + 1, 'one write to add the stamp');
+  const rec = await env.TOKENS.get(id.nodeId, 'json');
+  assert.ok(Math.abs(rec.tokens[0].rts - now()) <= 2 && Math.abs(rec.tokens[0].rseen - now()) <= 2);
+  assert.equal(await registerAt(env, id, TOKEN_A, now()), 200);
+  assert.equal(env.TOKENS.writes.length, w + 1, 'and none after that');
+  // It was a renewal, not a change: it drew on the renewal reserve, not the new/changed allowance.
+  env.REG_MAX_WRITES_PER_DAY = '0';
+  const other = identity();
+  env.TOKENS.map.set(other.nodeId, { value: JSON.stringify({ tokens: [{ token: TOKEN_B }], seen: Math.floor(Date.now() / 86400000) }), opts: { expirationTtl: TTL_120D } });
+  assert.equal(await registerAt(env, other, TOKEN_B, now()), 200);
+  assert.ok((await env.TOKENS.get(other.nodeId, 'json')).tokens[0].rts, 'stamped even with no change allowance left');
+});
+
+test('a renewal that rewrites a stale row refreshes the stamp (audit L4)', async () => {
+  const env = fakeEnv();
+  const id = identity();
+  await registerAt(env, id, TOKEN_A, now() - 120);
+  const rec = await env.TOKENS.get(id.nodeId, 'json');
+  rec.seen = Math.floor(Date.now() / 86400000) - 60;
+  env.TOKENS.map.set(id.nodeId, { value: JSON.stringify(rec), opts: { expirationTtl: TTL_120D } });
+  const t1 = now();
+  assert.equal(await registerAt(env, id, TOKEN_A, t1), 200);
+  const after = (await env.TOKENS.get(id.nodeId, 'json')).tokens[0];
+  assert.equal(after.rts, t1);
+  assert.ok(Math.abs(after.rseen - now()) <= 2);
 });
 
 test('a browser-only row stores for 30 days, any other row for 120, and a revoked-browser list keeps the longer clock (audit F11)', async () => {

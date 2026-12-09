@@ -12,21 +12,15 @@
 #   haven-relay run --link "haven-relay://circle#...."   # paste the link the app shows you
 #   haven-relay run                                       # restart later: reuses the saved link
 #
-# THE CLASSIC WAY (--bucket): self-host a plain S3 bucket with `rclone serve s3` and point
-# Haven at it (needs a public IP / port-forward / VPS). Prefer a managed bucket (R2/B2/S3)?
-# You don't need this script — see README.md.
+# Want an S3-style store instead of the default local-disk mailbox? Run the same binary with
+# `haven-relay run --link <code> --s3` (rclone serve s3 on loopback, reached over Haven Net), or
+# `--rclone-remote <remote:path>` for another backend. Prefer a managed bucket (R2/B2/S3)? You
+# don't need this script -- see README.md.
 #
 # Usage:
-#   sh install.sh                       # install the haven-relay binary (recommended)
-#   sh install.sh --bucket [--native]   # classic rclone-serve-s3 bucket instead
-#   sh install.sh --bucket --port 8333 --dir ~/haven-bridge
+#   sh install.sh                       # install the haven-relay binary
 set -eu
 
-MODE=relay        # relay | bucket
-BUCKET_MODE=docker
-PORT=8333
-DATADIR="${HAVEN_BRIDGE_DIR:-$HOME/haven-bridge}"
-BUCKET=haven
 PREFIX="${PREFIX:-$HOME/.local/bin}"
 REPO="${HAVEN_RELAY_REPO:-blaineam/haven}"   # GitHub releases host the prebuilt binaries
 RELAY_DATA="${HAVEN_RELAY_DATA:-}"   # custom storage path for the relay (identity + sealed-blob store)
@@ -34,10 +28,6 @@ WANT_SERVICE=1                       # auto-set up start-on-restart (platform-de
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --bucket) MODE=bucket ;;
-    --native) BUCKET_MODE=native ;;
-    --port)   PORT="$2"; shift ;;
-    --dir)    DATADIR="$2"; shift ;;
     --store|--data) RELAY_DATA="$2"; shift ;;   # custom relay storage path (where sealed blobs live)
     --no-service)   WANT_SERVICE=0 ;;            # skip the auto-start setup
     --prefix) PREFIX="$2"; shift ;;
@@ -245,90 +235,7 @@ install_relay() {
   echo "═══════════════════════════════════════════════════════════════"
 }
 
-# ─────────────────────────────────────────────────────────────────────────────────────
-# THE CLASSIC WAY — self-host an S3 bucket with rclone serve s3.
-# ─────────────────────────────────────────────────────────────────────────────────────
-start_bucket() {
-  mkdir -p "$DATADIR/data/$BUCKET"   # the folder named '$BUCKET' IS the S3 bucket
-
-  CREDFILE="$DATADIR/.haven-bridge-creds"
-  if [ -f "$CREDFILE" ]; then
-    . "$CREDFILE"
-  else
-    AKEY="haven$(head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-    SKEY="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-    printf 'AKEY=%s\nSKEY=%s\n' "$AKEY" "$SKEY" > "$CREDFILE"
-    chmod 600 "$CREDFILE"
-  fi
-
-  echo "▸ Haven bucket (rclone serve s3 — MIT)  OS=$OS ARCH=$ARCH mode=$BUCKET_MODE"
-  echo "▸ Data dir: $DATADIR"
-
-  if [ "$BUCKET_MODE" = docker ]; then
-    command -v docker >/dev/null 2>&1 || { echo "✗ Docker not found. Re-run with --native."; exit 1; }
-    docker rm -f haven-bridge >/dev/null 2>&1 || true
-    # Loopback only unless HAVEN_BRIDGE_BIND names a tailnet/LAN address; fixed image release
-    # (override with HAVEN_RCLONE_IMAGE, ideally a digest); non-root, read-only, no capabilities.
-    RCLONE_AUTH_KEY="$AKEY,$SKEY" docker run -d --name haven-bridge --restart unless-stopped \
-      --log-driver none -e RCLONE_AUTH_KEY -e HOME=/tmp \
-      --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp:size=32m,mode=1777 \
-      --cap-drop ALL --security-opt no-new-privileges:true \
-      --memory 512m --cpus 1 --pids-limit 128 \
-      -p "${HAVEN_BRIDGE_BIND:-127.0.0.1}:$PORT:8333" -v "$DATADIR/data:/data" \
-      "${HAVEN_RCLONE_IMAGE:-rclone/rclone:1.69.1}" serve s3 /data --addr :8333 >/dev/null
-    echo "✓ rclone serve s3 running in Docker (container: haven-bridge, auto-restarts)."
-  else
-    BIN="$DATADIR/rclone"
-    if ! command -v rclone >/dev/null 2>&1 && [ ! -x "$BIN" ]; then
-      case "$OS-$ARCH" in
-        Linux-x86_64)  RC="linux-amd64"; RC_SHA="b00f00b3266c3764413afe599d3ec316f6f43b3e0ea8a0bc1d186d2133e46df7" ;;
-        Linux-aarch64) RC="linux-arm64"; RC_SHA="ee169016675e23a69d77240565133ff7dbc9b33d16fa8f7053d4af39f1eaeb78" ;;
-        Darwin-arm64)  RC="osx-arm64";   RC_SHA="e72dc90b70f4947a7b72b61bde4a4fbba5777b2874fb448951ffdde67ebd0ab7" ;;
-        Darwin-x86_64) RC="osx-amd64";   RC_SHA="4f5835733d52b818340f97b1fc0348a70461534d123363a183ca2b660219595a" ;;
-        *) echo "✗ No native rclone build for $OS-$ARCH. Use Docker (drop --native)."; exit 1 ;;
-      esac
-      echo "▸ Downloading rclone ($RC)…"
-      # A fixed release with its published SHA-256, not "current": what is run is what was checked.
-      curl -fsSL "https://downloads.rclone.org/v1.76.0/rclone-v1.76.0-${RC}.zip" -o "$DATADIR/rclone.zip"
-      [ "$(sha256_of "$DATADIR/rclone.zip")" = "$RC_SHA" ] || { rm -f "$DATADIR/rclone.zip"; fail "rclone download does not match its published checksum. Nothing was installed."; }
-      unzip -oj "$DATADIR/rclone.zip" '*/rclone' -d "$DATADIR" >/dev/null
-      rm -f "$DATADIR/rclone.zip"; chmod +x "$BIN"
-    fi
-    RCLONE="$(command -v rclone || echo "$BIN")"
-    # Credentials in the environment (rclone reads RCLONE_AUTH_KEY), not on the command line;
-    # output discarded (no log file).
-    RCLONE_AUTH_KEY="$AKEY,$SKEY" nohup "$RCLONE" serve s3 "$DATADIR/data" --addr ":$PORT" \
-      >/dev/null 2>&1 &
-    echo "✓ rclone serve s3 running natively (pid $!)."
-  fi
-
-  LANIP="$(ipconfig getifaddr en0 2>/dev/null || hostname -I 2>/dev/null | awk '{print $1}' || echo 127.0.0.1)"
-  cat <<EOF
-
-═══════════════════════════════════════════════════════════════
-✓ Your Haven bucket is live (rclone serve s3 — MIT, fully open source).
-
-Paste these into Haven → You → Advanced → Storage → Custom S3 bucket,
-then turn on "Volunteer as tribute":
-
-   Endpoint:    $LANIP:$PORT
-   Region:      us-east-1
-   Bucket:      $BUCKET
-   Access key:  $AKEY
-   Secret key:  $SKEY
-
-• For your circle to reach it from anywhere, expose the port (router
-  port-forward, Tailscale, or a small VPS). Everything stored is sealed.
-• Tip: the haven-relay binary needs NONE of this — no ports, no public host.
-  Re-run without --bucket to use it instead.
-═══════════════════════════════════════════════════════════════
-EOF
-}
-
 # Lets relay/install.test.mjs load the functions above without installing anything.
 [ "${HAVEN_INSTALL_SOURCE_ONLY:-}" = 1 ] && return 0
 
-case "$MODE" in
-  relay)  install_relay ;;
-  bucket) start_bucket ;;
-esac
+install_relay

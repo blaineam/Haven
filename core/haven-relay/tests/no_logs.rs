@@ -140,7 +140,6 @@ fn nothing_asks_for_a_log_file() {
     for extra in [
         "relay/docker/entrypoint.sh",
         "relay/docker/docker-compose.yml",
-        "relay/docker-compose.yml",
         "relay/setup-macos.sh",
         "relay/install.sh",
         "relay/haven-relay.service",

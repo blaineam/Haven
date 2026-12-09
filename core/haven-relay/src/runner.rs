@@ -914,6 +914,12 @@ fn start_rclone(cfg: &Config, addr: SocketAddr) -> Result<RcloneChild> {
         }
     };
 
+    // The source is handed to rclone as a positional argument: anything that reads as a flag, or
+    // carries control characters, is refused rather than interpreted.
+    if !rclone_source_ok(&source) {
+        return Err(anyhow!("refusing an rclone remote that starts with '-' or contains control characters"));
+    }
+
     // Stable per-relay S3 creds (the tunnel is the real auth; these just satisfy rclone). Derived
     // one-way from the seed under their own label — never a slice of the seed itself — and handed
     // over in the environment, not on the command line every local user can read.
@@ -937,6 +943,11 @@ fn start_rclone(cfg: &Config, addr: SocketAddr) -> Result<RcloneChild> {
 
     let child = cmd.spawn().map_err(|e| anyhow!("spawn rclone ({bin}): {e}"))?;
     Ok(RcloneChild(child))
+}
+
+/// May `source` be passed to rclone as its positional path/remote argument?
+fn rclone_source_ok(source: &str) -> bool {
+    !source.is_empty() && !source.starts_with('-') && !source.chars().any(|c| c.is_control())
 }
 
 /// rclone's S3 access key and secret for this relay: a keyed derivation of the seed with a domain
@@ -1163,5 +1174,30 @@ mod mesh_tests {
         h.abort();
         assert_eq!(c.get("b").copied(), Some(1), "taught sibling pulled on the kick: {c:?}");
         assert_eq!(c.get("a").copied(), Some(2), "the kick also wakes existing siblings: {c:?}");
+    }
+}
+
+#[cfg(test)]
+mod rclone_args_tests {
+    use super::*;
+
+    #[test]
+    fn rclone_source_cannot_be_read_as_a_flag() {
+        assert!(rclone_source_ok("mydrive:haven"));
+        assert!(rclone_source_ok("/home/me/.haven-relay/store"));
+        assert!(!rclone_source_ok("--config=/etc/shadow"));
+        assert!(!rclone_source_ok("-v"));
+        assert!(!rclone_source_ok(""));
+        assert!(!rclone_source_ok("remote:a\nb"));
+    }
+
+    #[test]
+    fn the_s3_listener_is_loopback_and_the_credentials_never_leave_the_environment() {
+        let src = include_str!("runner.rs");
+        let body = &src[src.find("fn start_rclone").unwrap()..src.find("fn rclone_source_ok").unwrap()];
+        assert!(body.contains(".env(\"RCLONE_AUTH_KEY\""), "credentials go in the environment");
+        assert!(!body.contains("--auth-key"), "never on the command line");
+        let call = &src[src.find("start_rclone(&cfg").unwrap()..];
+        assert!(call.contains("[127, 0, 0, 1]") || src.contains("SocketAddr::from(([127, 0, 0, 1], cfg.s3_port))"));
     }
 }

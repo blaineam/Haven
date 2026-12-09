@@ -44,7 +44,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          toolchain: stable
+          toolchain: 1.100.1
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -98,7 +98,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          toolchain: stable
+          toolchain: 1.100.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: core
@@ -123,18 +123,20 @@ jobs:
           node-version: 22
       - name: Install Chromium
         run: |
-          npm install --no-save --prefix "$RUNNER_TEMP/pw" playwright@1.65.2
-          "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium webkit
+          # From the committed lockfile (integrity hashes), install scripts off. To bump Playwright:
+          # edit tools/ci-node/playwright/package.json, run `npm install --package-lock-only` there.
+          npm ci --ignore-scripts --no-audit --no-fund --prefix tools/ci-node/playwright
+          tools/ci-node/playwright/node_modules/.bin/playwright install --with-deps chromium webkit
       - name: Page guards, storage, service worker, push worker, old-address forwarder, site verifier
         run: node --test web-client/storage.test.mjs web-client/sw.test.mjs web-client/hardening.test.mjs web-client/forwarder/forward.test.mjs push/worker.test.mjs Scripts/verify-web-site.test.mjs
       - name: Browser smoke
         env:
-          NODE_PATH: ${{ runner.temp }}/pw/node_modules
+          NODE_PATH: ${{ github.workspace }}/tools/ci-node/playwright/node_modules
         run: node web-client/smoke/engine.mjs core/target/debug/examples/web_primary_engine
       # And in WebKit: Safari refuses things Chromium lets through, and plays media its own way.
       - name: Browser smoke, in WebKit (linking through media)
         env:
-          NODE_PATH: ${{ runner.temp }}/pw/node_modules
+          NODE_PATH: ${{ github.workspace }}/tools/ci-node/playwright/node_modules
           SMOKE_BROWSER: webkit
           SMOKE_THROUGH: media
         run: node web-client/smoke/engine.mjs core/target/debug/examples/web_primary_engine
@@ -142,7 +144,7 @@ jobs:
       # own code and uses the relay's mailbox across origins (web-client/smoke/site.mjs).
       - name: Browser smoke, served by a web site
         env:
-          NODE_PATH: ${{ runner.temp }}/pw/node_modules
+          NODE_PATH: ${{ github.workspace }}/tools/ci-node/playwright/node_modules
           # Both engines' own logs: the page's are kept and printed only if the run fails.
           SMOKE_LOG: info
           HAVEN_SMOKE_LOG: info
@@ -151,7 +153,7 @@ jobs:
       # never showed a code in Safari).
       - name: Browser smoke, served by a web site, in WebKit
         env:
-          NODE_PATH: ${{ runner.temp }}/pw/node_modules
+          NODE_PATH: ${{ github.workspace }}/tools/ci-node/playwright/node_modules
           SMOKE_BROWSER: webkit
           SMOKE_LOG: info
           HAVEN_SMOKE_LOG: info
@@ -160,7 +162,7 @@ jobs:
       # phone: the names Safari refuses come from there, not from a relay on this machine.
       - name: Browser smoke, served by a web site, in WebKit, public rendezvous
         env:
-          NODE_PATH: ${{ runner.temp }}/pw/node_modules
+          NODE_PATH: ${{ github.workspace }}/tools/ci-node/playwright/node_modules
           SMOKE_BROWSER: webkit
           SMOKE_RENDEZVOUS: public
           SMOKE_LOG: info

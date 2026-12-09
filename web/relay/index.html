@@ -327,14 +327,13 @@ haven-relay run --config relay.json                         # everything from a 
 
         <!-- Classic S3 bucket -->
         <details class="tech">
-          <summary><span class="tag-tech">The classic way — self-host or rent an S3 bucket</span><span class="chev">›</span></summary>
+          <summary><span class="tag-tech">An S3 bucket — through haven-relay, or rented</span><span class="chev">›</span></summary>
           <div class="tbody">
-            <p>The original model: point Haven at any S3-compatible bucket. Spin one up locally with
-              <code>rclone serve s3</code> (rclone is MIT-licensed, one cross-platform binary):</p>
-            <div class="copywrap"><button class="copybtn" type="button">Copy</button><pre><code>curl -fsSL https://wemiller.com/apps/haven/relay/install.sh | sh -s -- --bucket          # Docker (any OS)
-# or, from the relay/ folder:
-sh install.sh --bucket            # Docker
-sh install.sh --bucket --native   # native rclone binary (no Docker)</code></pre></div>
+            <p>Want your sealed blobs behind the S3 API? Run <code>haven-relay</code> with
+              <code>--s3</code>: it starts <code>rclone serve s3</code> (MIT-licensed) on this machine's loopback
+              only, and your circle reaches it over Haven Net, so no port is exposed:</p>
+            <div class="copywrap"><button class="copybtn" type="button">Copy</button><pre><code>haven-relay run --link "…" --s3 --s3-port 8333
+haven-relay run --link "…" --rclone-remote myremote:path   # any other rclone backend</code></pre></div>
             <p style="margin-top:10px">Or rent a managed bucket — you still hold the keys, the provider only
               ever sees sealed blobs:</p>
             <ul>
@@ -342,10 +341,8 @@ sh install.sh --bucket --native   # native rclone binary (no Docker)</code></pre
               <li><b>Backblaze B2</b> — very cheap storage</li>
               <li><b>AWS S3</b> — the original</li>
             </ul>
-            <p style="margin-top:10px">Then in the app: <b>You → Advanced → Storage → Custom S3 bucket</b>,
-              paste the endpoint / bucket / keys, and turn on <b>“Volunteer as tribute.”</b> To reach it
-              from outside your home network, expose the port via a router port-forward, Tailscale, or a
-              small VPS — the traffic is already sealed, so plain HTTP is fine (HTTPS is nicer).</p>
+            <p style="margin-top:10px">For a rented bucket, then in the app: <b>You → Advanced → Storage → Custom S3 bucket</b>,
+              paste the endpoint / bucket / keys, and turn on <b>“Volunteer as tribute.”</b></p>
           </div>
         </details>
 

@@ -44,7 +44,7 @@ jobs:
 
       # The .xcodeproj is generated, not committed — same as every other Apple build path.
       - name: Install xcodegen
-        run: brew install xcodegen
+        run: Scripts/install-xcodegen.sh
 
       # xcodegen validates EVERY target in the spec, not just the one we intend to build, and
       # Haven/HavenMac/HavenNotificationService list `Generated/haven_ffi.swift` — the UniFFI

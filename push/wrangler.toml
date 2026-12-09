@@ -24,3 +24,34 @@ id = "f75250adedb9471d88756ecab9f3bc16"
 # type = "ratelimit"
 # namespace_id = "1001"
 # simple = { limit = 10, period = 60 }
+
+# Registration safety (audit M1). See "Registration limits" in README.md.
+#
+# Hard, cross-isolate per-source limit for /register, /register-voip, /register-owner, /unregister*.
+# The key the worker hands it is a 128-bit bucket of SHA-256(address + UTC date), never the address.
+# Needs wrangler 4.36 or newer. namespace_id: a positive integer string, unique in your Cloudflare
+# account. period may only be 10 or 60 seconds. Counters are per location and approximate; the
+# budget below is the hard stop.
+[[ratelimits]]
+name = "REG_LIMITER"
+namespace_id = "1002"
+
+  [ratelimits.simple]
+  limit = 30
+  period = 60
+
+# The daily budget: a Durable Object holding two counters and a date, nothing else. Without it the
+# worker falls back to per-isolate counters (weaker). SQLite-backed Durable Objects are available on
+# the Workers Free plan.
+[[durable_objects.bindings]]
+name = "REG_BUDGET"
+class_name = "RegistrationBudget"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RegistrationBudget"]
+
+# Optional: tune the daily ceilings (defaults 300 new keys, 600 registration writes per UTC day).
+# KV's free plan allows 1,000 writes a day in total, shared with token pruning and the ledger.
+# REG_MAX_NEW_PER_DAY = "300"
+# REG_MAX_WRITES_PER_DAY = "600"

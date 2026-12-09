@@ -148,6 +148,7 @@ final class AccountStore: ObservableObject {
     /// Wipe the identity and create a new one ("start over"). The old identity is archived to
     /// the history first, so it can still be rolled back to.
     func reset() {
+        PushManager.shared.unregisterAll(account: account)   // the old identity's device tokens leave the push relay
         Self.archive(account.secretSeed())
         Self.deleteSeed()
         let fresh = Account.generate()
@@ -888,6 +889,7 @@ final class AccountStore: ObservableObject {
     /// (local + iCloud-synced), all labels, locked circles, queued push, and all social state — then
     /// start fresh with a single blank identity. Unlike `reset()`, nothing here is recoverable.
     func factoryReset() {
+        PushManager.shared.unregisterAll(account: account)   // sign with the key while it still exists
         Self.deleteSeed()
         var delHist = Self.historyQuery()
         delHist[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny

@@ -541,10 +541,9 @@ jobs:
           RELEASE_NAME: ${{ steps.cfg.outputs.version_name }}
         run: |
           set -euo pipefail
-          command -v fastlane >/dev/null || sudo gem install fastlane -v 2.242.0 --no-document
+          Scripts/install-fastlane.sh   # Gemfile.lock: every gem pinned and checksummed
           aab="$(ls out/*.aab | head -n1)"
           args=(
-            --json_key_data "$SUPPLY_JSON_KEY_DATA"
             --package_name com.blaineam.haven
             --aab "$aab"
             --mapping android/app/build/outputs/mapping/release/mapping.txt
@@ -582,9 +581,8 @@ jobs:
           STATUS: ${{ steps.cfg.outputs.status }}
         run: |
           set -euo pipefail
-          command -v fastlane >/dev/null || sudo gem install fastlane -v 2.242.0 --no-document
-          fastlane supply \
-            --json_key_data "$SUPPLY_JSON_KEY_DATA" \
+          Scripts/install-fastlane.sh   # Gemfile.lock: every gem pinned and checksummed
+          BUNDLE_GEMFILE="$PWD/android/Gemfile" bundle exec fastlane supply \
             --package_name com.blaineam.haven \
             --track "$FROM_TRACK" \
             --track_promote_to "$TO_TRACK" \
@@ -682,14 +680,13 @@ jobs:
           VC: ${{ inputs.listing_only_version_code }}
         run: |
           set -euo pipefail
-          command -v fastlane >/dev/null || sudo gem install fastlane -v 2.242.0 --no-document
+          Scripts/install-fastlane.sh   # Gemfile.lock: every gem pinned and checksummed
           # default.txt is the per-locale what's-new; supply keys changelogs to the versionCode,
           # so stage each default.txt as <versionCode>.txt for the release being edited.
           for d in android/fastlane/metadata/android/*/changelogs; do
             [ -f "$d/default.txt" ] && cp "$d/default.txt" "$d/$VC.txt"
           done
           Scripts/supply-with-hold.sh \
-            --json_key_data "$SUPPLY_JSON_KEY_DATA" \
             --package_name com.blaineam.haven \
             --metadata_path android/fastlane/metadata/android \
             --version_code "$VC" \

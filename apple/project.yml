@@ -688,6 +688,8 @@ targets:
       - path: HavenApp/TurnCredentialPolicy.swift
       # Sealing of relayed call media between the two peers. CryptoKit only.
       - path: HavenApp/HairpinMediaCrypto.swift
+      # When the device registers with, renews at and removes itself from the push relay. Foundation only.
+      - path: HavenApp/PushRegistrationPolicy.swift
       - path: HavenLogicTests
     settings:
       base:

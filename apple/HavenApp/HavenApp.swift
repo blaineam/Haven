@@ -355,6 +355,8 @@ struct HavenApp: App {
                 // On screen → the mailbox poll stops using the aggressive idle stretch. Someone
                 // reading without tapping is not idle, they are waiting. See mailboxPollInterval.
                 FeedStore.shared.setForeground(true)
+                // Notifications turned off in Settings → leave the relay; on → renew a week-old registration.
+                PushManager.shared.syncAuthorization()
                 // Drain anything the NSE stashed while we were away. SharedInbox has always promised
                 // "next launch/foreground" and only ever delivered the launch half — so a message that
                 // arrived by push while backgrounded stayed invisible until the app was cold-started,

@@ -23,6 +23,7 @@ class HavenNetAuthorFlowTest {
     private val peer = "c3".repeat(32)
 
     @Before fun setUp() {
+        TestAnnouncePolicy.install()
         env.up()
         CircleSettings.init(env.ctx)
         HiddenStore.init(env.ctx)

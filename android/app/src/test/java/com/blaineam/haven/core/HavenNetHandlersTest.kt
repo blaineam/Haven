@@ -22,6 +22,7 @@ class HavenNetHandlersTest {
     private val circle = "c1members"
 
     @Before fun setUp() {
+        TestAnnouncePolicy.install()
         env.up()
         env.social.verifyHex = { "beef" }
         env.social.profileName = "Pat"

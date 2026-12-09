@@ -17,7 +17,13 @@ is free; the Worker is free to 100k req/day (~$5/mo at 10M). No third-party SDK,
 5. `wrangler deploy` → note the `https://haven-push.<you>.workers.dev` URL.
 
 ## API
-- `POST /register { nodeId, token, sandbox? }` — the app calls this with its APNs token.
+- `POST /register { nodeId, token, sandbox?, platform?, ts, sig }` — the app calls this with its APNs token.
+- `POST /unregister { nodeId, token, ts, sig }` and `POST /unregister-voip { nodeId, token, ts, sig }` — the
+  app calls these when notifications are turned off (or its identity is erased). `sig` is the identity
+  signature (the same one a registration uses) over `unregister-v1:<token>` / `unregister-voip-v1:<token>`,
+  so no registration signature can be replayed as one and nobody else can remove your token. The token is
+  removed; `/unregister` also stops the storage-owner nudge if it used the same token. Idempotent; answers
+  `{ok:true}` whether or not the token was there.
 - `POST /notify { nodeId, ciphertext }` — sender/mailbox calls this to wake an offline peer;
   `ciphertext` = base64 of the circle-sealed blob the NSE will decrypt.
 
@@ -109,16 +115,52 @@ next time its owner opens Haven with the switch on.
 2. In the worker, in memory only: a per-isolate source cap (6 per minute) that is discarded with the isolate.
 3. At the Cloudflare edge: `cloudflare-flag-ratelimit.json` is a ready-made rate-limiting ruleset (POST `/flag`, 3 per 10 s per source). The owner applies it in the dashboard (Security, WAF, Rate limiting rules) or through the Rulesets API; this repository never calls Cloudflare. Optionally also bind `FLAG_LIMITER` (see `wrangler.toml`).
 
+## Registration limits (audit M1)
+
+The registration routes are open to anyone who can make a key, so they are bounded. None of it stores an address.
+
+- **Shape.** Bodies over 40 KB, unknown `platform`, a node id that is not 64 lower-case hex digits, an APNs/PushKit token that is not 16-100 bytes of hex, or an FCM token outside 100-512 URL-safe characters are refused (4xx) before any signature work.
+- **Rate.** 30 requests a minute per source and 20 a minute per node id. The source is a *bucket*, the first 128 bits of SHA-256(address + UTC date): held only in the isolate's memory and handed to the Cloudflare rate-limit binding `REG_LIMITER` (which is what makes the limit hold across isolates). The address itself is never written anywhere by the worker, never put in KV, and the bucket changes every UTC day. Over the limit: `429`.
+- **Budget.** A hard ceiling per UTC day on new keys (default 300) and on registration writes (default 600), counted in the `RegistrationBudget` Durable Object, which stores two integers and a date, nothing else. Over the ceiling, or if the Durable Object cannot be reached, a *new* key is refused with `503` and the app retries on its next launch (fails closed: the key count can never grow without bound); a renewal of an existing row is skipped quietly. Renewals can only use half the daily writes, so new and changed registrations keep room. Without the Durable Object binding the worker falls back to per-isolate counters, which are weaker. A determined attacker with many sources can use up the day's new-key budget and delay *new* registrations until the next UTC day; existing devices keep working.
+- **Expiry.** Every registration row (`<node id>`, `voip:`, `owner:`) is written with a 120-day KV expiry. The row's `seen` field (a day number) records its last renewal. Apps re-register at every launch; the worker spends a write on an unchanged row only when `seen` is more than 30 days old, so a device opened at least every 90 days never expires, and an abandoned registration disappears by itself. The twice-daily cron gives rows written before this change an expiry too (150 per run, `stampLegacyExpiry`). `seen` is a coarse day number, never a time of day. Apple re-registers at launch and, at most weekly, on return to the foreground; Android on every launch and weekly on the same trigger; a browser on each visit.
+
+### Owner deploy steps for this change
+
+Everything is declared in `wrangler.toml`; deploy is one command. Nothing to click in the dashboard, no API call, no KV namespace or secret to add.
+
+```
+npm i -g wrangler@latest     # the rate-limit binding needs wrangler 4.36.0 or newer
+cd push
+wrangler deploy
+```
+
+What `wrangler deploy` creates from the config (checked against the Cloudflare docs, December 2026):
+
+- **Workers Rate Limiting binding** `REG_LIMITER`, the exact lines already in `wrangler.toml`:
+  ```toml
+  [[ratelimits]]
+  name = "REG_LIMITER"
+  namespace_id = "1002"
+
+    [ratelimits.simple]
+    limit = 30
+    period = 60
+  ```
+  `namespace_id` is a string holding a positive integer, unique within your Cloudflare account (change `1002` if another Worker already uses it). `period` can only be `10` or `60` seconds. Counters are per Cloudflare location and eventually consistent ("approximate"), which is why the budget below exists as the hard stop. The docs page does not list plan restrictions or a price for the binding; if `wrangler deploy` is ever refused for it, delete that block and redeploy: the worker then relies on its in-memory per-source and per-node limits and the daily budget.
+- **Durable Object** `REG_BUDGET` (class `RegistrationBudget`, migration `v1`, `new_sqlite_classes`). This is the SQLite-backed kind, which **is available on the Workers Free plan** (free limits: 100,000 requests and 100,000 rows written a day; this uses a few hundred). It holds two counters and a date. If you would rather not use it, delete the `[[durable_objects.bindings]]` and `[[migrations]]` blocks; the worker then counts per isolate only, which is weaker.
+
+The existing zone rule set `cloudflare-flag-ratelimit.json` (for `/flag`) stays **optional** and is independent of this. Optional tuning vars `REG_MAX_NEW_PER_DAY` and `REG_MAX_WRITES_PER_DAY` are commented in `wrangler.toml`. After deploying, `wrangler tail` should show no errors while an app launches, and `wrangler kv key list --binding TOKENS --prefix ledger:` still lists reports as before.
+
 ## What the worker stores, and for how long
 
 The worker is a serverless function with one key-value store. It holds nothing else.
 
 | Record | Contents | Lifetime |
 |---|---|---|
-| `<node id>` | the account's push tokens (APNs, FCM, Web Push endpoint), platform, sandbox flag, up to 10 per account; for browsers, the ids of revoked browsers (up to 64) | until the push service reports the token dead (APNs 410, FCM unregistered, Web Push 404/410), or the app unregisters it. Browser registrations also lapse after 30 days unless the browser renews them. Not given an age limit otherwise, see below. |
-| `voip:<node id>` | PushKit tokens, up to 5 per account | until APNs reports them dead |
-| `owner:<node id>` | one APNs token, for the twice-daily "re-mint your mailbox links" nudge | until APNs reports it dead |
-| `ledger:<time>:<tag>` | one report: the reported node id, the word "report", a category of at most 64 characters | **90 days**, then it is deleted |
+| `<node id>` | the account's push tokens (APNs, FCM, Web Push endpoint), platform, sandbox flag, up to 10 per account; for browsers, the ids of revoked browsers (up to 64) | until the app unregisters it (notifications turned off, identity erased), the push service reports it dead (APNs 410, FCM unregistered, Web Push 404/410), or 120 days pass without the app renewing it. Browser registrations also lapse after 30 days unless the browser renews them. |
+| `voip:<node id>` | PushKit tokens, up to 5 per account | until the app unregisters it, APNs reports it dead, or 120 days without a renewal |
+| `owner:<node id>` | one APNs token, for the twice-daily "re-mint your mailbox links" nudge | until the app unregisters it, APNs reports it dead, or 120 days without a renewal |
+| `ledger:<time>:<tag>` | one report: the reported node id, the word "report", a category of at most 64 characters. `<tag>` is the first 8 bytes of SHA-256(subject, action, category), made only from what the row already holds, so a replayed report lands on the same row; nothing derived from the reporter or the signature is kept (the signature is checked and discarded) | **90 days**, then it is deleted |
 
 Node ids are public keys. Nothing here carries an address, an email, a name or message content, and no
 source address is stored on any route. Tokens and node ids go to one place only: Apple's push service
@@ -136,8 +178,4 @@ notification is about; the sealed payload it forwards is unreadable to it.
 
 ### Token registry hygiene
 
-The registry has no blanket age limit on purpose. The worker writes a registration only when it
-changes (the free tier allows 1,000 writes a day, and every launch re-registers), so a store-level
-expiry would silently drop devices that are in daily use. Stale tokens leave through the push
-services' own dead-token answers, the 10-per-account cap and, for browsers, the account's revoke notice. A future
-change that wants an age limit must first make clients' renewals refresh the stored record.
+Registrations leave in four ways: the app unregisters (`/unregister`, `/unregister-voip`) when notifications are turned off or the identity is erased; the push service reports the token dead; the 10-per-account cap; or the 120-day expiry. Native apps send the unregister signed by the identity key and, if offline, retry on the next launch; when an identity is erased there is nothing left to sign a retry with, so an unsent unregister falls back to the 120-day expiry. Browsers have no unregister route yet: a browser that turns notifications off unsubscribes at its push service, and the worker drops the endpoint at the next ring (404/410) or when its 30-day registration lapses.

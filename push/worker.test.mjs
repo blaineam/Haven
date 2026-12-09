@@ -11,7 +11,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign as edSign } from 'node:crypto';
 
-import worker, { resetFlagBudgets, purgeLedger } from './worker.js';
+import worker, { resetFlagBudgets, purgeLedger, resetRegistrationLimits, budgetStep, RegistrationBudget, stampLegacyExpiry } from './worker.js';
 import { readFileSync } from 'node:fs';
 
 // ── fakes ────────────────────────────────────────────────────────────────────────────────────────
@@ -30,7 +30,13 @@ function fakeKV() {
     async put(k, v, opts) { writes.push({ k, v, opts }); m.set(k, { value: v, opts }); },
     async delete(k) { m.delete(k); },
     async list({ prefix = '', cursor } = {}) {
-      return { keys: [...m.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })), list_complete: true };
+      return {
+        keys: [...m.keys()].filter((k) => k.startsWith(prefix)).map((name) => {
+          const ttl = m.get(name).opts?.expirationTtl;
+          return ttl ? { name, expiration: Math.floor(Date.now() / 1000) + ttl } : { name };
+        }),
+        list_complete: true,
+      };
     },
   };
 }
@@ -39,6 +45,7 @@ const apnsKey = generateKeyPairSync('ec', { namedCurve: 'P-256' })
   .privateKey.export({ type: 'pkcs8', format: 'pem' });
 
 function fakeEnv() {
+  resetRegistrationLimits();
   return {
     TOKENS: fakeKV(),
     APNS_KEY: apnsKey,
@@ -104,7 +111,7 @@ test('/register accepts a registration signed by the identity key and stores the
   assert.equal(res.status, 200);
   assert.equal(body.devices, 1);
   assert.deepEqual(await env.TOKENS.get(id.nodeId, 'json'),
-    { tokens: [{ token: TOKEN_A, sandbox: true, platform: 'macos' }] });
+    { tokens: [{ token: TOKEN_A, sandbox: true, platform: 'macos' }], seen: Math.floor(Date.now() / 86400000) });
 });
 
 test('/register rejects a signature made by a different identity (token hijack)', async () => {
@@ -188,7 +195,8 @@ test('/register-voip and /register-owner also require the identity signature', a
     assert.equal(res.status, 200, path);
   }
   assert.deepEqual((await env.TOKENS.get(`voip:${id.nodeId}`, 'json')).tokens, [{ token: TOKEN_A, sandbox: false }]);
-  assert.deepEqual(await env.TOKENS.get(`owner:${id.nodeId}`, 'json'), { token: TOKEN_A, sandbox: false });
+  const owner = await env.TOKENS.get(`owner:${id.nodeId}`, 'json');
+  assert.deepEqual({ token: owner.token, sandbox: owner.sandbox }, { token: TOKEN_A, sandbox: false });
 });
 
 // ── /notify ──────────────────────────────────────────────────────────────────────────────────────
@@ -432,7 +440,7 @@ test('/flag cannot bury one subject under sybil reports', async () => {
   resetFlagBudgets();
   const env = fakeEnv();
   const subject = identity().nodeId;
-  for (let i = 0; i < 10; i++) await worker.fetch(post('/flag', signedFlag(identity(), subject, 'spam')), env);
+  for (let i = 0; i < 10; i++) await worker.fetch(post('/flag', signedFlag(identity(), subject, `spam${i}`)), env);
   assert.equal([...env.TOKENS.map.keys()].filter((k) => k.startsWith('ledger:')).length, 3);
   // another subject is unaffected
   await worker.fetch(post('/flag', signedFlag(identity(), identity().nodeId, 'spam')), env);
@@ -927,7 +935,7 @@ test('the account revokes a browser: its endpoint is dropped and its credential 
   const gone = stubApns(410);
   try { await send(env, '/notify', { nodeId: account.hex, ciphertext: 'c2VhbGVk' }); } finally { gone.restore(); }
   rec = await env.TOKENS.get(account.hex, 'json');
-  assert.deepEqual(rec, { tokens: [], revokedWeb: [d.dev.hex] }, 'remembered with no tokens left');
+  assert.deepEqual({ tokens: rec.tokens, revokedWeb: rec.revokedWeb }, { tokens: [], revokedWeb: [d.dev.hex] }, 'remembered with no tokens left');
   assert.equal((await send(env, '/register', webReg(account, d))).res.status, 401);
   // …and a phone of the same account registering.
   const ts = now();
@@ -948,7 +956,7 @@ test('revoking a browser that never registered still bars it, and an account wit
   // A phone-only account's record keeps its old shape exactly.
   const phone = identity();
   await register(env, phone, TOKEN_A);
-  assert.deepEqual(Object.keys(await env.TOKENS.get(phone.nodeId, 'json')), ['tokens']);
+  assert.deepEqual(Object.keys(await env.TOKENS.get(phone.nodeId, 'json')), ['tokens', 'seen']);
 });
 
 // ── second-pass hardening ───────────────────────────────────────────────────────────────────────
@@ -977,4 +985,392 @@ test('/notify and /call refuse a nodeId that is not a plain node id, and oversiz
   const big = 'A'.repeat(100000);
   assert.equal((await worker.fetch(post('/notify', { nodeId: id.nodeId, ciphertext: big }), env)).status, 413);
   assert.equal((await worker.fetch(post('/call', { nodeId: id.nodeId, ciphertext: big }), env)).status, 413);
+});
+
+// ── registration safety: expiry, shape, rate, budget (audit M1) ──────────────────────────────────
+
+const DAY = 86400;
+const TTL_120D = 120 * DAY;
+const dayNumber = () => Math.floor(Date.now() / 86400000);
+
+test('every registration row expires on its own (120 days), including voip and owner rows', async () => {
+  const env = fakeEnv();
+  const id = identity();
+  await register(env, id, TOKEN_A);
+  await register(env, id, TOKEN_A, {}, '/register-voip');
+  await register(env, id, TOKEN_A, {}, '/register-owner');
+  assert.equal(env.TOKENS.writes.length, 3);
+  for (const w of env.TOKENS.writes) assert.equal(w.opts.expirationTtl, TTL_120D, w.k);
+});
+
+test('a device in use renews: unchanged re-registers are free until the row is 30 days old, then one write refreshes the clock', async () => {
+  const env = fakeEnv();
+  const id = identity();
+  await register(env, id, TOKEN_A);
+  await register(env, id, TOKEN_A);
+  assert.equal(env.TOKENS.writes.length, 1, 'a launch inside the window spends no write');
+  // 29 days later: still fresh.
+  let rec = await env.TOKENS.get(id.nodeId, 'json');
+  rec.seen = dayNumber() - 29;
+  env.TOKENS.map.set(id.nodeId, { value: JSON.stringify(rec), opts: { expirationTtl: TTL_120D } });
+  await register(env, id, TOKEN_A);
+  assert.equal(env.TOKENS.writes.length, 1);
+  // 31 days later: the very next launch refreshes the row and its expiry.
+  rec.seen = dayNumber() - 31;
+  env.TOKENS.map.set(id.nodeId, { value: JSON.stringify(rec), opts: { expirationTtl: TTL_120D } });
+  await register(env, id, TOKEN_A);
+  assert.equal(env.TOKENS.writes.length, 2);
+  const w = env.TOKENS.writes[1];
+  assert.equal(w.opts.expirationTtl, TTL_120D);
+  assert.equal(JSON.parse(w.v).seen, dayNumber());
+  assert.equal(JSON.parse(w.v).tokens.length, 1, 'a refresh never drops a device');
+  // Same for voip and owner rows.
+  for (const path of ['/register-voip', '/register-owner']) {
+    await register(env, id, TOKEN_A, {}, path);
+    const key = path === '/register-voip' ? `voip:${id.nodeId}` : `owner:${id.nodeId}`;
+    const before = env.TOKENS.writes.length;
+    await register(env, id, TOKEN_A, {}, path);
+    assert.equal(env.TOKENS.writes.length, before, `${path} unchanged is free`);
+    const r = await env.TOKENS.get(key, 'json');
+    r.seen = dayNumber() - 40;
+    env.TOKENS.map.set(key, { value: JSON.stringify(r), opts: { expirationTtl: TTL_120D } });
+    await register(env, id, TOKEN_A, {}, path);
+    assert.equal(env.TOKENS.writes.length, before + 1, `${path} refreshes when stale`);
+  }
+});
+
+test('/notify and token pruning keep the row\'s clock and never drop the live devices', async () => {
+  const env = fakeEnv();
+  const id = identity();
+  await register(env, id, TOKEN_A);
+  await register(env, id, TOKEN_B);
+  const apns = stubApns((url) => (url.endsWith(TOKEN_A) ? 410 : 200));
+  try { await worker.fetch(post('/notify', { nodeId: id.nodeId, ciphertext: 'AAAA' }), env); } finally { apns.restore(); }
+  const last = env.TOKENS.writes.at(-1);
+  assert.equal(last.opts.expirationTtl, TTL_120D);
+  const rec = JSON.parse(last.v);
+  assert.deepEqual(rec.tokens.map((t) => t.token), [TOKEN_B]);
+  assert.equal(rec.seen, dayNumber());
+});
+
+test('the cron stamps an expiry on rows written before registrations expired, a few per run', async () => {
+  const env = fakeEnv();
+  const a = 'ab'.repeat(32), b = 'cd'.repeat(32), c = 'ef'.repeat(32);
+  for (const k of [a, `voip:${b}`, `owner:${c}`]) env.TOKENS.map.set(k, { value: JSON.stringify({ tokens: [{ token: TOKEN_A }] }), opts: undefined });
+  env.TOKENS.map.set('ledger:2026-01-01T00:00:00.000Z:aaaaaaaaaaaaaaaa', { value: '{}', opts: { expirationTtl: 90 * DAY } });
+  assert.equal(await stampLegacyExpiry(env, 2), 2, 'bounded per run');
+  assert.equal(await stampLegacyExpiry(env, 10), 1, 'then only what is left');
+  assert.equal(await stampLegacyExpiry(env, 10), 0);
+  for (const k of [a, `voip:${b}`, `owner:${c}`]) assert.equal(env.TOKENS.map.get(k).opts.expirationTtl, TTL_120D);
+  assert.deepEqual(await env.TOKENS.get(a, 'json'), { tokens: [{ token: TOKEN_A }] }, 'the value is untouched');
+  // scheduled() runs it too.
+  env.TOKENS.map.set('ff'.repeat(32), { value: '{"tokens":[]}', opts: undefined });
+  const pending = [];
+  await worker.scheduled({}, env, { waitUntil: (p) => pending.push(p) });
+  await Promise.all(pending);
+  assert.equal(env.TOKENS.map.get('ff'.repeat(32)).opts.expirationTtl, TTL_120D);
+});
+
+test('registration shape: oversize body, bad JSON, unknown platform, wrong token format are refused before anything is written', async () => {
+  const env = fakeEnv();
+  const id = identity();
+  const ts = now();
+  const big = await worker.fetch(post('/register', 'x'.repeat(50000)), env);
+  assert.equal(big.status, 413);
+  assert.equal((await worker.fetch(post('/register', '{nope'), env)).status, 400);
+  assert.equal((await worker.fetch(post('/register', '[]'), env)).status, 400);
+  const cases = [
+    { nodeId: id.nodeId, token: TOKEN_A, platform: 'plan9', ts, sig: id.sign(TOKEN_A, ts) },
+    { nodeId: id.nodeId, token: 'aa'.repeat(4), ts, sig: id.sign('aa'.repeat(4), ts) },          // 8 hex: too short for a device token
+    { nodeId: id.nodeId, token: 'AA'.repeat(32), ts, sig: id.sign('AA'.repeat(32), ts) },        // upper case
+    { nodeId: id.nodeId, token: 'aa'.repeat(101), ts, sig: id.sign('aa'.repeat(101), ts) },      // too long
+    { nodeId: id.nodeId, token: 'short_fcm', platform: 'android', ts, sig: id.sign('fcm-v1:short_fcm', ts) },
+    { nodeId: id.nodeId, token: `${'A'.repeat(600)}`, platform: 'android', ts, sig: id.sign(`fcm-v1:${'A'.repeat(600)}`, ts) },
+    { nodeId: id.nodeId.toUpperCase(), token: TOKEN_A, ts, sig: id.sign(TOKEN_A, ts) },          // node id must be lower-case hex
+    { nodeId: id.nodeId, token: { a: 1 }, ts, sig: 'x' },
+  ];
+  for (const body of cases) {
+    for (const path of ['/register', '/register-voip', '/register-owner', '/unregister', '/unregister-voip']) {
+      const res = await worker.fetch(post(path, body), env);
+      assert.ok(res.status >= 400 && res.status < 500, `${path} ${JSON.stringify(body).slice(0, 60)} → ${res.status}`);
+    }
+  }
+  assert.equal(env.TOKENS.map.size, 0);
+});
+
+test('registration routes are limited per source bucket, and the bucket is not the address', async () => {
+  const env = fakeEnv();
+  const limited = [];
+  env.REG_LIMITER = { async limit({ key }) { limited.push(key); return { success: true }; } };
+  const ip = '203.0.113.77';
+  let last;
+  for (let i = 0; i < 31; i++) {
+    last = await worker.fetch(post('/register', { nodeId: identity().nodeId, token: TOKEN_A, ts: now(), sig: 'AA==' }, ip), env);
+  }
+  assert.equal(last.status, 429, 'the 31st request in a minute from one source is slowed');
+  assert.equal(last.headers.get('retry-after'), '60');
+  // Another source is untouched.
+  const other = await worker.fetch(post('/register', { nodeId: identity().nodeId, token: TOKEN_A, ts: now(), sig: 'AA==' }, '203.0.113.78'), env);
+  assert.equal(other.status, 401);
+  // What the binding saw: a 32-hex bucket, never the address.
+  assert.ok(limited.length >= 30);
+  for (const k of limited) { assert.match(k, /^[0-9a-f]{32}$/); assert.ok(!k.includes('203.0.113')); }
+  assert.equal(env.TOKENS.map.size, 0, 'nothing about the source is stored');
+});
+
+test('the Cloudflare rate-limit binding is a hard stop across isolates when it says no', async () => {
+  const env = fakeEnv();
+  env.REG_LIMITER = { async limit() { return { success: false }; } };
+  const id = identity();
+  const { res } = await register(env, id, TOKEN_A);
+  assert.equal(res.status, 429);
+  assert.equal(env.TOKENS.map.size, 0);
+  // A limiter that errors must not take registration down: the in-memory limits already ran.
+  env.REG_LIMITER = { async limit() { throw new Error('unavailable'); } };
+  assert.equal((await register(env, id, TOKEN_A)).res.status, 200);
+});
+
+test('one node id cannot hammer registration from many sources (20 a minute)', async () => {
+  const env = fakeEnv();
+  const id = identity();
+  let status;
+  for (let i = 0; i < 21; i++) status = (await register(env, id, TOKEN_A)).res.status;
+  assert.equal(status, 429);
+});
+
+test('a hard daily ceiling on new keys fails safe: more new keys are refused, existing devices keep working', async () => {
+  const env = fakeEnv();
+  env.REG_MAX_NEW_PER_DAY = '3';
+  const kept = identity();
+  assert.equal((await register(env, kept, TOKEN_A)).res.status, 200);
+  for (let i = 0; i < 2; i++) assert.equal((await register(env, identity(), TOKEN_A)).res.status, 200);
+  const refused = await register(env, identity(), TOKEN_A);
+  assert.equal(refused.res.status, 503);
+  assert.ok(refused.res.headers.get('retry-after'));
+  assert.equal([...env.TOKENS.map.keys()].length, 3, 'no fourth key was created');
+  // An existing identity can still add a device (a change, not a new key)…
+  assert.equal((await register(env, kept, TOKEN_B)).res.status, 200);
+  // …and an unchanged launch needs no write at all.
+  assert.equal((await register(env, kept, TOKEN_B)).res.status, 200);
+  // voip/owner rows are new keys too.
+  assert.equal((await register(env, identity(), TOKEN_A, {}, '/register-voip')).res.status, 503);
+  assert.equal((await register(env, identity(), TOKEN_A, {}, '/register-owner')).res.status, 503);
+});
+
+test('when the day\'s writes run low, renewals are skipped quietly instead of failing the app', async () => {
+  const env = fakeEnv();
+  env.REG_MAX_WRITES_PER_DAY = '4';   // renewals are allowed only while half the budget remains
+  const id = identity();
+  await register(env, id, TOKEN_A);
+  await register(env, identity(), TOKEN_A);
+  const rec = await env.TOKENS.get(id.nodeId, 'json');
+  rec.seen = dayNumber() - 60;
+  env.TOKENS.map.set(id.nodeId, { value: JSON.stringify(rec), opts: { expirationTtl: TTL_120D } });
+  const before = env.TOKENS.writes.length;
+  const { res, body } = await register(env, id, TOKEN_A);
+  assert.equal(res.status, 200);
+  assert.equal(body.devices, 1);
+  assert.equal(env.TOKENS.writes.length, before, 'no write spent on a renewal');
+});
+
+test('budgetStep: counts, refuses at the ceiling, and starts over on a new UTC day', () => {
+  const limits = { fresh: 2, writes: 4 };
+  let st = null, r;
+  for (const kind of ['new', 'new']) { r = budgetStep(st, kind, limits, 100); assert.ok(r.ok); st = r.state; }
+  r = budgetStep(st, 'new', limits, 100);
+  assert.ok(!r.ok, 'new-key ceiling');
+  st = r.state;
+  r = budgetStep(st, 'change', limits, 100); assert.ok(r.ok); st = r.state;
+  r = budgetStep(st, 'refresh', limits, 100); assert.ok(!r.ok, 'a renewal needs half the writes still free');
+  r = budgetStep(st, 'change', limits, 100); assert.ok(r.ok); st = r.state;
+  r = budgetStep(st, 'change', limits, 100); assert.ok(!r.ok, 'write ceiling');
+  r = budgetStep(st, 'new', limits, 101); assert.ok(r.ok, 'next day');
+  assert.deepEqual(r.state, { day: 101, fresh: 1, writes: 1 });
+});
+
+function fakeBudgetNamespace({ broken = false } = {}) {
+  const storage = new Map();
+  const obj = new RegistrationBudget({ storage: { async get(k) { return storage.get(k); }, async put(k, v) { storage.set(k, v); } } });
+  return {
+    storage,
+    idFromName: (n) => n,
+    get: () => ({
+      async fetch(url, init) {
+        if (broken) throw new Error('durable object unreachable');
+        return obj.fetch(new Request(url, init));
+      },
+    }),
+  };
+}
+
+test('the Durable Object budget holds only counters, and an unreachable one fails closed', async () => {
+  const env = fakeEnv();
+  env.REG_BUDGET = fakeBudgetNamespace();
+  env.REG_MAX_NEW_PER_DAY = '2';
+  const a = identity(), b = identity();
+  assert.equal((await register(env, a, TOKEN_A)).res.status, 200);
+  assert.equal((await register(env, b, TOKEN_A)).res.status, 200);
+  assert.equal((await register(env, identity(), TOKEN_A)).res.status, 503);
+  const stored = JSON.stringify([...env.REG_BUDGET.storage.entries()]);
+  assert.ok(!stored.includes(a.nodeId) && !stored.includes(TOKEN_A), 'no node id or token in the budget');
+  assert.deepEqual(Object.keys(env.REG_BUDGET.storage.get('budget')).sort(), ['day', 'fresh', 'writes']);
+
+  const down = fakeEnv();
+  down.REG_BUDGET = fakeBudgetNamespace({ broken: true });
+  const r = await register(down, identity(), TOKEN_A);
+  assert.equal(r.res.status, 503, 'budget unreachable → no new key');
+  assert.equal(down.TOKENS.map.size, 0);
+});
+
+test('a browser registration is renewed at most weekly, and a new browser counts against the budget', async () => {
+  const env = webEnv();
+  env.REG_MAX_NEW_PER_DAY = '1';
+  const account = edIdentity();
+  const device = webDevice(account);
+  assert.equal((await send(env, '/register', webReg(account, device))).res.status, 200);
+  const writes = env.TOKENS.writes.length;
+  assert.equal((await send(env, '/register', webReg(account, device))).res.status, 200);
+  assert.equal(env.TOKENS.writes.length, writes, 'a visit inside the week costs nothing');
+  assert.equal(env.TOKENS.writes[0].opts.expirationTtl, TTL_120D);
+  const other = edIdentity();
+  assert.equal((await send(env, '/register', webReg(other, webDevice(other)))).res.status, 503);
+});
+
+// ── real unregister (audit M2) ───────────────────────────────────────────────────────────────────
+
+async function unregister(env, id, token, { voip = false, ts = now(), as = id, material } = {}) {
+  const m = material ?? `${voip ? 'unregister-voip-v1' : 'unregister-v1'}:${token}`;
+  const res = await worker.fetch(post(voip ? '/unregister-voip' : '/unregister', {
+    nodeId: id.nodeId, token, ts, sig: as.sign(m, ts),
+  }), env);
+  return { res, body: await res.json() };
+}
+
+test('/unregister removes exactly the signed token and keeps the account\'s other devices', async () => {
+  const env = fakeEnv();
+  const id = identity();
+  await register(env, id, TOKEN_A);
+  await register(env, id, TOKEN_B, { platform: 'macos' });
+  const { res, body } = await unregister(env, id, TOKEN_A);
+  assert.equal(res.status, 200);
+  assert.deepEqual(body, { ok: true });
+  const rec = await env.TOKENS.get(id.nodeId, 'json');
+  assert.deepEqual(rec.tokens.map((t) => t.token), [TOKEN_B]);
+  assert.equal(env.TOKENS.writes.at(-1).opts.expirationTtl, TTL_120D);
+  // /notify now reaches only the remaining device.
+  const apns = stubApns(200);
+  try { await worker.fetch(post('/notify', { nodeId: id.nodeId, ciphertext: 'AAAA' }), env); } finally { apns.restore(); }
+  assert.deepEqual(apns.calls.map((c) => c.url.split('/').pop()), [TOKEN_B]);
+});
+
+test('/unregister deletes the row when the last token goes, and the storage-owner row with it', async () => {
+  const env = fakeEnv();
+  const id = identity();
+  await register(env, id, TOKEN_A);
+  await register(env, id, TOKEN_A, {}, '/register-owner');
+  assert.equal((await unregister(env, id, TOKEN_A)).res.status, 200);
+  assert.equal(await env.TOKENS.get(id.nodeId), null);
+  assert.equal(await env.TOKENS.get(`owner:${id.nodeId}`), null);
+});
+
+test('/unregister keeps the list of revoked browsers when the last token goes', async () => {
+  const env = fakeEnv();
+  const id = identity();
+  await register(env, id, TOKEN_A);
+  const rec = await env.TOKENS.get(id.nodeId, 'json');
+  rec.revokedWeb = ['ab'.repeat(32)];
+  env.TOKENS.map.set(id.nodeId, { value: JSON.stringify(rec), opts: undefined });
+  await unregister(env, id, TOKEN_A);
+  assert.deepEqual((await env.TOKENS.get(id.nodeId, 'json')).revokedWeb, ['ab'.repeat(32)]);
+});
+
+test('/unregister handles an Android FCM token', async () => {
+  const env = fakeEnv();
+  const id = identity();
+  await registerAndroid(env, id);
+  await register(env, id, TOKEN_A);
+  assert.equal((await unregister(env, id, FCM_TOKEN)).res.status, 200);
+  assert.deepEqual((await env.TOKENS.get(id.nodeId, 'json')).tokens.map((t) => t.token), [TOKEN_A]);
+});
+
+test('/unregister-voip removes a PushKit token and leaves the regular token alone', async () => {
+  const env = fakeEnv();
+  const id = identity();
+  await register(env, id, TOKEN_A);
+  await register(env, id, TOKEN_A, {}, '/register-voip');
+  await register(env, id, TOKEN_B, {}, '/register-voip');
+  assert.equal((await unregister(env, id, TOKEN_A, { voip: true })).res.status, 200);
+  assert.deepEqual((await env.TOKENS.get(`voip:${id.nodeId}`, 'json')).tokens.map((t) => t.token), [TOKEN_B]);
+  assert.equal((await unregister(env, id, TOKEN_B, { voip: true })).res.status, 200);
+  assert.equal(await env.TOKENS.get(`voip:${id.nodeId}`), null);
+  assert.equal((await env.TOKENS.get(id.nodeId, 'json')).tokens.length, 1);
+});
+
+test('unregister needs the identity key, and no other signature can be replayed as one', async () => {
+  const env = fakeEnv();
+  const id = identity();
+  const stranger = identity();
+  await register(env, id, TOKEN_A);
+  await register(env, id, TOKEN_A, {}, '/register-voip');
+  // someone else's key
+  assert.equal((await unregister(env, id, TOKEN_A, { as: stranger })).res.status, 401);
+  // the registration's own signature, replayed as an unregister
+  const ts = now();
+  const replay = await worker.fetch(post('/unregister', { nodeId: id.nodeId, token: TOKEN_A, ts, sig: id.sign(TOKEN_A, ts) }), env);
+  assert.equal(replay.status, 401);
+  // a /unregister signature is not a /unregister-voip one, and vice versa
+  assert.equal((await unregister(env, id, TOKEN_A, { voip: true, material: `unregister-v1:${TOKEN_A}` })).res.status, 401);
+  assert.equal((await unregister(env, id, TOKEN_A, { material: `unregister-voip-v1:${TOKEN_A}` })).res.status, 401);
+  // stale
+  assert.equal((await unregister(env, id, TOKEN_A, { ts: now() - 301 })).res.status, 401);
+  assert.equal((await env.TOKENS.get(id.nodeId, 'json')).tokens.length, 1);
+  assert.equal((await env.TOKENS.get(`voip:${id.nodeId}`, 'json')).tokens.length, 1);
+});
+
+test('unregister is idempotent and answers the same for a token that was never registered (no oracle, no write)', async () => {
+  const env = fakeEnv();
+  const id = identity();
+  await register(env, id, TOKEN_A);
+  const before = env.TOKENS.writes.length;
+  const known = await unregister(env, id, TOKEN_A);
+  const again = await unregister(env, id, TOKEN_A);
+  const never = await unregister(env, identity(), TOKEN_B);
+  assert.deepEqual([known.body, again.body, never.body], [{ ok: true }, { ok: true }, { ok: true }]);
+  assert.equal(env.TOKENS.writes.length, before, 'removing a token writes nothing and an absent one changes nothing');
+});
+
+test('after unregister a push no longer reaches the token, and registering again works', async () => {
+  const env = fakeEnv();
+  const id = identity();
+  await register(env, id, TOKEN_A);
+  await unregister(env, id, TOKEN_A);
+  const apns = stubApns(200);
+  try { await worker.fetch(post('/notify', { nodeId: id.nodeId, ciphertext: 'AAAA' }), env); } finally { apns.restore(); }
+  assert.equal(apns.calls.length, 0);
+  assert.equal((await register(env, id, TOKEN_A)).res.status, 200);
+  assert.equal((await env.TOKENS.get(id.nodeId, 'json')).tokens.length, 1);
+});
+
+// ── the ledger keeps nothing derived from the signature (audit L6) ───────────────────────────────
+
+test('/flag keeps no hash or fragment of the signature — the row key is made from the row itself', async () => {
+  const { createHash } = await import('node:crypto');
+  resetFlagBudgets();
+  const env = fakeEnv();
+  const reporter = identity();
+  const subject = identity().nodeId;
+  const body = signedFlag(reporter, subject, 'harassment');
+  await worker.fetch(post('/flag', body), env);
+  const [key, { value }] = [...env.TOKENS.map.entries()].find(([k]) => k.startsWith('ledger:'));
+  const sigBytes = Buffer.from(body.sig, 'base64');
+  const sigTag = createHash('sha256').update(sigBytes).digest('hex').slice(0, 16);
+  assert.ok(!key.includes(sigTag), 'the old 8-byte signature tag is gone');
+  assert.ok(!key.includes(sigBytes.toString('hex').slice(0, 12)) && !value.includes(body.sig));
+  const rowTag = createHash('sha256').update(`${subject}:report:harassment`).digest('hex').slice(0, 16);
+  assert.ok(key.endsWith(`:${rowTag}`), 'tag = SHA-256(subject:action:category), all of which the row already holds');
+  // A second signature over the same report (same second) is the same row: Ed25519 is deterministic
+  // here, but even a re-signed copy cannot add a row.
+  await worker.fetch(post('/flag', signedFlag(reporter, subject, 'harassment')), env);
+  assert.equal([...env.TOKENS.map.keys()].filter((k) => k.startsWith('ledger:')).length, 1);
+  resetFlagBudgets();
 });

@@ -190,6 +190,8 @@ class MainActivity : FragmentActivity() {
         // qa-cmd v2: the 1.5s drop-file poll runs only while the app is foregrounded (DEBUG only —
         // QaDriver no-ops in release).
         com.blaineam.haven.core.QaDriver.onResume()
+        // Notifications revoked in system Settings → leave the push relay; a week-old registration renews.
+        runCatching { com.blaineam.haven.core.FcmPush.syncIfDue(applicationContext) }
     }
 
     override fun onPause() {

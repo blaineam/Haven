@@ -88,6 +88,8 @@ fun startOver(context: Context): Boolean = startOverGuarded(
     begin = { IdentityGate.tryBeginErase() },
     end = { IdentityGate.endErase() },
     run = {
+        // The old identity's push token leaves the relay while its key can still sign (bounded, best effort).
+        runCatching { Thread { runCatching { HavenNet.unregisterPushForErase(context) } }.apply { start() }.join(5000) }
         IdentityErase.run(
             dir = context.applicationContext.noBackupFilesDir,
             eraseIdentity = { HavenCore.get(context).reset() },   // clears the grant AND the seed; throws on failure

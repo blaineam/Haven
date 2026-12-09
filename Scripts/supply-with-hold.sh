@@ -9,7 +9,10 @@
 # GITHUB_OUTPUT (the workflow turns that into a red step). Never a silent success.
 set -uo pipefail
 log="$(mktemp)"
-fastlane supply "$@" 2>&1 | tee "$log"
+# The Play key is read from SUPPLY_JSON_KEY_DATA (environment), never passed on the command line.
+# fastlane comes from android/Gemfile.lock (Scripts/install-fastlane.sh).
+export BUNDLE_GEMFILE="${BUNDLE_GEMFILE:-$(cd "$(dirname "$0")/.." && pwd)/android/Gemfile}"
+bundle exec fastlane supply "$@" 2>&1 | tee "$log"
 rc=${PIPESTATUS[0]}
 [ "$rc" -eq 0 ] && exit 0
 if grep -q 'changesNotSentForReview\|changes_not_sent_for_review' "$log" && grep -qi 'cannot be sent for review automatically' "$log"; then
@@ -21,7 +24,7 @@ if grep -q 'changesNotSentForReview\|changes_not_sent_for_review' "$log" && grep
     if [ "$a" = "--changes_not_sent_for_review" ]; then skip=1; continue; fi
     args+=("$a")
   done
-  fastlane supply "${args[@]}" --changes_not_sent_for_review true || exit $?
+  bundle exec fastlane supply "${args[@]}" --changes_not_sent_for_review true || exit $?
   msg='Edit committed but NOT sent for review - open Play Console > Publishing overview and press "Send changes for review" (resolve the policy issue first if one is open).'
   echo "::warning title=Play review not started::$msg"
   [ -n "${GITHUB_STEP_SUMMARY:-}" ] && echo "- Play: $msg" >> "$GITHUB_STEP_SUMMARY"

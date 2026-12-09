@@ -1,0 +1,4 @@
+source "https://rubygems.org"
+
+# Pinned with its whole dependency tree: CI installs with BUNDLE_FROZEN and checksum verification.
+gem "fastlane", "2.242.0"

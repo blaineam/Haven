@@ -110,8 +110,10 @@ test('/register accepts a registration signed by the identity key and stores the
   const { res, body } = await register(env, id, TOKEN_A, { platform: 'macos', sandbox: true });
   assert.equal(res.status, 200);
   assert.equal(body.devices, 1);
-  assert.deepEqual(await env.TOKENS.get(id.nodeId, 'json'),
-    { tokens: [{ token: TOKEN_A, sandbox: true, platform: 'macos' }], seen: Math.floor(Date.now() / 86400000) });
+  const stored = await env.TOKENS.get(id.nodeId, 'json');
+  assert.ok(Math.abs(stored.tokens[0].rts - now()) <= 2, 'the signed filing time is kept for replay protection');
+  delete stored.tokens[0].rts;
+  assert.deepEqual(stored, { tokens: [{ token: TOKEN_A, sandbox: true, platform: 'macos' }], seen: Math.floor(Date.now() / 86400000) });
 });
 
 test('/register rejects a signature made by a different identity (token hijack)', async () => {
@@ -194,7 +196,7 @@ test('/register-voip and /register-owner also require the identity signature', a
     const { res } = await register(env, id, TOKEN_A, {}, path);
     assert.equal(res.status, 200, path);
   }
-  assert.deepEqual((await env.TOKENS.get(`voip:${id.nodeId}`, 'json')).tokens, [{ token: TOKEN_A, sandbox: false }]);
+  assert.deepEqual((await env.TOKENS.get(`voip:${id.nodeId}`, 'json')).tokens.map(({ token, sandbox }) => ({ token, sandbox })), [{ token: TOKEN_A, sandbox: false }]);
   const owner = await env.TOKENS.get(`owner:${id.nodeId}`, 'json');
   assert.deepEqual({ token: owner.token, sandbox: owner.sandbox }, { token: TOKEN_A, sandbox: false });
 });
@@ -945,18 +947,53 @@ test('the account revokes a browser: its endpoint is dropped and its credential 
   assert.equal((await send(env, '/register', webReg(account, d))).res.status, 401);
 });
 
-test('revoking a browser that never registered still bars it, and an account with no browsers is unchanged', async () => {
+function revokeBody(account, d) {
+  const ts = now();
+  const sig = account.signRaw(Buffer.from(`haven-push-register-v1:${account.hex}:webpush-revoke-v1:${d.dev.hex}:${ts}`)).toString('base64');
+  return { nodeId: account.hex, deviceId: d.dev.hex, ts, sig };
+}
+
+test('revoking a browser bars it when the account has a registration, and never creates a row for an unknown account (audit F2)', async () => {
   const env = webEnv();
   const account = edIdentity();
   const d = webDevice(account);
-  const ts = now();
-  const sig = account.signRaw(Buffer.from(`haven-push-register-v1:${account.hex}:webpush-revoke-v1:${d.dev.hex}:${ts}`)).toString('base64');
-  assert.equal((await send(env, '/unregister-web', { nodeId: account.hex, deviceId: d.dev.hex, ts, sig })).res.status, 200);
+  // An account the worker holds nothing for: answered, but nothing is written.
+  assert.equal((await send(env, '/unregister-web', revokeBody(account, d))).res.status, 200);
+  assert.equal(env.TOKENS.map.size, 0, 'no row is created by a revocation');
+  assert.equal(env.TOKENS.writes.length, 0);
+  // An account that has a registration: the revocation is recorded and bars the credential.
+  const other = webDevice(account, '🌐 Firefox');
+  assert.equal((await send(env, '/register', webReg(account, other))).res.status, 200);
+  assert.equal((await send(env, '/unregister-web', revokeBody(account, d))).res.status, 200);
   assert.equal((await send(env, '/register', webReg(account, d))).res.status, 401);
   // A phone-only account's record keeps its old shape exactly.
   const phone = identity();
   await register(env, phone, TOKEN_A);
   assert.deepEqual(Object.keys(await env.TOKENS.get(phone.nodeId, 'json')), ['tokens', 'seen']);
+});
+
+test('one source cannot create rows through /unregister-web: a flood of fresh keys writes nothing', async () => {
+  const env = webEnv();
+  const before = env.TOKENS.writes.length;
+  const ip = '198.51.100.9';
+  for (let i = 0; i < 25; i++) {
+    const a = edIdentity(), d = webDevice(a);
+    const res = await worker.fetch(post('/unregister-web', revokeBody(a, d), ip), env);
+    assert.ok([200, 429].includes(res.status));
+  }
+  assert.equal(env.TOKENS.writes.length, before);
+  assert.equal(env.TOKENS.map.size, 0);
+});
+
+test('revoking on an account whose daily change allowance is spent is refused with 503, not written', async () => {
+  const env = webEnv();
+  const account = edIdentity();
+  assert.equal((await send(env, '/register', webReg(account, webDevice(account, '🌐 One')))).res.status, 200);
+  env.REG_MAX_WRITES_PER_DAY = '1';   // the registration above used it
+  const d = webDevice(account);
+  const writes = env.TOKENS.writes.length;
+  assert.equal((await send(env, '/unregister-web', revokeBody(account, d))).res.status, 503);
+  assert.equal(env.TOKENS.writes.length, writes);
 });
 
 // ── second-pass hardening ───────────────────────────────────────────────────────────────────────
@@ -1157,35 +1194,109 @@ test('a hard daily ceiling on new keys fails safe: more new keys are refused, ex
   assert.equal((await register(env, identity(), TOKEN_A, {}, '/register-owner')).res.status, 503);
 });
 
-test('when the day\'s writes run low, renewals are skipped quietly instead of failing the app', async () => {
+test('renewals have their own reserve: exhausting new keys and changes never stops them (audit F3)', async () => {
   const env = fakeEnv();
-  env.REG_MAX_WRITES_PER_DAY = '4';   // renewals are allowed only while half the budget remains
-  const id = identity();
-  await register(env, id, TOKEN_A);
-  await register(env, identity(), TOKEN_A);
-  const rec = await env.TOKENS.get(id.nodeId, 'json');
+  env.REG_MAX_WRITES_PER_DAY = '3';
+  env.REG_MAX_NEW_PER_SOURCE = '100'; env.REG_MAX_WRITES_PER_SOURCE = '100'; env.REG_MAX_WRITES_PER_NODE = '100';
+  const kept = identity();
+  await register(env, kept, TOKEN_A);
+  const rec = await env.TOKENS.get(kept.nodeId, 'json');
   rec.seen = dayNumber() - 60;
-  env.TOKENS.map.set(id.nodeId, { value: JSON.stringify(rec), opts: { expirationTtl: TTL_120D } });
+  env.TOKENS.map.set(kept.nodeId, { value: JSON.stringify(rec), opts: { expirationTtl: TTL_120D } });
+  // Spend the rest of the day's new/changed allowance.
+  await register(env, identity(), TOKEN_A);
+  await register(env, identity(), TOKEN_A);
+  assert.equal((await register(env, identity(), TOKEN_A)).res.status, 503, 'the allowance for new keys is spent');
   const before = env.TOKENS.writes.length;
-  const { res, body } = await register(env, id, TOKEN_A);
+  const { res, body } = await register(env, kept, TOKEN_A);
   assert.equal(res.status, 200);
   assert.equal(body.devices, 1);
-  assert.equal(env.TOKENS.writes.length, before, 'no write spent on a renewal');
+  assert.equal(env.TOKENS.writes.length, before + 1, 'the renewal still wrote: its reserve is separate');
+  assert.equal((await env.TOKENS.get(kept.nodeId, 'json')).seen, dayNumber());
 });
 
-test('budgetStep: counts, refuses at the ceiling, and starts over on a new UTC day', () => {
-  const limits = { fresh: 2, writes: 4 };
+test('when the renewal reserve itself runs out, a renewal is skipped quietly and the device keeps working', async () => {
+  const env = fakeEnv();
+  env.REG_MAX_RENEWALS_PER_DAY = '1';
+  const ids = [identity(), identity()];
+  for (const id of ids) {
+    await register(env, id, TOKEN_A);
+    const rec = await env.TOKENS.get(id.nodeId, 'json');
+    rec.seen = dayNumber() - 60;
+    env.TOKENS.map.set(id.nodeId, { value: JSON.stringify(rec), opts: { expirationTtl: TTL_120D } });
+  }
+  const w0 = env.TOKENS.writes.length;
+  assert.equal((await register(env, ids[0], TOKEN_A)).res.status, 200);
+  const second = await register(env, ids[1], TOKEN_A);
+  assert.equal(second.res.status, 200);
+  assert.equal(second.body.devices, 1);
+  assert.equal(env.TOKENS.writes.length, w0 + 1, 'only one renewal fit; the other was skipped, not failed');
+});
+
+test('one source cannot use up the day: its slice of new keys is small, other sources are unaffected (audit F3)', async () => {
+  const env = fakeEnv();
+  env.REG_MAX_NEW_PER_SOURCE = '3';
+  const attacker = '198.51.100.20';
+  const results = [];
+  for (let i = 0; i < 8; i++) {
+    const id = identity(), ts = now();
+    results.push((await worker.fetch(post('/register', { nodeId: id.nodeId, token: TOKEN_A, ts, sig: id.sign(TOKEN_A, ts) }, attacker), env)).status);
+  }
+  assert.deepEqual(results, [200, 200, 200, 503, 503, 503, 503, 503]);
+  assert.equal(env.TOKENS.map.size, 3);
+  // A different source still registers; the service-wide allowance was not exhausted.
+  const id = identity(), ts = now();
+  const ok = await worker.fetch(post('/register', { nodeId: id.nodeId, token: TOKEN_A, ts, sig: id.sign(TOKEN_A, ts) }, '198.51.100.21'), env);
+  assert.equal(ok.status, 200);
+});
+
+test('one node id cannot burn the change allowance by rotating tokens (per-node cap)', async () => {
+  const env = fakeEnv();
+  env.REG_MAX_WRITES_PER_NODE = '3';
+  const id = identity();
+  const results = [];
+  for (let i = 0; i < 6; i++) results.push((await register(env, id, i % 2 ? TOKEN_A : TOKEN_B, { sandbox: i > 2 })).res.status);
+  assert.deepEqual(results, [200, 200, 200, 503, 503, 503]);
+});
+
+test('the cron stamping legacy rows draws on its own allowance, not the renewals\' (audit F3)', async () => {
+  const env = fakeEnv();
+  env.REG_MAX_RENEWALS_PER_DAY = '2';
+  env.REG_MAX_LEGACY_PER_DAY = '2';
+  for (const k of ['aa', 'bb', 'cc', 'dd'].map((h) => h.repeat(32))) env.TOKENS.map.set(k, { value: JSON.stringify({ tokens: [{ token: TOKEN_A }] }), opts: undefined });
+  assert.equal(await stampLegacyExpiry(env, 10), 2, 'its own allowance ends the run');
+  // The renewal reserve is untouched: two renewals still go through.
+  const ids = [identity(), identity()];
+  for (const id of ids) {
+    await register(env, id, TOKEN_A);
+    const rec = await env.TOKENS.get(id.nodeId, 'json');
+    rec.seen = dayNumber() - 60;
+    env.TOKENS.map.set(id.nodeId, { value: JSON.stringify(rec), opts: { expirationTtl: TTL_120D } });
+  }
+  const w0 = env.TOKENS.writes.length;
+  for (const id of ids) assert.equal((await register(env, id, TOKEN_A)).res.status, 200);
+  assert.equal(env.TOKENS.writes.length, w0 + 2);
+});
+
+test('budgetStep: separate allowances, per-source and per-node slices, and a fresh start on a new UTC day', () => {
+  const limits = { fresh: 2, writes: 4, renew: 2, legacy: 1, srcNew: 1, srcWrites: 2, nodeWrites: 2 };
   let st = null, r;
-  for (const kind of ['new', 'new']) { r = budgetStep(st, kind, limits, 100); assert.ok(r.ok); st = r.state; }
-  r = budgetStep(st, 'new', limits, 100);
-  assert.ok(!r.ok, 'new-key ceiling');
-  st = r.state;
-  r = budgetStep(st, 'change', limits, 100); assert.ok(r.ok); st = r.state;
-  r = budgetStep(st, 'refresh', limits, 100); assert.ok(!r.ok, 'a renewal needs half the writes still free');
-  r = budgetStep(st, 'change', limits, 100); assert.ok(r.ok); st = r.state;
-  r = budgetStep(st, 'change', limits, 100); assert.ok(!r.ok, 'write ceiling');
-  r = budgetStep(st, 'new', limits, 101); assert.ok(r.ok, 'next day');
-  assert.deepEqual(r.state, { day: 101, fresh: 1, writes: 1 });
+  r = budgetStep(st, 'new', limits, 100, { src: 'aaaaaaaa', node: 'n1n1n1n1' }); assert.ok(r.ok); st = r.state;
+  r = budgetStep(st, 'new', limits, 100, { src: 'aaaaaaaa', node: 'n2n2n2n2' }); assert.ok(!r.ok, 'a source gets only its slice of new keys'); st = r.state;
+  r = budgetStep(st, 'new', limits, 100, { src: 'bbbbbbbb', node: 'n3n3n3n3' }); assert.ok(r.ok); st = r.state;
+  r = budgetStep(st, 'new', limits, 100, { src: 'cccccccc' }); assert.ok(!r.ok, 'new-key ceiling'); st = r.state;
+  r = budgetStep(st, 'change', limits, 100, { src: 'aaaaaaaa', node: 'n1n1n1n1' }); assert.ok(r.ok); st = r.state;
+  r = budgetStep(st, 'change', limits, 100, { src: 'aaaaaaaa', node: 'n1n1n1n1' }); assert.ok(!r.ok, 'a source slice of writes'); st = r.state;
+  r = budgetStep(st, 'change', limits, 100, { src: 'dddddddd', node: 'n3n3n3n3' }); assert.ok(r.ok); st = r.state;
+  r = budgetStep(st, 'change', limits, 100, { src: 'eeeeeeee', node: 'n3n3n3n3' }); assert.ok(!r.ok, 'a node slice of writes'); st = r.state;
+  r = budgetStep(st, 'change', limits, 100, {}); assert.ok(!r.ok, 'write ceiling (4 used)'); st = r.state;
+  // Renewals and legacy stamping are untouched by all of that.
+  for (const kind of ['renew', 'refresh']) { r = budgetStep(st, kind, limits, 100); assert.ok(r.ok, kind); st = r.state; }
+  r = budgetStep(st, 'renew', limits, 100); assert.ok(!r.ok, 'renewal reserve ceiling'); st = r.state;
+  r = budgetStep(st, 'legacy', limits, 100); assert.ok(r.ok); st = r.state;
+  r = budgetStep(st, 'legacy', limits, 100); assert.ok(!r.ok, 'legacy allowance ceiling'); st = r.state;
+  r = budgetStep(st, 'new', limits, 101, { src: 'aaaaaaaa', node: 'n1n1n1n1' }); assert.ok(r.ok, 'next day');
+  assert.deepEqual(r.state, { day: 101, fresh: 1, writes: 1, renew: 0, legacy: 0, src: { aaaaaaaa: { n: 1, w: 1 } }, node: { n1n1n1n1: 1 } });
 });
 
 function fakeBudgetNamespace({ broken = false } = {}) {
@@ -1213,7 +1324,9 @@ test('the Durable Object budget holds only counters, and an unreachable one fail
   assert.equal((await register(env, identity(), TOKEN_A)).res.status, 503);
   const stored = JSON.stringify([...env.REG_BUDGET.storage.entries()]);
   assert.ok(!stored.includes(a.nodeId) && !stored.includes(TOKEN_A), 'no node id or token in the budget');
-  assert.deepEqual(Object.keys(env.REG_BUDGET.storage.get('budget')).sort(), ['day', 'fresh', 'writes']);
+  assert.deepEqual(Object.keys(env.REG_BUDGET.storage.get('budget')).sort(), ['day', 'fresh', 'legacy', 'node', 'renew', 'src', 'writes']);
+  for (const tag of [...Object.keys(env.REG_BUDGET.storage.get('budget').src), ...Object.keys(env.REG_BUDGET.storage.get('budget').node)]) assert.match(tag, /^[0-9a-f]{8}$/, 'only 32-bit slices of ephemeral hashes');
+  assert.ok(!stored.includes('10.0.'), 'no address in the budget');
 
   const down = fakeEnv();
   down.REG_BUDGET = fakeBudgetNamespace({ broken: true });
@@ -1231,7 +1344,7 @@ test('a browser registration is renewed at most weekly, and a new browser counts
   const writes = env.TOKENS.writes.length;
   assert.equal((await send(env, '/register', webReg(account, device))).res.status, 200);
   assert.equal(env.TOKENS.writes.length, writes, 'a visit inside the week costs nothing');
-  assert.equal(env.TOKENS.writes[0].opts.expirationTtl, TTL_120D);
+  assert.equal(env.TOKENS.writes[0].opts.expirationTtl, 30 * DAY, 'a browser-only row lives as long as a browser registration (audit F11)');
   const other = edIdentity();
   assert.equal((await send(env, '/register', webReg(other, webDevice(other)))).res.status, 503);
 });
@@ -1429,4 +1542,164 @@ test('a browser "off" request built by the Rust core (shared vector) verifies in
     assert.equal(ok.res.status, 200, JSON.stringify(ok.body));
     assert.equal(await env.TOKENS.get(reg.nodeId, 'json'), null);
   } finally { Date.now = realNow; }
+});
+
+// ── wave 6: F4 (node bucket after the signature), F7 (replay), F11 (browser row TTL), F12 (legacy stamp) ──
+
+test('junk requests naming a node cannot burn that node\'s rate bucket (audit F4)', async () => {
+  const env = fakeEnv();
+  const victim = identity();
+  // 25 unsigned/forged requests naming the victim, from different sources.
+  for (let i = 0; i < 25; i++) {
+    const res = await worker.fetch(post('/register', { nodeId: victim.nodeId, token: TOKEN_A, ts: now(), sig: 'AA==' }), env);
+    assert.equal(res.status, 401);
+  }
+  // The victim's real, signed request is not slowed.
+  assert.equal((await register(env, victim, TOKEN_A)).res.status, 200);
+  assert.equal((await unregister(env, victim, TOKEN_A)).res.status, 200);
+  // The same holds for the other routes that check a signature.
+  for (const path of ['/unregister', '/unregister-voip', '/register-voip', '/register-owner']) {
+    for (let i = 0; i < 25; i++) await worker.fetch(post(path, { nodeId: victim.nodeId, token: TOKEN_A, ts: now(), sig: 'AA==' }), env);
+  }
+  assert.equal((await register(env, victim, TOKEN_B)).res.status, 200);
+  // A node's OWN valid requests are still bounded (20 a minute) once the signature has verified.
+  let last;
+  for (let i = 0; i < 25; i++) last = (await register(env, victim, TOKEN_B)).res.status;
+  assert.equal(last, 429);
+});
+
+async function signedUnregister(env, id, token, ts, { voip = false } = {}) {
+  const body = { nodeId: id.nodeId, token, ts, sig: id.sign(`${voip ? 'unregister-voip-v1' : 'unregister-v1'}:${token}`, ts) };
+  return { body, send: async () => (await worker.fetch(post(voip ? '/unregister-voip' : '/unregister', body), env)).json() };
+}
+async function registerAt(env, id, token, ts, path = '/register') {
+  const res = await worker.fetch(post(path, { nodeId: id.nodeId, token, ts, sig: id.sign(token, ts) }), env);
+  return res.status;
+}
+
+test('a captured unregister cannot remove a token that registered again afterwards (audit F7)', async () => {
+  const env = fakeEnv();
+  const id = identity();
+  const t0 = now() - 20;
+  assert.equal(await registerAt(env, id, TOKEN_A, t0), 200);
+  const captured = await signedUnregister(env, id, TOKEN_A, t0 + 5);
+  await captured.send();
+  assert.equal((await env.TOKENS.get(id.nodeId, 'json')), null, 'the genuine removal applied');
+  // The user turns notifications back on: the device files the token again, later.
+  assert.equal(await registerAt(env, id, TOKEN_A, t0 + 10), 200);
+  // An attacker replays the captured removal inside its 5-minute window.
+  await captured.send();
+  const rec = await env.TOKENS.get(id.nodeId, 'json');
+  assert.deepEqual(rec.tokens.map((t) => t.token), [TOKEN_A], 'the newer registration survives the replay');
+  // A fresh removal (signed after the registration) still works.
+  await (await signedUnregister(env, id, TOKEN_A, t0 + 15)).send();
+  assert.equal(await env.TOKENS.get(id.nodeId, 'json'), null);
+});
+
+test('the same replay protection covers PushKit tokens and the storage-owner row', async () => {
+  const env = fakeEnv();
+  const id = identity();
+  const t0 = now() - 20;
+  assert.equal(await registerAt(env, id, TOKEN_A, t0, '/register-voip'), 200);
+  assert.equal(await registerAt(env, id, TOKEN_A, t0 + 20, '/register-owner'), 200);
+  const voip = await signedUnregister(env, id, TOKEN_A, t0 + 5, { voip: true });
+  await voip.send();
+  assert.equal(await env.TOKENS.get(`voip:${id.nodeId}`, 'json'), null);
+  assert.equal(await registerAt(env, id, TOKEN_A, t0 + 10, '/register-voip'), 200);
+  await voip.send();
+  assert.deepEqual((await env.TOKENS.get(`voip:${id.nodeId}`, 'json')).tokens.map((t) => t.token), [TOKEN_A]);
+  // Owner row (filed at t0+20): a removal signed before that does not delete it either.
+  assert.equal(await registerAt(env, id, TOKEN_A, t0), 200);
+  await (await signedUnregister(env, id, TOKEN_A, t0 + 2)).send();
+  assert.ok(await env.TOKENS.get(`owner:${id.nodeId}`, 'json'), 'a stale removal leaves the owner row');
+});
+
+test('a renewal of a held token keeps its filing time, so an unchanged launch stays free and replay protection holds', async () => {
+  const env = fakeEnv();
+  const id = identity();
+  const t0 = now() - 30;
+  await registerAt(env, id, TOKEN_A, t0);
+  const w = env.TOKENS.writes.length;
+  await registerAt(env, id, TOKEN_A, now());
+  assert.equal(env.TOKENS.writes.length, w, 'no write for an unchanged registration');
+  assert.equal((await env.TOKENS.get(id.nodeId, 'json')).tokens[0].rts, t0);
+});
+
+test('a browser-only row stores for 30 days, any other row for 120, and a revoked-browser list keeps the longer clock (audit F11)', async () => {
+  const env = webEnv();
+  const account = edIdentity();
+  const d = webDevice(account);
+  assert.equal((await send(env, '/register', webReg(account, d))).res.status, 200);
+  assert.equal(env.TOKENS.writes.at(-1).opts.expirationTtl, 30 * DAY);
+  // A phone joining the same account makes it a 120-day row; the browser entry keeps its own 30-day `exp`.
+  const phoneAcct = identity();
+  await register(env, phoneAcct, TOKEN_A);
+  assert.equal(env.TOKENS.writes.at(-1).opts.expirationTtl, TTL_120D);
+  // A revocation remembers the browser: that list must outlive 30 days.
+  const other = webDevice(account, '🌐 Firefox');
+  const ts = now();
+  const sig = account.signRaw(Buffer.from(`haven-push-register-v1:${account.hex}:webpush-revoke-v1:${other.dev.hex}:${ts}`)).toString('base64');
+  assert.equal((await send(env, '/unregister-web', { nodeId: account.hex, deviceId: other.dev.hex, ts, sig })).res.status, 200);
+  assert.equal(env.TOKENS.writes.at(-1).opts.expirationTtl, TTL_120D);
+});
+
+test('an expired browser entry is dropped from a mixed row the next time the row is written', async () => {
+  const env = webEnv();
+  const id = identity();
+  await register(env, id, TOKEN_A);
+  const rec = await env.TOKENS.get(id.nodeId, 'json');
+  rec.tokens.push({ token: ENDPOINT, platform: 'web', device: 'ee'.repeat(32), exp: now() - 10 });
+  env.TOKENS.map.set(id.nodeId, { value: JSON.stringify(rec), opts: { expirationTtl: TTL_120D } });
+  await register(env, id, TOKEN_B);
+  const after = await env.TOKENS.get(id.nodeId, 'json');
+  assert.deepEqual(after.tokens.map((t) => t.token).sort(), [TOKEN_A, TOKEN_B].sort());
+});
+
+test('stampLegacyExpiry never resurrects or overwrites a row that changed while it was stamping (audit F12)', async () => {
+  const env = fakeEnv();
+  const k = 'ab'.repeat(32);
+  env.TOKENS.map.set(k, { value: JSON.stringify({ tokens: [{ token: TOKEN_A }] }), opts: undefined });
+  // A concurrent /unregister deletes the row between the cron's first and second read.
+  const realGet = env.TOKENS.get.bind(env.TOKENS);
+  let reads = 0;
+  env.TOKENS.get = async (key, type) => { const v = await realGet(key, type); if (key === k && ++reads === 1) env.TOKENS.map.delete(k); return v; };
+  assert.equal(await stampLegacyExpiry(env, 10), 0, 'the row was gone: nothing is written back');
+  assert.equal(env.TOKENS.map.has(k), false);
+  assert.equal(env.TOKENS.writes.length, 0);
+  // A concurrent registration changes it: the newer value is not replaced by the stale one.
+  env.TOKENS.map.set(k, { value: JSON.stringify({ tokens: [{ token: TOKEN_A }] }), opts: undefined });
+  reads = 0;
+  env.TOKENS.get = async (key, type) => {
+    const v = await realGet(key, type);
+    if (key === k && ++reads === 1) env.TOKENS.map.set(k, { value: JSON.stringify({ tokens: [{ token: TOKEN_B }] }), opts: undefined });
+    return v;
+  };
+  assert.equal(await stampLegacyExpiry(env, 10), 0);
+  assert.deepEqual(await realGet(k, 'json'), { tokens: [{ token: TOKEN_B }] });
+  // Undisturbed, it is stamped.
+  env.TOKENS.get = realGet;
+  assert.equal(await stampLegacyExpiry(env, 10), 1);
+});
+
+test('no registration-family route writes a row without spending the budget (audit F2)', async () => {
+  const env = webEnv();
+  env.REG_BUDGET = (() => {
+    const calls = [];
+    return { calls, idFromName: (n) => n, get: () => ({ async fetch(_u, init) { calls.push(JSON.parse(init.body).kind); return new Response(JSON.stringify({ ok: false })); } }) };
+  })();
+  const id = identity();
+  const acct = edIdentity();
+  const d = webDevice(acct);
+  const attempts = [
+    ['/register', { nodeId: id.nodeId, token: TOKEN_A, ts: now(), sig: id.sign(TOKEN_A, now()) }],
+    ['/register-voip', { nodeId: id.nodeId, token: TOKEN_A, ts: now(), sig: id.sign(TOKEN_A, now()) }],
+    ['/register-owner', { nodeId: id.nodeId, token: TOKEN_A, ts: now(), sig: id.sign(TOKEN_A, now()) }],
+    ['/register', webReg(acct, d)],
+    ['/unregister-web', revokeBody(acct, d)],
+    ['/unregister', { nodeId: id.nodeId, token: TOKEN_A, ts: now(), sig: id.sign(`unregister-v1:${TOKEN_A}`, now()) }],
+    ['/unregister-voip', { nodeId: id.nodeId, token: TOKEN_A, ts: now(), sig: id.sign(`unregister-voip-v1:${TOKEN_A}`, now()) }],
+  ];
+  for (const [path, body] of attempts) await worker.fetch(post(path, body), env);
+  assert.equal(env.TOKENS.writes.length, 0, 'with the budget refusing everything, no route wrote');
+  assert.equal(env.TOKENS.map.size, 0);
 });

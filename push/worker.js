@@ -32,7 +32,7 @@ export default {
         // tokens, not one, so a push reaches every device on that identity.
         const reg = await registrationBody(request);
         // A browser registers a Web Push endpoint, under its own device key (see registerWeb).
-        if (reg.platform === "web") return (await registrationGate(env, request, reg.nodeId)) || await registerWeb(env, reg);
+        if (reg.platform === "web") return (await registrationGate(env, request, reg.nodeId)) || await registerWeb(env, request, reg);
         return await registerDevice(env, request, reg);
       }
 
@@ -547,10 +547,21 @@ function rateLimited(env, request, bucket, limit = 60, target = null) {
 //     SHA-256(address ‖ UTC date) — never the address; it is held in this isolate's memory, handed to
 //     the optional Cloudflare rate-limit binding (REG_LIMITER), which is what makes the limit hold
 //     across isolates, and forgotten. It rotates every UTC day, so it cannot follow anyone.
-//  3. BUDGET: a hard per-day ceiling on new keys and on total registration writes, counted in the
-//     RegistrationBudget Durable Object (strongly consistent, stores two integers and a date). When it
-//     says no — or cannot be reached — a NEW key is refused with 503 (the app retries next launch);
-//     a mere renewal is skipped quietly, since the existing row still has weeks left. Fails closed.
+//  3. BUDGET: hard per-day ceilings counted in the RegistrationBudget Durable Object (strongly
+//     consistent; counters and a date, plus a few small per-day tallies keyed by a 32-bit slice of the
+//     ephemeral source bucket / node tag, reset every UTC day). Four separate allowances, so one kind of
+//     traffic cannot starve another:
+//       - NEW keys and CHANGES (a row gains or loses a token) share a daily write ceiling, with a
+//         smaller ceiling on new keys, and each source bucket and each node id may use only a small
+//         slice of it. One address (or one key) therefore cannot use up the day's allowance; many
+//         sources still can (see README: that is the residual, a botnet-sized one).
+//       - RENEWALS (an owner re-signing an unchanged row) have their own reserve that new keys and
+//         changes cannot touch. A renewal can only extend a row that already exists, once per
+//         REG_REFRESH_DAYS, so they are bounded by rows/30 a day.
+//       - the cron's legacy-row stamping has its own allowance too.
+//     When the budget says no — or cannot be reached — a NEW key or change is refused with 503 (the
+//     app retries next launch); a renewal is skipped quietly (the row has weeks left). It fails closed
+//     for creation and open for what already exists: no registered device is ever dropped by it.
 //  4. EXPIRY: every registration row carries a KV expirationTtl of REG_TTL_SECONDS, refreshed when the
 //     device re-registers (every launch does, but a write is spent at most once per REG_REFRESH_DAYS,
 //     recorded as a day number in the row's `seen`). An abandoned registration disappears by itself;
@@ -560,8 +571,14 @@ const REG_REFRESH_DAYS = 30;
 const REG_BODY_MAX = 40_000;            // web credentials are the large case (~22 KB)
 const REG_PER_SOURCE = 30;              // registration-family requests per source bucket per minute
 const REG_PER_NODE = 20;                // per node id per minute (one device re-registers a handful of times)
-const REG_DEFAULT_NEW_PER_DAY = 300;    // new keys per UTC day, whole service
-const REG_DEFAULT_WRITES_PER_DAY = 600; // registration writes per UTC day, whole service
+const REG_DEFAULT_NEW_PER_DAY = 200;    // new keys per UTC day, whole service
+const REG_DEFAULT_WRITES_PER_DAY = 300; // new + changed registrations per UTC day, whole service
+const REG_DEFAULT_RENEWALS_PER_DAY = 400; // renewals per UTC day: a reserve new/changed registrations cannot touch
+const REG_DEFAULT_LEGACY_PER_DAY = 150; // the cron's legacy-expiry stamping: its own allowance
+const REG_DEFAULT_NEW_PER_SOURCE = 10;  // new keys per source bucket per UTC day (5% of the default day)
+const REG_DEFAULT_WRITES_PER_SOURCE = 20; // new + changed per source bucket per UTC day
+const REG_DEFAULT_WRITES_PER_NODE = 12; // new + changed per node id per UTC day
+const WEB_REG_TTL_SECS = 30 * 24 * 3600;
 const PLATFORMS = new Set(["ios", "macos", "android", "web"]);
 
 class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }
@@ -572,7 +589,17 @@ const isFresh = (rec) => Number.isFinite(rec?.seen) && rec.seen >= today() - REG
 /// Write a registration row with its expiry. `seen` (a day number) is what a client's renewal bumps.
 function putRecord(env, key, value) {
   const body = Number.isFinite(value.seen) ? value : { ...value, seen: undefined };
-  return env.TOKENS.put(key, JSON.stringify(body), { expirationTtl: REG_TTL_SECONDS });
+  return env.TOKENS.put(key, JSON.stringify(body), { expirationTtl: rowTtl(body) });
+}
+
+/// A row that holds only browser registrations lives as long as those do (WEB_REG_TTL_SECS, renewed
+/// weekly by a live browser); any other row, or one that remembers a revoked browser, keeps the
+/// longer REG_TTL_SECONDS. KV expires a whole row, so this is what makes "a browser registration
+/// expires after 30 days" true of the stored data and not only of the `exp` inside it.
+export function rowTtl(rec) {
+  const toks = rec && Array.isArray(rec.tokens) ? rec.tokens : null;
+  const webOnly = toks && toks.length > 0 && toks.every((t) => t.platform === "web") && !(rec.revokedWeb && rec.revokedWeb.length);
+  return webOnly ? WEB_REG_TTL_SECS : REG_TTL_SECONDS;
 }
 
 /// Parse a registration-family body: bounded, a JSON object, and a node id that is exactly a node id.
@@ -615,7 +642,10 @@ async function sourceBucket(request) {
   return [...new Uint8Array(d).slice(0, 16)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-/// Shape + rate checks every registration-family route runs first. Returns a Response to stop, or null.
+/// Shape + SOURCE rate checks every registration-family route runs first. Returns a Response to
+/// stop, or null. The per-NODE window is deliberately not charged here: an unauthenticated caller can
+/// name any node id, so charging it before the signature is checked would let anyone keep somebody
+/// else's registration at 429 (see `chargeNode`, which every route calls after `verifyReg`).
 async function registrationGate(env, request, nodeId) {
   if (!isNodeId(nodeId)) return json({ error: "nodeId required" }, 400);
   const bucket = await sourceBucket(request);
@@ -626,56 +656,111 @@ async function registrationGate(env, request, nodeId) {
       if (!success) return tooMany();
     } catch { /* an unreachable limiter must not turn the others off: they already ran */ }
   }
-  if (windowHit(regNodes, nodeId, REG_PER_NODE)) return tooMany();
   return null;
 }
 
+/// The per-node window, charged only for a request whose signature verified (the node's own key).
+function chargeNode(nodeId) {
+  return windowHit(regNodes, nodeId, REG_PER_NODE) ? tooMany() : null;
+}
+
 /// Pure step of the daily budget, shared by the Durable Object and the in-isolate fallback.
-/// `kind`: "new" (a key that did not exist), "change" (an existing key gains/loses a token), "refresh"
-/// (a renewal of an unchanged row — allowed only while half the daily writes remain, so new and changed
-/// registrations keep room). Returns { ok, state }.
-export function budgetStep(state, kind, limits, day) {
-  const cur = state && state.day === day ? { ...state } : { day, fresh: 0, writes: 0 };
-  const ok = cur.writes < (kind === "refresh" ? Math.floor(limits.writes / 2) : limits.writes)
-    && (kind !== "new" || cur.fresh < limits.fresh);
-  if (ok) { cur.writes += 1; if (kind === "new") cur.fresh += 1; }
+/// `kind`:
+///   "new"     a key that did not exist: counts against the new-key ceiling AND the write ceiling;
+///   "change"  an existing key gains or loses a token: counts against the write ceiling;
+///   "renew"   a re-signing of an unchanged row: its own reserve, which "new" and "change" cannot touch
+///             (and "refresh" is the old name of the same thing);
+///   "legacy"  the cron stamping an expiry on an old row: its own allowance.
+/// `who` = { src, node } are short tags (a 32-bit slice of the ephemeral source bucket, of a node tag)
+/// that cap how much of the day ONE source or ONE node id may use for "new"/"change". Returns { ok, state }.
+export function budgetStep(state, kind, limits, day, who = {}) {
+  const cur = state && state.day === day
+    ? { ...state, src: { ...(state.src || {}) }, node: { ...(state.node || {}) } }
+    : { day, fresh: 0, writes: 0, renew: 0, legacy: 0, src: {}, node: {} };
+  for (const k of ["fresh", "writes", "renew", "legacy"]) if (!Number.isFinite(cur[k])) cur[k] = 0;
+  let ok;
+  if (kind === "renew" || kind === "refresh") {
+    ok = cur.renew < (limits.renew ?? 0);
+    if (ok) cur.renew += 1;
+  } else if (kind === "legacy") {
+    ok = cur.legacy < (limits.legacy ?? 0);
+    if (ok) cur.legacy += 1;
+  } else {
+    const isNew = kind === "new";
+    ok = cur.writes < limits.writes && (!isNew || cur.fresh < limits.fresh);
+    if (ok && who.src) {
+      const used = cur.src[who.src] || { n: 0, w: 0 };
+      ok = used.w < (limits.srcWrites ?? Infinity) && (!isNew || used.n < (limits.srcNew ?? Infinity));
+    }
+    if (ok && who.node) ok = (cur.node[who.node] || 0) < (limits.nodeWrites ?? Infinity);
+    if (ok) {
+      cur.writes += 1;
+      if (isNew) cur.fresh += 1;
+      if (who.src) { const u = cur.src[who.src] || { n: 0, w: 0 }; cur.src[who.src] = { n: u.n + (isNew ? 1 : 0), w: u.w + 1 }; }
+      if (who.node) cur.node[who.node] = (cur.node[who.node] || 0) + 1;
+    }
+  }
   return { ok, state: cur };
 }
 
+const positive = (v, dflt) => (Number(v) > 0 ? Number(v) : dflt);
 const budgetLimits = (env) => ({
-  fresh: Number(env.REG_MAX_NEW_PER_DAY) > 0 ? Number(env.REG_MAX_NEW_PER_DAY) : REG_DEFAULT_NEW_PER_DAY,
-  writes: Number(env.REG_MAX_WRITES_PER_DAY) > 0 ? Number(env.REG_MAX_WRITES_PER_DAY) : REG_DEFAULT_WRITES_PER_DAY,
+  fresh: positive(env.REG_MAX_NEW_PER_DAY, REG_DEFAULT_NEW_PER_DAY),
+  writes: positive(env.REG_MAX_WRITES_PER_DAY, REG_DEFAULT_WRITES_PER_DAY),
+  renew: positive(env.REG_MAX_RENEWALS_PER_DAY, REG_DEFAULT_RENEWALS_PER_DAY),
+  legacy: positive(env.REG_MAX_LEGACY_PER_DAY, REG_DEFAULT_LEGACY_PER_DAY),
+  srcNew: positive(env.REG_MAX_NEW_PER_SOURCE, REG_DEFAULT_NEW_PER_SOURCE),
+  srcWrites: positive(env.REG_MAX_WRITES_PER_SOURCE, REG_DEFAULT_WRITES_PER_SOURCE),
+  nodeWrites: positive(env.REG_MAX_WRITES_PER_NODE, REG_DEFAULT_WRITES_PER_NODE),
 });
 
 let localBudget = null;   // fallback when no Durable Object is bound: per isolate only (weaker; see README)
 /// Test hook: forget every in-memory registration limit and budget.
 export function resetRegistrationLimits() { regSources.clear(); regNodes.clear(); localBudget = null; }
 
+/// Short, ephemeral tags for the per-source / per-node slices. A 32-bit slice of a hash that already
+/// rotates every UTC day: it cannot be turned back into an address or a node id, and it is dropped
+/// with the day's counters. `request` may be omitted (the cron has no source).
+async function budgetWho(request, nodeId) {
+  const who = {};
+  if (request && request.headers.get("cf-connecting-ip")) who.src = (await sourceBucket(request)).slice(0, 8);
+  if (nodeId) {
+    const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`node|${nodeId}|${new Date().toISOString().slice(0, 10)}`));
+    who.node = [...new Uint8Array(d).slice(0, 4)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  return who;
+}
+
 /// Ask whether one more registration write may happen today. Fails closed on any error.
-async function takeBudget(env, kind) {
+async function takeBudget(env, kind, who = {}) {
   const limits = budgetLimits(env);
   if (!env.REG_BUDGET) {
-    const r = budgetStep(localBudget, kind, limits, today());
+    const r = budgetStep(localBudget, kind, limits, today(), who);
     localBudget = r.state;
     return r.ok;
   }
   try {
     const stub = env.REG_BUDGET.get(env.REG_BUDGET.idFromName("registrations"));
-    const res = await stub.fetch("https://budget/take", { method: "POST", body: JSON.stringify({ kind, limits }) });
+    const res = await stub.fetch("https://budget/take", { method: "POST", body: JSON.stringify({ kind, limits, who }) });
     return res.ok && (await res.json()).ok === true;
   } catch {
     return false;
   }
 }
 
-/// The Durable Object that holds the daily counters: two integers and a day number — no address, no
-/// node id, no token. Declared in wrangler.toml (binding REG_BUDGET, migration new_sqlite_classes).
+/// The Durable Object that holds the daily counters: integers and a date, plus tallies keyed by short
+/// ephemeral tags — no address, no node id, no token. Declared in wrangler.toml (binding REG_BUDGET,
+/// migration new_sqlite_classes). Everything resets at the first request of a new UTC day.
 export class RegistrationBudget {
   constructor(state) { this.state = state; }
   async fetch(request) {
-    const { kind, limits } = await request.json();
+    const { kind, limits, who } = await request.json();
+    const num = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : 0);
+    const lim = { fresh: num(limits?.fresh), writes: num(limits?.writes), renew: num(limits?.renew), legacy: num(limits?.legacy),
+      srcNew: num(limits?.srcNew) || Infinity, srcWrites: num(limits?.srcWrites) || Infinity, nodeWrites: num(limits?.nodeWrites) || Infinity };
+    const tag = (v) => (typeof v === "string" && /^[0-9a-f]{8}$/.test(v) ? v : undefined);
     const prior = await this.state.storage.get("budget");
-    const r = budgetStep(prior, String(kind), { fresh: Number(limits?.fresh) || 0, writes: Number(limits?.writes) || 0 }, today());
+    const r = budgetStep(prior, String(kind), lim, today(), { src: tag(who?.src), node: tag(who?.node) });
     await this.state.storage.put("budget", r.state);
     return new Response(JSON.stringify({ ok: r.ok }), { headers: { "content-type": "application/json" } });
   }
@@ -683,12 +768,19 @@ export class RegistrationBudget {
 
 /// Add `token` to a list, drop any older copy of it, and cap the list (oldest evicted).
 const withToken = (list, entry, cap) => {
+  const prev = list.find((t) => t.token === entry.token);
   const next = list.filter((t) => t.token !== entry.token);
+  // `rts` is the client-signed time this token was filed (see unregisterDevice). A renewal of a token
+  // that is already held keeps the stamp it had (so an unchanged launch stays free); a token that was
+  // removed and files again gets a new, later one. Rows written before this field have none.
+  if (prev) { entry = { ...entry }; if (prev.rts === undefined) delete entry.rts; else entry.rts = prev.rts; }
   next.push(entry);
   if (next.length > cap) next.splice(0, next.length - cap);
   return next;
 };
 const tokenList = (rec) => (rec ? (rec.tokens || (rec.token ? [{ token: rec.token, sandbox: rec.sandbox }] : [])) : []);
+/// A browser registration past its own `exp` is dead weight: drop it whenever the row is rewritten.
+const liveTokens = (list) => { const n = Math.floor(Date.now() / 1000); return list.filter((t) => t.platform !== "web" || t.exp > n); };
 
 async function registerDevice(env, request, reg) {
   const { nodeId, token, sandbox, platform, ts, sig } = reg;
@@ -702,17 +794,19 @@ async function registerDevice(env, request, reg) {
   // The registration must be signed by the identity (audit F5) — stops anyone registering
   // their token under someone else's node id (token hijack / eviction of the real device).
   if (!(await verifyReg(nodeId, android ? `fcm-v1:${token}` : token, ts, sig))) return json({ error: "unauthorized" }, 401);
+  const nodeLimited = chargeNode(nodeId);
+  if (nodeLimited) return nodeLimited;
   const rec = await env.TOKENS.get(nodeId, "json");
   // platform ("ios" | "macos") lets the push step pick alert+NSE (iOS) vs a silent
   // content-available push the macOS app decrypts in-process (macOS has no NSE).
-  const tokens = withToken(tokenList(rec), { token, sandbox: !!sandbox, platform: platform || "ios" }, 10);   // cap per identity
+  const tokens = withToken(liveTokens(tokenList(rec)), { token, sandbox: !!sandbox, platform: platform || "ios", rts: Number(ts) }, 10);   // cap per identity
   // Write only when the record changes, or when its `seen` day has gone stale (REG_REFRESH_DAYS).
   // Every app launch re-registers, so an unconditional put spent a KV WRITE per launch per device for
   // a byte-identical record — and the free tier allows just 1,000 writes/day. Reads are 100x cheaper.
   const next = webRecord(tokens, rec?.revokedWeb);
   const changed = JSON.stringify(next) !== JSON.stringify(webRecord(rec?.tokens || [], rec?.revokedWeb));
   if (changed || !isFresh(rec)) {
-    if (!(await takeBudget(env, !rec ? "new" : changed ? "change" : "refresh"))) {
+    if (!(await takeBudget(env, !rec ? "new" : changed ? "change" : "renew", await budgetWho(request, nodeId)))) {
       if (!changed) return json({ ok: true, devices: tokens.length });   // a renewal can wait
       return busy();
     }
@@ -726,16 +820,21 @@ async function registerOwner(env, request, { nodeId, token, sandbox, ts, sig }) 
   const gated = await registrationGate(env, request, nodeId);
   if (gated) return gated;
   if (!(await verifyReg(nodeId, token, ts, sig))) return json({ error: "unauthorized" }, 401);
+  const nodeLimited = chargeNode(nodeId);
+  if (nodeLimited) return nodeLimited;
   // Unchanged and recently renewed → no write (this is also re-sent on launch). See registerDevice.
   const key = `owner:${nodeId}`;
   const cur = await env.TOKENS.get(key, "json");
   const changed = !cur || cur.token !== token || !!cur.sandbox !== !!sandbox;
   if (changed || !isFresh(cur)) {
-    if (!(await takeBudget(env, !cur ? "new" : changed ? "change" : "refresh"))) {
+    if (!(await takeBudget(env, !cur ? "new" : changed ? "change" : "renew", await budgetWho(request, nodeId)))) {
       if (!changed) return json({ ok: true });
       return busy();
     }
-    await putRecord(env, key, { token, sandbox: !!sandbox, seen: today() });
+    const next = { token, sandbox: !!sandbox, seen: today() };
+    if (!cur || cur.token !== token) next.rts = Number(ts);   // a token filed (again): a new, later stamp
+    else if (cur.rts !== undefined) next.rts = cur.rts;       // a renewal keeps the one it had
+    await putRecord(env, key, next);
   }
   return json({ ok: true });
 }
@@ -745,12 +844,14 @@ async function registerVoip(env, request, { nodeId, token, sandbox, ts, sig }) {
   const gated = await registrationGate(env, request, nodeId);
   if (gated) return gated;
   if (!(await verifyReg(nodeId, token, ts, sig))) return json({ error: "unauthorized" }, 401);
+  const nodeLimited = chargeNode(nodeId);
+  if (nodeLimited) return nodeLimited;
   const key = `voip:${nodeId}`;
   const rec = await env.TOKENS.get(key, "json");
-  const tokens = withToken(tokenList(rec), { token, sandbox: !!sandbox }, 5);   // cap per identity
+  const tokens = withToken(tokenList(rec), { token, sandbox: !!sandbox, rts: Number(ts) }, 5);   // cap per identity
   const changed = JSON.stringify(tokens) !== JSON.stringify(rec ? tokenList(rec) : []) || !!rec?.token;
   if (changed || !isFresh(rec)) {
-    if (!(await takeBudget(env, !rec ? "new" : changed ? "change" : "refresh"))) {
+    if (!(await takeBudget(env, !rec ? "new" : changed ? "change" : "renew", await budgetWho(request, nodeId)))) {
       if (!changed) return json({ ok: true, devices: tokens.length });
       return busy();
     }
@@ -762,6 +863,13 @@ async function registerVoip(env, request, { nodeId, token, sandbox, ts, sig }) {
 /// Real unregister: the device proves it holds the identity key (signature over `unregister-v1:<token>`,
 /// or `unregister-voip-v1:<token>` for a PushKit token — disjoint from every registration message),
 /// and its token is removed. Idempotent, and answers the same whether or not the token was there.
+///
+/// REPLAY: the signature covers the signed time `ts`, and a token row remembers the signed time it was
+/// filed (`rts`). A removal only applies to a token filed no later than its `ts`, so a captured removal
+/// replayed after the device registered again (a quick off/on) finds a newer registration and changes
+/// nothing. Rows written before `rts` existed have no stamp and behave as before (the 5-minute
+/// signature window is their only bound). Removing a token only rings that device less until it files
+/// again, which the apps do on every launch and foreground while notifications are on.
 async function unregisterDevice(env, request, { nodeId, token, ts, sig }, voip) {
   const valid = voip ? hexToken(token) : (hexToken(token) || fcmToken(token));
   if (!isNodeId(nodeId) || !valid) return json({ error: "nodeId + token required" }, 400);
@@ -770,11 +878,14 @@ async function unregisterDevice(env, request, { nodeId, token, ts, sig }, voip) 
   if (!(await verifyReg(nodeId, `${voip ? "unregister-voip-v1" : "unregister-v1"}:${token}`, ts, sig))) {
     return json({ error: "unauthorized" }, 401);
   }
+  const nodeLimited = chargeNode(nodeId);
+  if (nodeLimited) return nodeLimited;
+  const older = (t) => t.rts === undefined || Number(ts) >= Number(t.rts);   // filed no later than this removal was signed
   if (voip) {
     const key = `voip:${nodeId}`;
     const rec = await env.TOKENS.get(key, "json");
     const before = tokenList(rec);
-    const tokens = before.filter((t) => t.token !== token);
+    const tokens = before.filter((t) => t.token !== token || !older(t));
     if (rec && tokens.length !== before.length) {
       if (tokens.length) await putRecord(env, key, { tokens, seen: rec.seen });
       else await env.TOKENS.delete(key);
@@ -783,18 +894,24 @@ async function unregisterDevice(env, request, { nodeId, token, ts, sig }, voip) 
   }
   const rec = await env.TOKENS.get(nodeId, "json");
   const before = tokenList(rec);
-  const tokens = before.filter((t) => t.token !== token);
+  const tokens = before.filter((t) => t.token !== token || !older(t));
   if (rec && tokens.length !== before.length) await putOrDelete(env, nodeId, tokens, rec.revokedWeb, rec.seen);
   // The storage-owner nudge uses the same APNs token: stop it too.
   const owner = await env.TOKENS.get(`owner:${nodeId}`, "json");
-  if (owner && owner.token === token) await env.TOKENS.delete(`owner:${nodeId}`);
+  if (owner && owner.token === token && older(owner)) await env.TOKENS.delete(`owner:${nodeId}`);
   return json({ ok: true });
 }
 
 /// Rows written before registrations expired have no TTL. The cron gives each one a clock (the full
-/// REG_TTL_SECONDS from now), at most `max` per run so it stays inside the write budget; a device in
-/// use renews its row long before that clock runs out, and an abandoned one finally goes. Rewrites the
-/// stored value byte for byte — it reads nothing but key names and the value it is re-putting.
+/// REG_TTL_SECONDS from now), at most `max` per run so it stays inside the write budget, and drawing
+/// on its OWN daily allowance ("legacy"), never the reserve renewals depend on; a device in use renews
+/// its row long before that clock runs out, and an abandoned one finally goes. It rewrites the stored
+/// value byte for byte.
+///
+/// A concurrent change must not be undone by that rewrite. KV has no compare-and-swap, so the value is
+/// read a second time immediately before the put and the row is left alone (it is picked up on a later
+/// run) if it is gone or has changed in between. What remains is the gap between that second read and
+/// the put (a few milliseconds, once per legacy row); see push/README.md.
 export async function stampLegacyExpiry(env, max = 150) {
   let cursor, stamped = 0;
   do {
@@ -803,9 +920,10 @@ export async function stampLegacyExpiry(env, max = 150) {
     for (const k of page.keys) {
       if (stamped >= max) return stamped;
       if (k.expiration || k.name.startsWith("ledger:")) continue;
-      if (!(await takeBudget(env, "refresh"))) return stamped;
       const raw = await env.TOKENS.get(k.name);
       if (raw == null) continue;
+      if (!(await takeBudget(env, "legacy"))) return stamped;
+      if ((await env.TOKENS.get(k.name)) !== raw) continue;   // changed or removed meanwhile: leave it
       await env.TOKENS.put(k.name, raw, { expirationTtl: REG_TTL_SECONDS });
       stamped++;
     }
@@ -855,7 +973,6 @@ async function putOrDelete(env, nodeId, tokens, revokedWeb, seen) {
 // can never file an endpoint again. Until an account device has said so — it has to be online
 // once — a revoked browser can still be rung: it learns that something happened, nothing else.
 // A registration also lapses on its own (WEB_REG_TTL_SECS; a live browser renews it each visit).
-const WEB_REG_TTL_SECS = 30 * 24 * 3600;
 const WEB_RENEW_SECS = 7 * 24 * 3600;   // a live browser renews at most weekly
 const WEB_REVOKED_MAX = 64;   // revoked browsers remembered per account (newest kept)
 const CRED_DOMAIN = new TextEncoder().encode("haven-device-cred-v1");   // core/haven-p2p/src/device.rs
@@ -903,7 +1020,7 @@ async function webDeviceOf(nodeId, credB64, credSigB64) {
   }
 }
 
-async function registerWeb(env, { nodeId, token, ts, sig, deviceId, cred, credSig }) {
+async function registerWeb(env, request, { nodeId, token, ts, sig, deviceId, cred, credSig }) {
   if (!webPushConfigured(env)) return json({ error: "web push is not configured" }, 404);
   if (!nodeId || !deviceId || !webEndpoint(token)) return json({ error: "nodeId + deviceId + endpoint required" }, 400);
   const named = await webDeviceOf(nodeId, cred, credSig);
@@ -912,6 +1029,8 @@ async function registerWeb(env, { nodeId, token, ts, sig, deviceId, cred, credSi
   if (!named || named !== String(deviceId).toLowerCase() || !(await verifyReg(named, `webpush-v1:${token}`, ts, sig))) {
     return json({ error: "unauthorized" }, 401);
   }
+  const nodeLimited = chargeNode(nodeId);
+  if (nodeLimited) return nodeLimited;
   const now = Math.floor(Date.now() / 1000);
   const existing = await env.TOKENS.get(nodeId, "json");
   const rec = existing || { tokens: [] };
@@ -923,10 +1042,10 @@ async function registerWeb(env, { nodeId, token, ts, sig, deviceId, cred, credSi
   // Renewing an unchanged registration costs a KV write only once a week (see /register).
   if (same && same.exp - now > WEB_REG_TTL_SECS - WEB_RENEW_SECS) return json({ ok: true, devices: before.length });
   // One endpoint per browser: a new subscription replaces that device's old one.
-  const tokens = before.filter((t) => t.token !== token && !(t.platform === "web" && t.device === named));
-  tokens.push({ token, platform: "web", device: named, exp: now + WEB_REG_TTL_SECS });
+  const tokens = liveTokens(before).filter((t) => t.token !== token && !(t.platform === "web" && t.device === named));
+  tokens.push({ token, platform: "web", device: named, exp: now + WEB_REG_TTL_SECS, rts: same ? same.rts : Number(ts) });
   if (tokens.length > 10) tokens.splice(0, tokens.length - 10);
-  if (!(await takeBudget(env, !existing ? "new" : same ? "refresh" : "change"))) {
+  if (!(await takeBudget(env, !existing ? "new" : same ? "renew" : "change", await budgetWho(request, nodeId)))) {
     if (same) return json({ ok: true, devices: before.length });   // a renewal can wait; the old one still has days left
     return busy();
   }
@@ -945,6 +1064,11 @@ function webRecord(tokens, revokedWeb, seen) {
 /// The account revokes a browser. Signed by the ACCOUNT key (the node id), like a phone's
 /// registration — a browser cannot do this to another browser, and nobody can do it to an account
 /// that is not theirs. Idempotent, and answers the same whether or not the device was registered.
+///
+/// It never creates a row: revoking for an account the worker holds nothing for is a no-op (a key
+/// costs nothing to mint, so a row created here would be an unbudgeted write). When the account does
+/// have a row the revocation is recorded, and that write draws on the same daily allowance as any other
+/// change (a refused one answers 503 and the app retries).
 async function unregisterWeb(env, request, body) {
   // A browser turning its OWN notifications off carries its credential (see unregisterWebSelf); the
   // account's revocation of a browser carries none.
@@ -955,10 +1079,14 @@ async function unregisterWeb(env, request, body) {
   const device = String(deviceId || "").toLowerCase();
   if (!nodeId || !/^[0-9a-f]{64}$/.test(device)) return json({ error: "nodeId + deviceId required" }, 400);
   if (!(await verifyReg(nodeId, `webpush-revoke-v1:${device}`, ts, sig))) return json({ error: "unauthorized" }, 401);
-  const rec = (await env.TOKENS.get(nodeId, "json")) || { tokens: [] };
+  const nodeLimited = chargeNode(nodeId);
+  if (nodeLimited) return nodeLimited;
+  const rec = await env.TOKENS.get(nodeId, "json");
+  if (!rec) return json({ ok: true });
   const tokens = (rec.tokens || []).filter((t) => !(t.platform === "web" && t.device === device));
   const revokedWeb = [...(rec.revokedWeb || []).filter((d) => d !== device), device].slice(-WEB_REVOKED_MAX);
   if (JSON.stringify(webRecord(tokens, revokedWeb)) !== JSON.stringify(webRecord(rec.tokens || [], rec.revokedWeb))) {
+    if (!(await takeBudget(env, "change", await budgetWho(request, nodeId)))) return busy();
     await putRecord(env, nodeId, webRecord(tokens, revokedWeb, rec.seen));
   }
   return json({ ok: true });
@@ -977,9 +1105,12 @@ async function unregisterWebSelf(env, request, { nodeId, deviceId, token, ts, si
   if (!named || named !== String(deviceId).toLowerCase() || !(await verifyReg(named, `webpush-off-v1:${token}`, ts, sig))) {
     return json({ error: "unauthorized" }, 401);
   }
+  const nodeLimited = chargeNode(nodeId);
+  if (nodeLimited) return nodeLimited;
   const rec = await env.TOKENS.get(nodeId, "json");
   const before = (rec && rec.tokens) || [];
-  const tokens = before.filter((t) => !(t.platform === "web" && t.token === token && t.device === named));
+  // As unregisterDevice: a removal signed before the browser filed again does not remove the newer one.
+  const tokens = before.filter((t) => !(t.platform === "web" && t.token === token && t.device === named && (t.rts === undefined || Number(ts) >= Number(t.rts))));
   if (rec && tokens.length !== before.length) await putOrDelete(env, nodeId, tokens, rec.revokedWeb, rec.seen);
   return json({ ok: true });
 }

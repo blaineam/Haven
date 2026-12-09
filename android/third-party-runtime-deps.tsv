@@ -1,0 +1,219 @@
+coordinate	license	license-url	project-url
+androidx.activity:activity-compose:1.13.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/activity#1.13.0
+androidx.activity:activity-ktx:1.13.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/activity#1.13.0
+androidx.activity:activity:1.13.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/activity#1.13.0
+androidx.annotation:annotation-experimental:1.4.1	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/annotation#1.4.1
+androidx.annotation:annotation-jvm:1.11.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/annotation#1.11.0
+androidx.annotation:annotation:1.10.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/annotation#1.10.0
+androidx.appcompat:appcompat-resources:1.2.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx
+androidx.appcompat:appcompat:1.2.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx
+androidx.arch.core:core-common:2.2.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/arch-core#2.2.0
+androidx.arch.core:core-runtime:2.2.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/arch-core#2.2.0
+androidx.autofill:autofill:1.0.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx
+androidx.biometric:biometric:1.1.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/biometric#1.1.0
+androidx.browser:browser:1.10.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/browser#1.10.0
+androidx.camera.featurecombinationquery:featurecombinationquery:1.7.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/camera-featurecombinationquery#1.7.0
+androidx.camera.viewfinder:viewfinder-core:1.5.1	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/camera-viewfinder#1.5.1
+androidx.camera:camera-camera2-pipe:1.7.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/camera#1.7.0
+androidx.camera:camera-camera2:1.7.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/camera#1.7.0
+androidx.camera:camera-common:1.7.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/camera#1.7.0
+androidx.camera:camera-core:1.7.0	The Apache Software License, Version 2.0 / BSD-3-Clause	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/camera#1.7.0
+androidx.camera:camera-lifecycle:1.7.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/camera#1.7.0
+androidx.camera:camera-video:1.7.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/camera#1.7.0
+androidx.camera:camera-view:1.7.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/camera#1.7.0
+androidx.car.app:app:1.7.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/car-app#1.7.0
+androidx.collection:collection-jvm:1.6.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/collection#1.6.0
+androidx.collection:collection-ktx:1.6.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/collection#1.6.0
+androidx.collection:collection:1.6.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/collection#1.6.0
+androidx.compose.animation:animation-android:1.13.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-animation#1.13.0
+androidx.compose.animation:animation-core-android:1.13.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-animation#1.13.0
+androidx.compose.animation:animation-core:1.13.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-animation#1.13.0
+androidx.compose.animation:animation:1.13.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-animation#1.13.0
+androidx.compose.foundation:foundation-android:1.13.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-foundation#1.13.0
+androidx.compose.foundation:foundation-layout-android:1.13.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-foundation#1.13.0
+androidx.compose.foundation:foundation-layout:1.13.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-foundation#1.13.0
+androidx.compose.foundation:foundation:1.13.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-foundation#1.13.0
+androidx.compose.material3:material3-android:1.5.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-material3#1.5.0
+androidx.compose.material3:material3-ripple-android:1.5.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-material3#1.5.0
+androidx.compose.material3:material3-ripple:1.5.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-material3#1.5.0
+androidx.compose.material3:material3:1.5.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-material3#1.5.0
+androidx.compose.material:material-icons-core-android:1.7.8	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-material#1.7.8
+androidx.compose.material:material-icons-core:1.7.8	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-material#1.7.8
+androidx.compose.material:material-icons-extended-android:1.7.8	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-material#1.7.8
+androidx.compose.material:material-icons-extended:1.7.8	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-material#1.7.8
+androidx.compose.material:material-ripple-android:1.13.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-material#1.13.0
+androidx.compose.material:material-ripple:1.13.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-material#1.13.0
+androidx.compose.runtime:runtime-android:1.13.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.13.0
+androidx.compose.runtime:runtime-annotation-android:1.13.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.13.0
+androidx.compose.runtime:runtime-annotation:1.13.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.13.0
+androidx.compose.runtime:runtime-retain-android:1.13.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.13.0
+androidx.compose.runtime:runtime-retain:1.13.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.13.0
+androidx.compose.runtime:runtime-saveable-android:1.13.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.13.0
+androidx.compose.runtime:runtime-saveable:1.13.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.13.0
+androidx.compose.runtime:runtime:1.13.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.13.0
+androidx.compose.ui:ui-android:1.13.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.0
+androidx.compose.ui:ui-geometry-android:1.13.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.0
+androidx.compose.ui:ui-geometry:1.13.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.0
+androidx.compose.ui:ui-graphics-android:1.13.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.0
+androidx.compose.ui:ui-graphics:1.13.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.0
+androidx.compose.ui:ui-text-android:1.13.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.0
+androidx.compose.ui:ui-text:1.13.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.0
+androidx.compose.ui:ui-tooling-preview-android:1.13.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.0
+androidx.compose.ui:ui-tooling-preview:1.13.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.0
+androidx.compose.ui:ui-unit-android:1.13.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.0
+androidx.compose.ui:ui-unit:1.13.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.0
+androidx.compose.ui:ui-util-android:1.13.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.0
+androidx.compose.ui:ui-util:1.13.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.0
+androidx.compose.ui:ui:1.13.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.0
+androidx.compose:compose-bom:2026.11.01	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack
+androidx.concurrent:concurrent-futures-ktx:1.1.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/topic/libraries/architecture/index.html
+androidx.concurrent:concurrent-futures:1.1.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/topic/libraries/architecture/index.html
+androidx.core:core-backported-fixes:1.0.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/core#1.0.0
+androidx.core:core-ktx:1.19.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/core#1.19.0
+androidx.core:core-telecom:1.1.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/core#1.1.0
+androidx.core:core-viewtree:1.0.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/core#1.0.0
+androidx.core:core:1.19.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/core#1.19.0
+androidx.cursoradapter:cursoradapter:1.0.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	http://developer.android.com/tools/extras/support-library.html
+androidx.customview:customview-poolingcontainer:1.0.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/customview#1.0.0
+androidx.customview:customview:1.0.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	http://developer.android.com/tools/extras/support-library.html
+androidx.documentfile:documentfile:1.0.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	http://developer.android.com/tools/extras/support-library.html
+androidx.drawerlayout:drawerlayout:1.0.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	http://developer.android.com/tools/extras/support-library.html
+androidx.emoji2:emoji2:1.7.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/emoji2#1.7.0
+androidx.exifinterface:exifinterface:1.4.2	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/exifinterface#1.4.2
+androidx.fragment:fragment-ktx:1.9.1	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/fragment#1.9.1
+androidx.fragment:fragment:1.9.1	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/fragment#1.9.1
+androidx.graphics:graphics-path:1.1.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/graphics#1.1.0
+androidx.graphics:graphics-shapes-android:1.0.1	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/graphics#1.0.1
+androidx.graphics:graphics-shapes:1.0.1	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/graphics#1.0.1
+androidx.interpolator:interpolator:1.0.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	http://developer.android.com/tools/extras/support-library.html
+androidx.legacy:legacy-support-core-utils:1.0.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	http://developer.android.com/tools/extras/support-library.html
+androidx.lifecycle:lifecycle-common-java8:2.11.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/lifecycle#2.11.0
+androidx.lifecycle:lifecycle-common-jvm:2.11.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/lifecycle#2.11.0
+androidx.lifecycle:lifecycle-common:2.11.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/lifecycle#2.11.0
+androidx.lifecycle:lifecycle-livedata-core-ktx:2.11.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/lifecycle#2.11.0
+androidx.lifecycle:lifecycle-livedata-core:2.11.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/lifecycle#2.11.0
+androidx.lifecycle:lifecycle-livedata:2.11.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/lifecycle#2.11.0
+androidx.lifecycle:lifecycle-process:2.11.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/lifecycle#2.11.0
+androidx.lifecycle:lifecycle-runtime-android:2.11.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/lifecycle#2.11.0
+androidx.lifecycle:lifecycle-runtime-compose-android:2.11.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/lifecycle#2.11.0
+androidx.lifecycle:lifecycle-runtime-compose:2.11.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/lifecycle#2.11.0
+androidx.lifecycle:lifecycle-runtime-ktx-android:2.11.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/lifecycle#2.11.0
+androidx.lifecycle:lifecycle-runtime-ktx:2.11.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/lifecycle#2.11.0
+androidx.lifecycle:lifecycle-runtime:2.11.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/lifecycle#2.11.0
+androidx.lifecycle:lifecycle-service:2.11.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/lifecycle#2.11.0
+androidx.lifecycle:lifecycle-viewmodel-android:2.11.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/lifecycle#2.11.0
+androidx.lifecycle:lifecycle-viewmodel-compose-android:2.11.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/lifecycle#2.11.0
+androidx.lifecycle:lifecycle-viewmodel-compose:2.11.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/lifecycle#2.11.0
+androidx.lifecycle:lifecycle-viewmodel-ktx:2.11.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/lifecycle#2.11.0
+androidx.lifecycle:lifecycle-viewmodel-savedstate-android:2.11.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/lifecycle#2.11.0
+androidx.lifecycle:lifecycle-viewmodel-savedstate:2.11.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/lifecycle#2.11.0
+androidx.lifecycle:lifecycle-viewmodel:2.11.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/lifecycle#2.11.0
+androidx.loader:loader:1.0.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	http://developer.android.com/tools/extras/support-library.html
+androidx.localbroadcastmanager:localbroadcastmanager:1.0.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	http://developer.android.com/tools/extras/support-library.html
+androidx.media3:media3-common:1.9.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://github.com/androidx/media
+androidx.media3:media3-container:1.9.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://github.com/androidx/media
+androidx.media3:media3-muxer:1.9.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://github.com/androidx/media
+androidx.media:media:1.6.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/media#1.6.0
+androidx.navigation:navigation-common-android:2.10.2	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/navigation#2.10.2
+androidx.navigation:navigation-common:2.10.2	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/navigation#2.10.2
+androidx.navigation:navigation-compose-android:2.10.2	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/navigation#2.10.2
+androidx.navigation:navigation-compose:2.10.2	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/navigation#2.10.2
+androidx.navigation:navigation-runtime-android:2.10.2	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/navigation#2.10.2
+androidx.navigation:navigation-runtime:2.10.2	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/navigation#2.10.2
+androidx.navigationevent:navigationevent-android:1.1.2	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/navigationevent#1.1.2
+androidx.navigationevent:navigationevent-compose-android:1.1.2	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/navigationevent#1.1.2
+androidx.navigationevent:navigationevent-compose:1.1.2	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/navigationevent#1.1.2
+androidx.navigationevent:navigationevent:1.1.2	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/navigationevent#1.1.2
+androidx.print:print:1.0.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	http://developer.android.com/tools/extras/support-library.html
+androidx.profileinstaller:profileinstaller:1.4.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/profileinstaller#1.4.0
+androidx.room:room-common-jvm:2.7.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/room#2.7.0
+androidx.room:room-common:2.7.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/room#2.7.0
+androidx.room:room-runtime-android:2.7.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/room#2.7.0
+androidx.room:room-runtime:2.7.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/room#2.7.0
+androidx.savedstate:savedstate-android:1.5.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/savedstate#1.5.0
+androidx.savedstate:savedstate-compose-android:1.5.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/savedstate#1.5.0
+androidx.savedstate:savedstate-compose:1.5.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/savedstate#1.5.0
+androidx.savedstate:savedstate-ktx:1.5.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/savedstate#1.5.0
+androidx.savedstate:savedstate:1.5.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/savedstate#1.5.0
+androidx.security:security-crypto:1.1.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/security#1.1.0
+androidx.sqlite:sqlite-android:2.5.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/sqlite#2.5.0
+androidx.sqlite:sqlite-framework-android:2.5.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/sqlite#2.5.0
+androidx.sqlite:sqlite-framework:2.5.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/sqlite#2.5.0
+androidx.sqlite:sqlite:2.5.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/sqlite#2.5.0
+androidx.startup:startup-runtime:1.2.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/startup#1.2.0
+androidx.tracing:tracing-android:2.0.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/tracing#2.0.0
+androidx.tracing:tracing-ktx:2.0.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/tracing#2.0.0
+androidx.tracing:tracing:2.0.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/tracing#2.0.0
+androidx.vectordrawable:vectordrawable-animated:1.1.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx
+androidx.vectordrawable:vectordrawable:1.1.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx
+androidx.versionedparcelable:versionedparcelable:1.1.1	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	http://developer.android.com/tools/extras/support-library.html
+androidx.viewpager:viewpager:1.0.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	http://developer.android.com/tools/extras/support-library.html
+androidx.window:window-core-android:1.5.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/window#1.5.0
+androidx.window:window-core:1.5.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/window#1.5.0
+androidx.window:window:1.5.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/window#1.5.0
+androidx.work:work-runtime-ktx:2.12.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/work#2.12.0
+androidx.work:work-runtime:2.12.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://developer.android.com/jetpack/androidx/releases/work#2.12.0
+com.github.MasayukiSuda:Mp4Composer-android:v0.4.1	MIT License	https://api.github.com/licenses/mit	https://github.com/MasayukiSuda/Mp4Composer-android
+com.google.android.datatransport:transport-api:3.1.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://github.com/firebase/firebase-android-sdk
+com.google.android.datatransport:transport-backend-cct:3.1.9	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://github.com/firebase/firebase-android-sdk
+com.google.android.datatransport:transport-runtime:3.1.9	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://github.com/firebase/firebase-android-sdk
+com.google.android.gms:play-services-base:18.5.0	Android Software Development Kit License	https://developer.android.com/studio/terms.html	
+com.google.android.gms:play-services-basement:18.9.0	Android Software Development Kit License	https://developer.android.com/studio/terms.html	
+com.google.android.gms:play-services-cloud-messaging:17.2.0	Android Software Development Kit License	https://developer.android.com/studio/terms.html	
+com.google.android.gms:play-services-nearby:19.5.1	Android Software Development Kit License	https://developer.android.com/studio/terms.html	
+com.google.android.gms:play-services-stats:17.0.2	Android Software Development Kit License	https://developer.android.com/studio/terms.html	
+com.google.android.gms:play-services-tasks:18.2.0	Android Software Development Kit License	https://developer.android.com/studio/terms.html	
+com.google.android.play:core-common:2.0.4	Play Core Software Development Kit Terms of Service	https://developer.android.com/guide/playcore/license	
+com.google.android.play:review-ktx:2.0.2	Play Core Software Development Kit Terms of Service	https://developer.android.com/guide/playcore/license	
+com.google.android.play:review:2.0.2	Play Core Software Development Kit Terms of Service	https://developer.android.com/guide/playcore/license	
+com.google.auto.value:auto-value-annotations:1.6.3	Apache 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	http://github.com/google/auto
+com.google.code.findbugs:jsr305:3.0.2	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	http://findbugs.sourceforge.net/
+com.google.code.gson:gson:2.8.9	Apache-2.0	https://www.apache.org/licenses/LICENSE-2.0.txt	
+com.google.crypto.tink:tink-android:1.8.0	Apache License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	http://github.com/tink-crypto/tink-java
+com.google.dagger:dagger:2.59	Apache 2.0	https://www.apache.org/licenses/LICENSE-2.0.txt	https://github.com/google/dagger
+com.google.errorprone:error_prone_annotations:2.28.0	Apache 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	
+com.google.firebase:firebase-annotations:16.2.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	
+com.google.firebase:firebase-common-ktx:21.0.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://github.com/firebase/firebase-android-sdk
+com.google.firebase:firebase-common:21.0.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://github.com/firebase/firebase-android-sdk
+com.google.firebase:firebase-components:18.0.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://github.com/firebase/firebase-android-sdk
+com.google.firebase:firebase-datatransport:18.2.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://github.com/firebase/firebase-android-sdk
+com.google.firebase:firebase-encoders-json:18.0.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	
+com.google.firebase:firebase-encoders-proto:16.0.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	
+com.google.firebase:firebase-encoders:17.0.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	
+com.google.firebase:firebase-iid-interop:17.1.0	Android Software Development Kit License	https://developer.android.com/studio/terms.html	
+com.google.firebase:firebase-installations-interop:17.1.1	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://github.com/firebase/firebase-android-sdk
+com.google.firebase:firebase-installations:17.2.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://github.com/firebase/firebase-android-sdk
+com.google.firebase:firebase-measurement-connector:19.0.0	Android Software Development Kit License	https://developer.android.com/studio/terms.html	
+com.google.firebase:firebase-messaging:24.1.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://github.com/firebase/firebase-android-sdk
+com.google.guava:failureaccess:1.0.2	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://github.com/google/guava
+com.google.guava:guava:33.3.1-android	Apache License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://github.com/google/guava
+com.google.guava:listenablefuture:9999.0-empty-to-avoid-conflict-with-guava	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://github.com/google/guava
+com.google.j2objc:j2objc-annotations:3.0.0	Apache License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://github.com/google/j2objc/
+com.google.zxing:core:3.5.4	The Apache Software License, Version 2.0	https://www.apache.org/licenses/LICENSE-2.0.txt	https://github.com/zxing/zxing
+com.squareup.okhttp3:okhttp-android:5.5.1	The Apache Software License, Version 2.0	https://www.apache.org/licenses/LICENSE-2.0.txt	https://lysine.dev/okhttp/
+com.squareup.okhttp3:okhttp:5.5.1	The Apache Software License, Version 2.0	https://www.apache.org/licenses/LICENSE-2.0.txt	https://lysine.dev/okhttp/
+com.squareup.okio:okio-jvm:3.18.1	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://github.com/lysine-dev/okio/
+com.squareup.okio:okio:3.18.1	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://github.com/lysine-dev/okio/
+io.getstream:stream-webrtc-android:1.3.10	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://github.com/getstream/stream-webrtc-android
+io.github.awxkee:avif-coder:3.0.2	The Apache License, Version 2.0 / The 3-Clause BSD License	http://www.apache.org/licenses/LICENSE-2.0.txt	https://github.com/awxkee/avif-coder
+jakarta.inject:jakarta.inject-api:2.0.1	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://github.com/eclipse-ee4j/injection-api
+javax.inject:javax.inject:1	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	http://code.google.com/p/atinject/
+net.java.dev.jna:jna:5.19.1	LGPL-2.1-or-later / Apache-2.0	https://www.gnu.org/licenses/old-licenses/lgpl-2.1	https://github.com/java-native-access/jna
+org.checkerframework:checker-qual:3.43.0	The MIT License	http://opensource.org/licenses/MIT	https://checkerframework.org/
+org.jetbrains.kotlin:kotlin-bom:1.8.0	The Apache Software License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://kotlinlang.org/
+org.jetbrains.kotlin:kotlin-stdlib-common:2.5.0	Apache-2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://kotlinlang.org/
+org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.8.22	The Apache License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://kotlinlang.org/
+org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.8.22	The Apache License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://kotlinlang.org/
+org.jetbrains.kotlin:kotlin-stdlib:2.5.0	Apache-2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	https://kotlinlang.org/
+org.jetbrains.kotlinx:atomicfu-jvm:0.28.0	Apache-2.0	https://www.apache.org/licenses/LICENSE-2.0.txt	https://github.com/Kotlin/kotlinx.atomicfu
+org.jetbrains.kotlinx:atomicfu:0.28.0	Apache-2.0	https://www.apache.org/licenses/LICENSE-2.0.txt	https://github.com/Kotlin/kotlinx.atomicfu
+org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0	Apache-2.0	https://www.apache.org/licenses/LICENSE-2.0.txt	https://github.com/Kotlin/kotlinx.coroutines
+org.jetbrains.kotlinx:kotlinx-coroutines-bom:1.11.0	Apache-2.0	https://www.apache.org/licenses/LICENSE-2.0.txt	https://github.com/Kotlin/kotlinx.coroutines
+org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.11.0	Apache-2.0	https://www.apache.org/licenses/LICENSE-2.0.txt	https://github.com/Kotlin/kotlinx.coroutines
+org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0	Apache-2.0	https://www.apache.org/licenses/LICENSE-2.0.txt	https://github.com/Kotlin/kotlinx.coroutines
+org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.11.0	Apache-2.0	https://www.apache.org/licenses/LICENSE-2.0.txt	https://github.com/Kotlin/kotlinx.coroutines
+org.jetbrains.kotlinx:kotlinx-serialization-bom:1.7.3	The Apache Software License, Version 2.0	https://www.apache.org/licenses/LICENSE-2.0.txt	https://github.com/Kotlin/kotlinx.serialization
+org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.7.3	The Apache Software License, Version 2.0	https://www.apache.org/licenses/LICENSE-2.0.txt	https://github.com/Kotlin/kotlinx.serialization
+org.jetbrains.kotlinx:kotlinx-serialization-core:1.7.3	The Apache Software License, Version 2.0	https://www.apache.org/licenses/LICENSE-2.0.txt	https://github.com/Kotlin/kotlinx.serialization
+org.jetbrains:annotations:23.0.0	The Apache Software License, Version 2.0	https://www.apache.org/licenses/LICENSE-2.0.txt	https://github.com/JetBrains/java-annotations
+org.jspecify:jspecify:1.0.0	The Apache License, Version 2.0	http://www.apache.org/licenses/LICENSE-2.0.txt	http://jspecify.org/

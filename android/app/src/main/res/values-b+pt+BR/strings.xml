@@ -984,4 +984,29 @@ O que já tentei:
     <string name="settings_legacy_link_approve">Vincular</string>
     <string name="settings_legacy_link_reject">Recusar</string>
     <string name="settings_legacy_link_stop">Parar</string>
+
+    <!-- ── Terms gate (version 2) and open source licenses ── -->
+    <string name="terms_title">As regras básicas</string>
+    <string name="terms_intro">O Haven é seu e das suas pessoas — mais ninguém consegue ver o que há dentro, então mantê-lo um bom lugar é responsabilidade de todos nós. Não há nenhuma tolerância com conteúdo questionável ou comportamento abusivo.</string>
+    <string name="terms_never_t">Nunca permitido</string>
+    <string name="terms_never_b">Assédio ou bullying, ódio, ameaças ou violência, conteúdo sexual envolvendo menores, conteúdo íntimo não consensual, golpes, falsidade ideológica ou qualquer coisa ilegal.</string>
+    <string name="terms_enforces_t">Seu círculo faz valer isso</string>
+    <string name="terms_enforces_b">Qualquer pessoa pode denunciar uma publicação — todo o círculo vê a denúncia e pode ocultá-la, remover a pessoa ou bloqueá-la na hora.</string>
+    <string name="terms_report_t">As denúncias são anônimas</string>
+    <string name="terms_report_b">O bloqueio fica no seu dispositivo. Uma denúncia acrescenta a um registro mantido pelo desenvolvedor apenas a identidade denunciada, a categoria e a data — nunca o conteúdo nem quem denunciou. As anotações ficam guardadas por até 90 dias.</string>
+    <string name="terms_own_t">O que você compartilha é seu</string>
+    <string name="terms_own_b">Tudo é criptografado de ponta a ponta, então só o seu círculo vê. Você é responsável pelo que compartilha e por quem adiciona — o Haven não pode ler nem moderar.</string>
+    <string name="terms_age_t">Quem pode usar o Haven</string>
+    <string name="terms_age_b">Você precisa ter 13 anos ou mais (16 onde a lei local exigir). Pais e responsáveis respondem pelas crianças em círculos familiares.</string>
+    <string name="terms_calls_t">Chamadas e emergências</string>
+    <string name="terms_calls_b">Outras pessoas em uma chamada podem gravá-la, então compartilhe só o que lhe parecer confortável. O Haven não grava chamadas e não consegue fazer chamadas de emergência.</string>
+    <string name="terms_asis_t">Fornecido no estado em que está</string>
+    <string name="terms_asis_b">O Haven é fornecido no estado em que está, sem promessa de que estará sempre disponível ou de que entregará todas as mensagens. Na medida em que a lei permitir, a responsabilidade do desenvolvedor é limitada. Disputas são resolvidas por arbitragem individual conforme a lei da Califórnia, e você pode optar por sair em até 30 dias — veja os termos completos.</string>
+    <string name="terms_agree_note">Ao concordar, você aceita estas regras e os termos de uso completos.</string>
+    <string name="terms_read_full">Ler os termos de uso completos</string>
+    <string name="terms_privacy_link">Política de privacidade</string>
+    <string name="terms_i_agree">Concordo</string>
+    <string name="settings_about">Sobre</string>
+    <string name="licenses_title">Licenças de código aberto</string>
+    <string name="licenses_intro">O Haven é feito com software de código aberto. O aviso de direitos autorais e o texto da licença de cada projeto estão abaixo. O código-fonte do próprio Haven está disponível em seu repositório público.</string>
 </resources>

@@ -8323,8 +8323,22 @@ async function advancedSheet() {
     el("h3", {}, t("this_device")),
     el("div", { class: "muted small mono" }, "node id: " + state.node),
   );
+  const aboutHaven = el("div", { class: "card col" },
+    el("h3", {}, t("settings_about")),
+    el("button", { class: "btn", "data-testid": "open-licenses", onclick: () => licensesSheet() }, t("licenses_title")),
+  );
 
-  sheet(t("advanced"), el("div", { class: "col", style: "gap:16px" }, about, security, storage, danger));
+  sheet(t("advanced"), el("div", { class: "col", style: "gap:16px" }, about, aboutHaven, security, storage, danger));
+}
+
+/// Settings, About: the open-source notices (generated into third-party-notices.js by
+/// Scripts/gen-third-party-notices.mjs). Loaded on demand because it is large.
+async function licensesSheet() {
+  let text = "";
+  try { text = (await import("./third-party-notices.js")).NOTICES; } catch (_) { text = ""; }
+  sheet(t("licenses_title"), el("div", { class: "col", style: "gap:12px" },
+    el("p", { class: "muted small", style: "margin:0" }, t("licenses_intro")),
+    el("pre", { "data-testid": "licenses-text", style: "white-space:pre-wrap;word-break:break-word;font-size:11px;line-height:1.4;max-height:60vh;overflow:auto;user-select:text;margin:0" }, text)));
 }
 
 async function identitiesSheet() {
@@ -10234,7 +10248,11 @@ function initPalette() {
 // "Link" adopts a transfer code from another device. Both relaunch the app into the normal flow.
 /// Terms acceptance, versioned — mirrors TermsStore (apple/HavenApp/TermsView.swift). Bump
 /// TERMS_VERSION when the terms change materially and everyone re-agrees on next launch.
-const TERMS_VERSION = 1;
+const TERMS_VERSION = 2;
+/// Where "Read the full terms" and "Privacy policy" point. The licensor and venue named in the
+/// full terms live on the website; nothing in the app names a legal party.
+const TERMS_URL = "https://wemiller.com/terms/#haven";
+const PRIVACY_URL = "https://wemiller.com/privacy/#haven";
 const Terms = {
   KEY: "haven-terms-accepted-version",
   // In-memory mirror. localStorage is the RECORD, but it cannot be the only copy: if it fails or
@@ -10284,9 +10302,17 @@ function termsContent() {
     rule("🛡️", t("enforces_t"), t("enforces_b")),
     rule("📒", t("on_record_t"), t("on_record_b")),
     rule("💜", t("own_share_t"), t("own_share_b")),
-    el("a", { href: "https://github.com/blaineam/haven/blob/main/docs/TERMS.md", target: "_blank",
-              class: "small", style: "text-align:center;text-decoration:underline;color:var(--tint)" },
-       t("read_full_terms")));
+    rule("🎂", t("terms_age_t"), t("terms_age_b")),
+    rule("📞", t("terms_calls_t"), t("terms_calls_b")),
+    rule("📄", t("terms_asis_t"), t("terms_asis_b")),
+    el("p", { class: "muted small", style: "margin:0;text-align:center" }, t("terms_agree_note")),
+    el("div", { class: "col", style: "gap:6px;align-items:center" },
+      el("a", { href: TERMS_URL, target: "_blank", rel: "noopener",
+                class: "small", style: "text-align:center;text-decoration:underline;color:var(--tint)" },
+         t("read_full_terms")),
+      el("a", { href: PRIVACY_URL, target: "_blank", rel: "noopener",
+                class: "small", style: "text-align:center;text-decoration:underline;color:var(--tint)" },
+         t("terms_privacy_link"))));
 }
 
 /// The standalone gate for identities that exist but never agreed (upgraders, linked devices).

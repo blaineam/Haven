@@ -990,4 +990,29 @@
     <string name="settings_legacy_link_approve">Link it</string>
     <string name="settings_legacy_link_reject">Reject</string>
     <string name="settings_legacy_link_stop">Stop</string>
+
+    <!-- ── Terms gate (version 2) and open source licenses ── -->
+    <string name="terms_title">The ground rules</string>
+    <string name="terms_intro">Haven is yours and your people\'s — nobody else can see inside, so keeping it good is on all of us. There is zero tolerance for objectionable content or abusive behavior.</string>
+    <string name="terms_never_t">Never allowed</string>
+    <string name="terms_never_b">Harassment or bullying, hate, threats or violence, sexual content involving minors, non-consensual intimate content, scams, impersonation, or anything illegal.</string>
+    <string name="terms_enforces_t">Your circle enforces it</string>
+    <string name="terms_enforces_b">Anyone can report a post — the whole circle sees the report and can hide it, remove the person, or block them instantly.</string>
+    <string name="terms_report_t">Reports are anonymous</string>
+    <string name="terms_report_b">Blocking stays on your device. A report adds a note to a developer-run log with only the reported identity, the category and the date — never the content, and never who reported. Notes are kept for up to 90 days.</string>
+    <string name="terms_own_t">You own what you share</string>
+    <string name="terms_own_b">Everything is end-to-end encrypted, so only your circle sees it. You\'re responsible for what you share and who you add — Haven can\'t read or moderate it.</string>
+    <string name="terms_age_t">Who can use Haven</string>
+    <string name="terms_age_b">You must be 13 or older (16 where your local law requires it). Parents and guardians are responsible for children in family circles.</string>
+    <string name="terms_calls_t">Calls and emergencies</string>
+    <string name="terms_calls_b">Other people in a call can record it, so share only what you\'re comfortable with. Haven doesn\'t record calls and can\'t make emergency calls.</string>
+    <string name="terms_asis_t">Provided as is</string>
+    <string name="terms_asis_b">Haven is provided as is, with no promise it will always be available or deliver every message. To the extent the law allows, the developer\'s liability is limited. Disputes are settled by individual arbitration under California law, and you can opt out within 30 days — see the full terms.</string>
+    <string name="terms_agree_note">By agreeing, you accept these rules and the full terms of use.</string>
+    <string name="terms_read_full">Read the full terms of use</string>
+    <string name="terms_privacy_link">Privacy policy</string>
+    <string name="terms_i_agree">I agree</string>
+    <string name="settings_about">About</string>
+    <string name="licenses_title">Open source licenses</string>
+    <string name="licenses_intro">Haven is built with open-source software. Each project\'s copyright notice and license text is below. Haven\'s own source code is available from its public repository.</string>
 </resources>

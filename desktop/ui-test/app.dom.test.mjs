@@ -1398,7 +1398,7 @@ test('onboarding: new-to-Haven walks name → how it works → ground rules, the
   assert.equal(lastCall(app, 'onboard_create'), undefined, 'nothing is created before agreeing');
   await click(app, next());                                                       // agree
   assert.ok(lastCall(app, 'onboard_create'));
-  assert.equal(app.localStorage.getItem('haven-terms-accepted-version'), '1', 'agreeing is recorded');
+  assert.equal(app.localStorage.getItem('haven-terms-accepted-version'), '2', 'agreeing is recorded');
   const stash = JSON.parse(app.localStorage.getItem('haven-pending-profile'));
   assert.equal(stash.name, 'Ada');
   assert.equal(stash.emoji, '⭐️', 'the chosen emoji (4th in the palette) rides with the stashed profile');
@@ -1427,7 +1427,7 @@ test('onboarding: linking a device uses the secure ticket path for haven-enroll 
   box.value = 'haven-seed:XYZ';
   await click(app, obBtn(app, /Add this device/i));
   assert.deepEqual(J(lastCall(app, 'onboard_link').args), { code: 'haven-seed:XYZ' });
-  assert.equal(app.localStorage.getItem('haven-terms-accepted-version'), '1', 'a linked device inherits agreement');
+  assert.equal(app.localStorage.getItem('haven-terms-accepted-version'), '2', 'a linked device inherits agreement');
 });
 
 test('onboarding: "move the account" words the button differently, and Back returns to the choices', async () => {
@@ -1454,7 +1454,34 @@ test('terms gate: an existing identity that never agreed must agree before the a
   await click(app, obBtn(app, /agree/i));
   assert.equal(app.q('#onboard-overlay'), null, 'the gate is removed');
   assert.ok(app.commands().includes('bootstrap'), 'agreeing continues into boot');
-  assert.equal(app.localStorage.getItem('haven-terms-accepted-version'), '1');
+  assert.equal(app.localStorage.getItem('haven-terms-accepted-version'), '2');
+});
+
+test('terms gate: agreement to the previous version is not enough, the new terms are shown once', async () => {
+  const { be } = fakeBackend({});
+  const app = await loadApp({ backend: be, local: { 'haven-terms-accepted-version': '1' } });
+  assert.ok(overlay(app), 'version 1 holders see the gate again');
+  assert.ok(!app.commands().includes('bootstrap'), 'nothing loads behind the gate');
+  const text = overlay(app).textContent;
+  assert.match(text, /Reports are anonymous/, 'the corrected ledger wording is shown');
+  assert.doesNotMatch(text, /logged permanently/, 'the false sentence is gone');
+  assert.match(text, /13 or older/, 'the minimum age is stated');
+  assert.match(text, /Provided as is/);
+  assert.ok(overlay(app).querySelector('a[href="https://wemiller.com/privacy/#haven"]'), 'links to the privacy policy');
+  await click(app, obBtn(app, /agree/i));
+  assert.equal(app.localStorage.getItem('haven-terms-accepted-version'), '2');
+  const again = await loadApp({ backend: fakeBackend({}).be, local: { 'haven-terms-accepted-version': '2' } });
+  assert.equal(again.q('#onboard-overlay'), null, 'agreed to version 2: never asked again');
+});
+
+test('licenses: Settings, About opens the open-source notices screen with its intro', async () => {
+  const { be } = fakeBackend({});
+  const app = await loadApp({ backend: be, local: { 'haven-terms-accepted-version': '2', 'haven-named-nudged': '1' } });
+  await app.ev('licensesSheet()');
+  const root = app.q('#modal-root');
+  assert.match(root.textContent, /Open source licenses/);
+  assert.match(root.textContent, /open-source software/);
+  assert.ok(root.querySelector('[data-testid="licenses-text"]'), 'the notices text area is present');
 });
 
 test('terms: acceptance survives broken storage through the in-memory mirror', async () => {

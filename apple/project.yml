@@ -499,6 +499,10 @@ targets:
     deploymentTarget: "14.0"
     sources:
       - path: HavenApp/MediaUploadPlan.swift
+      # Terms gate version rule (re-acceptance on a version bump).
+      - path: HavenApp/TermsPolicy.swift
+      # Pure chunking for the open-source notices screen.
+      - path: HavenApp/LicenseNotices.swift
       # Palette table + resolve/fallback, and the long-press multi-circle target rule.
       - path: HavenApp/Palette.swift
       - path: HavenApp/MultiCirclePost.swift

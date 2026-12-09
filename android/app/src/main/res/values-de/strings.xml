@@ -949,4 +949,29 @@
     <string name="settings_legacy_link_approve">Verknüpfen</string>
     <string name="settings_legacy_link_reject">Ablehnen</string>
     <string name="settings_legacy_link_stop">Beenden</string>
+
+    <!-- ── Terms gate (version 2) and open source licenses ── -->
+    <string name="terms_title">Die Grundregeln</string>
+    <string name="terms_intro">Haven gehört dir und deinen Leuten — niemand sonst kann hineinsehen. Es liegt also an uns allen, dass es hier gut bleibt. Anstößige Inhalte und respektloses Verhalten werden nicht toleriert.</string>
+    <string name="terms_never_t">Niemals erlaubt</string>
+    <string name="terms_never_b">Belästigung oder Mobbing, Hass, Drohungen oder Gewalt, sexuelle Inhalte mit Minderjährigen, intime Inhalte ohne Einwilligung, Betrug, Identitätsmissbrauch oder alles Illegale.</string>
+    <string name="terms_enforces_t">Dein Kreis setzt es durch</string>
+    <string name="terms_enforces_b">Jede und jeder kann einen Beitrag melden – der ganze Kreis sieht die Meldung und kann den Beitrag ausblenden, die Person entfernen oder sie sofort blockieren.</string>
+    <string name="terms_report_t">Meldungen sind anonym</string>
+    <string name="terms_report_b">Blockieren bleibt auf deinem Gerät. Eine Meldung legt in einem vom Entwickler geführten Protokoll nur die gemeldete Identität, die Kategorie und das Datum ab – nie den Inhalt und nie, wer gemeldet hat. Einträge werden bis zu 90 Tage aufbewahrt.</string>
+    <string name="terms_own_t">Was du teilst, gehört dir</string>
+    <string name="terms_own_b">Alles ist Ende-zu-Ende-verschlüsselt, daher sieht es nur dein Kreis. Du bist verantwortlich für das, was du teilst, und für die Personen, die du hinzufügst – Haven kann es weder lesen noch moderieren.</string>
+    <string name="terms_age_t">Wer Haven nutzen darf</string>
+    <string name="terms_age_b">Du musst mindestens 13 Jahre alt sein (16, wo dein lokales Recht es verlangt). Eltern und Erziehungsberechtigte sind für Kinder in Familienkreisen verantwortlich.</string>
+    <string name="terms_calls_t">Anrufe und Notfälle</string>
+    <string name="terms_calls_b">Andere Personen in einem Anruf können ihn aufzeichnen – teile also nur, was dir recht ist. Haven zeichnet keine Anrufe auf und kann keine Notrufe absetzen.</string>
+    <string name="terms_asis_t">Bereitstellung im Ist-Zustand</string>
+    <string name="terms_asis_b">Haven wird so bereitgestellt, wie es ist – ohne Zusage, dass es immer verfügbar ist oder jede Nachricht zustellt. Soweit gesetzlich zulässig, ist die Haftung des Entwicklers begrenzt. Streitigkeiten werden nach kalifornischem Recht in einem individuellen Schiedsverfahren beigelegt; du kannst innerhalb von 30 Tagen widersprechen – siehe die vollständigen Bedingungen.</string>
+    <string name="terms_agree_note">Mit deiner Zustimmung akzeptierst du diese Regeln und die vollständigen Nutzungsbedingungen.</string>
+    <string name="terms_read_full">Vollständige Nutzungsbedingungen lesen</string>
+    <string name="terms_privacy_link">Datenschutzerklärung</string>
+    <string name="terms_i_agree">Ich stimme zu</string>
+    <string name="settings_about">Über</string>
+    <string name="licenses_title">Open-Source-Lizenzen</string>
+    <string name="licenses_intro">Haven basiert auf Open-Source-Software. Urheberrechtshinweis und Lizenztext jedes Projekts stehen unten. Der Quellcode von Haven selbst ist in seinem öffentlichen Repository verfügbar.</string>
 </resources>

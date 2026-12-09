@@ -160,7 +160,7 @@ final class AccountStore: ObservableObject {
         // (A user "starting over" to escape a compromise must not stay wired to the old social graph.)
         FeedStore.shared.reconfigure(seed: fresh.secretSeed())
         _ = SharedInbox.drain()          // discard the old identity's queued sealed push envelopes
-        SharedLockedCircles.write([]); SharedPushSenders.clear()
+        SharedLockedCircles.write([]); SharedPushSenders.clear(); SharedCircleMembers.clear(); PushReplayGuard.clear()
         SpotlightIndex.clearAll()     // old circle ids are meaningless (and leaky) to the new identity
     }
 
@@ -276,7 +276,7 @@ final class AccountStore: ObservableObject {
         // Joined an existing account: its history lives on my other devices — ask for all of it.
         HistoryHandoff.shared.requestHistory(reason: "linked by transfer code")
         _ = SharedInbox.drain()
-        SharedLockedCircles.write([]); SharedPushSenders.clear()
+        SharedLockedCircles.write([]); SharedPushSenders.clear(); SharedCircleMembers.clear(); PushReplayGuard.clear()
         SpotlightIndex.clearAll()
         // Seed a transport so SelfSync can immediately bootstrap (pull slots + mailbox).
         if !bootstrapRelays.isEmpty { RelayMailboxStore.shared.adoptBootstrapRelays(bootstrapRelays) }
@@ -900,7 +900,7 @@ final class AccountStore: ObservableObject {
         let d = UserDefaults.standard
         for key in d.dictionaryRepresentation().keys where key.hasPrefix("haven.") { d.removeObject(forKey: key) }
         SpilledDefaults.shared.removeAll()   // the per-media maps that moved out of UserDefaults
-        SharedLockedCircles.write([]); SharedPushSenders.clear()
+        SharedLockedCircles.write([]); SharedPushSenders.clear(); SharedCircleMembers.clear(); PushReplayGuard.clear()
         SpotlightIndex.clearAll()
         _ = SharedInbox.drain()
         #if os(iOS)

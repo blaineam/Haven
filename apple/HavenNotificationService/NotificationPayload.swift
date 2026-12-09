@@ -23,6 +23,9 @@ struct NotificationPayload {
     var mediaRefs: [String]?
     /// The peer the payload itself claims (`h`, a call push's caller). Checked against the signer.
     var claimedPeerHex: String?
+    /// The circle the payload NAMES (`c`), kept even when the banner is redacted for a lock, so the
+    /// sender can still be checked against that circle's members.
+    var claimedCircleId: String?
     /// Convenience when already fully redacted (locked circle / call).
     var body: String { fullBody }
 }
@@ -88,7 +91,7 @@ enum NotificationPayloadCodec {
                        privateBody: "New activity in a locked circle",
                        kind: "locked", emoji: nil, threadId: circleId,
                        deepLink: deepLink(circleId: circleId, postId: nil),
-                       redactedForLock: true)
+                       redactedForLock: true, claimedCircleId: circleId)
     }
 
     /// Build a tap route from banner fields. Mirror of `DeepLink.interactionLink` /
@@ -143,7 +146,8 @@ enum NotificationPayloadCodec {
                        deepLink: deepLink(circleId: circleId, postId: postId, kind: kind),
                        circleId: circleId, postId: postId,
                        mailboxKey: obj["mk"] as? String,
-                       mediaRefs: obj["mr"] as? [String])
+                       mediaRefs: obj["mr"] as? [String],
+                       claimedCircleId: circleId)
     }
 
     /// Apply the sender check (`SharedPushSenders.trustedSender`) to a decoded payload. A trusted
@@ -156,6 +160,17 @@ enum NotificationPayloadCodec {
         var out = p
         out.title = sender.n.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Haven" : sender.n
         return out
+    }
+
+    /// The signer must also belong to the circle the payload names. A trusted sender who is NOT a
+    /// member of that circle (or a device with no membership mirror yet) is treated as unknown, so the
+    /// banner is the generic "New activity" with no name, text, route, prefetch or queued envelope.
+    /// Payloads that name no circle (a call) are not circle-bound and pass.
+    static func memberSender(_ p: NotificationPayload, sender: SharedPushSenders.Entry?,
+                             members: [String: Set<String>]?) -> SharedPushSenders.Entry? {
+        guard let sender else { return nil }
+        guard let cid = p.claimedCircleId, !cid.isEmpty else { return sender }
+        return SharedCircleMembers.isMember(accountHex: sender.a, circleId: cid, state: members) ? sender : nil
     }
 
     /// The push service drops `ev` above ~3.9 KB, so anything much larger did not come from it.

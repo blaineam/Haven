@@ -190,9 +190,23 @@ final class HavenAppDelegate: NSObject, NSApplicationDelegate {
             // The signer must be a non-blocked contact (matching any caller the payload claims); the
             // title is the name WE know them by, never the payload's own `t`. An unknown sender gets
             // the generic banner with no tap route and nothing prefetched.
-            let sender = SharedPushSenders.trustedSender(signerHex: opened.senderHex,
+            let signer = SharedPushSenders.trustedSender(signerHex: opened.senderHex,
                                                          claimedPeerHex: raw["h"] as? String,
                                                          directory: SharedPushSenders.read())
+            // A circle-bound banner also needs the signer to be a member of the circle it names: the
+            // app's own live membership first (works on builds with no shared container), then the
+            // mirror. A byte-identical blob seen before is a replay and reads as unknown.
+            var members = SharedCircleMembers.readState() ?? [:]
+            if let cid = raw["c"] as? String, !cid.isEmpty,
+               let live = MainActor.assumeIsolated({ FeedStore.shared.liveMemberAccounts(of: cid) }) {
+                members[cid] = Set(live.map { $0.lowercased() })
+            }
+            var sender: SharedPushSenders.Entry? = nil
+            if let signer {
+                let named = (raw["c"] as? String) ?? ""
+                let isMember = named.isEmpty || SharedCircleMembers.isMember(accountHex: signer.a, circleId: named, state: members)
+                if isMember, PushReplayGuard.admit(senderHex: opened.senderHex, blob: sealed) { sender = signer }
+            }
             let obj: [String: Any] = sender == nil ? [:] : raw
             let locked: Bool = (obj["c"] as? String).map { cid in
                 // The app owns the lock flags: ask it directly (works on every macOS build, including

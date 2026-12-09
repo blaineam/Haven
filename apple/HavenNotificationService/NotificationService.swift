@@ -53,9 +53,20 @@ final class NotificationService: UNNotificationServiceExtension {
         // The signature proves WHO sealed this, not that we know them: the signer must be a
         // non-blocked contact (and match any peer the payload claims), and the banner names them as
         // WE know them. Anyone else gets the generic banner, no tap route, no prefetch.
-        let sender = SharedPushSenders.trustedSender(signerHex: opened.senderHex,
+        let signer = SharedPushSenders.trustedSender(signerHex: opened.senderHex,
                                                      claimedPeerHex: parsed.claimedPeerHex,
                                                      directory: SharedPushSenders.read())
+        // ...and, for a circle-bound push, a member of THAT circle (a contact can sign a banner that
+        // names a circle they are not in). No membership mirror yet reads as "not a member".
+        var sender = NotificationPayloadCodec.memberSender(parsed, sender: signer,
+                                                           members: SharedCircleMembers.readState())
+        // A byte-identical blob this device already showed is a replay (a relay can re-deliver an old
+        // push). It gets the quiet generic banner, no route, no prefetch, no queued envelope.
+        if sender != nil, !PushReplayGuard.admit(senderHex: opened.senderHex, blob: sealed) {
+            sender = nil
+            best.sound = nil
+            best.interruptionLevel = .passive
+        }
         let decoded = NotificationPayloadCodec.authenticated(parsed, sender: sender)
 
         // Push-inline sync: if the push carried the sealed event itself (`ev`), stash it for the

@@ -203,6 +203,9 @@ final class FeedStore: ObservableObject {
         scheduleMembersFill(circleId)
         return []
     }
+    /// The circle's member ACCOUNT ids when this process already knows them; nil on a miss (no read is
+    /// scheduled). For checks that must not wait on, or trigger, an engine read.
+    func liveMemberAccounts(of circleId: String) -> [String]? { circleMembersCache[circleId] }
     private func scheduleMembersFill(_ circleId: String) {
         guard let engine, membersFillInFlight.insert(circleId).inserted else { return }
         Task { @MainActor [weak self] in
@@ -244,6 +247,13 @@ final class FeedStore: ObservableObject {
             out[cid] = ids.subtracting(mine)
         }
         RelayDefaultScope.shared.update(members: out)
+        publishCircleMembers()
+    }
+    /// Mirror circle membership (account ids) for the Notification Service Extension, which checks that
+    /// a push's signer belongs to the circle the push names. Skips the write when nothing changed.
+    private func publishCircleMembers() {
+        guard !DemoEnv.isDemo else { return }
+        SharedCircleMembers.write(circleMembersCache)
     }
     /// Dial ids for an account from the read model. A miss answers the engine's own fallback (the
     /// account id) and schedules a refill.
@@ -746,7 +756,20 @@ final class FeedStore: ObservableObject {
             }.value
             let stateData: Data?
             switch loaded {
-            case .absent: stateData = nil
+            case .absent:
+                stateData = nil
+                // A restore onto a new phone brings the identity (escrow) but never the history
+                // (state files stay out of backups): explain once that it is syncing back.
+                let restoreKey = "haven.restoreHistoryNoticed.v1"
+                if BackupPolicy.shouldExplainEmptyRestore(stateAbsent: true,
+                                                          restoredToNewDevice: RestoreDetector.wasRestoredToNewDevice && ProfileStore.shared.onboarded,
+                                                          alreadyExplained: UserDefaults.standard.bool(forKey: restoreKey)) {
+                    UserDefaults.standard.set(true, forKey: restoreKey)
+                    NotificationManager.shared.notify(
+                        title: "Restoring your history",
+                        body: "This is a new phone, so Haven is syncing your messages and photos back from your other devices and relays.",
+                        dedupeKey: restoreKey, persist: false)
+                }
             case .plaintext(let d, _): stateData = d
             case .setAside(let moved):
                 HavenLog.net("configure: state file could not be used — moved aside to \(moved.lastPathComponent), booting without it")
@@ -2390,6 +2413,7 @@ final class FeedStore: ObservableObject {
             guard let self, let a = await self.authorEvent(engine, circleId: circleId, createdAt: nil, { s in
                 try s.unsend(circleId: circleId, target: id, createdAt: ts)
             }), self.engine === engine else { return }
+            SpotlightIndex.remove(postId: id)   // a message I took back must not stay searchable
             if HeldPostStore.shared.take(id) != nil { self.syncHeldEvents() }   // never announce what I took back
             self.broadcastEvent(circleId, a, banner: .forUnsend(circleId: circleId, postId: id)); self.postTick += 1; self.refresh()
         }
@@ -5696,6 +5720,7 @@ final class FeedStore: ObservableObject {
             guard let self, let a = await self.authorEvent(engine, circleId: cid, createdAt: nil, { s in
                 try s.unsend(circleId: cid, target: id, createdAt: ts)
             }), self.engine === engine else { return }
+            SpotlightIndex.remove(postId: id)   // a message I took back must not stay searchable
             if HeldPostStore.shared.take(id) != nil { self.syncHeldEvents() }   // never announce what I took back
             self.broadcastEvent(cid, a, banner: .forUnsend(circleId: cid, postId: id)); self.refresh()
         }

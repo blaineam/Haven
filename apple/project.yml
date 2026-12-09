@@ -675,6 +675,12 @@ targets:
       - path: Shared/PushHintShape.swift
       - path: HavenApp/LegacyLink.swift
       - path: HavenApp/RelayAnnounceTrust.swift
+      # Wave 3: circle-membership check for push banners, the persisted push replay window, the
+      # per-device key mirror kept out of backups, and the Spotlight index rules.
+      - path: Shared/SharedCircleMembers.swift
+      - path: Shared/PushReplayGuard.swift
+      - path: HavenApp/DeviceKeyMirror.swift
+      - path: HavenApp/SpotlightPolicy.swift
       - path: HavenLogicTests
     settings:
       base:

@@ -53,4 +53,10 @@ class RelayEntryCodecTest {
 
     @Test(expected = org.json.JSONException::class)
     fun a_record_without_an_id_is_corrupt() { RelayEntryCodec.decode(JSONObject().put("name", "x"), 1) }
+
+    @Test fun provenance_round_trips_and_a_record_from_before_it_existed_counts_as_owner_added() {
+        assertFalse(RelayEntryCodec.decode(RelayEntryCodec.encode(full.copy(ownerAdded = false)), nowMs = 1).ownerAdded)
+        assertTrue(RelayEntryCodec.decode(RelayEntryCodec.encode(full.copy(ownerAdded = true)), nowMs = 1).ownerAdded)
+        assertTrue("an entry saved before the field existed keeps what it had", RelayEntryCodec.decode(JSONObject().put("hex", hex), nowMs = 1).ownerAdded)
+    }
 }

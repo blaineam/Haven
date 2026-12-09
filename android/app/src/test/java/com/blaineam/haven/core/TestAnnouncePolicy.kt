@@ -17,5 +17,25 @@ object TestAnnouncePolicy : RelayUrls.AnnouncePolicy {
     }
     override fun derpOk(url: String) = urlOk(url, emptyList())
     override fun turnOk(url: String) = url.startsWith("turn:") || url.startsWith("turns:")
+    /** Stand-in for core's interface rule: an owner-added relay may use private hosts, nobody gets loopback or metadata. */
+    override fun interfaceUrlOk(url: String, ownerAdded: Boolean): Boolean {
+        val h = host(url) ?: return false
+        if (h == "localhost" || h.endsWith(".localhost") || h.startsWith("127.") || h.startsWith("169.254.") || h == "::1" || h.startsWith("0.")) return false
+        if (!(url.startsWith("https://") || (ownerAdded && url.startsWith("http://")))) return false
+        return ownerAdded || !bad(h)
+    }
+    override fun interfaceDerpOk(url: String, ownerAdded: Boolean) = interfaceUrlOk(url, ownerAdded)
+    override fun interfaceTurnOk(url: String, ownerAdded: Boolean): Boolean {
+        if (!(url.startsWith("turn:") || url.startsWith("turns:"))) return false
+        val h = url.substringAfter(":").substringBefore("?").substringBefore(":").lowercase()
+        if (h == "localhost" || h.startsWith("127.") || h.startsWith("169.254.")) return false
+        return ownerAdded || !bad(h)
+    }
+    override fun dnsAnswerOk(name: String, ip: String, ownerTrusted: Boolean): Boolean {
+        if (ip.startsWith("127.") || ip == "::1") return ownerTrusted || name == "localhost"
+        if (ip.startsWith("169.254.") || ip.startsWith("0.") || ip.startsWith("fe80")) return false
+        if (Regex("""^(10|192\.168|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\..*""").matches(ip) || ip.startsWith("fd") || ip.startsWith("fc")) return ownerTrusted
+        return true
+    }
     fun install() { RelayUrls.announcePolicy = this }
 }

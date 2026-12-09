@@ -79,9 +79,34 @@ class FcmPolicyTest {
 
     @Test fun onlyDefinitiveAnswersSettleARemoval() {
         assertTrue(FcmPolicy.isSettled(200))
-        assertTrue(FcmPolicy.isSettled(401))
+        assertFalse("401 and 404 are retried, not treated as removed", FcmPolicy.isSettled(401))
+        assertFalse(FcmPolicy.isSettled(404))
         assertFalse("offline", FcmPolicy.isSettled(null))
         assertFalse(FcmPolicy.isSettled(503))
         assertFalse(FcmPolicy.isSettled(429))
+    }
+
+    @Test fun unsettledRemovalsBackOffAndAreGivenUp() {
+        assertTrue(FcmPolicy.sendDue(0, 0L, 1_000L))
+        assertFalse(FcmPolicy.sendDue(1, 1_000_000L, 1_030_000L))
+        assertTrue(FcmPolicy.sendDue(1, 1_000_000L, 1_061_000L))
+        assertEquals(240_000L, FcmPolicy.retryDelayMs(3))
+        assertEquals(12L * 3600 * 1000, FcmPolicy.retryDelayMs(60))
+        assertFalse("out of attempts", FcmPolicy.sendDue(FcmPolicy.MAX_ATTEMPTS, 0L, Long.MAX_VALUE / 2))
+    }
+
+    @Test fun turningNotificationsOffAndOnAgainRegistersAtOnce() {
+        assertTrue(FcmPolicy.reRegistrationDue(hasToken = false, hadPendingRemoval = true, lastRegisteredAtMs = 5_000L, nowMs = 6_000L))
+        assertTrue(FcmPolicy.reRegistrationDue(false, false, 5_000L, 6_000L))
+        assertFalse(FcmPolicy.reRegistrationDue(true, false, 5_000L, 6_000L))
+        assertEquals(emptySet<String>(), FcmPolicy.cancelRemoval(FcmPolicy.queueRemoval(emptySet(), "t"), "t"))
+    }
+
+    @Test fun aPhoneThatWasOffBeforeTheUpdateCleansUpOnce() {
+        assertTrue(FcmPolicy.legacyCleanupNeeded(everSet = true, optedIn = false, hasRegistration = false, done = false))
+        assertFalse(FcmPolicy.legacyCleanupNeeded(false, false, false, false))   // never touched the switch: nothing was ever registered
+        assertFalse(FcmPolicy.legacyCleanupNeeded(true, false, false, true))
+        assertFalse(FcmPolicy.legacyCleanupNeeded(true, true, false, false))
+        assertFalse(FcmPolicy.legacyCleanupNeeded(true, false, true, false))
     }
 }

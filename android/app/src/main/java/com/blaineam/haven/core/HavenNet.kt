@@ -226,6 +226,12 @@ object HavenNet : InboundListener {
         val turnUser: String = "",
         /** TURN password (long-lived secret). Travels only inside sealed announces. */
         val turnPass: String = "",
+        /** True when the OWNER added this relay (typed/scanned it, hosted it on this device). False
+         *  when only a circle announcement introduced it. Only an owner-added relay may be reached at,
+         *  or describe itself at, a private / tailnet address; an announced relay is judged by the
+         *  public-https rule every time, so merely being "held" never promotes it. Entries saved
+         *  before this field existed decode as true (see [RelayEntryCodec]). */
+        val ownerAdded: Boolean = false,
     )
     /** Per-relay metadata records, keyed by hex. The config survives deactivation here. */
     /**
@@ -5642,7 +5648,7 @@ object HavenNet : InboundListener {
         val announcerHex = opened.senderHex.lowercase()   // authenticated envelope sender (account id)
         val text = String(opened.data, Charsets.UTF_8).trim()
         // Extended announce: JSON {node, urls, token, derp, turn, turnUser, turnPass} — see [RelayAnnounce].
-        val ann = RelayAnnounce.parse(text) { relayEntries[it]?.httpUrls ?: emptyList() } ?: return
+        val ann = RelayAnnounce.parse(text) { relayEntries[it]?.takeIf { e -> e.ownerAdded }?.httpUrls ?: emptyList() } ?: return
         val nodeHex = ann.nodeHex
         val announcedUrls = ann.urls
         val announcedToken = ann.token
@@ -5807,9 +5813,11 @@ object HavenNet : InboundListener {
             // A relay may only describe ITSELF — the key is served from its own store, but
             // never adopt a doc whose node field disagrees with who we asked.
             if (o.optString("node", "").trim().lowercase() != lower) return@launch
-            val urls = o.optJSONArray("urls")?.let { a ->
-                (0 until a.length()).mapNotNull { i -> a.optString(i).takeIf { u -> RelayUrls.announcedOk(u, relayEntries[lower]?.httpUrls ?: emptyList()) } }
-            } ?: emptyList()
+            // The document is REMOTE data: a relay a circle announcement introduced can name anything.
+            // Urls, derp and turn all go through core's shared predicate, judged by who added the relay.
+            val ownerAdded = relayEntries[lower]?.ownerAdded == true
+            val urls = RelayUrls.interfaceUrls(
+                o.optJSONArray("urls")?.let { a -> (0 until a.length()).map { i -> a.optString(i) } } ?: emptyList(), ownerAdded)
             val token = o.optString("token", "")
             if (urls.isEmpty() || token.isEmpty()) return@launch
             Log.i(TAG, "relay interface ${lower.take(10)}: learned ${urls.size} url(s) over iroh — adopting + re-announcing")
@@ -5826,15 +5834,12 @@ object HavenNet : InboundListener {
             }
             // Rotated hostname — stop skipping the old cool-down window.
             for (u in urls) httpUrlBad.remove(u)
-            val derp = o.optString("derp", "").trim()
-            if (RelayUrls.announcedDerpOk(derp)) {
-                relayEntries[lower]?.let { relayEntries[lower] = it.copy(derpUrl = derp.trimEnd('/')) }
+            val derp = RelayUrls.interfaceDerp(o.optString("derp", ""), ownerAdded) ?: ""
+            if (derp.isNotEmpty()) {
+                relayEntries[lower]?.let { relayEntries[lower] = it.copy(derpUrl = derp) }
             }
-            val turn = o.optJSONArray("turn")?.let { a ->
-                (0 until a.length()).mapNotNull { i ->
-                    a.optString(i).takeIf { u -> u.startsWith("turn:") || u.startsWith("turns:") }
-                }
-            } ?: emptyList()
+            val turn = RelayUrls.interfaceTurn(
+                o.optJSONArray("turn")?.let { a -> (0 until a.length()).map { i -> a.optString(i) } } ?: emptyList(), ownerAdded)
             if (turn.isNotEmpty()) {
                 // Same credential defaults as the frame-19/paste parsers of this JSON shape.
                 val turnUser = o.optString("turnUser", "").ifEmpty { "haven" }
@@ -5907,9 +5912,8 @@ object HavenNet : InboundListener {
         val pass = o.optString("turnPass", "")
         if (user.isEmpty() || pass.isEmpty() || !TurnCredentialPolicy.mayUse(user, TurnCredentialPolicy.nowSecs())) return
         val held = relayEntries[lower] ?: return
-        val published = o.optJSONArray("turn")?.let { a ->
-            (0 until a.length()).mapNotNull { i -> a.optString(i).takeIf { u -> u.startsWith("turn:") || u.startsWith("turns:") } }
-        } ?: emptyList()
+        val published = RelayUrls.interfaceTurn(
+            o.optJSONArray("turn")?.let { a -> (0 until a.length()).map { i -> a.optString(i) } } ?: emptyList(), held.ownerAdded)
         val urls = published.ifEmpty { held.turnUrls }
         if (urls.isEmpty()) return
         relayEntries[lower] = held.copy(turnUrls = urls, turnUser = user, turnPass = pass)
@@ -5981,6 +5985,7 @@ object HavenNet : InboundListener {
         if (hex.length != 64) return
         unforgetRelay(hex)   // explicit adoption overrides a prior Forget + records a re-add CLEAR for self-sync
         ensureRelayEntry(hex, name = name, isS3 = false, activate = true)   // adoptedAtMs=0 → stamp now()
+        relayEntries[hex]?.let { relayEntries[hex] = it.copy(ownerAdded = true) }   // typed / scanned by the owner
         if (urls.isNotEmpty() && token.isNotEmpty()) {
             val e = relayEntries[hex]
             if (e != null) relayEntries[hex] = e.copy(httpUrls = urls, httpToken = token)
@@ -6515,7 +6520,7 @@ object HavenNet : InboundListener {
         Log.i(TAG, "relay http interface on :$port → $urls")
         val e = relayEntries[nodeHex]
         relayEntries[nodeHex] = (e ?: RelayEntry(nodeHex, shortRelayName(nodeHex), true, relayNow(), false))
-            .copy(httpUrls = urls, httpToken = token)
+            .copy(httpUrls = urls, httpToken = token, ownerAdded = true)
         saveRelayNodes()
     }
 
@@ -8699,6 +8704,29 @@ object HavenNet : InboundListener {
         refreshHavenFabric()
     }
 
+    /**
+     * Connect-time rule for a relay reached by a DNS NAME. `HttpURLConnection` offers no resolver hook,
+     * so the name is resolved here first and the request goes ahead only when EVERY answer is one a
+     * relay may use (see [RelayUrls.refusedAnswer]): a public-looking name cannot be pointed at loopback,
+     * the local network or a metadata address (the owner's own relays may use a private one). The
+     * connection then resolves the name again itself, so a record that changes between the two lookups
+     * is not covered; core and desktop connect to exactly the addresses their own resolver returned.
+     * IP literals are not resolved and are judged by the URL rules. */
+    private fun relayDnsGuard(base: String) {
+        val host = runCatching { java.net.URI(base).host }.getOrNull()?.lowercase()?.trim('[', ']') ?: return
+        if (RelayUrls.isIpLiteral(host)) return
+        val trusted = relayEntries.values.any { e ->
+            e.ownerAdded && (e.httpUrls + e.derpUrl).any { u -> runCatching { java.net.URI(u).host }.getOrNull()?.lowercase() == host }
+        }
+        val refused = RelayUrls.refusedAnswer(host, trusted) { h -> relayNameResolver(h) }
+        if (refused != null) throw java.io.IOException("relay name resolves to an address a relay may not use")
+    }
+
+    /** The resolver [relayDnsGuard] uses; a unit test swaps it (the JVM has no network to ask). */
+    internal var relayNameResolver: (String) -> List<String> = { h ->
+        java.net.InetAddress.getAllByName(h).map { it.hostAddress.orEmpty().substringBefore('%') }
+    }
+
     private fun httpKeyUrl(base: String, key: String) = "${base.trimEnd('/')}/k/${android.net.Uri.encode(key, "/")}"
 
     /**
@@ -8731,6 +8759,7 @@ object HavenNet : InboundListener {
 
     internal fun relayHttpGet(base: String, token: String, key: String): Result<ByteArray?> = runCatching {
         if (HavenOffline.enabled) throw java.io.IOException("offline (haven_no_net)")
+        relayDnsGuard(base)
         val auth = httpAuth(token, "GET", key, ByteArray(0)) ?: throw java.io.IOException("cannot sign relay GET")
         val c = (java.net.URL(httpKeyUrl(base, key)).openConnection() as java.net.HttpURLConnection).apply {
             connectTimeout = 4000; readTimeout = 60000
@@ -8757,6 +8786,7 @@ object HavenNet : InboundListener {
      *  those (206, `partial`); an older one sends the whole body. Null = it does not hold the key. */
     internal fun relayHttpGetTail(base: String, token: String, key: String): Result<ItemKeyLookup.Tail?> = runCatching {
         if (HavenOffline.enabled) throw java.io.IOException("offline (haven_no_net)")
+        relayDnsGuard(base)
         val auth = httpAuth(token, "GET", key, ByteArray(0)) ?: throw java.io.IOException("cannot sign relay GET")
         val c = (java.net.URL(httpKeyUrl(base, key)).openConnection() as java.net.HttpURLConnection).apply {
             connectTimeout = 4000; readTimeout = 60000
@@ -8786,6 +8816,7 @@ object HavenNet : InboundListener {
      *  Apple `SharedStore.httpHead` parity. */
     internal fun relayHttpHead(base: String, token: String, key: String): MediaHolding.Head {
         if (HavenOffline.enabled) return MediaHolding.Head.UNREACHABLE
+        if (runCatching { relayDnsGuard(base) }.isFailure) return MediaHolding.Head.UNREACHABLE
         val auth = httpAuth(token, "HEAD", key, ByteArray(0)) ?: return MediaHolding.Head.UNREACHABLE
         return try {
             val c = (java.net.URL(httpKeyUrl(base, key)).openConnection() as java.net.HttpURLConnection).apply {
@@ -8870,6 +8901,7 @@ object HavenNet : InboundListener {
     internal fun relayHttpListDelta(base: String, token: String, prefix: String,
                                    digest: String?): Result<Pair<List<String>?, String?>> = runCatching {
         if (HavenOffline.enabled) throw java.io.IOException("offline (haven_no_net)")
+        relayDnsGuard(base)
         val auth = httpAuth(token, "GET", prefix, ByteArray(0))
             ?: throw java.io.IOException("cannot sign relay LIST")
         val root = base.trimEnd('/')
@@ -9082,6 +9114,7 @@ object HavenNet : InboundListener {
         // these three primitives are the only place our own bytes hit the relay wire, and a future
         // route built from a base and token some other way must not slip past.
         if (HavenOffline.enabled) throw java.io.IOException("offline (haven_no_net)")
+        relayDnsGuard(base)
         // Digest over the EXACT bytes written below — `body` is streamed verbatim, unmodified.
         val auth = httpAuth(token, "PUT", key, body) ?: throw java.io.IOException("no device key to sign PUT")
         val c = (java.net.URL(httpKeyUrl(base, key)).openConnection() as java.net.HttpURLConnection).apply {
@@ -11172,7 +11205,7 @@ object HavenNet : InboundListener {
         relayEntries[hex] = RelayEntry(
             hex = hex, name = "QA wired", active = true, lastSeenMs = now, isS3 = false,
             httpUrls = urls, httpToken = token, addedAtMs = now,
-            derpUrl = derp.trim().trimEnd('/'),
+            derpUrl = derp.trim().trimEnd('/'), ownerAdded = true,
         )
         val list = relayNodes.getOrPut("default") { RelayNodeMap.newList() }
         if (!list.contains(hex)) list.add(hex)

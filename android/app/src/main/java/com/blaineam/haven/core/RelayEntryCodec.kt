@@ -25,6 +25,7 @@ internal object RelayEntryCodec {
         if (e.turnUrls.isNotEmpty()) put("turnUrls", JSONArray(e.turnUrls))
         if (e.turnUser.isNotEmpty()) put("turnUser", e.turnUser)
         if (e.turnPass.isNotEmpty()) put("turnPass", e.turnPass)
+        put("ownerAdded", e.ownerAdded)   // always written: an absent key reads as true (entries from before this field)
     }
 
     /** Throws when `hex` is missing (the caller skips the whole table on a corrupt record). Absent
@@ -44,6 +45,7 @@ internal object RelayEntryCodec {
             turnUrls = strings(o.optJSONArray("turnUrls")) { it.startsWith("turn:") || it.startsWith("turns:") },
             turnUser = o.optString("turnUser", ""),
             turnPass = o.optString("turnPass", ""),
+            ownerAdded = o.optBoolean("ownerAdded", true),
         )
     }
 

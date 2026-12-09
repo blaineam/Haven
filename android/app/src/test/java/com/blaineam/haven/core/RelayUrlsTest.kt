@@ -131,4 +131,35 @@ class RelayUrlsTest {
         assertEquals("no answer: nothing is lost", stored, RelayUrls.upgraded(stored) { false })
         assertEquals(emptyList<String>(), RelayUrls.httpsCandidates("http://10.0.0.5:1"))
     }
+
+    // ---- a relay's own interface document is remote data (audit F1) ----
+
+    @Test fun `an announced relay's interface document cannot smuggle loopback, metadata or LAN addresses`() {
+        val evil = listOf("http://127.0.0.1:9/x?", "http://169.254.169.254/latest", "https://192.168.1.5:8443", "https://localhost", "https://relay.example.org:8443")
+        assertEquals(listOf("https://relay.example.org:8443"), RelayUrls.interfaceUrls(evil, ownerAdded = false))
+        assertEquals(null, RelayUrls.interfaceDerp("https://10.0.0.1", ownerAdded = false))
+        assertEquals("https://derp.example.org", RelayUrls.interfaceDerp("https://derp.example.org/", ownerAdded = false))
+        // TURN goes through the predicate too (it did not before).
+        assertEquals(listOf("turn:turn.example.org:3478"),
+            RelayUrls.interfaceTurn(listOf("turn:127.0.0.1:3478", "turn:169.254.169.254", "turn:192.168.1.5:3478", "turns:localhost", "turn:turn.example.org:3478"), ownerAdded = false))
+    }
+
+    @Test fun `an owner-added relay may describe itself on the LAN but never at loopback or metadata`() {
+        val doc = listOf("http://192.168.1.5:8674", "https://192.168.1.50:8443", "http://127.0.0.1:8674", "http://169.254.169.254/")
+        assertEquals(listOf("http://192.168.1.5:8674", "https://192.168.1.50:8443"), RelayUrls.interfaceUrls(doc, ownerAdded = true))
+        assertEquals(listOf("turn:192.168.1.5:3478"), RelayUrls.interfaceTurn(listOf("turn:192.168.1.5:3478", "turn:127.0.0.1", "turn:169.254.169.254"), ownerAdded = true))
+    }
+
+    @Test fun `a name that resolves to loopback, the LAN or metadata is refused unless the owner added the relay`() {
+        fun refused(host: String, trusted: Boolean, vararg answers: String) = RelayUrls.refusedAnswer(host, trusted) { answers.toList() }
+        assertEquals("127.0.0.1", refused("relay.example.org", false, "8.8.8.8", "127.0.0.1"))
+        assertEquals("10.0.0.5", refused("relay.example.org", false, "10.0.0.5"))
+        assertEquals("169.254.169.254", refused("relay.example.org", true, "169.254.169.254"))
+        assertEquals(null, refused("relay.example.org", false, "8.8.8.8"))
+        assertEquals(null, refused("nas.example.org", true, "192.168.1.9"))
+        assertEquals(null, refused("localhost", false, "127.0.0.1"))
+        // IP literals never reach a resolver.
+        assertEquals(null, RelayUrls.refusedAnswer("127.0.0.1", false) { throw AssertionError("resolved a literal") })
+        assertTrue(RelayUrls.isIpLiteral("10.0.0.5")); assertTrue(RelayUrls.isIpLiteral("[::1]")); assertFalse(RelayUrls.isIpLiteral("relay.example.org"))
+    }
 }

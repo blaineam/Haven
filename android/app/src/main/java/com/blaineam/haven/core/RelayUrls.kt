@@ -112,12 +112,23 @@ object RelayUrls {
         fun urlOk(url: String, alreadyHeld: List<String>): Boolean
         fun derpOk(url: String): Boolean
         fun turnOk(url: String): Boolean
+        /** A relay's own interface document: [ownerAdded] relays may name LAN / tailnet / `.local`
+         *  addresses, every other relay is held to the public-https rule; never loopback or metadata. */
+        fun interfaceUrlOk(url: String, ownerAdded: Boolean): Boolean
+        fun interfaceDerpOk(url: String, ownerAdded: Boolean): Boolean
+        fun interfaceTurnOk(url: String, ownerAdded: Boolean): Boolean
+        /** May a connection made for the NAME [name] go to the resolved address [ip]? */
+        fun dnsAnswerOk(name: String, ip: String, ownerTrusted: Boolean): Boolean
     }
 
     private object FfiAnnouncePolicy : AnnouncePolicy {
         override fun urlOk(url: String, alreadyHeld: List<String>) = uniffi.haven_ffi.relayAnnounceUrlOk(url, alreadyHeld)
         override fun derpOk(url: String) = uniffi.haven_ffi.relayAnnounceDerpOk(url)
         override fun turnOk(url: String) = uniffi.haven_ffi.relayAnnounceTurnOk(url)
+        override fun interfaceUrlOk(url: String, ownerAdded: Boolean) = uniffi.haven_ffi.relayInterfaceUrlOk(url, ownerAdded)
+        override fun interfaceDerpOk(url: String, ownerAdded: Boolean) = uniffi.haven_ffi.relayInterfaceDerpOk(url, ownerAdded)
+        override fun interfaceTurnOk(url: String, ownerAdded: Boolean) = uniffi.haven_ffi.relayInterfaceTurnOk(url, ownerAdded)
+        override fun dnsAnswerOk(name: String, ip: String, ownerTrusted: Boolean) = uniffi.haven_ffi.relayDnsAnswerOk(name, ip, ownerTrusted)
     }
 
     @Volatile var announcePolicy: AnnouncePolicy = FfiAnnouncePolicy
@@ -128,6 +139,38 @@ object RelayUrls {
     fun announcedDerpOk(url: String): Boolean = announcePolicy.derpOk(url)
 
     fun announcedTurnOk(url: String): Boolean = announcePolicy.turnOk(url)
+
+    // ---- a relay's own interface document (remote data too) ------------------------------------
+
+    /** The addresses a relay's self-published interface document may teach, each judged by core's
+     *  shared predicate and by who added the relay ([ownerAdded]); see [AnnouncePolicy]. */
+    fun interfaceUrls(urls: List<String>, ownerAdded: Boolean): List<String> =
+        urls.map { it.trim() }.filter { announcePolicy.interfaceUrlOk(it, ownerAdded) }.distinct()
+
+    fun interfaceDerp(url: String, ownerAdded: Boolean): String? =
+        url.trim().trimEnd('/').takeIf { it.isNotEmpty() && announcePolicy.interfaceDerpOk(it, ownerAdded) }
+
+    fun interfaceTurn(urls: List<String>, ownerAdded: Boolean): List<String> =
+        urls.map { it.trim() }.filter { announcePolicy.interfaceTurnOk(it, ownerAdded) }.distinct()
+
+    // ---- connect-time check of a DNS name -----------------------------------------------------
+
+    /** True for a host that is an IP literal (those never reach a resolver, and are judged by the URL rules). */
+    fun isIpLiteral(host: String): Boolean {
+        val h = host.trim('[', ']')
+        return h.contains(":") || (h.isNotEmpty() && h.all { it.isDigit() || it == '.' })
+    }
+
+    /**
+     * The addresses [host] resolves to must all be ones a relay may use: loopback, link-local
+     * (metadata), unspecified, multicast and reserved answers are refused for every name, private and
+     * CGNAT answers unless the name belongs to a relay the owner added ([ownerTrusted]). Returns the
+     * first refused address, or null when every answer is acceptable. Pure given [resolve].
+     */
+    fun refusedAnswer(host: String, ownerTrusted: Boolean, resolve: (String) -> List<String>): String? {
+        if (isIpLiteral(host)) return null
+        return resolve(host).firstOrNull { !announcePolicy.dnsAnswerOk(host, it, ownerTrusted) }
+    }
 
     fun announcedOnly(urls: List<String>, alreadyHeld: List<String> = emptyList()): List<String> =
         urls.filter { announcedOk(it, alreadyHeld) }.distinct()

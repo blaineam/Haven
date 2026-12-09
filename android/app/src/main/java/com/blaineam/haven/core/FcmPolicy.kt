@@ -62,6 +62,28 @@ object FcmPolicy {
     /** A token that registers again is wanted again: its queued removal must not undo that. */
     fun cancelRemoval(pending: Set<String>, registered: String): Set<String> = pending - registered
 
-    /** A removal is finished on 200, or on a 4xx that retrying cannot fix; offline, 5xx and 429 keep it queued. */
-    fun isSettled(status: Int?): Boolean = status != null && (status == 200 || (status in 400..499 && status != 429 && status != 408))
+    /** A removal is finished only on an explicit success (200, which the relay also answers for a token it no
+     *  longer holds). A 404 or 401 can be a deploy in progress or a proxy, not "gone"; those, 429, 5xx and
+     *  offline all stay queued and are retried with backoff. */
+    fun isSettled(status: Int?): Boolean = status == 200
+
+    /** A removal is given up after this many unsettled sends; the relay's own expiry then removes the row. */
+    const val MAX_ATTEMPTS = 12
+
+    /** Wait before the next send: 1 minute, doubling, capped at 12 hours. */
+    fun retryDelayMs(attempts: Int): Long =
+        if (attempts <= 0) 0L else minOf(60_000L shl minOf(attempts - 1, 12), 12L * 3600 * 1000)
+
+    fun sendDue(attempts: Int, lastTryMs: Long, nowMs: Long): Boolean =
+        attempts < MAX_ATTEMPTS && (lastTryMs > nowMs || nowMs - lastTryMs >= retryDelayMs(attempts))
+
+    /** Foreground with notifications on: register again when nothing is stored, when a removal was pending
+     *  (the user turned notifications off and back on), or when the weekly renewal is due. */
+    fun reRegistrationDue(hasToken: Boolean, hadPendingRemoval: Boolean, lastRegisteredAtMs: Long, nowMs: Long): Boolean =
+        !hasToken || hadPendingRemoval || renewalDue(lastRegisteredAtMs, nowMs)
+
+    /** Notifications were switched off before this version stored a token: the owner once set the switch,
+     *  it is off now, and no token is stored. The current token (if Google still gives one) is removed once. */
+    fun legacyCleanupNeeded(everSet: Boolean, optedIn: Boolean, hasRegistration: Boolean, done: Boolean): Boolean =
+        everSet && !optedIn && !hasRegistration && !done
 }

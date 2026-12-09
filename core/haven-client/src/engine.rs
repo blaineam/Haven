@@ -14519,6 +14519,76 @@ impl Engine {
         }
     }
 
+    /// The join object a relay's hairpin endpoint requires: `ts` (unix seconds) and `sig` (lowercase hex
+    /// Ed25519 by this node's key over the join transcript). `None` when an id is malformed, the account
+    /// seed is not on this device (a seedless device cannot sign), or the signing identity is not `me`.
+    pub fn hairpin_join(&self, session: &str, remote: &str, ts: u64) -> Option<serde_json::Value> {
+        let seed = self.seed?;
+        let acct = Account::from_seed(seed.to_vec()).ok()?;
+        let peer = acct.node_id_hex().to_lowercase();
+        let far = remote.to_lowercase();
+        let is_hex = |s: &str| s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        if session.is_empty() || !is_hex(&peer) || !is_hex(&far) {
+            return None;
+        }
+        let sig = acct.sign_hairpin_join(session.to_string(), far.clone(), ts);
+        Some(serde_json::json!({ "v": 1, "session": session, "peer": peer, "remote": far, "ts": ts, "sig": sig }))
+    }
+
+    /// Relays offering TURN whose time-limited credentials have under 10 minutes left, are expired or are
+    /// not the REST shape.
+    fn relays_needing_turn_refresh(&self) -> Vec<String> {
+        let now = now_ms() / 1000;
+        self.prefs
+            .lock()
+            .relay_entries
+            .iter()
+            .filter(|(_, e)| {
+                e.active && !e.turn_urls.is_empty() && !haven_net::turn::credentials_usable(&e.turn_user, now, 600)
+            })
+            .map(|(h, _)| h.to_lowercase())
+            .collect()
+    }
+
+    /// Before a call: re-read each such relay's own interface for fresh `turnUser` / `turnPass` (bounded;
+    /// on failure the call goes ahead STUN-only) and push the result to the UI's ICE config.
+    pub async fn refresh_turn_credentials(self: &Arc<Self>) {
+        let targets = self.relays_needing_turn_refresh();
+        if targets.is_empty() {
+            return;
+        }
+        let me = self.clone();
+        let _ = crate::rt::timeout(std::time::Duration::from_secs(3), async move {
+            for lower in targets {
+                let Some(data) = me.fetch_relay_interface_doc(&lower).await else { continue };
+                let Ok(v) = serde_json::from_slice::<serde_json::Value>(&data) else { continue };
+                if v["node"].as_str().unwrap_or_default().trim().to_lowercase() != lower {
+                    continue;
+                }
+                let user = v["turnUser"].as_str().unwrap_or_default().to_string();
+                let pass = v["turnPass"].as_str().unwrap_or_default().to_string();
+                let fresh = haven_net::turn::credential_expiry(&user).is_some_and(|e| e > now_ms() / 1000);
+                if !fresh || pass.is_empty() {
+                    continue;
+                }
+                let published = crate::net::parse_turn_urls(&v["turn"]);
+                let mut p = me.prefs.lock();
+                let urls = if published.is_empty() {
+                    p.relay_entries.get(&lower).map(|e| e.turn_urls.clone()).unwrap_or_default()
+                } else {
+                    published
+                };
+                if urls.is_empty() {
+                    continue;
+                }
+                p.set_relay_turn(&lower, urls, &user, &pass);
+                let _ = p.save(&me.paths);
+            }
+        })
+        .await;
+        self.refresh_haven_fabric();
+    }
+
     pub fn call_signal(self: &Arc<Self>, kind: String, session_id: String, json: String, to: String) {
         let t = match kind.as_str() {
             "offer" => wire::SDP_OFFER,

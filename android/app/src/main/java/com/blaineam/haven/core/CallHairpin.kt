@@ -117,6 +117,23 @@ object CallHairpin {
         return derp.firstOrNull { it.startsWith("https://") || it.startsWith("http://") }
     }
 
+    private fun isNodeHex(s: String) = s.length == 64 && s.all { it in '0'..'9' || it in 'a'..'f' }
+
+    /**
+     * The join object the relay's hairpin endpoint requires: `ts` (unix seconds) and `sig` (lowercase hex
+     * Ed25519 by this node's key over the join transcript, made by the core's `signHairpinJoin`). `peer` and
+     * `remote` are lowercase 64-hex node ids and the signature covers exactly those strings. Null when an id
+     * is malformed or no signature could be made. Mirrors Apple `HavenHairpin.joinObject`.
+     */
+    fun signedJoin(session: String, me: String, remote: String, ts: Long, sign: (String, String, Long) -> String?): JSONObject? {
+        val peer = me.lowercase()
+        val far = remote.lowercase()
+        if (!isNodeHex(peer) || !isNodeHex(far) || session.isEmpty()) return null
+        val sig = sign(session, far, ts) ?: return null
+        if (sig.length != 128 || !sig.all { it in '0'..'9' || it in 'a'..'f' }) return null
+        return JSONObject().put("v", 1).put("session", session).put("peer", peer).put("remote", far).put("ts", ts).put("sig", sig)
+    }
+
     /** Open (or keep) a hairpin to [remote] for this call session. Idempotent per remote. */
     @Synchronized
     fun open(context: Context, sessionId: String, me: String, remote: String) {
@@ -132,11 +149,15 @@ object CallHairpin {
         val req = Request.Builder().url(url).build()
         val ws = client.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                val join = JSONObject()
-                    .put("v", 1)
-                    .put("session", sessionId)
-                    .put("peer", me)
-                    .put("remote", remote)
+                // The relay refuses joins that are not signed by this node's key (members only).
+                val join = signedJoin(sessionId, me, remote, System.currentTimeMillis() / 1000) { sess, far, ts ->
+                    runCatching { HavenNet.hairpinSigner(me)?.signHairpinJoin(sess, far, ts.toULong()) }.getOrNull()
+                }
+                if (join == null) {
+                    Log.w(TAG, "hairpin join not signed for ${remote.take(8)} — closing")
+                    webSocket.close(1000, null)
+                    return
+                }
                 webSocket.send(join.toString())
                 Log.i(TAG, "hairpin opening $url → ${remote.take(8)}…")
             }

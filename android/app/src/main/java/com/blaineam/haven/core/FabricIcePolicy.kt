@@ -53,9 +53,12 @@ object FabricIcePolicy {
         turn: Set<String>,
         user: String,
         pass: String,
+        nowSecs: Long = TurnCredentialPolicy.nowSecs(),
     ): Plan {
         val turnList = turn.filter { it.startsWith("turn:") || it.startsWith("turns:") }
-        val usable = turnList.isNotEmpty() && user.isNotEmpty() && pass.isNotEmpty()
+        // Time-limited credentials are never offered past their expiry (STUN-only / host candidates instead).
+        val usable = turnList.isNotEmpty() && user.isNotEmpty() && pass.isNotEmpty() &&
+            TurnCredentialPolicy.mayUse(user, nowSecs)
 
         // The circle TURN host doubles as a STUN server (same socket, no credentials) — so
         // server-reflexive candidates come from the circle's own infrastructure.

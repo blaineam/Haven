@@ -884,6 +884,11 @@ object CallManager {
         if (mediaStarted) return
         mediaStarted = true
         connecting.value = connecting.value && !inCall.value
+        // The relay's TURN credentials are time-limited: refresh them (briefly) before any peer is built, so
+        // ICE never starts with a pair that is about to lapse or already has. Runs on the call thread.
+        if (HavenNet.turnCredentialsNeedRefresh()) {
+            runCatching { kotlinx.coroutines.runBlocking { HavenNet.refreshTurnCredentials() } }
+        }
         val f = ensureFactory()
         // Audio. Put the audio system into in-communication mode and route to the loudspeaker by
         // default (so a video call is hands-free); the speaker toggle flips it to the earpiece.

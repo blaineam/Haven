@@ -8546,9 +8546,33 @@ function hostLooksPrivate(url) {
     (host.startsWith("172.") && second >= 16 && second <= 31);
 }
 
+// The relay's TURN user is `<expiry unix seconds>:<label>` (time-limited credentials). Mirrors the core's
+// credential_expiry and the phones' TurnCredentialPolicy.
+const TURN_MARGIN_SECS = 600;
+function turnExpiry(user) {
+  const m = /^(\d{1,12}):([A-Za-z0-9_-]{1,64})$/.exec(String(user || ""));
+  return m ? Number(m[1]) : null;
+}
+function turnUsable(user, nowSecs, margin = TURN_MARGIN_SECS) {
+  const e = turnExpiry(user);
+  return e !== null && e > nowSecs + margin;
+}
+function turnNeedsRefresh(user, nowSecs) { return !turnUsable(user, nowSecs); }
+// Never offer a credential past its expiry; a non-REST name (an older relay's static pair) passes as before.
+function turnMayUse(user, nowSecs) {
+  const e = turnExpiry(user);
+  return e === null || e > nowSecs;
+}
+async function refreshTurnBeforeCall() {
+  const turn = window.__havenFabricTurn || {};
+  if (!Array.isArray(turn.urls) || !turn.urls.length) return;
+  if (!turnNeedsRefresh(turn.user, Math.floor(Date.now() / 1000))) return;
+  try { await invoke("call_refresh_turn"); } catch (_) { /* STUN-only */ }
+}
+
 function iceServers() {
   const turn = window.__havenFabricTurn || {};
-  const turnUrls = Array.isArray(turn.urls) ? turn.urls.filter(Boolean) : [];
+  const turnUrls = Array.isArray(turn.urls) && turnMayUse(turn.user, Math.floor(Date.now() / 1000)) ? turn.urls.filter(Boolean) : [];
   const servers = [];
   let havePublicTurn = false;
   if (turnUrls.length > 0 && turn.user && turn.pass) {
@@ -8646,13 +8670,16 @@ function openHairpinForPeer(peer) {
   ws.binaryType = "arraybuffer";
   const slot = { ws, paired: false, usingMedia: false, audioCtx: null, processor: null, remoteGain: null };
   hairpin.byPeer.set(peer, slot);
-  ws.onopen = () => {
-    ws.send(JSON.stringify({
-      v: 1,
-      session: call.session,
-      peer: call.me,
-      remote: peer,
-    }));
+  ws.onopen = async () => {
+    // The relay refuses a join that is not signed by this node's key (members only): the engine
+    // signs it (`ts` + `sig`). A device that cannot sign (no account seed here) does not open one.
+    let join = null;
+    try { join = await invoke("call_hairpin_join", { sessionId: call.session, remote: peer }); } catch (_) {}
+    if (!join || !join.sig || !join.ts) {
+      try { ws.close(); } catch (_) {}
+      return;
+    }
+    ws.send(JSON.stringify(join));
   };
   ws.onmessage = (ev) => {
     if (typeof ev.data === "string") {
@@ -9338,6 +9365,8 @@ async function callHangup() {
 }
 
 async function startMesh() {
+  if (call.localStream || call.mediaPending) return;
+  await refreshTurnBeforeCall();   // time-limited TURN credentials: fresh before ICE starts
   if (call.localStream || call.mediaPending) return;
   // Media is acquired up front (m-line order must be fixed for the call's lifetime — a track
   // added later reorders the re-offer and WebRTC kills the connection), but the WAIT is BOUNDED:

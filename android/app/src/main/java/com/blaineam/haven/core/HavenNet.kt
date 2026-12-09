@@ -5827,6 +5827,56 @@ object HavenNet : InboundListener {
         }
     }
 
+    /** The account (or this device's own key) whose node id is [me]: the one allowed to sign a hairpin join. */
+    fun hairpinSigner(me: String): uniffi.haven_ffi.Account? {
+        val candidates = listOfNotNull(core.account, runCatching { DeviceRoster.deviceAccount() }.getOrNull())
+        return candidates.firstOrNull { runCatching { it.nodeIdHex() }.getOrNull().equals(me, ignoreCase = true) }
+    }
+
+    /** Active relays offering TURN whose credentials are expiring, expired or not the time-limited shape. */
+    private fun relaysNeedingTurnRefresh(): List<String> {
+        val now = TurnCredentialPolicy.nowSecs()
+        return relayEntries.entries.filter { (hex, e) ->
+            e.active && hex.length == 64 && e.turnUrls.isNotEmpty() && TurnCredentialPolicy.needsRefresh(e.turnUser, now)
+        }.map { it.key.lowercase() }
+    }
+
+    fun turnCredentialsNeedRefresh(): Boolean = relaysNeedingTurnRefresh().isNotEmpty()
+
+    /**
+     * Before a call: re-read each such relay's own interface (`haven/relay/__interface__`) for fresh
+     * `turnUser` / `turnPass`, bounded by [timeoutMs]. Only the TURN pair is adopted here. On failure the
+     * call goes ahead without TURN (STUN-only). Apple parity (FeedStore.refreshTurnCredentials).
+     */
+    suspend fun refreshTurnCredentials(timeoutMs: Long = 3_000) {
+        val targets = relaysNeedingTurnRefresh()
+        if (targets.isEmpty()) return
+        kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
+            kotlinx.coroutines.coroutineScope {
+                targets.forEach { hex -> launch { runCatching { fetchTurnCredentials(hex) } } }
+            }
+        }
+    }
+
+    private suspend fun fetchTurnCredentials(lower: String) {
+        val client = relayClientFor(lower) ?: return
+        val data = runCatching { client.get("haven/relay/__interface__") }.getOrNull() ?: return
+        val o = runCatching { JSONObject(String(data, Charsets.UTF_8)) }.getOrNull() ?: return
+        if (o.optString("node", "").trim().lowercase() != lower) return
+        val user = o.optString("turnUser", "")
+        val pass = o.optString("turnPass", "")
+        if (user.isEmpty() || pass.isEmpty() || !TurnCredentialPolicy.mayUse(user, TurnCredentialPolicy.nowSecs())) return
+        val held = relayEntries[lower] ?: return
+        val published = o.optJSONArray("turn")?.let { a ->
+            (0 until a.length()).mapNotNull { i -> a.optString(i).takeIf { u -> u.startsWith("turn:") || u.startsWith("turns:") } }
+        } ?: emptyList()
+        val urls = published.ifEmpty { held.turnUrls }
+        if (urls.isEmpty()) return
+        relayEntries[lower] = held.copy(turnUrls = urls, turnUser = user, turnPass = pass)
+        saveRelayNodes()
+        refreshHavenFabric()
+    }
+
     /** Frame 20: [LP circleId][sealCircleMedia(bootstrap GET URL)] for the S3 pre-signed pool. */
     private fun handlePresignBootstrap(body: ByteArray) {
         val r = Wire.Reader(body)
@@ -10925,7 +10975,8 @@ object HavenNet : InboundListener {
         for (e in relayEntries.values) {
             if (!e.active || e.turnUrls.isEmpty()) continue
             turnUrls.addAll(e.turnUrls)
-            if (turnUser.isEmpty() && e.turnUser.isNotEmpty() && e.turnPass.isNotEmpty()) {
+            if (turnUser.isEmpty() && e.turnUser.isNotEmpty() && e.turnPass.isNotEmpty() &&
+                TurnCredentialPolicy.mayUse(e.turnUser, TurnCredentialPolicy.nowSecs())) {
                 turnUser = e.turnUser
                 turnPass = e.turnPass
             }

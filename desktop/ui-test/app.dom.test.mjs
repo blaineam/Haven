@@ -2780,3 +2780,16 @@ test('call: adding someone mid-call lists only contacts not already in it', asyn
   app.ev('addToCallDialog()');
   assert.match(app.q('#toast').textContent, /./, 'nobody left to add says so');
 });
+
+test('calls: TURN credentials are time-limited — refresh inside ten minutes, never offer an expired pair', async () => {
+  const { app } = await boot();
+  const now = 1_800_000_000;
+  assert.equal(app.ev(`turnExpiry("${now + 3600}:haven")`), now + 3600);
+  assert.equal(app.ev('turnExpiry("haven")'), null);
+  assert.equal(app.ev('turnExpiry("1234567890123:haven")'), null);
+  assert.equal(app.ev(`turnNeedsRefresh("${now + 601}:haven", ${now})`), false);
+  assert.equal(app.ev(`turnNeedsRefresh("${now + 600}:haven", ${now})`), true);
+  assert.equal(app.ev(`turnNeedsRefresh("haven", ${now})`), true);
+  assert.equal(app.ev(`turnMayUse("${now - 1}:haven", ${now})`), false);
+  assert.equal(app.ev(`turnMayUse("haven", ${now})`), true);
+});

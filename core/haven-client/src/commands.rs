@@ -2353,6 +2353,18 @@ pub fn call_signal(engine: Eng, kind: String, session_id: String, json: String, 
     engine.call_signal(kind, session_id, json, to);
 }
 
+/// The signed join object for a relay hairpin session (`ts` + `sig`), or an error when it can't be signed.
+pub fn call_hairpin_join(engine: Eng, session_id: String, remote: String) -> R<serde_json::Value> {
+    engine
+        .hairpin_join(&session_id, &remote, crate::engine::now_ms() / 1000)
+        .ok_or_else(|| "hairpin join cannot be signed".to_string())
+}
+
+/// Refresh the relay's time-limited TURN credentials before a call (bounded; failure means STUN-only).
+pub async fn call_refresh_turn(engine: Eng) {
+    engine.refresh_turn_credentials().await;
+}
+
 pub fn my_node_hex(engine: Eng) -> String {
     engine.node_id_hex()
 }

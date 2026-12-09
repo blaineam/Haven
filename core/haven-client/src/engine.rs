@@ -2865,6 +2865,18 @@ impl Engine {
     }
 
     /// PRIMARY: the person closed the link session (or it is done).
+    /// The person restored an older copy of this device's saved state on purpose (a backup): take the
+    /// files on disk as the new baseline. The files a load refused as older than what this device last
+    /// wrote are otherwise left alone for good. Takes effect on the next launch; returns true when at
+    /// least one file was accepted.
+    pub fn accept_restored_state(&self) -> bool {
+        let mut any = false;
+        for f in [self.paths.state_file(), self.paths.prefs_file()] {
+            any |= crate::store::at_rest::accept_restored_state(&self.paths, &f);
+        }
+        any
+    }
+
     pub fn legacy_link_close(&self) {
         let mut l = self.legacy_link.lock();
         l.open_until = 0;

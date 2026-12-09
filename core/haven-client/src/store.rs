@@ -761,7 +761,7 @@ impl Prefs {
 
     pub fn load(paths: &Paths) -> Self {
         // Sealed prefs are opened with the at-rest key; legacy plaintext is read and re-saved sealed.
-        let mut prefs: Prefs = match at_rest::read(&paths.prefs_file(), &at_rest::mode_for(paths)) {
+        let mut prefs: Prefs = match at_rest::read_tracked(paths, &paths.prefs_file()) {
             Some(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
             None => Prefs::default(),
         };
@@ -1325,7 +1325,7 @@ impl Prefs {
     /// secrets), atomically and owner-only.
     pub fn save(&self, paths: &Paths) -> Result<()> {
         let bytes = serde_json::to_vec_pretty(self)?;
-        at_rest::write(&paths.prefs_file(), &bytes, &at_rest::mode_for(paths)).context("write prefs")
+        at_rest::write_tracked(paths, &paths.prefs_file(), &bytes).context("write prefs")
     }
 }
 
@@ -1547,12 +1547,12 @@ pub fn delete_s3_secret() {
 /// Read the persisted social-state blob, if any. Sealed state is opened with the at-rest key;
 /// legacy plaintext is read as before and re-saved sealed (see [`at_rest`]).
 pub fn read_state(paths: &Paths) -> Option<Vec<u8>> {
-    at_rest::read(&paths.state_file(), &at_rest::mode_for(paths))
+    at_rest::read_tracked(paths, &paths.state_file())
 }
 
 /// Write the social-state blob (sealed when this device has an at-rest key).
 pub fn write_state(paths: &Paths, data: &[u8]) -> Result<()> {
-    at_rest::write(&paths.state_file(), data, &at_rest::mode_for(paths)).context("write state")
+    at_rest::write_tracked(paths, &paths.state_file(), data).context("write state")
 }
 
 /// Write `data` to `path` so a kill at any instant leaves either the old file or the new one —
@@ -1645,7 +1645,7 @@ pub fn remove_if_exists(p: &Path) {
 pub mod at_rest {
     use super::*;
     use std::collections::{HashMap, HashSet};
-    use std::sync::OnceLock;
+    use std::sync::{Arc, OnceLock};
 
     const KEY_ACCOUNT: &str = "state-key";
 
@@ -1862,6 +1862,233 @@ pub mod at_rest {
             let _ = migrate(path, &bytes, k);
         }
         Some(bytes)
+    }
+
+    // ---- Generation record (anti-rollback / anti-downgrade) --------------------------------------
+    //
+    // Sealed files are `HSS2`: the AEAD binds a generation number, and this device keeps the LAST
+    // generation it wrote for each file in the key store, next to the at-rest key — somewhere whoever
+    // can replace the files on disk (a restored backup, a synced folder, other software running as the
+    // user) cannot write. `haven_ffi::state_load_check` is the one rule for what a load may do:
+    //   0 open it · 1 legacy plaintext, this file was never sealed here: import and seal it ·
+    //   2 refuse (plaintext or unreadable where this device sealed before: a downgrade) ·
+    //   3 refuse (the file is OLDER than what this device last wrote: a rollback).
+    // A refused file is left exactly as it is (and, like any sealed file that will not open, is never
+    // written over this run); `accept_restored_state` is the explicit "yes, I restored a backup" path.
+    // `HSS1` files from earlier builds read as generation 0 and are upgraded in place on first load.
+
+    const GEN_ACCOUNT: &str = "state-gen";
+
+    /// Where the per-file generation record is kept (a JSON document; opaque to the store).
+    pub trait RecordStore: Send + Sync {
+        fn load(&self) -> Option<String>;
+        fn save(&self, json: &str) -> bool;
+    }
+
+    struct OsRecordStore;
+    impl RecordStore for OsRecordStore {
+        fn load(&self) -> Option<String> {
+            keyring::Entry::new(SERVICE, GEN_ACCOUNT).ok()?.get_password().ok()
+        }
+        fn save(&self, json: &str) -> bool {
+            keyring::Entry::new(SERVICE, GEN_ACCOUNT).map(|e| e.set_password(json).is_ok()).unwrap_or(false)
+        }
+    }
+
+    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+    struct FileRecordStore(PathBuf);
+    #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+    impl RecordStore for FileRecordStore {
+        fn load(&self) -> Option<String> {
+            fs::read_to_string(&self.0).ok()
+        }
+        fn save(&self, json: &str) -> bool {
+            write_atomic(&self.0, json.as_bytes()).is_ok()
+        }
+    }
+
+    /// An in-memory record (tests; and a host without a key store keeps nothing, so nothing is claimed).
+    #[derive(Default)]
+    pub struct MemRecordStore(parking_lot::Mutex<Option<String>>);
+    impl RecordStore for MemRecordStore {
+        fn load(&self) -> Option<String> {
+            self.0.lock().clone()
+        }
+        fn save(&self, json: &str) -> bool {
+            *self.0.lock() = Some(json.to_string());
+            true
+        }
+    }
+
+    struct TreeRecords {
+        store: Arc<dyn RecordStore>,
+        /// file key -> last generation written (present = this device sealed that file).
+        gens: parking_lot::Mutex<HashMap<String, u64>>,
+        /// What the store holds, and when it was last written: the record is saved when a file's
+        /// generation has moved [`SAVE_EVERY_GENS`] past it or [`SAVE_EVERY_SECS`] have passed, not on
+        /// every save (the files are rewritten often; a key-store round trip each time is wasted). The
+        /// lag only means a rollback of a few saves goes unnoticed; a file AHEAD of the record is the
+        /// normal state after a crash and simply moves the record forward on the next load.
+        saved: parking_lot::Mutex<(HashMap<String, u64>, Option<web_time::Instant>)>,
+    }
+
+    const SAVE_EVERY_GENS: u64 = 16;
+    const SAVE_EVERY_SECS: u64 = 60;
+
+    fn records_cache() -> &'static parking_lot::Mutex<HashMap<PathBuf, Arc<TreeRecords>>> {
+        static C: OnceLock<parking_lot::Mutex<HashMap<PathBuf, Arc<TreeRecords>>>> = OnceLock::new();
+        C.get_or_init(Default::default)
+    }
+
+    fn parse_record(json: &str) -> HashMap<String, u64> {
+        serde_json::from_str::<serde_json::Value>(json)
+            .ok()
+            .and_then(|v| v.get("files").and_then(|f| f.as_object()).cloned())
+            .map(|m| m.into_iter().filter_map(|(k, v)| v.as_u64().map(|g| (k, g))).collect())
+            .unwrap_or_default()
+    }
+
+    /// Use `store` for this data tree's generation record (tests; a host that manages its own).
+    pub fn set_records_for(base: &Path, store: Arc<dyn RecordStore>) {
+        let gens = store.load().map(|j| parse_record(&j)).unwrap_or_default();
+        let t = TreeRecords { store, saved: parking_lot::Mutex::new((gens.clone(), None)), gens: parking_lot::Mutex::new(gens) };
+        records_cache().lock().insert(base.to_path_buf(), Arc::new(t));
+    }
+
+    fn records_for(paths: &Paths) -> Arc<TreeRecords> {
+        if let Some(r) = records_cache().lock().get(&paths.base) {
+            return r.clone();
+        }
+        let store: Arc<dyn RecordStore> = if cfg!(any(test, feature = "test-util")) || cfg!(target_arch = "wasm32") {
+            Arc::new(MemRecordStore::default())
+        } else {
+            #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
+            if std::env::var("HAVEN_DESKTOP_DATA").map(|v| !v.trim().is_empty()).unwrap_or(false) {
+                let store: Arc<dyn RecordStore> = Arc::new(FileRecordStore(paths.base.join(".state-gen")));
+                return install_records(paths, store);
+            }
+            Arc::new(OsRecordStore)
+        };
+        install_records(paths, store)
+    }
+
+    fn install_records(paths: &Paths, store: Arc<dyn RecordStore>) -> Arc<TreeRecords> {
+        let gens = store.load().map(|j| parse_record(&j)).unwrap_or_default();
+        let t = Arc::new(TreeRecords { store, saved: parking_lot::Mutex::new((gens.clone(), None)), gens: parking_lot::Mutex::new(gens) });
+        records_cache().lock().entry(paths.base.clone()).or_insert(t).clone()
+    }
+
+    /// The record key of a file: its path inside the data tree (an identity folder's files differ).
+    fn file_key(paths: &Paths, path: &Path) -> String {
+        path.strip_prefix(&paths.base).unwrap_or(path).to_string_lossy().replace('\\', "/")
+    }
+
+    impl TreeRecords {
+        fn get(&self, key: &str) -> Option<u64> {
+            self.gens.lock().get(key).copied()
+        }
+
+        /// Record `generation` for `key`; written through to the key store when due (or `force`).
+        fn set(&self, key: &str, generation: u64, force: bool) {
+            let mut gens = self.gens.lock();
+            let e = gens.entry(key.to_string()).or_insert(0);
+            *e = generation.max(*e);
+            if force {
+                *e = generation; // an explicit acceptance may lower it
+            }
+            let snapshot = gens.clone();
+            drop(gens);
+            let mut saved = self.saved.lock();
+            let due = force
+                || saved.1.map(|t| t.elapsed().as_secs() >= SAVE_EVERY_SECS).unwrap_or(true)
+                || snapshot.get(key).copied().unwrap_or(0).saturating_sub(saved.0.get(key).copied().unwrap_or(0)) >= SAVE_EVERY_GENS
+                || !saved.0.contains_key(key);
+            if due {
+                let json = serde_json::json!({ "v": 1, "files": snapshot }).to_string();
+                if self.store.save(&json) {
+                    *saved = (snapshot, Some(web_time::Instant::now()));
+                }
+            }
+        }
+    }
+
+    /// Read a state/prefs file of this data tree under its mode, applying the load rule above.
+    pub fn read_tracked(paths: &Paths, path: &Path) -> Option<Vec<u8>> {
+        let mode = mode_for(paths);
+        let Mode::Sealed(k) = &mode else { return read(path, &mode) };
+        let bytes = fs::read(path).ok()?;
+        let recs = records_for(paths);
+        let key = file_key(paths, path);
+        let stored = recs.get(&key);
+        let file_is_sealed = haven_ffi::state_is_sealed(bytes.clone());
+        let opened = if file_is_sealed { haven_ffi::open_state_gen(k.to_vec(), bytes.clone()) } else { None };
+        let verdict = haven_ffi::state_load_check(
+            file_is_sealed,
+            opened.as_ref().map(|o| o.generation as i64).unwrap_or(-1),
+            stored.unwrap_or(0),
+            stored.is_some(),
+        );
+        match (verdict, opened) {
+            (0, Some(o)) => {
+                if bytes.starts_with(b"HSS1") {
+                    // An earlier build's form: upgrade in place to the generation-numbered one.
+                    let _ = write_tracked(paths, path, &o.plaintext);
+                } else if o.generation > stored.unwrap_or(0) {
+                    recs.set(&key, o.generation, false); // ahead of the record (a crash before it landed)
+                }
+                Some(o.plaintext)
+            }
+            (1, _) => {
+                // Legacy plaintext this device never sealed: seal it in place (verified before the swap).
+                if write_tracked(paths, path, &bytes).is_err() {
+                    log::warn!("state at rest: could not seal {} in place; keeping the plaintext as it was", path.display());
+                }
+                Some(bytes)
+            }
+            (v, _) => {
+                log::error!(
+                    "state at rest: refusing {} ({}); it is left untouched",
+                    path.display(),
+                    if v == 3 { "older than what this device last wrote" } else { "not the sealed file this device wrote" }
+                );
+                mark_unreadable(path);
+                None
+            }
+        }
+    }
+
+    /// Write a state/prefs file under its mode. Sealed files carry the next generation, recorded
+    /// after the file lands.
+    pub fn write_tracked(paths: &Paths, path: &Path, data: &[u8]) -> std::io::Result<()> {
+        let mode = mode_for(paths);
+        let Mode::Sealed(k) = &mode else { return write(path, data, &mode) };
+        if unreadable().lock().contains(path) {
+            return Err(std::io::Error::other("kept: the file on disk could not be opened, so it is not overwritten"));
+        }
+        let recs = records_for(paths);
+        let key = file_key(paths, path);
+        let next = recs.get(&key).unwrap_or(0).saturating_add(1);
+        let sealed = haven_ffi::seal_state_gen(k.to_vec(), data.to_vec(), next).map_err(|e| std::io::Error::other(e.to_string()))?;
+        if fs::exists(path) && !haven_ffi::state_is_sealed(fs::read(path).unwrap_or_default()) {
+            // Replacing legacy plaintext: prove the sealed copy opens before it takes the file's place.
+            if haven_ffi::open_state_gen(k.to_vec(), sealed.clone()).map(|o| o.plaintext).as_deref() != Some(data) {
+                return Err(std::io::Error::other("sealed copy did not read back"));
+            }
+        }
+        write_atomic(path, &sealed)?;
+        recs.set(&key, next, false);
+        Ok(())
+    }
+
+    /// The person restored an older backup of this file on purpose: take the file as it is and
+    /// make its generation the new baseline. Only for an explicit, confirmed action in the UI.
+    pub fn accept_restored_state(paths: &Paths, path: &Path) -> bool {
+        let Mode::Sealed(k) = mode_for(paths) else { return false };
+        let Ok(bytes) = fs::read(path) else { return false };
+        let Some(o) = haven_ffi::open_state_gen(k.to_vec(), bytes) else { return false };
+        records_for(paths).set(&file_key(paths, path), o.generation, true);
+        forget_unreadable(path);
+        true
     }
 
     /// Replace plaintext `path` (holding `plain`) with its sealed form, verified before the swap.
@@ -2148,6 +2375,7 @@ mod state_format_migration_tests {
 mod at_rest_tests {
     use super::at_rest::{self, KeyStore, Lookup, Mode};
     use super::*;
+    use std::sync::Arc;
     use crate::covtest_util::tmp_paths;
     use std::cell::RefCell;
 
@@ -2209,6 +2437,94 @@ mod at_rest_tests {
             let n = e.file_name().to_string_lossy().to_string();
             !n.contains("tmp-seal") && !n.contains("tmp-write")
         })
+    }
+
+    fn sealed_tree() -> Paths {
+        let paths = tmp_paths();
+        at_rest::set_mode_for(&paths.base, Mode::Sealed([5u8; 32]));
+        at_rest::set_records_for(&paths.base, Arc::new(at_rest::MemRecordStore::default()));
+        paths
+    }
+
+    fn generation_on_disk(paths: &Paths) -> u64 {
+        haven_ffi::open_state_gen(vec![5u8; 32], std::fs::read(paths.state_file()).unwrap()).unwrap().generation
+    }
+
+    #[test]
+    fn saves_are_generation_numbered_and_an_earlier_build_file_is_upgraded_in_place() {
+        let paths = sealed_tree();
+        // A file an earlier build sealed (HSS1, no generation) opens, and is upgraded automatically.
+        std::fs::write(paths.state_file(), haven_ffi::seal_state(vec![5u8; 32], b"from an earlier build".to_vec()).unwrap()).unwrap();
+        assert!(std::fs::read(paths.state_file()).unwrap().starts_with(b"HSS1"));
+        assert_eq!(read_state(&paths).unwrap(), b"from an earlier build", "nothing lost");
+        let upgraded = std::fs::read(paths.state_file()).unwrap();
+        assert!(upgraded.starts_with(b"HSS2"), "now the generation-numbered form");
+        assert_eq!(generation_on_disk(&paths), 1);
+        assert_eq!(read_state(&paths).unwrap(), b"from an earlier build");
+        write_state(&paths, b"two").unwrap();
+        write_state(&paths, b"three").unwrap();
+        assert_eq!(generation_on_disk(&paths), 3);
+        assert_eq!(read_state(&paths).unwrap(), b"three");
+        // Legacy plaintext (never sealed here) is imported once and sealed.
+        std::fs::write(paths.prefs_file(), legacy_prefs()).unwrap();
+        assert_eq!(Prefs::load(&paths).profile.name, "Ada");
+        assert!(std::fs::read(paths.prefs_file()).unwrap().starts_with(b"HSS2"));
+        assert_eq!(Prefs::load(&paths).relay_turn_token, "turn-secret-456", "and reads back sealed");
+    }
+
+    #[test]
+    fn an_older_copy_of_the_state_is_refused_and_left_alone_until_the_person_accepts_it() {
+        let paths = sealed_tree();
+        write_state(&paths, b"one").unwrap();
+        let old = std::fs::read(paths.state_file()).unwrap();
+        write_state(&paths, b"two").unwrap();
+        // A restored backup / synced older file.
+        std::fs::write(paths.state_file(), &old).unwrap();
+        assert!(read_state(&paths).is_none(), "rollback refused");
+        assert_eq!(std::fs::read(paths.state_file()).unwrap(), old, "the file is left exactly as found");
+        assert!(write_state(&paths, b"three").is_err(), "and nothing is written over it");
+        assert_eq!(std::fs::read(paths.state_file()).unwrap(), old);
+        // The explicit "I restored this on purpose" path takes it as the new baseline.
+        assert!(at_rest::accept_restored_state(&paths, &paths.state_file()));
+        assert_eq!(read_state(&paths).unwrap(), b"one");
+        write_state(&paths, b"after the restore").unwrap();
+        assert_eq!(read_state(&paths).unwrap(), b"after the restore");
+        assert_eq!(generation_on_disk(&paths), 2);
+    }
+
+    #[test]
+    fn plaintext_or_an_old_form_cannot_replace_a_state_this_device_sealed() {
+        let paths = sealed_tree();
+        write_state(&paths, b"sealed truth").unwrap();
+        // Downgrade to plaintext.
+        std::fs::write(paths.state_file(), LEGACY_STATE).unwrap();
+        assert!(read_state(&paths).is_none(), "plaintext where this device sealed is refused");
+        assert_eq!(std::fs::read(paths.state_file()).unwrap(), LEGACY_STATE, "and is left untouched");
+        // A first-generation-form (HSS1) file is generation 0: older than what was written.
+        let paths = sealed_tree();
+        write_state(&paths, b"sealed truth").unwrap();
+        std::fs::write(paths.state_file(), haven_ffi::seal_state(vec![5u8; 32], b"forged".to_vec()).unwrap()).unwrap();
+        assert!(read_state(&paths).is_none());
+        // Damaged or wrong-key bytes never fall back to anything.
+        let paths = sealed_tree();
+        write_state(&paths, b"x").unwrap();
+        let mut bytes = std::fs::read(paths.state_file()).unwrap();
+        let n = bytes.len() - 1;
+        bytes[n] ^= 1;
+        std::fs::write(paths.state_file(), &bytes).unwrap();
+        assert!(read_state(&paths).is_none());
+        assert_eq!(std::fs::read(paths.state_file()).unwrap(), bytes);
+    }
+
+    #[test]
+    fn each_file_keeps_its_own_generation() {
+        let paths = sealed_tree();
+        write_state(&paths, b"s1").unwrap();
+        write_state(&paths, b"s2").unwrap();
+        Prefs::default().save(&paths).unwrap();
+        // prefs is at generation 1 even though the state file is at 2: not a rollback.
+        assert_eq!(Prefs::load(&paths).profile.name, "");
+        assert_eq!(read_state(&paths).unwrap(), b"s2");
     }
 
     #[test]

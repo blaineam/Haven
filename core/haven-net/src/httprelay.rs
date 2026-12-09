@@ -219,7 +219,7 @@ fn verify_header(
     key: &str,
     _nonces: &Mutex<NonceCache>,
 ) -> Option<(String, String, u64, String)> {
-    use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+    use ed25519_dalek::{Signature, VerifyingKey};
     let value = value.trim();
     let (v2, rest) = match value.strip_prefix(SCHEME_V2).and_then(|r| r.strip_prefix(' ')) {
         Some(r) => (true, r),

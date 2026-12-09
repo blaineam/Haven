@@ -1374,3 +1374,41 @@ test('/flag keeps no hash or fragment of the signature — the row key is made f
   assert.equal([...env.TOKENS.map.keys()].filter((k) => k.startsWith('ledger:')).length, 1);
   resetFlagBudgets();
 });
+
+
+test('a browser turning notifications off removes only its own endpoint, with its own key, and may register again', async () => {
+  const env = webEnv();
+  const account = edIdentity();
+  const d = webDevice(account), other = webDevice(account);
+  const next = 'https://updates.push.services.mozilla.com/wpush/v2/other';
+  await send(env, '/register', webReg(account, d));
+  await send(env, '/register', webReg(account, other, { token: next }));
+  const off = (dev, endpoint = ENDPOINT, over = {}) => {
+    const ts = now();
+    return {
+      nodeId: account.hex, deviceId: dev.dev.hex, token: endpoint, ts,
+      sig: dev.dev.signRaw(Buffer.from(`haven-push-register-v1:${dev.dev.hex}:webpush-off-v1:${endpoint}:${ts}`)).toString('base64'),
+      cred: dev.cred, credSig: dev.credSig, ...over,
+    };
+  };
+  // Not another browser's key, not a registration signature replayed as an "off", not another endpoint.
+  assert.equal((await send(env, '/unregister-web', off(d, ENDPOINT, { sig: other.sign(ENDPOINT, now()) }))).res.status, 401);
+  assert.equal((await send(env, '/unregister-web', off(d, ENDPOINT, { sig: d.sign(ENDPOINT, now()) }))).res.status, 401, 'a registration signature is not an off');
+  assert.equal((await send(env, '/unregister-web', off(other, ENDPOINT))).res.status, 200, 'another browser\'s valid request about this endpoint finds nothing of its own');
+  assert.equal((await send(env, '/unregister-web', off(d, ENDPOINT, { token: 'https://evil.example/x' }))).res.status, 400);
+  assert.equal((await send(env, '/unregister-web', off(d, ENDPOINT, { credSig: other.credSig }))).res.status, 401);
+  assert.equal((await env.TOKENS.get(account.hex, 'json')).tokens.length, 2, 'nothing was removed by a refused request');
+  // The browser's own request removes its endpoint and leaves the other browser's.
+  const a = await send(env, '/unregister-web', off(d));
+  assert.deepEqual([a.res.status, a.body], [200, { ok: true }]);
+  assert.deepEqual((await env.TOKENS.get(account.hex, 'json')).tokens.map((t) => t.token), [next]);
+  // Idempotent and the same answer whether or not the row existed.
+  const b = await send(env, '/unregister-web', off(d));
+  assert.deepEqual([b.res.status, b.body], [200, { ok: true }]);
+  // Not a revocation: the same browser can register again.
+  assert.equal((await send(env, '/register', webReg(account, d))).res.status, 200);
+  assert.equal((await env.TOKENS.get(account.hex, 'json')).tokens.length, 2);
+  // The last endpoint going leaves no row behind.
+  await send(env, '/unregister-web', off(d)); await send(env, '/unregister-web', off(other, next));
+  assert.equal(await env.TOKENS.get(account.hex, 'json'), null);
+});

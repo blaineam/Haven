@@ -100,3 +100,11 @@ that this browser was rung and when — never by whom, about what, or which Have
 
 Changing the key pair later invalidates every browser's subscription; each one re-subscribes the
 next time its owner opens Haven with the switch on.
+
+## /flag limits
+
+`/flag` (moderation reports) is limited in three layers, none of which records a source address:
+
+1. In the worker: a coarse token bucket for the whole endpoint (burst 20, then one per two minutes) and one per reported subject (burst 3, then one per hour). Over the limit the answer is the same `{ok:true}` as success, nothing is written.
+2. In the worker, in memory only: a per-isolate source cap (6 per minute) that is discarded with the isolate.
+3. At the Cloudflare edge: `cloudflare-flag-ratelimit.json` is a ready-made rate-limiting ruleset (POST `/flag`, 3 per 10 s per source). The owner applies it in the dashboard (Security, WAF, Rate limiting rules) or through the Rulesets API; this repository never calls Cloudflare. Optionally also bind `FLAG_LIMITER` (see `wrangler.toml`).

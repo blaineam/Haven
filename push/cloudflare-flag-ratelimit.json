@@ -1,0 +1,21 @@
+{
+  "_comment": "Cloudflare rate-limiting ruleset for POST /flag on the push worker's zone. The owner applies it (dashboard: Security > WAF > Rate limiting rules, or the Rulesets API for phase http_ratelimit). Nothing in this repository calls Cloudflare. Free-plan limits: period 10 s, mitigation 10 s, characteristic ip.src. Cloudflare keys the counter on the source address at its edge; the worker itself never sees, stores or logs it.",
+  "name": "haven-push /flag rate limit",
+  "description": "Moderation reports are rare; cap them per source before they reach the worker (each accepted flag is a KV write).",
+  "kind": "zone",
+  "phase": "http_ratelimit",
+  "rules": [
+    {
+      "description": "POST /flag: at most 3 per 10 s per source, then block for 10 s",
+      "enabled": true,
+      "action": "block",
+      "expression": "(http.request.method eq \"POST\" and http.request.uri.path eq \"/flag\")",
+      "ratelimit": {
+        "characteristics": ["ip.src", "cf.colo.id"],
+        "period": 10,
+        "requests_per_period": 3,
+        "mitigation_timeout": 10
+      }
+    }
+  ]
+}

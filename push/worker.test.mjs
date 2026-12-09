@@ -11,7 +11,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign as edSign } from 'node:crypto';
 
-import worker from './worker.js';
+import worker, { resetFlagBudgets } from './worker.js';
+import { readFileSync } from 'node:fs';
 
 // ── fakes ────────────────────────────────────────────────────────────────────────────────────────
 
@@ -413,6 +414,41 @@ test('/flag truncates the category to 64 chars (no free text leaves the circle)'
   assert.equal(res.status, 200);
   const [, { value }] = [...env.TOKENS.map.entries()].find(([k]) => k.startsWith('ledger:'));
   assert.equal(JSON.parse(value).reason.length, 64);
+});
+
+test('/flag has an endpoint-wide budget that no number of fresh keys or sources can exceed', async () => {
+  resetFlagBudgets();
+  const env = fakeEnv();
+  const count = () => [...env.TOKENS.map.keys()].filter((k) => k.startsWith('ledger:')).length;
+  for (let i = 0; i < 60; i++) {
+    const res = await worker.fetch(post('/flag', signedFlag(identity(), identity().nodeId, 'spam')), env);
+    assert.equal(res.status, 200, 'over-budget answers look like success');
+  }
+  assert.equal(count(), 20, 'only the burst budget reaches KV');
+  resetFlagBudgets();
+});
+
+test('/flag cannot bury one subject under sybil reports', async () => {
+  resetFlagBudgets();
+  const env = fakeEnv();
+  const subject = identity().nodeId;
+  for (let i = 0; i < 10; i++) await worker.fetch(post('/flag', signedFlag(identity(), subject, 'spam')), env);
+  assert.equal([...env.TOKENS.map.keys()].filter((k) => k.startsWith('ledger:')).length, 3);
+  // another subject is unaffected
+  await worker.fetch(post('/flag', signedFlag(identity(), identity().nodeId, 'spam')), env);
+  assert.equal([...env.TOKENS.map.keys()].filter((k) => k.startsWith('ledger:')).length, 4);
+  resetFlagBudgets();
+});
+
+test('the Cloudflare ruleset for /flag is valid and targets POST /flag only', () => {
+  const rs = JSON.parse(readFileSync(new URL('./cloudflare-flag-ratelimit.json', import.meta.url), 'utf8'));
+  assert.equal(rs.phase, 'http_ratelimit');
+  assert.equal(rs.rules.length, 1);
+  const [r] = rs.rules;
+  assert.match(r.expression, /\/flag/);
+  assert.match(r.expression, /POST/);
+  assert.equal(r.action, 'block');
+  assert.ok(r.ratelimit.requests_per_period <= 10 && r.ratelimit.characteristics.includes('ip.src'));
 });
 
 // ── misc ─────────────────────────────────────────────────────────────────────────────────────────

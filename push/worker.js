@@ -223,6 +223,11 @@ export default {
         // limit is on the SOURCE, never on the actor). When the deployment binds a Cloudflare rate
         // limiter as FLAG_LIMITER (see wrangler.toml), it is a hard, global per-IP limit on top.
         if (rateLimited(env, request, "flag", 6)) return json({ ok: true }, 200);
+        // Coarse limits on the endpoint itself that need no source address at all (nothing here is
+        // keyed on, or remembers, an IP): one bucket for the whole endpoint, so a flood of fresh
+        // keys cannot burn the KV write quota that /register depends on, and one per SUBJECT, so
+        // no single person can be buried in sybil reports. Answered uniformly, like every limit.
+        if (!flagBudgetTake(subject)) return json({ ok: true }, 200);
         if (env.FLAG_LIMITER) {
           const ip = request.headers.get("cf-connecting-ip") || "unknown";
           const { success } = await env.FLAG_LIMITER.limit({ key: ip });
@@ -453,6 +458,42 @@ function base64ToBytes(b) {
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
+}
+
+/// Token buckets for /flag that are not tied to who is asking (no address, no actor): the endpoint
+/// as a whole, and each reported subject. In-memory per isolate, bounded. They exist because a
+/// signature from a freshly minted key is free, while every accepted flag is a KV write and the
+/// free tier allows ~1,000 writes/day shared with /register.
+const FLAG_GLOBAL_BURST = 20;            // flags accepted in a burst, whole endpoint
+const FLAG_GLOBAL_REFILL_MS = 120_000;   // then one more every two minutes (~720/day at most)
+const FLAG_SUBJECT_BURST = 3;            // flags kept against one subject in a burst
+const FLAG_SUBJECT_REFILL_MS = 3_600_000;
+const FLAG_SUBJECTS_MAX = 5_000;
+let flagGlobal = { tokens: FLAG_GLOBAL_BURST, at: Date.now() };
+const flagSubjects = new Map();   // subject → { tokens, at }
+function refill(b, burst, everyMs, now) {
+  const gained = Math.floor((now - b.at) / everyMs);
+  if (gained > 0) { b.tokens = Math.min(burst, b.tokens + gained); b.at += gained * everyMs; }
+}
+function flagBudgetTake(subject) {
+  const now = Date.now();
+  refill(flagGlobal, FLAG_GLOBAL_BURST, FLAG_GLOBAL_REFILL_MS, now);
+  if (flagSubjects.size > FLAG_SUBJECTS_MAX) {
+    for (const [k, v] of flagSubjects) { refill(v, FLAG_SUBJECT_BURST, FLAG_SUBJECT_REFILL_MS, now); if (v.tokens >= FLAG_SUBJECT_BURST) flagSubjects.delete(k); }
+    if (flagSubjects.size > FLAG_SUBJECTS_MAX) flagSubjects.clear();
+  }
+  const sb = flagSubjects.get(subject) || { tokens: FLAG_SUBJECT_BURST, at: now };
+  refill(sb, FLAG_SUBJECT_BURST, FLAG_SUBJECT_REFILL_MS, now);
+  if (flagGlobal.tokens < 1 || sb.tokens < 1) { flagSubjects.set(subject, sb); return false; }
+  flagGlobal.tokens -= 1;
+  sb.tokens -= 1;
+  flagSubjects.set(subject, sb);
+  return true;
+}
+/// Test hook: put the /flag buckets back to full.
+export function resetFlagBudgets() {
+  flagGlobal = { tokens: FLAG_GLOBAL_BURST, at: Date.now() };
+  flagSubjects.clear();
 }
 
 /// Soft per-source-IP rate limit (audit F6) so the blind doorbell can't be used to push-spam, ring,

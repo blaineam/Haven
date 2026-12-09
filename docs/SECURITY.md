@@ -13,7 +13,7 @@ and neither includes a byte of what anyone said or shared. **Blocking someone se
 local and private.
 
 This document records what Haven protects, how, and the limits — including the two features that are
-**privacy deterrents, not cryptographic guarantees**. It reflects the post-audit state (2026-07).
+**privacy deterrents, not cryptographic guarantees**. It describes Haven as of the 2.3.2 release (December 2026).
 
 ## Cryptography
 
@@ -249,7 +249,9 @@ a title — and it cannot happen at all without an explicit tap on that specific
   after that date starts with it off; an install that already had an account or settings when this version
   first ran counts as older and keeps it on. The owner's explicit choice always wins, and the switch has a
   "use the default" button. Limits: Apple's record survives a reinstall (the first date stays); Android's
-  and desktop's records are removed by "Start over" or by deleting the app data, which starts a new install;
+  record is removed by "Start over" or by deleting the app data, which starts a new install; desktop's
+  stays through "Start over" (erasing an identity keeps which install this is) and is removed only by
+  deleting the app's data;
   an install that already had data is dated by that fact, not by when it was really installed.
   Older relays keep it on until the operator changes it.
   Stranger-writable relay shelves reserve space atomically. Push replay: payloads without a timestamp

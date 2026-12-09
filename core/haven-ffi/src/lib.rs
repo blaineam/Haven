@@ -1072,12 +1072,14 @@ pub fn http_auth_header(seed: Vec<u8>, token: String, method: String, key: Strin
 /// Accept or refuse the legacy (`Haven`, node-id-free) request signature on a relay THIS app hosts.
 /// On by default through 2.3.x for members still on an older build; an owner whose members have all
 /// updated turns it off. Process-wide. (The standalone relay uses `--legacy-auth off`.)
+#[cfg(not(target_arch = "wasm32"))]
 #[uniffi::export]
 pub fn set_hosted_relay_legacy_auth(allowed: bool) {
     haven_net::httprelay::set_legacy_auth_allowed(allowed);
 }
 
 /// Is the legacy request signature currently accepted by a relay this app hosts?
+#[cfg(not(target_arch = "wasm32"))]
 #[uniffi::export]
 pub fn hosted_relay_legacy_auth_allowed() -> bool {
     haven_net::httprelay::legacy_auth_allowed()

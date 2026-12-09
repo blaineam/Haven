@@ -45,6 +45,14 @@ final class CallHairpin {
         return nil
     }
 
+    /// The account (or this device's own key) whose node id is `me`: the one that may sign the join.
+    private static func signer(for me: String) -> Account? {
+        var candidates: [Account] = []
+        if let seed = AccountStore.storedSeed(), let a = try? Account.fromSeed(seed: seed) { candidates.append(a) }
+        candidates.append(DeviceKeyStore.deviceAccount())
+        return candidates.first { $0.nodeIdHex().lowercased() == me.lowercased() }
+    }
+
     /// Open (or keep) a hairpin to `remote` for this call session.
     func open(sessionId: String, me: String, remote: String) {
         #if DEBUG
@@ -58,18 +66,20 @@ final class CallHairpin {
         guard let base = Self.fabricBase(),
               let url = HavenHairpin.hairpinURL(fromPublicBase: base) else { return }
 
+        // The relay refuses joins that are not signed by this node's key (members only).
+        let signer = Self.signer(for: me)
+        guard let join = HavenHairpin.joinObject(session: sessionId, me: me, remote: remote,
+                                                 ts: UInt64(Date().timeIntervalSince1970),
+                                                 sign: { signer?.signHairpinJoin(session: $0, remote: $1, tsSecs: $2) }) else {
+            HavenLog.relay("hairpin join not signed for \(remote.prefix(8)) — not opening")
+            return
+        }
         var req = URLRequest(url: url)
         req.timeoutInterval = 90
         let task = session.webSocketTask(with: req)
         tasks[remote] = task
         task.resume()
 
-        let join: [String: Any] = [
-            "v": 1,
-            "session": sessionId,
-            "peer": me,
-            "remote": remote,
-        ]
         guard let data = try? JSONSerialization.data(withJSONObject: join),
               let text = String(data: data, encoding: .utf8) else { return }
         task.send(.string(text)) { [weak self] err in

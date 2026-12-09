@@ -95,7 +95,8 @@ final class HavenFabric: ObservableObject {
         let pass = UserDefaults.standard.string(forKey: "haven.fabric.turnPass") ?? ""
         var servers: [[String: Any]] = []
         var havePublicTurn = false
-        if !turn.isEmpty, !user.isEmpty, !pass.isEmpty {
+        // Time-limited credentials are never offered past their expiry: that falls back to STUN-only below.
+        if !turn.isEmpty, !user.isEmpty, !pass.isEmpty, TurnCredentialPolicy.mayUse(user, now: TurnCredentialPolicy.nowSeconds()) {
             servers.append(["urls": turn, "username": user, "credential": pass])
             // The circle TURN host doubles as a STUN server (same socket, no credentials) —
             // srflx candidates from our own infrastructure, no third party involved.
@@ -145,6 +146,23 @@ final class HavenFabric: ObservableObject {
 /// broke that target's "Foundation-only" promise and stopped it compiling at all — this derivation
 /// is pure Foundation and belongs with the rest of the fabric address logic.
 enum HavenHairpin {
+
+    /// The join object the relay's hairpin endpoint requires: `ts` (unix seconds) and `sig` (lowercase hex
+    /// Ed25519 by this node's key over the join transcript, made by the core's `signHairpinJoin`). `peer`
+    /// and `remote` must be lowercase 64-hex node ids, and the signature covers exactly those strings.
+    /// Nil when an id is malformed or no signature could be made: the relay refuses unsigned joins.
+    nonisolated static func joinObject(session: String, me: String, remote: String, ts: UInt64,
+                                       sign: (String, String, UInt64) -> String?) -> [String: Any]? {
+        let peer = me.lowercased(), far = remote.lowercased()
+        guard isNodeHex(peer), isNodeHex(far), !session.isEmpty,
+              let sig = sign(session, far, ts), sig.utf8.count == 128,
+              sig.utf8.allSatisfy({ ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) }) else { return nil }
+        return ["v": 1, "session": session, "peer": peer, "remote": far, "ts": ts, "sig": sig]
+    }
+
+    nonisolated static func isNodeHex(_ s: String) -> Bool {
+        s.utf8.count == 64 && s.utf8.allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) }
+    }
 
     /// Public fabric/media HTTPS base → `wss://…/webrtc/hairpin`. Pure string→URL math, so it is
     /// nonisolated — callable from the host-less logic tests without the MainActor.

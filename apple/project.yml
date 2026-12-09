@@ -681,6 +681,7 @@ targets:
       - path: Shared/PushReplayGuard.swift
       - path: HavenApp/DeviceKeyMirror.swift
       - path: HavenApp/SpotlightPolicy.swift
+      - path: HavenApp/TurnCredentialPolicy.swift
       - path: HavenLogicTests
     settings:
       base:

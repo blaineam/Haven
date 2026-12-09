@@ -1158,6 +1158,17 @@ final class CallManager: NSObject, ObservableObject {
     private func startMesh() {
         guard !mediaStarted else { return }
         mediaStarted = true
+        // The relay's TURN credentials are time-limited: refresh them (briefly) before the peers are
+        // built, so ICE never starts with a pair that is about to lapse or already has.
+        guard FeedStore.shared.turnCredentialsNeedRefresh() else { runMesh(); return }
+        Task { @MainActor [weak self] in
+            await FeedStore.shared.refreshTurnCredentials()
+            guard let self, self.mediaStarted else { return }   // the call ended while we waited
+            self.runMesh()
+        }
+    }
+
+    private func runMesh() {
         CallTones.shared.startRingback()   // keep ringing until the FIRST peer connects
         syncIdleTimer()
         configureAudioSession()

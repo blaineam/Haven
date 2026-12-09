@@ -9384,6 +9384,45 @@ final class FeedStore: ObservableObject {
     /// so a stale echo of it can't flip us back (`RelayAddress.isStaleRevert`).
     private var replacedInterfaces: [String: RelayAddress.Replaced] = [:]
 
+    /// Relays that offer TURN whose credentials are expiring, expired or not the time-limited shape.
+    private func relaysNeedingTurnRefresh() -> [String] {
+        let nowS = TurnCredentialPolicy.nowSeconds()
+        return RelayMailboxStore.shared.entries.compactMap { hex, e -> String? in
+            guard e.active, hex.count == 64, let t = e.turnUrls, !t.isEmpty,
+                  TurnCredentialPolicy.needsRefresh(e.turnUser, now: nowS) else { return nil }
+            return hex.lowercased()
+        }
+    }
+    func turnCredentialsNeedRefresh() -> Bool { !relaysNeedingTurnRefresh().isEmpty }
+
+    /// Before a call: re-read each relay's own interface (`haven/relay/__interface__`) for fresh
+    /// `turnUser` / `turnPass`, bounded by `timeout` seconds. Only the TURN pair is adopted here (the
+    /// rest of the interface follows the normal refresh). On failure the call goes ahead without TURN.
+    func refreshTurnCredentials(timeout: TimeInterval = 3) async {
+        let targets = relaysNeedingTurnRefresh()
+        guard !targets.isEmpty else { return }
+        await withTaskGroup(of: Void.self) { group in
+            for hex in targets { group.addTask { @MainActor in await self.fetchTurnCredentials(hex) } }
+            group.addTask { try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000)) }
+            await group.next()
+            group.cancelAll()
+        }
+    }
+
+    private func fetchTurnCredentials(_ lower: String) async {
+        guard let c = await RelayClients.client(lower),
+              let data = await c.get(key: "haven/relay/__interface__"),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              (obj["node"] as? String)?.lowercased() == lower,
+              let user = obj["turnUser"] as? String, let pass = obj["turnPass"] as? String,
+              !user.isEmpty, !pass.isEmpty,
+              TurnCredentialPolicy.mayUse(user, now: TurnCredentialPolicy.nowSeconds()) else { return }
+        let published = (obj["turn"] as? [String])?.filter { RelayAnnounceTrust.acceptableTurnUrl($0) } ?? []
+        let urls = published.isEmpty ? (RelayMailboxStore.shared.entries[lower]?.turnUrls ?? []) : published
+        guard !urls.isEmpty else { return }
+        RelayMailboxStore.shared.setTurn(lower, urls: urls, user: user, pass: pass)
+    }
+
     /// Fetch a relay's SELF-PUBLISHED interface (`haven/relay/__interface__` — its current public
     /// HTTP URLs + token + DERP/TURN, written by the relay process at startup) over the iroh
     /// channel that still works, and adopt it exactly like a frame-19 announce. This is the

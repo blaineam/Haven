@@ -1696,8 +1696,9 @@ final class RelayMailboxStore: ObservableObject {
         var pass = ""
         for e in entries.values where e.active {
             guard let t = e.turnUrls, !t.isEmpty else { continue }
+            let credsUsable = TurnCredentialPolicy.mayUse(e.turnUser ?? "", now: TurnCredentialPolicy.nowSeconds())
             for u in t where !urls.contains(u) { urls.append(u) }
-            if user.isEmpty, let uu = e.turnUser, let pp = e.turnPass, !uu.isEmpty, !pp.isEmpty {
+            if credsUsable, user.isEmpty, let uu = e.turnUser, let pp = e.turnPass, !uu.isEmpty, !pp.isEmpty {
                 user = uu; pass = pp
             }
         }

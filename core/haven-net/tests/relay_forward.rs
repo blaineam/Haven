@@ -174,6 +174,58 @@ async fn relay_refuses_to_forward_between_two_strangers() {
     member_node.close().await;
 }
 
+/// A MEMBER is held to the same rule: the relay forwards toward circle members only, so a member
+/// cannot use it to reach a third party either.
+#[tokio::test]
+async fn relay_does_not_forward_a_members_frame_to_a_third_party() {
+    let member = Identity::generate();
+    let peer = Identity::generate();
+    let outsider = Identity::generate();
+    let relay_id = Identity::generate();
+
+    let (otx, mut orx) = tokio::sync::mpsc::unbounded_channel();
+    let outsider_node = Node::spawn(outsider.node_secret_bytes(), Arc::new(move |_: [u8; 32], p: Vec<u8>| {
+        let _ = otx.send(RoutingFrame::parse(&p).map(|f| f.payload).unwrap_or(p));
+    }))
+    .await
+    .unwrap();
+    let (ptx, mut prx) = tokio::sync::mpsc::unbounded_channel();
+    let peer_node = Node::spawn(peer.node_secret_bytes(), Arc::new(move |_: [u8; 32], p: Vec<u8>| {
+        let _ = ptx.send(RoutingFrame::parse(&p).map(|f| f.payload).unwrap_or(p));
+    }))
+    .await
+    .unwrap();
+
+    let relay = RelayNode::spawn(relay_id.node_secret_bytes(), None).await.unwrap();
+    relay.authorize_forwarding(vec![hex(&member.public().node_id_bytes()), hex(&peer.public().node_id_bytes())]);
+    let relay_hex = relay.node_id_hex();
+    for n in [&outsider_node, &peer_node] {
+        n.send(relay.local_dial_addr().await.unwrap(), b"register").await.unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let member_node = Node::spawn(member.node_secret_bytes(), Arc::new(|_: [u8; 32], _: Vec<u8>| {})).await.unwrap();
+    member_node.send(relay.local_dial_addr().await.unwrap(), b"hello-relay").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    member_node
+        .send_via_relay(
+            &relay_hex,
+            vec![peer.public().node_id_bytes(), outsider.public().node_id_bytes()],
+            b"MEMBER-MIXED",
+        )
+        .await
+        .unwrap();
+    let got = timeout(Duration::from_secs(10), prx.recv()).await.expect("member delivery timed out");
+    assert_eq!(got.as_deref(), Some(&b"MEMBER-MIXED"[..]), "the member destination still receives it");
+    assert!(
+        timeout(Duration::from_secs(3), orx.recv()).await.is_err(),
+        "a member's frame was forwarded to a third party"
+    );
+    member_node.close().await;
+    peer_node.close().await;
+    outsider_node.close().await;
+}
+
 /// An unconfigured forwarder (empty member list) forwards for no one remote: "no members" must
 /// never read as "everyone".
 #[tokio::test]

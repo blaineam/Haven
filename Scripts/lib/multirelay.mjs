@@ -253,16 +253,16 @@ export function strangerIdentity(seed) {
 }
 
 /**
- * `Authorization: Haven <node>.<ts>.<nonce>.<digest>.<sig>` for a BODYLESS request, signed exactly
- * as httprelay.rs `auth_header` does (domain ‖ token ‖ method ‖ key ‖ ts ‖ nonce ‖ digest). Used
+ * `Authorization: Haven2 <node>.<ts>.<nonce>.<digest>.<sig>` for a BODYLESS request, signed exactly
+ * as httprelay.rs `auth_header` does (domain ‖ node ‖ token ‖ method ‖ key ‖ ts ‖ nonce ‖ digest). Used
  * with the relay's REAL token: the signature then verifies, and what the relay decides is purely
  * whether this node id is a member — which it never is.
  */
 export function strangerAuth(identity, token, method, key, { ts = Math.floor(Date.now() / 1000), nonce } = {}) {
   const n = nonce || createHash('sha256').update(`${Math.random()}${Date.now()}`).digest('hex').slice(0, 32);
-  const transcript = `haven-httprelay-v1\n${token}\n${method}\n${key}\n${ts}\n${n}\n${BLAKE3_EMPTY}`;
+  const transcript = `haven-httprelay-v2\n${identity.nodeHex}\n${token}\n${method}\n${key}\n${ts}\n${n}\n${BLAKE3_EMPTY}`;
   const sig = edSign(null, Buffer.from(transcript, 'utf8'), identity.privateKey).toString('hex');
-  return `Haven ${identity.nodeHex}.${ts}.${n}.${BLAKE3_EMPTY}.${sig}`;
+  return `Haven2 ${identity.nodeHex}.${ts}.${n}.${BLAKE3_EMPTY}.${sig}`;
 }
 
 /** The isolation matrix one relay must satisfy: [{name, expect: [codes…]}] keyed by probe. */

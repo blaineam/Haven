@@ -125,11 +125,11 @@ test('strangerAuth signs exactly the relay transcript (verifiable with the stran
   assert.equal(id.nodeHex.length, 64);
   assert.equal(strangerIdentity('11'.repeat(32)).nodeHex, id.nodeHex, 'deterministic from a seed');
   const h = strangerAuth(id, 'tok', 'GET', 'haven/media/x', { ts: 1700000000, nonce: 'ab'.repeat(16) });
-  const [node, ts, nonce, digest, sig] = h.replace(/^Haven /, '').split('.');
+  const [node, ts, nonce, digest, sig] = h.replace(/^Haven2 /, '').split('.');
   assert.equal(node, id.nodeHex); assert.equal(ts, '1700000000'); assert.equal(nonce, 'ab'.repeat(16));
   assert.equal(digest, BLAKE3_EMPTY);
   const pub = createPublicKey(id.privateKey);
-  const transcript = `haven-httprelay-v1\ntok\nGET\nhaven/media/x\n1700000000\n${'ab'.repeat(16)}\n${BLAKE3_EMPTY}`;
+  const transcript = `haven-httprelay-v2\n${id.nodeHex}\ntok\nGET\nhaven/media/x\n1700000000\n${'ab'.repeat(16)}\n${BLAKE3_EMPTY}`;
   assert.equal(edVerify(null, Buffer.from(transcript), pub, Buffer.from(sig, 'hex')), true);
   assert.equal(edVerify(null, Buffer.from(transcript.replace('GET', 'PUT')), pub, Buffer.from(sig, 'hex')), false);
 });

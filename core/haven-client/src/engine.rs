@@ -7624,6 +7624,7 @@ impl Engine {
         let node_hex = handle.node_id_hex();
         *self.relay_host.lock() = Some(handle.clone());
         self.dyn_state.lock().hosting = true;
+        #[cfg(not(target_arch = "wasm32"))]
         self.apply_hosted_relay_legacy_auth();
         // Lock the mailbox to circle members before announcing it (audit transport-F4).
         self.authorize_membership();

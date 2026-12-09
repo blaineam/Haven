@@ -134,6 +134,25 @@ final class CircleSettingsStore: ObservableObject {
         BiometricGate.shared.relock(circleId)
     }
 
+    /// The toggle's entry point. Turning the lock ON is free; turning it OFF always asks for Face ID /
+    /// Touch ID / passcode first, even when the circle is unlocked this session, so someone holding
+    /// an unlocked phone cannot strip the protection. The binding keeps showing "on" until it passes.
+    func requestBiometric(_ on: Bool, for circleId: String) {
+        guard !on, biometricRequired(circleId) else { setBiometric(on, for: circleId); return }
+        let ctx = LAContext()
+        var err: NSError?
+        guard ctx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &err) else {
+            // No biometrics or passcode on the device at all: nothing to ask, and nothing protecting it.
+            setBiometric(false, for: circleId)
+            return
+        }
+        ctx.evaluatePolicy(.deviceOwnerAuthentication,
+                           localizedReason: "Turn off the lock for this circle") { ok, _ in
+            guard ok else { return }
+            Task { @MainActor in CircleSettingsStore.shared.setBiometric(false, for: circleId) }
+        }
+    }
+
     /// Whether the device can actually do biometric auth (so we hide the toggle otherwise).
     static var biometricsAvailable: Bool {
         var err: NSError?
@@ -316,7 +335,7 @@ struct CircleSettingsView: View {
                     if CircleSettingsStore.biometricsAvailable {
                         Toggle(isOn: Binding(
                             get: { circleSettings.biometricRequired(circleId) },
-                            set: { circleSettings.setBiometric($0, for: circleId) }
+                            set: { circleSettings.requestBiometric($0, for: circleId) }
                         )) { Label("Require Face ID to open", systemImage: "faceid") }
                         .tint(HavenTheme.pink)
                     }
@@ -421,7 +440,7 @@ struct CircleSettingsView: View {
                     .disabled(circleSettings.biometricRequired(circleId))
                 if CircleSettingsStore.biometricsAvailable {
                     togglePill(Binding(get: { circleSettings.biometricRequired(circleId) },
-                                       set: { circleSettings.setBiometric($0, for: circleId) }),
+                                       set: { circleSettings.requestBiometric($0, for: circleId) }),
                                "Require Face ID to open", "faceid")
                 }
                 footnote(circleSettings.biometricRequired(circleId)

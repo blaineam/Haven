@@ -164,6 +164,13 @@ impl SealedEnvelope {
         hex(&self.sender)
     }
 
+    /// True only when the envelope's hybrid signature verifies under `sender_pub`. Opening through
+    /// an epoch entry needs no signature, so a caller that makes a trust decision about WHO sealed a
+    /// blob must check this, never `sender_hex` alone (it is just an unauthenticated claim).
+    pub fn verify_sender(&self, sender_pub: &HavenId) -> bool {
+        sender_pub.verify(&self.transcript(), &self.signature).is_ok()
+    }
+
     /// Serialize for transport / storage.
     ///
     /// COMPACT BINARY, tagged. `serde_json` renders every `Vec<u8>` as an array of decimal numbers,

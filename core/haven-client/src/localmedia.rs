@@ -64,13 +64,31 @@ fn sha256_hex(bytes: &[u8]) -> String {
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Name every unsafe ref collapses to. It can never match a content address, so loads fail the
+/// hash check and a delete of it touches at most a file nobody references.
+pub const INVALID_REF_NAME: &str = "_invalid_ref";
+
+/// True when `id` is safe to use as ONE file name under the media dir: no separators, no `..`, no
+/// leading dot (dot-files hold the GC stamp), no NUL or drive/stream colon, and not empty.
+pub fn is_safe_storage_name(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 255
+        && !id.starts_with('.')
+        && !id.contains(['/', '\\', '\0', ':'])
+}
+
+/// The bare id of a ref, used as the on-disk file name. Refs arrive from other circle members, so
+/// this is the single choke point that keeps a hostile ref (`../x`, `a/b`) from naming a file
+/// outside the media dir: anything unsafe maps to [`INVALID_REF_NAME`].
 pub fn bare_id(reference: &str) -> &str {
+    let mut id = reference;
     for p in ["img_", "vid_", "aud_", "file_", "v:", "a:", "i:"] {
         if let Some(rest) = reference.strip_prefix(p) {
-            return rest;
+            id = rest;
+            break;
         }
     }
-    reference
+    if is_safe_storage_name(id) { id } else { INVALID_REF_NAME }
 }
 
 pub fn is_file(reference: &str) -> bool {
@@ -839,6 +857,17 @@ mod tests {
         assert!(LocalMedia::is_audio("a:abc"));
         assert!(!LocalMedia::is_audio("v:abc"));
         assert!(!LocalMedia::is_audio("abc"));
+    }
+
+    #[test]
+    fn hostile_refs_never_escape_the_media_dir() {
+        for bad in ["../state.json", "img_../../x", "a/b", "vid_/etc/passwd", "..", "img_..\\x", ".stamp", "", "img_", "x\0y", "C:evil"] {
+            assert_eq!(bare_id(bad), INVALID_REF_NAME, "{bad:?}");
+            assert_eq!(LocalMedia::storage_name(bad), INVALID_REF_NAME);
+        }
+        assert_eq!(bare_id("img_deadbeef"), "deadbeef");
+        assert_eq!(bare_id("v:deadbeef"), "deadbeef");
+        assert_eq!(bare_id("deadbeef"), "deadbeef");
     }
 
     #[test]

@@ -444,9 +444,19 @@ object LocalMedia {
     // Public so the evicted-media store can match a recorded eviction across ref/bare-hash forms
     // (an event ref `img_<hash>` and an on-disk bare-hash stem name the same media) — mirrors iOS
     // `MediaStore.bareId` used by `EvictedMediaStore`.
-    fun bareId(ref: String): String =
-        ref.removePrefix("v:").removePrefix("i:")
+    fun bareId(ref: String): String {
+        val id = ref.removePrefix("v:").removePrefix("i:")
             .removePrefix("img_").removePrefix("vid_").removePrefix("aud_").removePrefix("file_")
+        return if (isSafeStorageName(id)) id else INVALID_REF_NAME
+    }
+
+    /** Refs come from other circle members. One that names a path (`../x`, `a/b`) must never reach
+     *  `File(dir, ...)`: it maps to [INVALID_REF_NAME], which no content address can match. */
+    const val INVALID_REF_NAME = "_invalid_ref"
+
+    fun isSafeStorageName(id: String): Boolean =
+        id.isNotEmpty() && id.length <= 255 && !id.startsWith('.') &&
+            id.none { it == '/' || it == '\\' || it == '\u0000' || it == ':' }
 
     /**
      * The on-disk key for [ref] — the content hash QUALIFIED BY KIND, so a photo and a video can

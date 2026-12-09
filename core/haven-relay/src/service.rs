@@ -188,7 +188,8 @@ fn macos_install(exe: &std::path::Path, extra: &[String], linked: bool) -> Resul
     let agents = home()?.join("Library/LaunchAgents");
     std::fs::create_dir_all(&agents)?;
     let plist_path = agents.join(format!("{LABEL}.plist"));
-    let logs = home()?.join("Library/Logs/haven-relay.log");
+    // No-logs policy: the service's stdout/stderr go to /dev/null, never to a file.
+    let logs = std::path::PathBuf::from("/dev/null");
     // ProgramArguments: exe, "run", then each passthrough flag as its own <string> (no quoting).
     let mut prog = format!("<string>{}</string><string>run</string>", exe.display());
     for a in extra {

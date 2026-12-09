@@ -56,14 +56,15 @@ final class WatchSessionManager: NSObject, WCSessionDelegate {
     @MainActor static func buildSnapshot() -> WatchSnapshot {
         let store = FeedStore.shared
         var threads: [WatchThread] = []
-        for c in store.dmCircles {
+        // A Face ID-locked circle never leaves the phone: the watch has no gate of its own.
+        for c in store.dmCircles where !CircleSettingsStore.shared.biometricRequired(c.id) {
             // feed() is newest-first, so the latest message is `.first` (was `.last` → showed the oldest).
             let latest = store.messages(in: c.id).first
             threads.append(WatchThread(id: c.id, title: store.dmPartnerName(c.id),
                                        subtitle: preview(latest), timestamp: latest?.createdAt ?? 0,
                                        isDM: true, unread: 0))
         }
-        for c in store.feedCircles {
+        for c in store.feedCircles where !CircleSettingsStore.shared.biometricRequired(c.id) {
             let latest = store.messages(in: c.id).first
             threads.append(WatchThread(id: c.id, title: c.name,
                                        subtitle: preview(latest), timestamp: latest?.createdAt ?? 0,
@@ -76,6 +77,9 @@ final class WatchSessionManager: NSObject, WCSessionDelegate {
     @MainActor static func buildThread(_ threadId: String) -> WatchThreadDetail {
         let store = FeedStore.shared
         let isDM = threadId.hasPrefix("dm:")
+        if CircleSettingsStore.shared.biometricRequired(threadId) {
+            return WatchThreadDetail(threadId: threadId, title: "", isDM: isDM, messages: [])
+        }
         let title = isDM ? store.dmPartnerName(threadId)
                          : (store.circles.first { $0.id == threadId }?.name ?? "Circle")
         // feed() is newest-first. DMs read as a chat (oldest→newest, scrolled to bottom); a circle reads
@@ -163,7 +167,8 @@ final class WatchSessionManager: NSObject, WCSessionDelegate {
                 respond(WatchCodec.encode(.thread, Self.buildThread(req.threadId)))
             }
         case .quickReply:
-            if let r = WatchCodec.decode(WatchReply.self, from: message) {
+            if let r = WatchCodec.decode(WatchReply.self, from: message),
+               !CircleSettingsStore.shared.biometricRequired(r.threadId) {
                 if let postId = r.targetId {
                     FeedStore.shared.commentMessage(in: r.threadId, postId, r.body)   // circle: comment on a post
                 } else {
@@ -172,7 +177,8 @@ final class WatchSessionManager: NSObject, WCSessionDelegate {
                 respond(WatchCodec.encode(.thread, Self.buildThread(r.threadId)))
             }
         case .react:
-            if let r = WatchCodec.decode(WatchReaction.self, from: message) {
+            if let r = WatchCodec.decode(WatchReaction.self, from: message),
+               !CircleSettingsStore.shared.biometricRequired(r.threadId) {
                 FeedStore.shared.reactMessage(in: r.threadId, r.messageId, r.emoji)
                 respond(WatchCodec.encode(.thread, Self.buildThread(r.threadId)))
             }

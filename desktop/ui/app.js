@@ -1075,7 +1075,7 @@ const DeepLink = {
 
 /** Route a link from the OS or the Connect paste box. Post/story links are discriminated FIRST, so
  *  one can never be mistaken for an invite. Returns "post"|"story"|"invite"|…|null. */
-async function routeDeepLink(raw) {
+async function routeDeepLink(raw, opts = {}) {
   const p = DeepLink.post(raw);
   if (p) { await openPostLink(p.circleId, p.postId); return "post"; }
   const s = DeepLink.story(raw);
@@ -1090,6 +1090,20 @@ async function routeDeepLink(raw) {
     state.activeDm = null;
     switchView("circle");
     return "circle";
+  }
+  // A link that arrived from the OS (a browser tap) may be one the user never meant to open, and
+  // connecting sends our hello and admits the sender, so it needs an explicit yes. A pasted link or
+  // a scanned code was an act of the user and skips this.
+  if (opts.confirmInvite) {
+    const ok = await new Promise((resolve) => {
+      const done = (v) => { closeModal(); resolve(v); };
+      modal(el("div", { class: "col", style: "align-items:center;padding:24px;min-width:min(88vw,340px);text-align:center;gap:14px" },
+        el("h2", { style: "margin:0" }, t("connect_friend")),
+        el("div", { class: "row", style: "gap:10px" },
+          el("button", { onclick: () => done(false) }, t("cancel")),
+          el("button", { class: "primary", onclick: () => done(true) }, t("connect")))));
+    });
+    if (!ok) return "declined";
   }
   try { return (await invoke("connect_by_link", { uri: (raw || "").trim() })) ? "invite" : null; }
   catch (_) { return null; }
@@ -10423,7 +10437,7 @@ async function boot() {
   // listener — so we drain once at boot too, or a cold-start link is silently dropped.
   const drainDeepLinks = async () => {
     for (const url of await invoke("take_deep_links").catch(() => [])) {
-      const kind = await routeDeepLink(url);
+      const kind = await routeDeepLink(url, { confirmInvite: true });
       if (kind === "invite") toast(t("invite_sent"));
       else if (!kind) toast(t("not_haven_link"));
     }

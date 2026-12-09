@@ -9375,7 +9375,7 @@ impl HavenSocial {
         let me_hex = hex(&st.me().node_id_bytes());
         let dev_hex = st.device.as_ref().map(|d| hex(&d.public().node_id_bytes()));
         let Some(idx) = st.circles.iter().position(|c| c.id == circle_id) else {
-            return format!("NO-SUCH-CIRCLE circle={circle_id} sender={}", &sender_hex[..16]);
+            return format!("NO-SUCH-CIRCLE circle={circle_id} sender={}", sender_hex.get(..16).unwrap_or(&sender_hex));
         };
         let recips = env.recipient_ids_hex();
         let me_listed = recips.iter().any(|r| *r == me_hex);
@@ -9392,7 +9392,7 @@ impl HavenSocial {
         format!(
             "sender={} kind={sender_kind} recipients={} me_listed={me_listed} dev_listed={dev_listed} \
 have_seed={} have_device={} members={}",
-            &sender_hex[..16], recips.len(), st.me_secret.is_some(), st.device.is_some(),
+            sender_hex.get(..16).unwrap_or(&sender_hex), recips.len(), st.me_secret.is_some(), st.device.is_some(),
             st.circles[idx].members.len())
     }
 
@@ -9430,7 +9430,29 @@ have_seed={} have_device={} members={}",
     /// announcement itself — e.g. "only the relay's OWNER may reactivate a deactivated relay" — need
     /// the authenticated sender, not just the plaintext.
     pub fn open_circle_media_sender(&self, circle_id: String, sealed: Vec<u8>) -> Option<OpenedCircleBlobFfi> {
-        let sender_hex = SealedEnvelope::from_bytes(&sealed).ok()?.sender_hex();
+        let env = SealedEnvelope::from_bytes(&sealed).ok()?;
+        let claimed = env.sender_hex();
+        // The epoch-key open path never checks the signature, so the claimed sender is attacker
+        // controlled (any member holds the epoch key). Report a sender ONLY when it resolves to me,
+        // a member, or an authorized device AND the envelope's signature verifies under that
+        // identity; otherwise the sender is empty and no caller can match it to an owner.
+        let sender_hex = {
+            let st = self.state.lock().unwrap();
+            let me_hex = hex(&st.me().node_id_bytes());
+            let bundle = st.circles.iter().position(|c| c.id == circle_id).and_then(|idx| {
+                if claimed == me_hex {
+                    Some(st.me().clone())
+                } else if let Some(m) = st.circles[idx].members.iter().find(|m| hex(&m.node_id_bytes()) == claimed) {
+                    Some(m.clone())
+                } else {
+                    authorized_device_and_account(&st, idx, &claimed).map(|(b, _)| b)
+                }
+            });
+            match bundle {
+                Some(b) if env.verify_sender(&b) => claimed,
+                _ => String::new(),
+            }
+        };
         let data = self.open_circle_media(circle_id, sealed)?;
         Some(OpenedCircleBlobFfi { sender_hex, data })
     }

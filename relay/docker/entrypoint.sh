@@ -10,9 +10,11 @@ set -eu
 
 export PATH="/usr/local/bin:${PATH:-/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}"
 HAVEN_RELAY_DIR="${HAVEN_RELAY_DIR:-/data}"
-export HAVEN_CLOUDFLARED_LOG_DIR="${HAVEN_CLOUDFLARED_LOG_DIR:-$HAVEN_RELAY_DIR/logs}"
-mkdir -p "$HAVEN_CLOUDFLARED_LOG_DIR" 2>/dev/null || true
-CF_LOG="$HAVEN_CLOUDFLARED_LOG_DIR/cloudflared-quick.log"
+# NO LOGS: cloudflared's info log lists every proxied request URL, so it is never written to the
+# data volume. Its output goes to /dev/null, except that the quick tunnel's one URL banner line is
+# kept in a RAM-backed scratch file (tmpfs, wiped on container stop) so the hostname can be read.
+CF_LOG="$(mktemp -p /dev/shm cf-quick.XXXXXX 2>/dev/null || mktemp)"
+CF_FIFO="$CF_LOG.fifo"
 
 # ── Public media URL / cloudflared front door ────────────────────────────────
 # DEFAULT: free trycloudflare via bundled cloudflared (hostname changes on restart).
@@ -48,9 +50,8 @@ fi
 if [ -n "${HAVEN_RELAY_TUNNEL_TOKEN:-}" ] && [ "${HAVEN_RELAY_NO_TUNNEL:-0}" != "1" ]; then
   if command -v cloudflared >/dev/null 2>&1; then
     echo "▸ starting named Cloudflare tunnel (install token)…"
-    : >"$CF_LOG"
     cloudflared tunnel --no-autoupdate run --token "$HAVEN_RELAY_TUNNEL_TOKEN" \
-      >>"$CF_LOG" 2>&1 &
+      >/dev/null 2>&1 &
     CF_PID=$!
     sleep 2
   fi
@@ -63,6 +64,9 @@ if [ -z "${HAVEN_RELAY_HTTP_URL:-}" ] \
   && command -v cloudflared >/dev/null 2>&1; then
   echo "▸ starting free Cloudflare Quick Tunnel → http://127.0.0.1:8675 (path proxy) …"
   : >"$CF_LOG"
+  # Keep ONLY the line carrying the trycloudflare hostname; everything else is dropped.
+  rm -f "$CF_FIFO"; mkfifo "$CF_FIFO"
+  grep --line-buffered 'trycloudflare\.com' <"$CF_FIFO" >"$CF_LOG" &
   # Point at the PATH PROXY (8675), not the media server (8674).
   #
   # A quick tunnel gives exactly one hostname, which is why this used to expose media alone — but
@@ -72,15 +76,14 @@ if [ -z "${HAVEN_RELAY_HTTP_URL:-}" ] \
   # reachable fabric — the call fallback path could never work on any platform, and it looked like a
   # client bug on whichever platform happened to be under test.
   cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8675 \
-    >>"$CF_LOG" 2>&1 &
+    >"$CF_FIFO" 2>&1 &
   CF_PID=$!
   # Scrape https://….trycloudflare.com (up to ~45s)
   i=0
   PUBLIC=""
   while [ $i -lt 45 ]; do
     if ! kill -0 "$CF_PID" 2>/dev/null; then
-      echo "⚠ cloudflared exited early — see $CF_LOG"
-      tail -20 "$CF_LOG" 2>/dev/null || true
+      echo "⚠ cloudflared exited early (its output is not kept: no logs)"
       CF_PID=""
       break
     fi
@@ -96,8 +99,7 @@ if [ -z "${HAVEN_RELAY_HTTP_URL:-}" ] \
     sleep 1
   done
   if [ -z "${HAVEN_RELAY_HTTP_URL:-}" ] && [ -n "$CF_PID" ]; then
-    echo "⚠ timed out waiting for trycloudflare URL — see $CF_LOG"
-    tail -30 "$CF_LOG" 2>/dev/null || true
+    echo "⚠ timed out waiting for trycloudflare URL"
   fi
 fi
 

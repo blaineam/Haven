@@ -92,9 +92,9 @@ impl QuickTunnel {
     /// `cloudflared` must already exist at `bin`. Use [`ensure_cloudflared`] first.
     /// Sweeps orphan Haven tunnels first so a prior toggle cannot leave dual free origins.
     ///
-    /// Logs: if `HAVEN_CLOUDFLARED_LOG` is set, or `~/.local/share/haven/logs` /
-    /// `%APPDATA%/Haven/logs` is writable, writes `cloudflared-main.log` via `--logfile`
-    /// (and still scrapes stdout/stderr for the trycloudflare URL).
+    /// Logs: only if `HAVEN_CLOUDFLARED_LOG` or `HAVEN_CLOUDFLARED_LOG_DIR` is set explicitly does
+    /// it write `cloudflared-main.log` via `--logfile` (the URL is scraped from stdout/stderr
+    /// either way). Off by default: request URLs must not persist on a relay host.
     pub fn start(cloudflared: &Path, local_http: &str) -> Result<Self> {
         if !cloudflared.is_file() {
             bail!("cloudflared not found at {}", cloudflared.display());
@@ -523,7 +523,12 @@ fn cloudflared_log_path(name: &str) -> Option<PathBuf> {
     if let Ok(p) = std::env::var("HAVEN_CLOUDFLARED_LOG") {
         return Some(PathBuf::from(p));
     }
-    cloudflared_logs_dir().map(|d| d.join(name))
+    // OPT-IN only. cloudflared's info log records every proxied request URL, and the no-logs rule
+    // is absolute for the relay, so nothing is written unless the operator names a place for it.
+    if std::env::var_os("HAVEN_CLOUDFLARED_LOG_DIR").is_some() {
+        return cloudflared_logs_dir().map(|d| d.join(name));
+    }
+    None
 }
 
 fn chrono_like_now() -> String {

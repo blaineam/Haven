@@ -210,10 +210,14 @@ fn verify_header(
     // skew window. Recorded per-signer, so one node can't invalidate another's nonces.
     let mut seen = nonces.lock().unwrap();
     seen.retain(|_, t| now.saturating_sub(*t) <= SKEW);
+    // The node id is NOT part of the signed transcript, so `ABC…` and `abc…` verify under the same
+    // key yet would be two cache entries: an on-path replay with the node hex upper-cased dodged
+    // the nonce cache. Key the cache, and hand back the identity, in canonical lowercase.
+    let node = node.to_ascii_lowercase();
     if seen.insert(format!("{node}.{nonce}"), ts).is_some() {
         return None;
     }
-    Some((node.to_string(), digest.to_string()))
+    Some((node, digest.to_string()))
 }
 
 /// Map an HTTP route onto the iroh path's verb, so both transports ask
@@ -882,6 +886,22 @@ fn percent_decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The node id is outside the signed transcript, so upper-casing it must not mint a fresh
+    /// nonce-cache entry: the replay has to be refused.
+    #[test]
+    fn replay_with_uppercased_node_is_refused() {
+        let secret = [7u8; 32];
+        let header = auth_header(&secret, "tok", "GET", "haven/media/x", b"");
+        let nonces: Mutex<HashMap<String, u64>> = Mutex::new(HashMap::new());
+        let first = verify_header(&header, "tok", "GET", "haven/media/x", &nonces).expect("first use verifies");
+        let rest = header.strip_prefix("Haven ").unwrap();
+        let (node, tail) = rest.split_once('.').unwrap();
+        let replay = format!("Haven {}.{tail}", node.to_ascii_uppercase());
+        assert!(verify_header(&replay, "tok", "GET", "haven/media/x", &nonces).is_none());
+        assert!(verify_header(&header, "tok", "GET", "haven/media/x", &nonces).is_none());
+        assert_eq!(first.0, node);
+    }
 
     #[test]
     fn decode() {

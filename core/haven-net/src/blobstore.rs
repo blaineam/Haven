@@ -2802,7 +2802,17 @@ pub(crate) fn blob_forbidden(auth: &Arc<Mutex<RelayAuth>>, peer: &str, verb: u8,
         // anyone else below — which for a relay is "no".
         match key_circle(key) {
             Some(c) if !a.is_sibling_for(peer, c) => {}
-            _ => return false,
+            Some(_) => return false,
+            // A namespace that names no circle: the mesh PULLS it (reads, listings, keep-alives), but a
+            // sibling is enrolled on any single member's word, so it must never WRITE one — it could
+            // otherwise overwrite `haven/relay/__interface__` and redirect members' media/DERP/TURN.
+            // Writes fall through to the per-namespace rules below (media, roster, discovery, invite
+            // and self-sync keep their own authenticated gates).
+            None => {
+                if verb != VERB_PUT || key.starts_with(MEDIA_PREFIX) {
+                    return false;
+                }
+            }
         }
     }
     // A device roster is self-authenticating: `verify_devroster` refuses any blob whose signature
@@ -4457,6 +4467,21 @@ mod tests {
         // …and the key must actually name a circle.
         assert!(blob_forbidden(&auth, &member, VERB_ENROLL, ENROLL_PREFIX));
         assert!(blob_forbidden(&auth, &member, VERB_ENROLL, "haven/mailbox/fam/x"));
+    }
+
+    /// A sibling relay is enrolled on any one member's word, so it may pull (read) the non-circle
+    /// namespaces for the mesh but must never WRITE them: overwriting the relay's own interface
+    /// document would redirect every member's media, DERP and TURN to a host the attacker picks.
+    #[test]
+    fn sibling_may_read_but_not_write_the_relay_interface() {
+        let auth: Arc<Mutex<RelayAuth>> = Arc::new(Mutex::new(RelayAuth::default()));
+        let sibling = "ab".repeat(32);
+        auth.lock().unwrap().add_sibling(&sibling, "fam");
+        assert!(!blob_forbidden(&auth, &sibling, VERB_GET, RELAY_INTERFACE_KEY), "mesh pull still works");
+        assert!(!blob_forbidden(&auth, &sibling, VERB_LIST, "haven"), "mesh listing still works");
+        assert!(blob_forbidden(&auth, &sibling, VERB_PUT, RELAY_INTERFACE_KEY), "no remote write of the interface");
+        assert!(blob_forbidden(&auth, &sibling, VERB_PUT, "haven/emoji/index"));
+        assert!(!blob_forbidden(&auth, &sibling, VERB_PUT, "haven/mailbox/fam/x"), "its own circle's mailbox");
     }
 
     /// The self-sync lane: `haven/self/<acct>/**` serves the account's OWN fleet — the account id

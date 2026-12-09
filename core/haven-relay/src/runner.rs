@@ -48,7 +48,8 @@ pub async fn run(cfg: Config, probation: bool) -> Result<bool> {
 
     println!("▸ Haven relay starting (no logs are written).");
     println!("  circles    : {}", link_grants.len());
-    for g in &link_grants { println!("    · {} ({} members)", g.circle, g.members.len()); }
+    // Counts only: a circle id (a `dm:<a>-<b>` id names who talks to whom) never goes to stdout,
+    // which launchd, systemd and Docker persist. The no-logs rule is absolute.
     println!("  members    : {} unique", all_members.len());
     println!("  data dir   : {}", cfg.data_dir.display());
     println!("  relay node : {my_hex}");
@@ -141,10 +142,7 @@ pub async fn run(cfg: Config, probation: bool) -> Result<bool> {
             // including every `dm:`, which meant DMs had no store-and-forward at all.
             let learned = node.relay_learned_grants();
             if !learned.is_empty() {
-                println!("  learned {} additional circle(s) from paired members:", learned.len());
-                for (c, m) in &learned {
-                    println!("    · {} ({} members)", c, m.len());
-                }
+                println!("  learned {} additional circle(s) from paired members.", learned.len());
             }
             println!(
                 "  serving {} circle(s): {} from the link + {} learned. Members may teach this relay \
@@ -612,11 +610,26 @@ pub async fn run(cfg: Config, probation: bool) -> Result<bool> {
                 let path = cfg.data_dir.join("interface.json");
                 if let Ok(bytes) = serde_json::to_vec_pretty(&interface) {
                     let _ = std::fs::write(&path, bytes);
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+                    }
                 }
-                if let Ok(line) = serde_json::to_string(&interface) {
-                    println!("\n  ── paste this into Haven (Storage → Connect external relay) ──");
-                    println!("  {line}");
-                    println!("  (also written to {})", path.display());
+                // The interface JSON carries the access token and the TURN password. Print it only to
+                // an interactive terminal, where the operator reads it once; under a service manager
+                // or Docker stdout is persisted, so there it stays in interface.json (mode 0600 below).
+                {
+                    use std::io::IsTerminal;
+                    if std::io::stdout().is_terminal() {
+                        if let Ok(line) = serde_json::to_string(&interface) {
+                            println!("\n  ── paste this into Haven (Storage → Connect external relay) ──");
+                            println!("  {line}");
+                            println!("  (also written to {})", path.display());
+                        }
+                    } else {
+                        println!("  interface  : written to {} (not printed: stdout may be logged)", path.display());
+                    }
                 }
                 // ALSO publish the interface into the relay's own blob store under the reserved
                 // key, generation-stamped. A client that can still dial us over iroh fetches this

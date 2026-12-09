@@ -383,7 +383,12 @@ class MainActivity : FragmentActivity() {
             val format = intent.getStringExtra(com.blaineam.haven.core.AssistantCallRoute.EXTRA_FORMAT)
             intent.removeExtra(com.blaineam.haven.core.AssistantCallRoute.EXTRA_NAME)
             intent.removeExtra(com.blaineam.haven.core.AssistantCallRoute.EXTRA_FORMAT)
-            val trusted = com.blaineam.haven.core.AssistantCallRoute.isTrustedReferrer(referrer?.toString())
+            // Activity.referrer returns the intent's own EXTRA_REFERRER / EXTRA_REFERRER_NAME when present,
+            // and any app can write those. Only the system-supplied referrer (neither extra set) is a
+            // statement about who launched us; a launch carrying either extra is never trusted.
+            val referrerSpoofable = intent.hasExtra(Intent.EXTRA_REFERRER) || intent.hasExtra(Intent.EXTRA_REFERRER_NAME)
+            val trusted = !referrerSpoofable &&
+                com.blaineam.haven.core.AssistantCallRoute.isTrustedReferrer(referrer?.toString())
             // The launcher package only (no name, no text): lets the owner see which package Gemini / Assistant
             // launches from, and add it to AssistantCallRoute.TRUSTED_PACKAGES if it is not already there.
             android.util.Log.i("HavenAssistant", "call launch referrer=${referrer?.host ?: "none"} trusted=$trusted")
@@ -452,6 +457,13 @@ class MainActivity : FragmentActivity() {
             ?.takeIf { it.startsWith("dm:") }
         val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
         ShareInbox.offer(ShareInbox.Payload(text = text, targetCircleId = target))
+        // Any app can fire a share at us, so refuse URIs that would read Haven's own files: file://
+        // (our private dirs) and content:// URIs served by our own provider (state, identity).
+        val own = "${applicationContext.packageName}."
+        val uris = uris.filter { u ->
+            val scheme = u.scheme?.lowercase()
+            scheme == "content" && u.authority?.startsWith(own) != true
+        }
         if (uris.isEmpty()) return
         lifecycleScope.launch(Dispatchers.IO) {
             val cid = HavenNet.activeCircle.value

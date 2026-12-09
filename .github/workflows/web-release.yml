@@ -130,9 +130,11 @@ jobs:
           PROJECT: ${{ vars.PAGES_PROJECT }}
         run: |
           set -euo pipefail
-          # An exact version, with install scripts off: no floating "latest" runs with the token.
-          npm install --prefix "$RUNNER_TEMP/wrangler" --ignore-scripts --no-audit --no-fund wrangler@4.172.0
-          "$RUNNER_TEMP/wrangler/node_modules/.bin/wrangler" pages deploy site --project-name "$PROJECT" --branch main --commit-dirty=true
+          # From the committed lockfile (integrity hashes), install scripts off: nothing floats and no
+          # install script runs with the token. To bump wrangler: edit tools/ci-node/wrangler/package.json,
+          # run `npm install --package-lock-only` there, and commit both files.
+          npm ci --ignore-scripts --no-audit --no-fund --prefix tools/ci-node/wrangler
+          tools/ci-node/wrangler/node_modules/.bin/wrangler pages deploy site --project-name "$PROJECT" --branch main --commit-dirty=true
       - name: Verify what the host serves, byte for byte
         run: |
           set -euo pipefail

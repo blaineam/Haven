@@ -24,6 +24,17 @@ const wf = (runLine) => ({
 });
 const good = wf('echo hi');
 
+test('the shipped pattern passes: a pinned tap, bundle exec, bundler installed by version, a checksummed lockfile', () => {
+  const sha = 'c'.repeat(40);
+  const r = run({
+    ...wf('echo hi'),
+    '.github/workflows/y.yml': `jobs:\n  a:\n    steps:\n      - run: |\n          TAP_COMMIT=${sha}\n          git -C "$T" checkout --quiet --detach "$TAP_COMMIT"\n          [ "$(git -C "$T" rev-parse HEAD)" = "$TAP_COMMIT" ]\n          brew install some-org/tap/tool\n          sudo gem install bundler -v 4.1.0 --no-document\n          bundle exec fastlane supply --track x\n`,
+    'android/Gemfile': 'x\n',
+    'android/Gemfile.lock': `CHECKSUMS\n  a (1.0.0) sha256=${D}\n\nBUNDLED WITH\n  4.1.0\n`,
+  });
+  assert.equal(r.code, 0, r.text);
+});
+
 test('a clean tree passes', () => assert.equal(run(good).code, 0, run(good).text));
 
 for (const [name, files, expect] of [
@@ -38,6 +49,13 @@ for (const [name, files, expect] of [
   ['gem install without -v', wf('sudo gem install fastlane --no-document'), /gem install/],
   ['go install @latest', wf('go install example.com/x/cmd@latest'), /go install/],
   ['brew install', wf('brew install xcodegen'), /brew install/],
+  ['gem install of fastlane even with -v', wf('sudo gem install fastlane -v 2.242.0 --no-document'), /pins only the top gem/],
+  ['fastlane run outside bundle exec', wf('fastlane supply --track production'), /bundle exec fastlane/],
+  ['an unpinned third-party tap', wf('brew install some-org/tap/tool # floating-ok: not enough'), /third-party Homebrew tap/],
+  ['a tap checkout that never compares the commit', { '.github/workflows/y.yml': `jobs:\n  a:\n    steps:\n      - run: |\n          git checkout --detach ${'b'.repeat(40)}\n          brew install some-org/tap/tool\n` }, /third-party Homebrew tap/],
+  ['a Gemfile without a lockfile', { ...good, 'android/Gemfile': 'gem "fastlane", "2.242.0"\n' }, /no Gemfile.lock/],
+  ['a lockfile without checksums', { ...good, 'android/Gemfile': 'x\n', 'android/Gemfile.lock': 'GEM\n  specs:\n\nBUNDLED WITH\n  4.1.0\n' }, /no CHECKSUMS/],
+  ['a gem without a checksum', { ...good, 'android/Gemfile': 'x\n', 'android/Gemfile.lock': `CHECKSUMS\n  a (1.0.0) sha256=${D}\n  b (1.0.0)\n\nBUNDLED WITH\n  4.1.0\n` }, /without a checksum/],
   ['curl piped into a shell', wf('curl -fsSL https://example.com/i.sh | sh'), /piping/],
   ['a Dockerfile FROM by tag', { 'relay/docker/Dockerfile': 'FROM alpine:3.24\n' }, /FROM alpine:3.24/],
   ['a docker run of the rclone image by tag', { 'relay/install.sh': 'docker run -d rclone/rclone:1.76.0 serve s3\n' }, /rclone image/],

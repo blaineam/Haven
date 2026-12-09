@@ -23,9 +23,8 @@ jobs:
           SUPPLY_JSON_KEY_DATA: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
         run: |
           set -euo pipefail
-          command -v fastlane >/dev/null || sudo gem install fastlane -v 2.242.0 --no-document
-          fastlane supply \
-            --json_key_data "$SUPPLY_JSON_KEY_DATA" \
+          Scripts/install-fastlane.sh   # Gemfile.lock: every gem pinned and checksummed
+          BUNDLE_GEMFILE="$PWD/android/Gemfile" bundle exec fastlane supply \
             --package_name com.blaineam.haven \
             --metadata_path android/fastlane/metadata/android \
             --skip_upload_apk true \

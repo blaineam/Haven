@@ -214,7 +214,9 @@ fi
 #    references it as a target dependency.
 # ---------------------------------------------------------------------------
 echo "--- xcodegen ---"
-command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
+# Pinned release (checksum-verified), not whatever Homebrew serves today.
+XCODEGEN_BIN="$("$REPO_DIR/Scripts/install-xcodegen.sh" | tail -1)"
+export PATH="$XCODEGEN_BIN:$PATH"
 cd "$APPLE_DIR"
 xcodegen generate
 
@@ -293,6 +295,7 @@ if [ "${HAVEN_BUILD_WEB_CLIENT:-0}" = "1" ] && [ "${CI_PRODUCT_PLATFORM:-}" = "m
     command -v rustup >/dev/null 2>&1 || { echo "  rustup not installed on this run (xcframework came from cache)"; exit 1; }
     rustup target add wasm32-unknown-unknown >/dev/null
     # ring's C needs a clang that can target wasm32; Apple's cannot.
+    # floating-ok: Homebrew has no version pin; opt-in web client (HAVEN_BUILD_WEB_CLIENT), see the owner notes
     [ -x "$(brew --prefix llvm 2>/dev/null)/bin/clang" ] || brew install llvm
     WANT=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/version = |"/, ""); print; exit }' "$REPO_DIR/core/Cargo.lock")
     [ "$(wasm-bindgen --version 2>/dev/null | awk '{print $2}')" = "$WANT" ] \

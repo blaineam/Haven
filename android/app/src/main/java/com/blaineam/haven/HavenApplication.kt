@@ -12,6 +12,7 @@ class HavenApplication : Application() {
         // relaunch. Until then NOTHING else initialises — the stores below would recreate files mid-wipe.
         if (com.blaineam.haven.core.IdentityGate.beginResumeIfPending(this)) return
         com.blaineam.haven.core.QaStats.mark("app_create")   // DEBUG launch timeline
+        com.blaineam.haven.core.AnswerToken.init(this)  // per-install, so an earlier process's Answer tap still works
         Notifications.ensureChannel(this)
         com.blaineam.haven.core.CircleLock.init(this)   // cheap; avoids an uninit access during first compose
         com.blaineam.haven.core.AvatarStore.init(this)  // photo avatars for feed/people/story-tray

@@ -117,7 +117,7 @@ claims, and only the first is about cryptography:
   push Worker (`apple/HavenApp/ReportUI.swift:15-30`; Android:
   `android/.../core/Moderation.kt:34`). The stored row is `{subject, action, reason}`
   (`push/worker.js:146-175`) — the reported identity key, the literal string `report`, and an offense
-  category. **Never content, never PII.** See `MODERATION.md` for the design and `TERMS.md` §3 for
+  category. **Never content, never PII.** See `MODERATION.md` for the design and `the terms page for
   the consequences attached to it (possible refusal of developer-operated services, disclosure where
   legally required).
 - **Blocking sends nothing, and cannot.** It is local and private on Apple

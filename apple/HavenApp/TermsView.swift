@@ -4,7 +4,7 @@ import SwiftUI
 // content or abusive behavior spelled out — before they can use Haven. New users agree as the
 // final onboarding step; existing users (upgraders, restored identities, linked devices) hit the
 // standalone gate in HavenApp until they agree. Acceptance is versioned so revised terms can
-// re-prompt. The canonical text lives in docs/TERMS.md (linked below).
+// re-prompt. The full text lives on the website (linked below); docs/TERMS.md points to it.
 
 /// Persisted, versioned terms acceptance.
 @MainActor

@@ -2,7 +2,7 @@ import XCTest
 
 final class TermsPolicyTests: XCTestCase {
     func testVersionTwoIsCurrent() {
-        // docs/TERMS.md says "Version 2"; desktop and Android carry the same number.
+        // the terms page says "Version 2"; desktop and Android carry the same number.
         XCTAssertEqual(TermsPolicy.currentVersion, 2)
     }
 
@@ -26,6 +26,6 @@ final class TermsPolicyTests: XCTestCase {
 
     func testLinksAreHttps() {
         XCTAssertEqual(TermsPolicy.fullTermsURL.scheme, "https")
-        XCTAssertEqual(TermsPolicy.privacyPolicyURL.absoluteString, "https://wemiller.com/privacy/")
+        XCTAssertEqual(TermsPolicy.privacyPolicyURL.absoluteString, "https://wemiller.com/privacy/#haven")
     }
 }

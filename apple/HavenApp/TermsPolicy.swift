@@ -6,11 +6,11 @@ import Foundation
 enum TermsPolicy {
     /// Bump when the terms change materially — everyone re-agrees on next launch. Keep equal to
     /// TERMS_VERSION (desktop/ui/app.js) and TermsPolicy.CURRENT_VERSION (Android), and to the
-    /// "Version N" line of docs/TERMS.md.
+    /// "Version N" shown on the terms page.
     static let currentVersion = 2
 
-    static let fullTermsURL = URL(string: "https://github.com/blaineam/haven/blob/main/docs/TERMS.md")!
-    static let privacyPolicyURL = URL(string: "https://wemiller.com/privacy/")!
+    static let fullTermsURL = URL(string: "https://wemiller.com/terms/#haven")!
+    static let privacyPolicyURL = URL(string: "https://wemiller.com/privacy/#haven")!
 
     /// True when a stored acceptance covers the current terms. Missing or older versions do not.
     static func isAccepted(storedVersion: Int, current: Int = currentVersion) -> Bool {

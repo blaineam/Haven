@@ -10140,9 +10140,9 @@ function initPalette() {
 /// TERMS_VERSION when the terms change materially and everyone re-agrees on next launch.
 const TERMS_VERSION = 2;
 /// Where "Read the full terms" and "Privacy policy" point. The licensor and venue named in the
-/// full terms live in docs/TERMS.md only; nothing else in the app names a legal party.
-const TERMS_URL = "https://github.com/blaineam/haven/blob/main/docs/TERMS.md";
-const PRIVACY_URL = "https://wemiller.com/privacy/";
+/// full terms live on the website; nothing in the app names a legal party.
+const TERMS_URL = "https://wemiller.com/terms/#haven";
+const PRIVACY_URL = "https://wemiller.com/privacy/#haven";
 const Terms = {
   KEY: "haven-terms-accepted-version",
   // In-memory mirror. localStorage is the RECORD, but it cannot be the only copy: if it fails or

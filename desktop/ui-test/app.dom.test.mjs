@@ -1467,7 +1467,7 @@ test('terms gate: agreement to the previous version is not enough, the new terms
   assert.doesNotMatch(text, /logged permanently/, 'the false sentence is gone');
   assert.match(text, /13 or older/, 'the minimum age is stated');
   assert.match(text, /Provided as is/);
-  assert.ok(overlay(app).querySelector('a[href="https://wemiller.com/privacy/"]'), 'links to the privacy policy');
+  assert.ok(overlay(app).querySelector('a[href="https://wemiller.com/privacy/#haven"]'), 'links to the privacy policy');
   await click(app, obBtn(app, /agree/i));
   assert.equal(app.localStorage.getItem('haven-terms-accepted-version'), '2');
   const again = await loadApp({ backend: fakeBackend({}).be, local: { 'haven-terms-accepted-version': '2' } });

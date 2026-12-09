@@ -79,8 +79,12 @@ object CallMediaBridge {
     internal fun relaySend(remote: String, plain: ByteArray) {
         val sealer = sealers[remote] ?: return
         if (plain.size < HairpinFrame.HEADER_BYTES) return
-        CallHairpin.send(remote, sealer.seal(plain.copyOfRange(0, HairpinFrame.HEADER_BYTES),
-            plain.copyOfRange(HairpinFrame.HEADER_BYTES, plain.size)))
+        // Seal and enqueue under one lock: the mic and video threads share this sealer, and the far side
+        // drops any counter that does not rise, so a frame sealed first but sent second would be lost.
+        synchronized(sealer) {
+            CallHairpin.send(remote, sealer.seal(plain.copyOfRange(0, HairpinFrame.HEADER_BYTES),
+                plain.copyOfRange(HairpinFrame.HEADER_BYTES, plain.size)))
+        }
     }
 
     // Audio

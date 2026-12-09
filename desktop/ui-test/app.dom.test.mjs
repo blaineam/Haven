@@ -1056,6 +1056,30 @@ test('relays: the older request signature has an owner switch where this device 
   assert.equal(lastCall(on.app, 'set_hosted_relay_legacy_auth').args.choice, null);
 });
 
+test('relays: a relay an upgrade could not place is asked about once, and the answer is sent', async () => {
+  // Nothing to decide: no card.
+  const none = await boot();
+  await openSettingsRow(none.app, /Relays/);
+  assert.doesNotMatch(none.app.q('#modal-root').textContent, /could not tell how this relay was added/);
+
+  const hex = 'ab'.repeat(32);
+  const { app } = await boot({ be: { relay_owner_decisions: [{ hex, name: 'Home relay' }] } });
+  await openSettingsRow(app, /Relays/);
+  const text = app.q('#modal-root').textContent;
+  assert.match(text, /A relay to check/);
+  assert.match(text, /Home relay/);
+  assert.match(text, /We could not tell how this relay was added\. Keep using it on your home network\?/);
+  await click(app, modalBtn(app, /Keep using it/));
+  const kept = lastCall(app, 'resolve_relay_owner_decision');
+  assert.equal(kept.args.hex, hex);
+  assert.equal(kept.args.keep, true);
+
+  const again = await boot({ be: { relay_owner_decisions: [{ hex, name: 'Home relay' }] } });
+  await openSettingsRow(again.app, /Relays/);
+  await click(again.app, modalBtn(again.app, /Leave it as it is/));
+  assert.equal(lastCall(again.app, 'resolve_relay_owner_decision').args.keep, false);
+});
+
 test('relays: the front-door mode and URLs are saved together; token entry follows the mode', async () => {
   const { app } = await boot();
   await openSettingsRow(app, /Relays/);

@@ -7318,11 +7318,27 @@ async function relaySheet() {
       la.explicit === null || la.explicit === undefined ? null
         : el("div", { class: "row" }, el("button", { class: "btn small", onclick: () => save(null) }, t("relay_legacy_default"))));
   })();
+  // Relays an upgrade could not place, whose name this device could not use at home: asked once.
+  const unsure = await invoke("relay_owner_decisions").catch(() => []);
+  const unsureCard = !Array.isArray(unsure) || !unsure.length ? null : el("div", { class: "card col" },
+    el("h3", {}, t("relay_unsure_title")),
+    ...unsure.map((r) => {
+      const answer = async (keep) => {
+        try { await invoke("resolve_relay_owner_decision", { hex: r.hex, keep }); toast(t("saved")); renderRelay(); }
+        catch (e) { toast("" + e); }
+      };
+      return el("div", { class: "col", style: "gap:6px" },
+        el("div", { style: "font-weight:600;word-break:break-all" }, r.name || r.hex.slice(0, 8)),
+        el("div", { class: "muted small", style: "white-space:normal" }, t("relay_unsure_text")),
+        el("div", { class: "row", style: "gap:8px" },
+          el("button", { class: "btn primary small", onclick: () => answer(true) }, t("relay_unsure_keep")),
+          el("button", { class: "btn small", onclick: () => answer(false) }, t("relay_unsure_leave"))));
+    }));
   // A tab cannot listen, so it cannot host: in a browser the sheet is the relays this account
   // USES (adopt, activate, S3) and none of the hosting controls.
   const cards = HOST_WEB
-    ? [adoptCard, s3card]
-    : [hostCard, liveTunnelCard, publicCard, webCard, legacyCard, alwaysOn, adoptCard, s3card, headless];
+    ? [unsureCard, adoptCard, s3card]
+    : [unsureCard, hostCard, liveTunnelCard, publicCard, webCard, legacyCard, alwaysOn, adoptCard, s3card, headless];
   sheet(t("relays"), el("div", { class: "col", style: "gap:16px" }, ...cards));
 }
 

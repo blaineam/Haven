@@ -212,12 +212,24 @@ a title — and it cannot happen at all without an explicit tap on that specific
 - A relay, DERP or TURN address that arrives in a circle **announcement** is remote data. One shared
   predicate (`core/haven-p2p/src/relayurl.rs`, used by core, desktop and web through the engine and by
   Apple and Android through the FFI) accepts only https on a public host with no credentials in the URL
-  and a sane port. A private or shared-address (CGNAT, Tailscale) literal is kept only when the device
-  already holds that exact URL for that relay; relays the owner typed in or scanned are not judged by it.
+  and a sane port. A private or shared-address (CGNAT, Tailscale) literal, or an `http` address, is accepted
+  only from a relay the owner added themselves (typed, scanned, hosted on their own device, or described by
+  a frame signed by their own account): every relay records who added it, and a relay that was only announced
+  is judged by the public rule every time, even if its address was later saved. A relay's own interface
+  document (urls, DERP, TURN) is remote data and goes through the same predicate on every platform.
+- When a relay is reached by a DNS name, the address the name resolves to is checked at connect time:
+  loopback, link-local (metadata), unspecified, multicast and reserved answers are refused for every name,
+  and private or shared-address answers unless the relay is owner-added; redirects are checked the same way.
+  Core and desktop make the check inside their own resolver, so the connection goes to exactly the checked
+  address. Android resolves and checks, then connects, so a name that changes answer in between is not
+  covered; Apple does the same with a pre-connect lookup. Browsers cannot hook DNS, so the web client relies
+  on the browser's own rules. These are known limits, not claims.
 - Relayed call media keeps its sealing state (counter and replay window) per call and peer for the whole
   call on every platform, so a relay reconnect never reuses a nonce under the same key.
 - Event ids are bound to the kind text as received. The relay's older request signature can be refused
-  with `--legacy-auth off`; it stays on by default until its planned default-off date (2027-03-01).
+  with `--legacy-auth off` (also available for relays hosted by the apps and the desktop); for relays and
+  installs created on or after 2027-03-01 it is off by default, in code, and anyone can still turn it on.
+  Older relays keep it on until the operator changes it.
   Stranger-writable relay shelves reserve space atomically. Push replay: payloads without a timestamp
   are remembered 90 days and refused from 2027-03-01.
 

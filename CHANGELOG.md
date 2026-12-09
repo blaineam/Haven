@@ -23,6 +23,25 @@ changes how circles, posts or calls work day to day.
   (notifications turned off in Settings, an invalidated VoIP token, identity erase) and Android
   (push switch off, notification permission revoked, "Start over") now call them, retrying on the
   next launch. Owner deploy steps are in `push/README.md`.
+- **Push worker hardening, second pass.** The daily budget is split so renewals have their own reserve
+  and no single source or node id can use up a shared ceiling; revocations and the one-time expiry stamp
+  are budgeted (and the stamp no longer undoes a removal made at the same moment); a request's rate is
+  charged to a node only after its signature verifies; a browser-only record now lives 30 days, as the
+  privacy page says; and a removal signed before a newer registration is ignored, so a captured request
+  cannot be replayed and turning notifications off and on again keeps the device registered. Apple and
+  Android keep a removal until the worker answers `200` (a 404 or 401 is retried with backoff, then
+  given up), cancel a queued removal when notifications are turned back on, and register again on return
+  to the foreground. A device that had notifications off before this update removes the token the system
+  still provides, once. Deploy the worker before the apps.
+- **Relay addresses: who added the relay decides.** A relay that only arrived in an announcement can no
+  longer be promoted to a private or `http` address because that address was saved earlier, and a relay's
+  own interface document (urls, DERP, TURN) is vetted like an announcement on core, desktop, Apple and
+  Android. Names are checked at connect time against loopback, link-local and (for non-owner relays)
+  private answers. Limits are in `docs/SECURITY.md`.
+- **Relay storage and hairpin fixes.** Rewriting a held stranger slot now counts against the byte
+  budgets; replacing a parked call socket needs a signed join even when the relay is open; the legacy
+  request signature can be switched off for app-hosted relays and defaults to off for relays and
+  installs created on or after 2027-03-01.
 - **Report ledger keeps nothing derived from the signature.** The row key used a short hash of the
   report signature; it now uses a tag made from the row's own subject, action and category, so the
   signature really is checked and discarded.

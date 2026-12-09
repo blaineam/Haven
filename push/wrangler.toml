@@ -56,10 +56,11 @@ new_sqlite_classes = ["RegistrationBudget"]
 # REG_MAX_NEW_PER_DAY = "300"
 # REG_MAX_WRITES_PER_DAY = "600"
 
-# Optional but recommended: a secret salt for the source buckets (never put it in this file):
+# Set this at deploy (see README, "Deploy"): a secret salt for the source buckets (never put it in this file):
 #   wrangler secret put SOURCE_SALT
 # Buckets are an HMAC of the address (IPv4 as is, IPv6 by /64) with this salt and the UTC date, so a bucket
-# name is not an address. Without it a fixed built-in salt is used (still rotating daily, but guessable).
+# name is not an address. Without it each isolate makes its own random secret: tags stay unreadable but differ between isolates,
+# so the per-source limits only hold inside one isolate.
 # Per-bucket and per-network ceilings (defaults 20 / 30 new keys, 40 / 60 writes a day):
 # REG_MAX_NEW_PER_SOURCE = "20"
 # REG_MAX_NEW_PER_NET = "30"

@@ -675,15 +675,26 @@ export function sourceKeys(ip) {
   return { src: `v6|${hx(g.slice(0, 4))}`, net: `v6|${hx(g.slice(0, 3))}` };
 }
 
-/// SHA-256 of a message under the day's salt. The salt is HMAC(SOURCE_SALT, UTC date): a Worker secret
-/// (`wrangler secret put SOURCE_SALT`, optional) that never leaves the Worker, mixed with the date, so
-/// it rotates daily and the short tags below cannot be reversed by trying every IPv4 address. Without
-/// the secret the salt is the date alone (the tags still rotate daily and are never an address, but a
-/// reader of the day's counters could test guesses). Nothing here is written anywhere.
+/// A secret for this isolate only, made the first time it is needed and never written, logged or sent
+/// anywhere. It stands in for `SOURCE_SALT` when that secret is not set, so the salt is never a constant
+/// anyone could read in this file. A fresh isolate has a fresh one, so without `SOURCE_SALT` a source's
+/// tag differs between isolates: the tags still cannot be reversed, but the per-source limits then
+/// only hold inside one isolate (set `SOURCE_SALT` and they hold everywhere).
+let isolateSalt = null;
+function isolateSecret() {
+  if (!isolateSalt) isolateSalt = crypto.getRandomValues(new Uint8Array(32));
+  return isolateSalt;
+}
+
+/// SHA-256 of a message under the day's salt. The salt is HMAC(secret, UTC date), where the secret is the
+/// Worker secret `SOURCE_SALT` (`wrangler secret put SOURCE_SALT`) or, when that is not set, a random
+/// per-isolate secret (see above). Either way it never leaves the Worker and the date rotates it daily,
+/// so the short tags below cannot be reversed by trying every IPv4 address. Nothing here is written or
+/// logged anywhere.
 async function saltedDigest(env, message) {
   const day = new Date().toISOString().slice(0, 10);
-  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(String((env && env.SOURCE_SALT) || "haven-push-no-secret")),
-    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const configured = env && env.SOURCE_SALT ? new TextEncoder().encode(String(env.SOURCE_SALT)) : null;
+  const key = await crypto.subtle.importKey("raw", configured || isolateSecret(), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const daySalt = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`haven-push|${day}`)));
   const hex = [...daySalt].map((b) => b.toString(16).padStart(2, "0")).join("");
   return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${hex}|${message}`)));

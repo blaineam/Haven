@@ -1320,6 +1320,35 @@ test('the source tags are salted with a Worker secret, so they cannot be reverse
   assert.notEqual(a, none);
 });
 
+test('without SOURCE_SALT the salt is a random per-isolate secret, never a constant, and nothing is logged (audit C4)', async () => {
+  // What the key was when the salt was a public constant: anyone could recompute it for any address.
+  const constantKey = async (src) => {
+    const key = await crypto.subtle.importKey('raw', new TextEncoder().encode('haven-push-no-secret'), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const day = new Date().toISOString().slice(0, 10);
+    const salt = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`haven-push|${day}`)));
+    const hex = [...salt].map((b) => b.toString(16).padStart(2, '0')).join('');
+    const d = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${hex}|${src}`)));
+    return [...d.slice(0, 16)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  };
+  const logged = [];
+  const saved = { log: console.log, warn: console.warn, error: console.error, info: console.info, debug: console.debug };
+  for (const k of Object.keys(saved)) console[k] = (...a) => logged.push([k, ...a]);
+  const seen = [];
+  try {
+    for (let i = 0; i < 2; i++) {
+      const env = fakeEnv();
+      env.REG_LIMITER = { async limit({ key }) { seen.push(key); return { success: true }; } };
+      await worker.fetch(post('/register', { nodeId: identity().nodeId, token: TOKEN_A, ts: now(), sig: 'AA==' }, '203.0.113.77'), env);
+    }
+  } finally { Object.assign(console, saved); }
+  assert.match(seen[0], /^[0-9a-f]{32}$/);
+  assert.equal(seen[0], seen[1], 'stable inside one isolate for one day');
+  assert.notEqual(seen[0], await constantKey('v4|203.0.113.77'), 'not what the old public constant gave');
+  assert.deepEqual(logged, [], 'nothing about the salt (or anything else) is logged');
+  const src = readFileSync(new URL('./worker.js', import.meta.url), 'utf8');
+  assert.ok(!src.includes('haven-push-no-secret'), 'no constant salt left in the worker');
+});
+
 test('one node id cannot burn the change allowance by rotating tokens (per-node cap)', async () => {
   const env = fakeEnv();
   env.REG_MAX_WRITES_PER_NODE = '3';

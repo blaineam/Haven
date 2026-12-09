@@ -5728,6 +5728,11 @@ fn receive_epoch_event(st: &mut NetState, idx: usize, body: &[u8], pre: Option<P
     // backstop, or any legacy/OFF traffic — opens under `key` unchanged (the switch-OFF no-op).
     let mut open_key = key;
     if let Some(i) = env.ratchet_index() {
+        // Authenticate before the receiver advances: `message_key` is delete-on-use, so an unsigned
+        // forgery claiming a member as sender must never be allowed to consume their keys.
+        if !env.signature_verifies(&sender) {
+            return Ok(false);
+        }
         let gid = st.circles[idx].id.as_bytes().to_vec();
         let recv = st.circles[idx]
             .mls_ratchet

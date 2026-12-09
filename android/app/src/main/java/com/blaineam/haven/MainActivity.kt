@@ -460,14 +460,14 @@ class MainActivity : FragmentActivity() {
         // Any app can fire a share at us, so refuse URIs that would read Haven's own files: file://
         // (our private dirs) and content:// URIs served by our own provider (state, identity).
         val own = "${applicationContext.packageName}."
-        val uris = uris.filter { u ->
+        val safeUris = uris.filter { u ->
             val scheme = u.scheme?.lowercase()
             scheme == "content" && u.authority?.startsWith(own) != true
         }
-        if (uris.isEmpty()) return
+        if (safeUris.isEmpty()) return
         lifecycleScope.launch(Dispatchers.IO) {
             val cid = HavenNet.activeCircle.value
-            val refs = uris.flatMap { uri -> stage(uri, cid) }
+            val refs = safeUris.flatMap { uri -> stage(uri, cid) }
             if (refs.isNotEmpty()) withContext(Dispatchers.Main) {
                 ShareInbox.offer(ShareInbox.Payload(media = refs, targetCircleId = target))
             }

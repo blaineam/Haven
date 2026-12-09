@@ -174,10 +174,11 @@ jobs:
       HAVEN_RELAY_BUILD_VERSION: ${{ needs.meta.outputs.full_version }}
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
+          toolchain: stable
           targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: core
       - name: Stamp version
@@ -239,10 +240,11 @@ jobs:
       HAVEN_RELAY_BUILD_VERSION: ${{ needs.meta.outputs.full_version }}
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
+          toolchain: stable
           targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: core
       - name: Stamp version
@@ -305,8 +307,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: desktop/src-tauri
       - name: Linux build deps
@@ -657,7 +661,7 @@ jobs:
           mv /var/lib/flatpak.up /var/lib/flatpak
           df -h /var/lib | tail -1
       - name: Build Flatpak bundle
-        uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        uses: flatpak/flatpak-github-actions/flatpak-builder@79327416609af08178ad73b352877e51450790b3 # v6
         with:
           bundle: haven.flatpak
           manifest-path: desktop/flatpak/com.blaineam.haven.yml
@@ -773,7 +777,9 @@ jobs:
       # file's SHA-256 + asset name + version) from a key compiled into the relay. Fail CLOSED: no
       # secret → no release, so an unsigned (un-updatable) relay can never ship. The signer also
       # refuses a key the relay doesn't trust, and every .sig is re-verified before upload.
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
       - name: Sign relay binaries (fails closed without RELAY_SIGNING_KEY)
         env:
           RELAY_SIGNING_KEY: ${{ secrets.RELAY_SIGNING_KEY }}
@@ -799,7 +805,7 @@ jobs:
           "$signer" sign --version "$FULL_VERSION" "${bins[@]}"
           "$signer" verify --version "$FULL_VERSION" "${bins[@]}"
       - name: Publish
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         with:
           # A tag push publishes to THAT tag verbatim — which for an rc is `vX.Y.Z-rc.N`, so a
           # candidate can never overwrite the stable `vX.Y.Z` release's assets. A workflow_dispatch

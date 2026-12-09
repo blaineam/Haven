@@ -60,7 +60,9 @@ jobs:
           repository: ${{ env.SHARED_REPO }}
           path: _shared
           token: ${{ secrets.SHARED_REPO_TOKEN || github.token }}
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
       - name: Generate the Xcode project (XcodeGen)
         working-directory: Haven/apple
         run: |
@@ -68,7 +70,9 @@ jobs:
           xcodegen generate || echo "::warning::xcodegen generate failed — the ios/macos suites will report skipped"
       - name: Soren — apple suites
         working-directory: Haven
-        run: node ../_shared/soren/soren.mjs ci Haven ${{ github.event.inputs.suites || 'ios macos' }} --junit soren-apple.xml
+        env:
+          SUITES_IN: ${{ github.event.inputs.suites || 'ios macos' }}
+        run: node ../_shared/soren/soren.mjs ci Haven $SUITES_IN --junit soren-apple.xml
       - uses: actions/upload-artifact@v7
         if: always()
         with: { name: soren-junit-apple, path: Haven/soren-apple.xml, if-no-files-found: warn, retention-days: 3 }
@@ -84,12 +88,16 @@ jobs:
           repository: ${{ env.SHARED_REPO }}
           path: _shared
           token: ${{ secrets.SHARED_REPO_TOKEN || github.token }}
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with: { workspaces: Haven/core }
       - name: Soren — core suite (incl. migration harness)
         working-directory: Haven
-        run: node ../_shared/soren/soren.mjs ci Haven ${{ github.event.inputs.suites || 'core' }} --junit soren-core.xml
+        env:
+          SUITES_IN: ${{ github.event.inputs.suites || 'core' }}
+        run: node ../_shared/soren/soren.mjs ci Haven $SUITES_IN --junit soren-core.xml
       - uses: actions/upload-artifact@v7
         if: always()
         with: { name: soren-junit-core, path: Haven/soren-core.xml, if-no-files-found: warn, retention-days: 3 }
@@ -105,8 +113,10 @@ jobs:
           repository: ${{ env.SHARED_REPO }}
           path: _shared
           token: ${{ secrets.SHARED_REPO_TOKEN || github.token }}
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with: { workspaces: Haven/desktop/src-tauri }
       - name: Linux (Tauri) build deps
         run: |
@@ -115,7 +125,9 @@ jobs:
             libayatana-appindicator3-dev librsvg2-dev patchelf file
       - name: Soren — desktop suites
         working-directory: Haven
-        run: node ../_shared/soren/soren.mjs ci Haven ${{ github.event.inputs.suites || 'desktop desktop-ui' }} --junit soren-desktop.xml
+        env:
+          SUITES_IN: ${{ github.event.inputs.suites || 'desktop desktop-ui' }}
+        run: node ../_shared/soren/soren.mjs ci Haven $SUITES_IN --junit soren-desktop.xml
       - uses: actions/upload-artifact@v7
         if: always()
         with: { name: soren-junit-desktop, path: Haven/soren-desktop.xml, if-no-files-found: warn, retention-days: 3 }
@@ -135,16 +147,17 @@ jobs:
           token: ${{ secrets.SHARED_REPO_TOKEN || github.token }}
       - uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: "17" }
-      - uses: android-actions/setup-android@v4
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
         with: { packages: platform-tools }   # the default's `tools` no longer exists — see android.yml
       - name: Install NDK + platform + build-tools
         run: |
           sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.1.12297006"
           echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.1.12297006" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
+          toolchain: stable
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with: { workspaces: Haven/core }
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked
@@ -158,7 +171,9 @@ jobs:
         # setup-java exports JAVA_HOME; Soren's config javaHome points at a local macOS
         # path that doesn't exist here, so the runner keeps the CI JAVA_HOME. It runs
         # testDebugUnitTest and skips connectedDebugAndroidTest (no emulator on the runner).
-        run: node ../_shared/soren/soren.mjs ci Haven ${{ github.event.inputs.suites || 'android' }} --junit soren-android.xml
+        env:
+          SUITES_IN: ${{ github.event.inputs.suites || 'android' }}
+        run: node ../_shared/soren/soren.mjs ci Haven $SUITES_IN --junit soren-android.xml
       - uses: actions/upload-artifact@v7
         if: always()
         with: { name: soren-junit-android, path: Haven/soren-android.xml, if-no-files-found: warn, retention-days: 3 }

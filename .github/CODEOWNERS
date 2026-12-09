@@ -1,0 +1,5 @@
+# Changes to CI, the crypto core and the relay need the owner's review.
+/.github/ @blaineam
+/core/ @blaineam
+/relay/ @blaineam
+/SECURITY.md @blaineam

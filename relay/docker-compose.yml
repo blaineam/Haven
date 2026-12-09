@@ -17,7 +17,7 @@ services:
     command: >
       serve s3 /data
       --addr :8333
-      --auth-key "${HAVEN_BRIDGE_KEY:-havenadmin},${HAVEN_BRIDGE_SECRET:-change-me-please}"
+      --auth-key "${HAVEN_BRIDGE_KEY:?set HAVEN_BRIDGE_KEY to your own access key},${HAVEN_BRIDGE_SECRET:?set HAVEN_BRIDGE_SECRET to a strong secret}"
     ports:
       - "8333:8333"   # S3 API — point Haven here
     volumes:

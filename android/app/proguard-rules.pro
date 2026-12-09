@@ -134,3 +134,13 @@
 # androidx.room.Room.getGeneratedImplementation) and OverwritingInputMerger when work is enqueued.
 -keep class * extends androidx.room.RoomDatabase { <init>(); }
 -keep class * extends androidx.work.InputMerger { <init>(); }
+
+# ── No chatty logging in release ──────────────────────────────────────────────────────────────
+# Debug/info/verbose Log calls (peer ids, circle ids, relay hosts in diagnostics) are removed from
+# the release build, so logcat on a user's phone carries nothing but warnings and errors.
+# Removing a call has no behavior change: none of them is used for control flow.
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+}

@@ -54,7 +54,7 @@ pub async fn run(cfg: Config, probation: bool) -> Result<bool> {
     }
     haven_net::httprelay::set_legacy_auth_allowed(cfg.legacy_auth);
     if !cfg.legacy_auth {
-        println!("▸ legacy request signatures refused (--legacy-auth off).");
+        println!("▸ legacy request signatures refused (--legacy-auth off, or a relay set up on or after 2027-03-01).");
     }
     println!("▸ Haven relay starting (no logs are written).");
     // No circle ids or member counts: stdout of a service is a journal somewhere, and which

@@ -1078,6 +1078,18 @@ pub fn set_hosted_relay_legacy_auth(allowed: bool) {
     haven_net::httprelay::set_legacy_auth_allowed(allowed);
 }
 
+/// Decide and apply the legacy-signature setting for the relay this app hosts, before it starts
+/// serving: the owner's explicit choice (`explicit`: `Some(true)` / `Some(false)`; `None` when they
+/// never touched the switch) first, then `HAVEN_RELAY_LEGACY_AUTH`, then the dated default. The date
+/// rule keeps the legacy form ON for an install that existed before 2027-03-01 (`installed_ms` is
+/// when this install first ran, or `0` when it predates the record) and turns it OFF for an install
+/// created on or after that date. Returns whether the legacy form is accepted.
+#[cfg(not(target_arch = "wasm32"))]
+#[uniffi::export]
+pub fn apply_hosted_relay_legacy_auth(explicit: Option<bool>, installed_ms: u64) -> bool {
+    haven_net::httprelay::apply_legacy_auth_setting(explicit, installed_ms)
+}
+
 /// Is the legacy request signature currently accepted by a relay this app hosts?
 #[cfg(not(target_arch = "wasm32"))]
 #[uniffi::export]

@@ -33,6 +33,37 @@ pub fn relay_host_is_loopback_or_link_local(host: String) -> bool {
     relayurl::host_is_loopback_or_linklocal(&host)
 }
 
+/// May a relay's own interface document (or any other remote description of a relay) teach this
+/// media URL? `owner_added` is true only for a relay the owner added themselves (typed, scanned,
+/// hosted on their own device, or described by a frame signed by their own account): such a relay may
+/// be reached at a LAN, tailnet or `.local` address. Any other relay is held to the public-https rule.
+/// Loopback, link-local (metadata), multicast, reserved and malformed hosts are never accepted.
+#[uniffi::export]
+pub fn relay_interface_url_ok(url: String, owner_added: bool) -> bool {
+    relayurl::interface_url_ok(&url, owner_added)
+}
+
+/// As [`relay_interface_url_ok`] for a DERP endpoint.
+#[uniffi::export]
+pub fn relay_interface_derp_ok(url: String, owner_added: bool) -> bool {
+    relayurl::interface_derp_ok(&url, owner_added)
+}
+
+/// As [`relay_interface_url_ok`] for a `turn:` / `turns:` URL.
+#[uniffi::export]
+pub fn relay_interface_turn_ok(url: String, owner_added: bool) -> bool {
+    relayurl::interface_turn_ok(&url, owner_added)
+}
+
+/// The connect-time rule for a DNS NAME: may a connection made for `name` go to the resolved `ip`
+/// (a textual IPv4 / IPv6 address)? Loopback, link-local, unspecified, multicast and reserved answers
+/// are refused for every name; a private or CGNAT answer only for a name of a relay the owner added.
+/// An address that does not parse is refused.
+#[uniffi::export]
+pub fn relay_dns_answer_ok(name: String, ip: String, owner_trusted: bool) -> bool {
+    ip.trim_start_matches('[').trim_end_matches(']').parse::<std::net::IpAddr>().is_ok_and(|a| relayurl::dns_answer_ok(&name, a, owner_trusted))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -46,5 +77,23 @@ mod tests {
         assert!(!relay_announce_derp_ok("https://100.64.0.1".into()));
         assert!(!relay_announce_turn_ok("turn:127.1:3478".into()));
         assert!(relay_host_is_loopback_or_link_local("2130706433".into()));
+    }
+
+    #[test]
+    fn ffi_interface_and_dns_surface_is_the_shared_predicate() {
+        assert!(!relay_interface_url_ok("http://127.0.0.1:9/x?".into(), false));
+        assert!(!relay_interface_url_ok("http://127.0.0.1:9/x?".into(), true));
+        assert!(!relay_interface_url_ok("https://192.168.1.5:8443".into(), false));
+        assert!(relay_interface_url_ok("https://192.168.1.5:8443".into(), true));
+        assert!(!relay_interface_derp_ok("https://10.0.0.1".into(), false));
+        assert!(!relay_interface_turn_ok("turn:169.254.169.254".into(), true));
+        assert!(!relay_interface_turn_ok("turn:192.168.1.5".into(), false));
+        assert!(relay_interface_turn_ok("turn:turn.example.org:3478".into(), false));
+        assert!(!relay_dns_answer_ok("relay.example.org".into(), "127.0.0.1".into(), false));
+        assert!(!relay_dns_answer_ok("relay.example.org".into(), "10.0.0.5".into(), false));
+        assert!(relay_dns_answer_ok("nas.example.org".into(), "10.0.0.5".into(), true));
+        assert!(!relay_dns_answer_ok("nas.example.org".into(), "169.254.169.254".into(), true));
+        assert!(relay_dns_answer_ok("relay.example.org".into(), "8.8.8.8".into(), false));
+        assert!(!relay_dns_answer_ok("relay.example.org".into(), "not-an-ip".into(), false));
     }
 }

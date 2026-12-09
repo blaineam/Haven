@@ -189,8 +189,8 @@ impl Drop for Reservation {
 }
 
 /// Reserve room for a self-sync write of `new_len` bytes at `key`. `None` = no room (or too big).
-/// A key outside the self-sync lane needs no reservation. A re-write of a held slot only has to
-/// respect the per-slot cap; a NEW slot must fit the account's budget (large for an account the
+/// A key outside the self-sync lane needs no reservation. A re-write of a held slot is charged for
+/// the bytes it adds (account, relay-wide and stranger budgets); a NEW slot must fit the account's budget (large for an account the
 /// relay serves, small for a stranger) and the relay-wide ceilings.
 pub(crate) fn self_reserve(root: &Path, key: &str, new_len: u64, serves: &dyn Fn(&str) -> bool) -> Option<Reservation> {
     let Some(acct) = self_sync_account(key) else { return Some(Reservation::inert()) };
@@ -204,13 +204,24 @@ pub(crate) fn self_reserve(root: &Path, key: &str, new_len: u64, serves: &dyn Fn
     }
     let served = serves(acct);
     i.set_served(acct, served);
+    let (max_keys, max_bytes) = if served { (SELF_KNOWN_KEYS, SELF_KNOWN_BYTES) } else { (SELF_STRANGER_KEYS, SELF_STRANGER_BYTES) };
+    let (keys, bytes) = i.accts.get(acct).map(|u| (u.keys, u.bytes)).unwrap_or((0, 0));
     if let Some((_, was)) = i.self_slots.get(key).cloned() {
+        // A rewrite is charged for what it ADDS: the account's bytes, the relay-wide total and, for a
+        // stranger, the stranger total must all hold the growth. A rewrite that does not grow the slot
+        // is always allowed (an account over a budget can still replace what it already has).
+        let grow = new_len.saturating_sub(was);
+        let fits = grow == 0
+            || (bytes + grow <= max_bytes
+                && i.self_total + grow <= SELF_TOTAL_BYTES
+                && (served || i.stranger_total + grow <= SELF_STRANGER_TOTAL_BYTES));
+        if !fits {
+            return None;
+        }
         i.put_self(key, acct, new_len);
         drop(i);
         return Some(Reservation { idx: Some(arc), undo: Undo::SelfRewrite { key: key.to_string(), acct: acct.to_string(), was }, committed: false });
     }
-    let (max_keys, max_bytes) = if served { (SELF_KNOWN_KEYS, SELF_KNOWN_BYTES) } else { (SELF_STRANGER_KEYS, SELF_STRANGER_BYTES) };
-    let (keys, bytes) = i.accts.get(acct).map(|u| (u.keys, u.bytes)).unwrap_or((0, 0));
     let fits = keys < max_keys
         && bytes + new_len <= max_bytes
         && i.self_total + new_len <= SELF_TOTAL_BYTES
@@ -372,6 +383,53 @@ mod tests {
         }
         assert!(self_reserve(&dir, &key(1), SELF_STRANGER_BYTES - 1000, &|_| false).is_some(), "the abandoned rewrite did not keep its bytes");
         assert_eq!(rebuilds_of(&dir), 1, "one walk to build the index, none per request");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A stranger cannot create tiny slots and grow each: a rewrite is charged for the bytes it adds,
+    /// so the account's byte budget binds rewrites exactly as it binds new slots.
+    #[test]
+    fn rewrites_of_a_held_slot_are_charged_to_the_budgets() {
+        let dir = tmp("rewrite");
+        let acct = "12".repeat(32);
+        let key = |i: usize| format!("haven/self/{acct}/state/{i}");
+        for i in 0..4 {
+            self_reserve(&dir, &key(i), 10, &|_| false).expect("tiny slots are cheap").commit();
+        }
+        let quarter = SELF_STRANGER_BYTES / 4;
+        for i in 0..4 {
+            self_reserve(&dir, &key(i), quarter, &|_| false).expect("four quarters of the budget fit").commit();
+        }
+        // The budget is now used: growing any slot by even a byte is refused, and refusing changes nothing.
+        assert!(self_reserve(&dir, &key(0), quarter + 1, &|_| false).is_none(), "growth past the account budget is refused");
+        assert!(self_reserve(&dir, &key(3), MAX_SELF_BLOB, &|_| false).is_none());
+        // Rewrites that do not grow a slot (or shrink it) always go through, even at the limit.
+        self_reserve(&dir, &key(0), quarter, &|_| false).expect("same size").commit();
+        self_reserve(&dir, &key(0), 5, &|_| false).expect("shrinking").commit();
+        // The freed bytes can be used by another slot's growth, and no more than that.
+        assert!(self_reserve(&dir, &key(1), quarter + (quarter - 5), &|_| false).is_some());
+        assert!(self_reserve(&dir, &key(1), quarter + (quarter - 5) + 1, &|_| false).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The same across many slots: tiny slots each rewritten as large as the per-slot cap allows never
+    /// add up to more than the stranger account budget.
+    #[test]
+    fn many_slots_rewritten_large_stay_inside_the_account_budget() {
+        let dir = tmp("rewrite-cap");
+        let acct = "34".repeat(32);
+        let key = |i: usize| format!("haven/self/{acct}/state/{i}");
+        for i in 0..SELF_STRANGER_KEYS {
+            self_reserve(&dir, &key(i), 1, &|_| false).expect("a tiny slot").commit();
+        }
+        let mut held = SELF_STRANGER_KEYS as u64;
+        for i in 0..SELF_STRANGER_KEYS {
+            if let Some(g) = self_reserve(&dir, &key(i), MAX_SELF_BLOB, &|_| false) {
+                g.commit();
+                held += MAX_SELF_BLOB - 1;
+            }
+        }
+        assert!(held <= SELF_STRANGER_BYTES, "{held} bytes held through rewrites against a {SELF_STRANGER_BYTES} budget");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

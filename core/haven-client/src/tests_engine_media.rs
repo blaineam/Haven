@@ -385,6 +385,7 @@ async fn announced_endpoints_on_private_or_disguised_hosts_are_ignored() {
     assert!(b.prefs.lock().relay_entries.get(R2).is_none_or(|e| e.http_urls.is_empty()), "ignored unless this device already uses that relay");
     // The device that already holds that exact private URL for R2 (typed in by its owner) keeps it.
     b.prefs.lock().ensure_relay_entry(R2, Some("Nas"), false, true);
+    b.prefs.lock().mark_relay_owner_added(R2);
     b.prefs.lock().set_relay_http(R2, vec!["https://192.168.1.50:8443".into()], "tok".into());
     b.ingest_relay_announce(&announce_frame(&a, R2));
     assert_eq!(b.prefs.lock().relay_entries[R2].http_urls, vec!["https://192.168.1.50:8443".to_string()]);
@@ -1699,4 +1700,78 @@ fn the_https_upgrade_needs_a_positive_answer_from_the_relay() {
     assert!(!https_upgrade_verified(&Err(RelayErr::Unreachable), R1));
     assert!(!https_upgrade_verified(&Err(RelayErr::Forbidden), R1));
     assert!(!relay_interface_proves(br#"{"node":7}"#, R1));
+}
+
+/// A relay's own interface document is remote data: an announced relay (one the owner never added)
+/// can only teach public https media/derp addresses and public turn hosts, whatever the document says.
+#[tokio::test]
+async fn a_malicious_relay_interface_document_teaches_nothing_unsafe() {
+    let (_a, b) = pair(120, 121);
+    b.prefs.lock().ensure_relay_entry(R1, Some("Stranger"), false, true);
+    b.prefs.lock().relays.entry(DEFAULT_CIRCLE.to_string()).or_default().push(R1.to_string());
+    let evil = serde_json::json!({
+        "node": R1,
+        "urls": ["http://127.0.0.1:9/x?", "http://169.254.169.254/latest/meta-data/", "https://[::1]:8443", "https://192.168.1.50:8443",
+                 "http://relay.example.org", "https://relay.example.org:22", "https://u@127.0.0.1", "https://relay.example.org:8443"],
+        "token": "t",
+        "derp": "https://10.0.0.1",
+        "turn": ["turn:127.0.0.1:3478", "turn:169.254.169.254", "turn:192.168.1.5:3478", "turns:localhost", "turn:turn.example.org:3478"],
+        "turnUser": "u", "turnPass": "p"
+    });
+    let (urls, _circles) = b.adopt_relay_interface_doc(R1, &evil).expect("one public https url is left");
+    assert_eq!(urls, vec!["https://relay.example.org:8443".to_string()]);
+    {
+        let p = b.prefs.lock();
+        let e = &p.relay_entries[R1];
+        assert_eq!(e.http_urls, vec!["https://relay.example.org:8443".to_string()]);
+        assert_eq!(e.derp_url, "", "a private derp address is dropped");
+        assert_eq!(e.turn_urls, vec!["turn:turn.example.org:3478".to_string()], "only the public turn host survives");
+        assert!(!e.owner_added, "learning an address never makes a relay owner-added");
+    }
+    // Nothing usable at all: nothing is stored.
+    let (_c, d) = pair(122, 123);
+    d.prefs.lock().ensure_relay_entry(R2, None, false, true);
+    let only_bad = serde_json::json!({"node": R2, "urls": ["http://127.0.0.1:9", "https://169.254.169.254", "https://192.168.0.9"], "token": "t", "derp": "http://127.0.0.1", "turn": ["turn:127.0.0.1"]});
+    assert!(d.adopt_relay_interface_doc(R2, &only_bad).is_none());
+    assert!(d.prefs.lock().relay_entries[R2].http_urls.is_empty());
+    // A document naming a different node is not adopted.
+    let other = serde_json::json!({"node": R2, "urls": ["https://relay.example.org"], "token": "t"});
+    assert!(b.adopt_relay_interface_doc(R1, &other).is_none());
+}
+
+/// "Already held" only means something for a relay the owner added. A relay that arrived by
+/// announcement and was later stored does not become owner-trusted, so a private address in a
+/// later announce or document is still refused for it.
+#[tokio::test]
+async fn an_announced_relay_that_is_later_held_is_not_owner_trusted() {
+    let (a, b) = pair(124, 125);
+    {
+        let mut p = a.prefs.lock();
+        p.ensure_relay_entry(R1, Some("Home"), false, true);
+        p.set_relay_added_at(R1, 0);
+        p.set_relay_http(R1, vec!["https://relay.example.org:8443".into()], "tok".into());
+    }
+    b.ingest_relay_announce(&announce_frame(&a, R1)).expect("announce applies");
+    {
+        let p = b.prefs.lock();
+        assert!(!p.relay_owner_added(R1));
+        assert!(p.owner_held_http_urls(R1).is_empty(), "stored from an announce is not owner-held");
+    }
+    // Even if a private URL somehow sits in the entry, it does not make an announce of it acceptable.
+    b.prefs.lock().set_relay_http(R1, vec!["https://192.168.1.50:8443".into()], "tok".into());
+    assert!(b.prefs.lock().owner_held_http_urls(R1).is_empty());
+    {
+        let mut p = a.prefs.lock();
+        p.set_relay_http(R1, vec!["https://192.168.1.50:8443".into()], "tok".into());
+    }
+    b.prefs.lock().relay_entries.get_mut(R1).unwrap().http_urls.clear();
+    b.ingest_relay_announce(&announce_frame(&a, R1));
+    assert!(b.prefs.lock().relay_entries[R1].http_urls.is_empty());
+    // The owner adds a relay themselves: now its LAN address is theirs, and its own document may name LAN addresses but never loopback.
+    b.prefs.lock().mark_relay_owner_added(R2);
+    b.prefs.lock().set_relay_http(R2, vec!["https://192.168.1.50:8443".into()], "tok".into());
+    assert_eq!(b.prefs.lock().owner_held_http_urls(R2), vec!["https://192.168.1.50:8443".to_string()]);
+    let doc = serde_json::json!({"node": R2, "urls": ["http://192.168.1.50:8674", "http://127.0.0.1:8674", "https://169.254.169.254"], "token": "t2"});
+    b.adopt_relay_interface_doc(R2, &doc).expect("the LAN url is kept");
+    assert_eq!(b.prefs.lock().relay_entries[R2].http_urls, vec!["http://192.168.1.50:8674".to_string()]);
 }

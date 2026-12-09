@@ -122,6 +122,29 @@ use haven_p2p::httpauth::{body_digest, transcript, transcript_v2, SCHEME_V1, SCH
 /// [`LEGACY_AUTH_DEFAULT_OFF_FROM`] and the legacy form is then deleted one release later.
 pub const LEGACY_AUTH_DEFAULT_OFF_FROM: &str = "2027-03-01";
 
+/// [`LEGACY_AUTH_DEFAULT_OFF_FROM`] as Unix milliseconds (2027-03-01 00:00:00 UTC).
+pub const LEGACY_AUTH_DEFAULT_OFF_FROM_MS: u64 = 1_803_859_200_000;
+
+/// The default for a relay that nobody configured: ON for a relay that existed before
+/// [`LEGACY_AUTH_DEFAULT_OFF_FROM`] (its members may still run builds that only send the legacy
+/// form), OFF for one created on or after that date, whose members all started on a build that sends
+/// the current form. `created_ms` is when the relay (or the install hosting it) was first set up;
+/// `0` means "before the date" (an install that predates the record). An explicit choice always wins.
+pub fn legacy_auth_default_for(created_ms: u64) -> bool {
+    created_ms < LEGACY_AUTH_DEFAULT_OFF_FROM_MS
+}
+
+/// Decide and apply the legacy-signature setting for a relay this process hosts: an explicit
+/// choice (flag, config file, in-app switch) first, then `HAVEN_RELAY_LEGACY_AUTH`, then the date
+/// rule above. Returns what was applied.
+pub fn apply_legacy_auth_setting(explicit: Option<bool>, created_ms: u64) -> bool {
+    let allowed = explicit
+        .or_else(|| std::env::var("HAVEN_RELAY_LEGACY_AUTH").ok().and_then(|v| parse_legacy_auth(&v)))
+        .unwrap_or_else(|| legacy_auth_default_for(created_ms));
+    set_legacy_auth_allowed(allowed);
+    allowed
+}
+
 /// 0 = never set (consult the environment, else allowed), 1 = allowed, 2 = refused.
 static LEGACY_AUTH_STATE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
@@ -1230,6 +1253,9 @@ fn percent_decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The legacy-auth switch is process-wide; the tests that flip it take turns.
+    static LEGACY_AUTH_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     use crate::blobstore::body_permits;
 
     #[test]
@@ -1267,6 +1293,7 @@ mod tests {
     /// while the operator switch is on.
     #[test]
     fn the_node_id_is_signed_and_the_legacy_form_is_held_to_a_higher_bar() {
+        let _g = LEGACY_AUTH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let nonces: Mutex<NonceCache> = Mutex::new(NonceCache::default());
         let (a, b) = ([1u8; 32], [2u8; 32]);
         let key = "haven/mailbox/fam/x";
@@ -1908,6 +1935,30 @@ mod tests {
     /// The operator switch: a setting parses strictly, an explicit call wins over the environment,
     /// the default stays allowed for this release, and the planned removal date is on record.
     #[test]
+    fn legacy_auth_default_is_off_only_for_relays_created_on_or_after_the_date() {
+        let _g = LEGACY_AUTH_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(legacy_auth_default_for(0), "an install that predates the record keeps it on");
+        assert!(legacy_auth_default_for(LEGACY_AUTH_DEFAULT_OFF_FROM_MS - 1));
+        assert!(!legacy_auth_default_for(LEGACY_AUTH_DEFAULT_OFF_FROM_MS));
+        assert!(!legacy_auth_default_for(LEGACY_AUTH_DEFAULT_OFF_FROM_MS + 86_400_000 * 400));
+        std::env::remove_var("HAVEN_RELAY_LEGACY_AUTH");
+        // Nothing chosen: the date rule decides.
+        assert!(apply_legacy_auth_setting(None, 5));
+        assert!(legacy_auth_allowed());
+        assert!(!apply_legacy_auth_setting(None, LEGACY_AUTH_DEFAULT_OFF_FROM_MS + 1));
+        assert!(!legacy_auth_allowed());
+        // An explicit choice beats the date, either way.
+        assert!(apply_legacy_auth_setting(Some(true), LEGACY_AUTH_DEFAULT_OFF_FROM_MS + 1));
+        assert!(!apply_legacy_auth_setting(Some(false), 5));
+        // The environment beats the date but not an explicit choice.
+        std::env::set_var("HAVEN_RELAY_LEGACY_AUTH", "off");
+        assert!(!apply_legacy_auth_setting(None, 5));
+        assert!(apply_legacy_auth_setting(Some(true), 5));
+        std::env::remove_var("HAVEN_RELAY_LEGACY_AUTH");
+        set_legacy_auth_allowed(true);
+    }
+
+    #[test]
     fn legacy_auth_switch_parses_and_defaults_on() {
         assert_eq!(parse_legacy_auth("0"), Some(false));
         assert_eq!(parse_legacy_auth(" OFF "), Some(false));
@@ -1918,6 +1969,10 @@ mod tests {
         assert_eq!(parse_legacy_auth("maybe"), None);
         // `YYYY-MM-DD`, and in the future of this release (2.3.2).
         assert_eq!(LEGACY_AUTH_DEFAULT_OFF_FROM.len(), 10);
+        // The millisecond constant is exactly the date constant (2027-03-01T00:00:00Z).
+        assert_eq!(LEGACY_AUTH_DEFAULT_OFF_FROM_MS, 1_803_859_200_000);
+        assert_eq!(LEGACY_AUTH_DEFAULT_OFF_FROM_MS / 86_400_000, 20_878, "20,878 days after 1970-01-01");
+        assert_eq!(LEGACY_AUTH_DEFAULT_OFF_FROM_MS % 86_400_000, 0);
         assert!(LEGACY_AUTH_DEFAULT_OFF_FROM > "2026-12-08");
     }
 }

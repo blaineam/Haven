@@ -118,8 +118,9 @@ fn print_help() {
          --derp                    force-enable embedded iroh-relay (default on for --local)\n  \
          --no-derp                 disable embedded DERP (n0 remains the only NAT fallback)\n  \
          --derp-open               let ANY node id use DERP and the call hairpin (default: circle members only)\n  \
-         --legacy-auth on|off      accept the older node-id-free request signature (default on; turn\n  \
-                                   off once every member has updated; env HAVEN_RELAY_LEGACY_AUTH)\n  \
+         --legacy-auth on|off      accept the older node-id-free request signature (default: on for a\n  \
+                                   relay set up before 2027-03-01, off for one set up on or after;\n  \
+                                   env HAVEN_RELAY_LEGACY_AUTH)\n  \
          --derp-bind <addr>        local iroh-relay bind (default 127.0.0.1:3340)\n  \
          --derp-url <https://…>    public HTTPS URL for DERP (defaults to media front-door URL)\n  \
          PATH PROXY (default ON with HTTP — one origin routes by path):\n  \

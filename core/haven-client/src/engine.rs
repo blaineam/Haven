@@ -834,6 +834,33 @@ fn http_put_timeout(len: usize) -> std::time::Duration {
     std::time::Duration::from_secs(30 + (len as u64) / (128 * 1024))
 }
 
+/// The addresses a relay's interface document may teach, each judged by the shared predicate
+/// (`haven_p2p::relayurl`): media `urls`, the `derp` endpoint and the `turn` URLs.
+/// `owner_added` decides how much of a private network is trusted.
+pub(crate) fn vet_interface_document(v: &serde_json::Value, owner_added: bool) -> (Vec<String>, Option<String>, Vec<String>) {
+    let urls: Vec<String> = v["urls"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|u| u.as_str())
+                .map(str::trim)
+                .filter(|u| haven_p2p::relayurl::interface_url_ok(u, owner_added))
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let derp = v["derp"]
+        .as_str()
+        .map(|d| d.trim().trim_end_matches('/'))
+        .filter(|d| haven_p2p::relayurl::interface_derp_ok(d, owner_added))
+        .map(str::to_string);
+    let turn: Vec<String> = crate::net::parse_turn_urls(&v["turn"])
+        .into_iter()
+        .filter(|u| haven_p2p::relayurl::interface_turn_ok(u, owner_added))
+        .collect();
+    (urls, derp, turn)
+}
+
 /// The engine's shared HTTP client. Per-request ceilings live on each relay request (above); the
 /// client adds TCP keepalive so a half-open socket to a vanished relay is noticed by the kernel,
 /// and a short idle-pool lifetime so a pooled keep-alive connection to a relay whose front door
@@ -846,6 +873,10 @@ fn engine_http_client() -> reqwest::Client {
     #[cfg(not(target_arch = "wasm32"))]
     let builder = reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(4))
+        // Names are resolved by us and answers pointing at loopback / the LAN / metadata addresses
+        // are dropped (owner-added relays excepted); redirects may not leave for such a host.
+        .dns_resolver(crate::relaydns::resolver())
+        .redirect(crate::relaydns::redirect_policy())
         .tcp_keepalive(std::time::Duration::from_secs(30))
         .pool_idle_timeout(std::time::Duration::from_secs(30));
     builder.build().unwrap_or_default()
@@ -1138,7 +1169,11 @@ impl Engine {
             path_routed: StdMutex::new(false),
             turn_server: StdMutex::new(None),
             hosting: StdMutex::new(HostingOptions::default()),
-            prefs: StdMutex::new(prefs),
+            prefs: {
+                #[cfg(not(target_arch = "wasm32"))]
+                crate::relaydns::set_owner_hosts(prefs.owner_relay_hosts());
+                StdMutex::new(prefs)
+            },
             dyn_state: StdMutex::new(dyn_state),
             scheduled: StdMutex::new(scheduled),
             post_groups: StdMutex::new(post_groups),
@@ -1277,7 +1312,11 @@ impl Engine {
             path_routed: StdMutex::new(false),
             turn_server: StdMutex::new(None),
             hosting: StdMutex::new(HostingOptions::default()),
-            prefs: StdMutex::new(prefs),
+            prefs: {
+                #[cfg(not(target_arch = "wasm32"))]
+                crate::relaydns::set_owner_hosts(prefs.owner_relay_hosts());
+                StdMutex::new(prefs)
+            },
             dyn_state: StdMutex::new(dyn_state),
             scheduled: StdMutex::new(scheduled),
             post_groups: StdMutex::new(post_groups),
@@ -7287,7 +7326,9 @@ impl Engine {
             // Tailscale relay the owner typed in or scanned is not judged by this check, and other
             // devices reach it over the iroh path). A relay reached over plain http (a home LAN relay)
             // is added directly by the person on that network.
-            let held_urls: Vec<String> = p.relay_entries.get(&node_hex).map(|e| e.http_urls.clone()).unwrap_or_default();
+            // Only a relay the OWNER added counts as "held": a relay that merely arrived in an earlier
+            // announce is never promoted by having been stored.
+            let held_urls: Vec<String> = p.owner_held_http_urls(&node_hex);
             announced_urls.retain(|u| haven_p2p::relayurl::announced_relay_url_ok_given(u, &held_urls));
             if announced_derp.as_deref().is_some_and(|d| !haven_p2p::relayurl::announced_derp_url_ok(d)) {
                 announced_derp = None;
@@ -7409,6 +7450,49 @@ impl Engine {
         }
     }
 
+    /// Apply a relay's self-published interface document. The document is REMOTE data: a relay a
+    /// circle announcement introduced can name anything, so every address (media urls, derp, turn)
+    /// goes through the shared predicate (haven-p2p `relayurl`), judged by who added the relay.
+    /// A relay may only describe ITSELF (`node` must match). Returns the adopted urls and the
+    /// circles that use the relay, or `None` when nothing usable was in the document.
+    pub(crate) fn adopt_relay_interface_doc(self: &Arc<Self>, lower: &str, v: &serde_json::Value) -> Option<(Vec<String>, Vec<String>)> {
+        if v["node"].as_str().unwrap_or_default().trim().to_lowercase() != lower {
+            return None;
+        }
+        let owner_added = self.prefs.lock().relay_owner_added(lower);
+        let (urls, derp, turn) = vet_interface_document(v, owner_added);
+        let token = v["token"].as_str().unwrap_or_default().to_string();
+        if urls.is_empty() || token.is_empty() {
+            return None;
+        }
+        let turn_user = v["turnUser"].as_str().unwrap_or_default().to_string();
+        let turn_pass = v["turnPass"].as_str().unwrap_or_default().to_string();
+        log::info!(
+            "relay interface {}: learned {} url(s) over iroh — adopting + re-announcing",
+            &lower.chars().take(10).collect::<String>(),
+            urls.len()
+        );
+        let circles: Vec<String> = {
+            let mut p = self.prefs.lock();
+            if p.set_relay_http(lower, urls.clone(), token) {
+                self.roster_on_new_interface(lower);
+            }
+            if let Some(d) = &derp {
+                p.set_relay_derp(lower, d);
+            }
+            if !turn.is_empty() {
+                p.set_relay_turn(lower, turn, &turn_user, &turn_pass);
+            }
+            let _ = p.save(&self.paths);
+            p.relays
+                .iter()
+                .filter(|(_, list)| list.iter().any(|h| h == lower))
+                .map(|(cid, _)| cid.clone())
+                .collect()
+        };
+        Some((urls, circles))
+    }
+
     fn refresh_relay_interface_if_needed(self: &Arc<Self>, node_hex: &str, force: bool) {
         let lower = node_hex.to_lowercase();
         // Only when we hold no usable HTTP interface, or every URL we hold is in its bad window.
@@ -7437,58 +7521,7 @@ impl Engine {
         crate::rt::spawn(async move {
             let Some(data) = me.fetch_relay_interface_doc(&lower).await else { return };
             let Ok(v) = serde_json::from_slice::<serde_json::Value>(&data) else { return };
-            // A relay may only describe ITSELF — the key is served from its own store, but never
-            // adopt a doc whose node field disagrees with who we asked.
-            if v["node"].as_str().unwrap_or_default().trim().to_lowercase() != lower {
-                return;
-            }
-            let urls: Vec<String> = v["urls"]
-                .as_array()
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|u| u.as_str())
-                        .filter(|u| u.starts_with("http"))
-                        .map(|u| u.to_string())
-                        .collect()
-                })
-                .unwrap_or_default();
-            let token = v["token"].as_str().unwrap_or_default().to_string();
-            if urls.is_empty() || token.is_empty() {
-                return;
-            }
-            let mut derp: Option<String> = None;
-            if let Some(d) = v["derp"].as_str() {
-                let d = d.trim().trim_end_matches('/');
-                if d.starts_with("http") {
-                    derp = Some(d.to_string());
-                }
-            }
-            let turn = crate::net::parse_turn_urls(&v["turn"]);
-            let turn_user = v["turnUser"].as_str().unwrap_or_default().to_string();
-            let turn_pass = v["turnPass"].as_str().unwrap_or_default().to_string();
-            log::info!(
-                "relay interface {}: learned {} url(s) over iroh — adopting + re-announcing",
-                &lower.chars().take(10).collect::<String>(),
-                urls.len()
-            );
-            let circles: Vec<String> = {
-                let mut p = me.prefs.lock();
-                if p.set_relay_http(&lower, urls.clone(), token) {
-                    me.roster_on_new_interface(&lower);
-                }
-                if let Some(d) = &derp {
-                    p.set_relay_derp(&lower, d);
-                }
-                if !turn.is_empty() {
-                    p.set_relay_turn(&lower, turn, &turn_user, &turn_pass);
-                }
-                let _ = p.save(&me.paths);
-                p.relays
-                    .iter()
-                    .filter(|(_, list)| list.iter().any(|h| h == &lower))
-                    .map(|(cid, _)| cid.clone())
-                    .collect()
-            };
+            let Some((urls, circles)) = me.adopt_relay_interface_doc(&lower, &v) else { return };
             for u in &urls {
                 me.clear_http_url_bad(u);
             }
@@ -7591,6 +7624,7 @@ impl Engine {
         let node_hex = handle.node_id_hex();
         *self.relay_host.lock() = Some(handle.clone());
         self.dyn_state.lock().hosting = true;
+        self.apply_hosted_relay_legacy_auth();
         // Lock the mailbox to circle members before announcing it (audit transport-F4).
         self.authorize_membership();
         // Plain-HTTP media interface — the DEFAULT cross-NAT media transport (the iroh blob ALPN
@@ -7600,6 +7634,38 @@ impl Engine {
         self.adopt_relay(node_hex.clone()).await;
         self.emit_changed();
         Ok(node_hex)
+    }
+
+    /// The legacy request-signature setting of the relay this device hosts: the owner's explicit
+    /// choice (see [`Self::set_hosted_relay_legacy_auth`]), else `HAVEN_RELAY_LEGACY_AUTH`, else the
+    /// dated default (on for an install that existed before 2027-03-01, off for one created after).
+    /// Returns whether the legacy signature is accepted.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn apply_hosted_relay_legacy_auth(&self) -> bool {
+        let (explicit, installed) = {
+            let p = self.prefs.lock();
+            (p.hosted_relay_legacy_auth, p.dm_read_seeded_at)
+        };
+        haven_net::httprelay::apply_legacy_auth_setting(explicit, installed)
+    }
+
+    /// The owner's switch for the legacy request signature on the relay this device hosts:
+    /// `Some(false)` refuses it, `Some(true)` accepts it, `None` goes back to the default. Applies at
+    /// once and is remembered.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_hosted_relay_legacy_auth(&self, choice: Option<bool>) -> bool {
+        {
+            let mut p = self.prefs.lock();
+            p.hosted_relay_legacy_auth = choice;
+            let _ = p.save(&self.paths);
+        }
+        self.apply_hosted_relay_legacy_auth()
+    }
+
+    /// `(accepted now, the owner's explicit choice)` for the hosted relay's legacy request signature.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn hosted_relay_legacy_auth(&self) -> (bool, Option<bool>) {
+        (haven_net::httprelay::legacy_auth_allowed(), self.prefs.lock().hosted_relay_legacy_auth)
     }
 
     /// Serve the hosted relay's store over HTTP and record our URLs+token on our own RelayEntry so
@@ -7792,6 +7858,7 @@ impl Engine {
             return;
         }
         let mut p = self.prefs.lock();
+        p.mark_relay_owner_added(node_hex);
         let mut changed = if !urls.is_empty() {
             p.set_relay_http(node_hex, urls.clone(), token.clone())
         } else {
@@ -8222,7 +8289,13 @@ impl Engine {
     /// node is already running, schedules a debounced soft rebind so the next bind uses Haven
     /// RelayMap without requiring a full app restart.
     pub fn refresh_haven_fabric(self: &Arc<Self>) {
-        let urls = self.prefs.lock().all_derp_urls();
+        let urls = {
+            let p = self.prefs.lock();
+            // Keep the connect-time DNS guard's list of owner-added hosts current.
+            #[cfg(not(target_arch = "wasm32"))]
+            crate::relaydns::set_owner_hosts(p.owner_relay_hosts());
+            p.all_derp_urls()
+        };
         crate::net::apply_derp_urls(urls.clone());
         let target = if crate::net::haven_fabric_active() {
             crate::net::active_derp_urls()
@@ -8452,6 +8525,7 @@ impl Engine {
         if !urls.is_empty() && !token.is_empty() {
             let path_routed = *self.path_routed.lock();
             let mut p = self.prefs.lock();
+            p.mark_relay_owner_added(&node_hex);
             let mut changed = p.set_relay_http(&node_hex, urls.clone(), token);
             // Path-proxy single origin: keep DERP on the same public URL.
             if path_routed {
@@ -8833,15 +8907,16 @@ impl Engine {
                 if p.suppressed_relays.contains(&node) || p.relay_forgotten_at_ms(&node) > 0 {
                     continue;
                 }
-                let urls: Vec<String> = v["urls"]
-                    .as_array()
-                    .map(|a| a.iter().filter_map(|u| u.as_str()).filter(|u| u.starts_with("http")).map(str::to_string).collect())
-                    .unwrap_or_default();
+                // Signed by my own account, so the owner's relays: LAN and tailnet addresses are fine,
+                // loopback / metadata / malformed ones are not.
+                let (urls, derp37, _turn) = vet_interface_document(v, true);
                 let token = v["token"].as_str().unwrap_or_default().to_string();
                 if !urls.is_empty() {
+                    p.mark_relay_owner_added(&node);
                     changed |= p.set_relay_http(&node, urls, token);
                 }
-                if let Some(d) = v["derp"].as_str().map(|d| d.trim().trim_end_matches('/')).filter(|d| d.starts_with("http")) {
+                if let Some(d) = derp37.as_deref() {
+                    p.mark_relay_owner_added(&node);
                     changed |= p.set_relay_derp(&node, d);
                 }
                 // Only the circles the sender says this relay serves, and only ones held here. A
@@ -9381,6 +9456,7 @@ impl Engine {
             let mut p = self.prefs.lock();
             p.relay_clear_forget(&hex);        // explicit adoption clears the deletion stamp + records re-add
             p.ensure_relay_entry(&hex, None, false, true);
+            p.mark_relay_owner_added(&hex);    // the owner typed / scanned it: their relay, their network
             p.set_relay_added_at(&hex, 0);     // fresh adoption stamp = now()
             if !urls.is_empty() && !token.is_empty() {
                 p.set_relay_http(&hex, urls, token);
@@ -14748,8 +14824,12 @@ impl Engine {
                 if !fresh || pass.is_empty() {
                     continue;
                 }
-                let published = crate::net::parse_turn_urls(&v["turn"]);
                 let mut p = me.prefs.lock();
+                let owner_added = p.relay_owner_added(&lower);
+                let published: Vec<String> = crate::net::parse_turn_urls(&v["turn"])
+                    .into_iter()
+                    .filter(|u| haven_p2p::relayurl::interface_turn_ok(u, owner_added))
+                    .collect();
                 let urls = if published.is_empty() {
                     p.relay_entries.get(&lower).map(|e| e.turn_urls.clone()).unwrap_or_default()
                 } else {

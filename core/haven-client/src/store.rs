@@ -181,6 +181,18 @@ pub struct RelayEntry {
     /// TURN password (long-lived secret from the relay). Travels only inside sealed announces.
     #[serde(default)]
     pub turn_pass: String,
+    /// True when the OWNER added this relay: typed or scanned it, hosted it on this device, or it
+    /// arrived in a frame signed by their own account. False when only a circle announcement
+    /// introduced it. Only an owner-added relay may be reached at a private / tailnet address or
+    /// describe itself at one; an announced relay is judged by the public-https predicate every
+    /// time, so being "already held" never promotes it. Entries saved before this field existed
+    /// keep what they had (true): they predate the predicate being applied to remote documents.
+    #[serde(default = "owner_added_legacy")]
+    pub owner_added: bool,
+}
+
+fn owner_added_legacy() -> bool {
+    true
 }
 
 /// A deleted relay, kept just long enough to undo the deletion (see `Prefs::erased_relays`).
@@ -408,6 +420,11 @@ pub struct Prefs {
     /// change it. See `docs/WEB-PARITY.md` § "What the web client trusts".
     #[serde(default)]
     pub relay_web_access: bool,
+    /// The owner's explicit choice about the legacy (node-id-free) request signature on the relay
+    /// THIS device hosts: `Some(false)` refuses it, `Some(true)` keeps accepting it, `None` follows
+    /// the default (on for an install that existed before 2027-03-01, off for one created after).
+    #[serde(default)]
+    pub hosted_relay_legacy_auth: Option<bool>,
     /// Local notification preview detail: "full" | "private" | "minimal" (Apple/Android parity).
     #[serde(default)]
     pub notification_detail: Option<String>,
@@ -944,6 +961,8 @@ impl Prefs {
                         turn_urls: Vec::new(),
                         turn_user: String::new(),
                         turn_pass: String::new(),
+                        // Known only because a circle lists it: not owner-added until the owner says so.
+                        owner_added: false,
                         hex,
                     },
                 );
@@ -1161,10 +1180,47 @@ impl Prefs {
                         turn_urls: Vec::new(),
                         turn_user: String::new(),
                         turn_pass: String::new(),
+                        owner_added: false,
                     },
                 );
             }
         }
+    }
+
+    /// The owner added this relay themselves (typed, scanned, pinned, hosted here, or described by a
+    /// frame signed by their own account). See [`RelayEntry::owner_added`].
+    pub fn mark_relay_owner_added(&mut self, hex: &str) {
+        self.ensure_relay_entry(hex, None, hex.starts_with("s3:"), false);
+        if let Some(e) = self.relay_entries.get_mut(hex) {
+            e.owner_added = true;
+        }
+    }
+
+    /// True for a relay the owner added. A relay with no entry is not owner-added.
+    pub fn relay_owner_added(&self, hex: &str) -> bool {
+        self.relay_entries.get(hex).is_some_and(|e| e.owner_added)
+    }
+
+    /// The URLs a circle announcement may treat as "already held": only the owner's own relays count.
+    pub fn owner_held_http_urls(&self, hex: &str) -> Vec<String> {
+        match self.relay_entries.get(hex) {
+            Some(e) if e.owner_added => e.http_urls.clone(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Hosts the owner added whose DNS answers may land on a private or tailnet address
+    /// (see `haven_p2p::relayurl::dns_answer_ok`).
+    pub fn owner_relay_hosts(&self) -> std::collections::HashSet<String> {
+        let mut out = std::collections::HashSet::new();
+        for e in self.relay_entries.values().filter(|e| e.owner_added) {
+            for u in e.http_urls.iter().chain(std::iter::once(&e.derp_url)) {
+                if let Some(p) = haven_p2p::relayurl::parse_url(u) {
+                    out.insert(p.host);
+                }
+            }
+        }
+        out
     }
 
     /// Record a relay's plain-HTTP media interface (from our own host start or a sealed announce).

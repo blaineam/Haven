@@ -126,6 +126,7 @@ fn unix_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
+#[derive(Clone)]
 struct Join {
     session: String,
     peer: String,
@@ -279,8 +280,11 @@ pub async fn handle_hairpin(
         bail!("self join");
     }
     // Members only: a valid signature by `peer`'s node key, and `peer` is served by this relay. The
-    // refusal is the same whichever half failed, and nothing about it is kept.
-    if !matches!(gate, Gate::Open) && !(verify_join(&Join { peer: peer.clone(), ..joined }, unix_now()) && gate.allows(&peer)) {
+    // refusal is the same whichever half failed, and nothing about it is kept. Under `--derp-open`
+    // the gate lets anyone park a slot, but the signature is still checked: it is what lets a join
+    // REPLACE a socket parked by the same member (below).
+    let proved = verify_join(&Join { peer: peer.clone(), ..joined }, unix_now());
+    if !matches!(gate, Gate::Open) && !(proved && gate.allows(&peer)) {
         let _ = send_ws_text(&mut client, r#"{"ok":false,"err":"members only"}"#).await;
         let _ = send_ws_close(&mut client).await;
         bail!("not a member");
@@ -308,7 +312,20 @@ pub async fn handle_hairpin(
             // replaces the parked one at once instead of being refused until the old one times out.
             // The signature, timestamp and member checks above are unchanged, so only that member
             // can take over its own slot; the replaced socket is told and closed by its own task.
-            Some(old) if old.peer.eq_ignore_ascii_case(&peer) => drop(old),
+            // Replacing a parked socket always has to PROVE it is that member (signature + fresh
+            // timestamp), even where the gate is open: otherwise anyone naming the session could
+            // evict a member's parked socket. An unproven join is answered as it was before the
+            // replacement existed, and the parked socket stays.
+            Some(old) if old.peer.eq_ignore_ascii_case(&peer) => {
+                if !proved {
+                    map.insert(key, old);
+                    drop(map);
+                    let _ = send_ws_text(&mut client, r#"{"ok":false,"err":"peer mismatch for session"}"#).await;
+                    let _ = send_ws_close(&mut client).await;
+                    bail!("unproven re-join");
+                }
+                drop(old)
+            }
             Some(waiting) => {
                 // Second peer must be the first peer's `remote`.
                 if !waiting.peer.eq_ignore_ascii_case(&remote) {
@@ -802,18 +819,52 @@ mod tests {
         b"GET /webrtc/hairpin HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n".to_vec()
     }
 
-    /// Open a client socket against `handle_hairpin` (open gate) and send its join.
-    async fn join(hub: &Arc<HairpinHub>, peer: &str, remote: &str) -> TcpStream {
+    /// A member with a real node key, so its joins carry a valid signature.
+    struct Member {
+        secret: [u8; 32],
+        id: String,
+    }
+    impl Member {
+        fn new(seed: u8) -> Self {
+            let secret = [seed; 32];
+            let vk = ed25519_dalek::SigningKey::from_bytes(&secret).verifying_key();
+            Member { secret, id: data_encoding::HEXLOWER.encode(vk.as_bytes()) }
+        }
+    }
+
+    fn ws_frame(body: &str) -> Vec<u8> {
+        let mut frame = vec![0x81u8];
+        if body.len() < 126 {
+            frame.push(body.len() as u8);
+        } else {
+            frame.push(126);
+            frame.extend_from_slice(&(body.len() as u16).to_be_bytes());
+        }
+        frame.extend_from_slice(body.as_bytes());
+        frame
+    }
+
+    /// Open a client socket against `handle_hairpin` with the given gate and send `body` as its join.
+    async fn join_raw(hub: &Arc<HairpinHub>, gate: Gate, body: String) -> TcpStream {
         let (mut client, server) = tcp_pair().await;
         let hub = hub.clone();
         tokio::spawn(async move {
-            let _ = handle_hairpin(server, &upgrade_head(), hub, "", &Gate::Open).await;
+            let _ = handle_hairpin(server, &upgrade_head(), hub, "", &gate).await;
         });
-        let body = format!(r#"{{"v":1,"session":"s1","peer":"{peer}","remote":"{remote}"}}"#);
-        let mut frame = vec![0x81u8, body.len() as u8];
-        frame.extend_from_slice(body.as_bytes());
-        client.write_all(&frame).await.unwrap();
+        client.write_all(&ws_frame(&body)).await.unwrap();
         client
+    }
+
+    /// A join signed by `me` for `remote`, under an open gate.
+    async fn join(hub: &Arc<HairpinHub>, me: &Member, remote: &Member) -> TcpStream {
+        let ts = unix_now();
+        let sig = join_signature(&me.secret, "s1", &me.id, &remote.id, ts);
+        join_raw(hub, Gate::Open, format!(r#"{{"v":1,"session":"s1","peer":"{}","remote":"{}","ts":{ts},"sig":"{sig}"}}"#, me.id, remote.id)).await
+    }
+
+    /// A join that names `peer` without a valid signature, under an open gate.
+    async fn join_unsigned(hub: &Arc<HairpinHub>, peer: &str, remote: &str) -> TcpStream {
+        join_raw(hub, Gate::Open, format!(r#"{{"v":1,"session":"s1","peer":"{peer}","remote":"{remote}"}}"#)).await
     }
 
     /// The server's next text message on a client socket (skipping the 101 response head).
@@ -836,32 +887,67 @@ mod tests {
     #[tokio::test]
     async fn the_same_member_rejoining_replaces_its_parked_socket_at_once() {
         let hub = Arc::new(HairpinHub::new());
-        let mut first = join(&hub, "aa", "bb").await;
+        let (a, b) = (Member::new(1), Member::new(2));
+        let mut first = join(&hub, &a, &b).await;
         let mut first_head = true;
         assert!(next_text(&mut first, &mut first_head).await.contains("waiting"));
         // The member's socket dropped and re-opened while the old one is still parked: no 90 s wait,
         // no "peer mismatch" for itself.
-        let mut second = join(&hub, "aa", "bb").await;
+        let mut second = join(&hub, &a, &b).await;
         let mut second_head = true;
         assert!(next_text(&mut second, &mut second_head).await.contains("waiting"), "the re-join is accepted");
         assert!(next_text(&mut first, &mut first_head).await.contains("cancelled"), "the replaced socket is told and closed");
         // The old socket's clean-up must not unpark its replacement: the partner pairs with the new one.
-        let mut partner = join(&hub, "bb", "aa").await;
+        let mut partner = join(&hub, &b, &a).await;
         let mut partner_head = true;
         assert!(next_text(&mut partner, &mut partner_head).await.contains("paired"));
         assert!(next_text(&mut second, &mut second_head).await.contains("paired"));
         assert_eq!(hub.inner.lock().await.len(), 0);
     }
 
+    /// Under `--derp-open` anyone may park a slot, but evicting a member's parked socket needs that
+    /// member's signature: a join that only NAMES the member is refused and the parked socket stays.
+    #[tokio::test]
+    async fn an_unsigned_join_cannot_replace_a_parked_socket_even_when_the_gate_is_open() {
+        let hub = Arc::new(HairpinHub::new());
+        let (a, b) = (Member::new(3), Member::new(4));
+        let mut parked = join(&hub, &a, &b).await;
+        let mut parked_head = true;
+        assert!(next_text(&mut parked, &mut parked_head).await.contains("waiting"));
+        // No signature at all.
+        let mut intruder = join_unsigned(&hub, &a.id, &b.id).await;
+        let mut intruder_head = true;
+        assert!(next_text(&mut intruder, &mut intruder_head).await.contains("peer mismatch"));
+        // A signature by a different key (the partner's), naming the member as `peer`.
+        let ts = unix_now();
+        let forged = join_signature(&b.secret, "s1", &a.id, &b.id, ts);
+        let mut forger = join_raw(&hub, Gate::Open, format!(r#"{{"v":1,"session":"s1","peer":"{}","remote":"{}","ts":{ts},"sig":"{forged}"}}"#, a.id, b.id)).await;
+        let mut forger_head = true;
+        assert!(next_text(&mut forger, &mut forger_head).await.contains("peer mismatch"));
+        // A stale timestamp (a captured join replayed outside its window).
+        let old = ts - 4000;
+        let stale = join_signature(&a.secret, "s1", &a.id, &b.id, old);
+        let mut replay = join_raw(&hub, Gate::Open, format!(r#"{{"v":1,"session":"s1","peer":"{}","remote":"{}","ts":{old},"sig":"{stale}"}}"#, a.id, b.id)).await;
+        let mut replay_head = true;
+        assert!(next_text(&mut replay, &mut replay_head).await.contains("peer mismatch"));
+        // The member's parked socket is still the one in the table, and still pairs with its partner.
+        assert_eq!(hub.inner.lock().await.len(), 1);
+        let mut partner = join(&hub, &b, &a).await;
+        let mut partner_head = true;
+        assert!(next_text(&mut partner, &mut partner_head).await.contains("paired"));
+        assert!(next_text(&mut parked, &mut parked_head).await.contains("paired"), "the genuine parked socket was never evicted");
+    }
+
     #[tokio::test]
     async fn a_different_member_leaves_a_parked_slot_alone() {
         let hub = Arc::new(HairpinHub::new());
-        let mut first = join(&hub, "aa", "bb").await;
+        let (a, b, c) = (Member::new(5), Member::new(6), Member::new(7));
+        let mut first = join(&hub, &a, &b).await;
         let mut first_head = true;
         assert!(next_text(&mut first, &mut first_head).await.contains("waiting"));
         // A different member naming the same session and a different remote: its own key, no effect
-        // on aa's parked slot.
-        let mut other = join(&hub, "cc", "bb").await;
+        // on a's parked slot.
+        let mut other = join(&hub, &c, &b).await;
         let mut other_head = true;
         assert!(next_text(&mut other, &mut other_head).await.contains("waiting"));
         assert_eq!(hub.inner.lock().await.len(), 2);

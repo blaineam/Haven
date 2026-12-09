@@ -298,6 +298,82 @@ pub fn announced_turn_url_ok(url: &str) -> bool {
     !p.has_userinfo && announced_port_ok(p.port) && classify_host(&p.host) == HostKind::Public
 }
 
+/// Where an address came from decides how it is judged. A relay the OWNER added (typed, scanned,
+/// pinned, hosted on their own device, or described by a frame signed by their own account) may be
+/// reached at a LAN, Tailscale or `.local` address. A relay that only a circle ANNOUNCEMENT
+/// introduced is never trusted that far, and neither is what such a relay says about itself.
+fn owner_host_ok(p: &ParsedUrl) -> bool {
+    if p.has_userinfo {
+        return false;
+    }
+    let h = p.host.as_str();
+    if h == "localhost" || h.ends_with(".localhost") {
+        return false;
+    }
+    matches!(classify_host(h), HostKind::Public | HostKind::Private | HostKind::Cgnat | HostKind::LocalName)
+}
+
+/// An owner-added relay's own interface may name http or https at any public, private, CGNAT or
+/// local-name host. Loopback, link-local (metadata), multicast, reserved and malformed hosts are
+/// never taken from a document, whoever added the relay.
+pub fn owner_interface_url_ok(url: &str) -> bool {
+    let Some(p) = parse_url(url) else { return false };
+    matches!(p.scheme.as_str(), "http" | "https") && owner_host_ok(&p)
+}
+
+/// As [`owner_interface_url_ok`] for a `turn:` / `turns:` URL.
+pub fn owner_turn_url_ok(url: &str) -> bool {
+    let t = url.trim();
+    let Some((scheme, rest)) = t.split_once(':') else { return false };
+    if !matches!(scheme.to_ascii_lowercase().as_str(), "turn" | "turns") || rest.starts_with("//") {
+        return false;
+    }
+    let rest = rest.split('?').next().unwrap_or("");
+    parse_url(&format!("turn://{rest}")).is_some_and(|p| owner_host_ok(&p))
+}
+
+/// Every address a relay's self-published interface document (or any other remote description of a
+/// relay) may teach. `owner_added` is true only for a relay the owner added themselves.
+pub fn interface_url_ok(url: &str, owner_added: bool) -> bool {
+    if owner_added { owner_interface_url_ok(url) } else { announced_relay_url_ok(url) }
+}
+
+/// DERP endpoint from an interface document.
+pub fn interface_derp_ok(url: &str, owner_added: bool) -> bool {
+    interface_url_ok(url, owner_added)
+}
+
+/// TURN URL from an interface document.
+pub fn interface_turn_ok(url: &str, owner_added: bool) -> bool {
+    if owner_added { owner_turn_url_ok(url) } else { announced_turn_url_ok(url) }
+}
+
+/// What a resolved IP address is.
+pub fn classify_ip(ip: std::net::IpAddr) -> HostKind {
+    match ip {
+        std::net::IpAddr::V4(a) => ipv4_kind(a.octets()),
+        std::net::IpAddr::V6(a) => match a.to_ipv4_mapped() {
+            Some(v4) => ipv4_kind(v4.octets()),
+            None => ipv6_kind(a),
+        },
+    }
+}
+
+/// The connect-time rule for a DNS NAME: may a connection to `name` go to `ip`? A name that
+/// resolves to loopback, link-local (cloud metadata), unspecified, multicast or reserved space is
+/// refused, so a public-looking name cannot be pointed at this machine. A private or CGNAT answer
+/// is allowed only for a name the owner added (a NAS behind split-horizon DNS). The literal name
+/// `localhost` keeps resolving to loopback because an announce can never teach it (see
+/// [`announced_relay_url_ok`]); it is how a developer reaches a relay on the same machine.
+pub fn dns_answer_ok(name: &str, ip: std::net::IpAddr, owner_trusted: bool) -> bool {
+    match classify_ip(ip) {
+        HostKind::Public => true,
+        HostKind::Private | HostKind::Cgnat => owner_trusted,
+        HostKind::Loopback => owner_trusted || name.eq_ignore_ascii_case("localhost"),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -423,5 +499,51 @@ mod tests {
         for h in ["relay.example.org", "8.8.8.8", "192.168.1.5", "10.0.0.1", "100.64.0.1"] {
             assert!(!host_is_loopback_or_linklocal(h), "{h:?}");
         }
+    }
+
+    #[test]
+    fn interface_document_urls_by_provenance() {
+        // An announced relay's document: the public https predicate only.
+        for bad in ["http://127.0.0.1:8080/x?", "http://169.254.169.254/latest", "https://127.0.0.1", "https://[::1]:8443", "http://relay.example.org",
+                    "https://192.168.1.5:8443", "https://10.0.0.1", "https://100.64.0.1", "https://printer.local", "https://relay.example.org@127.0.0.1"] {
+            assert!(!interface_url_ok(bad, false), "announced: {bad}");
+            assert!(!interface_derp_ok(bad, false), "announced derp: {bad}");
+        }
+        assert!(interface_url_ok("https://relay.example.org:8443", false));
+        for bad in ["turn:127.0.0.1:3478", "turn:169.254.169.254", "turn:192.168.1.5:3478", "turns:localhost", "turn:[::1]"] {
+            assert!(!interface_turn_ok(bad, false), "announced turn: {bad}");
+        }
+        assert!(interface_turn_ok("turn:turn.example.org:3478", false));
+        // An owner-added relay may describe itself at LAN / tailnet / local names, never at loopback or metadata.
+        for ok in ["http://192.168.1.5:8674", "https://192.168.1.50:8443", "http://100.101.102.103:8674", "http://nas.local:8674", "https://relay.example.org"] {
+            assert!(interface_url_ok(ok, true), "owner: {ok}");
+        }
+        for bad in ["http://127.0.0.1:8674", "https://localhost", "http://app.localhost", "http://169.254.169.254/", "https://[::1]", "http://0.0.0.0", "http://224.0.0.1",
+                    "http://u@192.168.1.5", "ftp://nas.local", "http://[::ffff:127.0.0.1]"] {
+            assert!(!interface_url_ok(bad, true), "owner: {bad}");
+        }
+        assert!(interface_turn_ok("turn:192.168.1.5:3478", true));
+        for bad in ["turn:127.0.0.1", "turn:169.254.169.254:3478", "turn:localhost:3478", "stun:192.168.1.5"] {
+            assert!(!interface_turn_ok(bad, true), "owner turn: {bad}");
+        }
+    }
+
+    #[test]
+    fn dns_answers_are_checked_at_connect_time() {
+        use std::net::IpAddr;
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        // A public-looking name must not lead to this machine, the LAN, or a metadata address.
+        for bad in ["127.0.0.1", "::1", "169.254.169.254", "0.0.0.0", "224.0.0.1", "10.0.0.5", "192.168.1.9", "100.100.100.200", "fd00::1", "fe80::1", "::ffff:127.0.0.1", "::ffff:10.0.0.1", "64:ff9b::7f00:1"] {
+            assert!(!dns_answer_ok("relay.example.org", ip(bad), false), "{bad}");
+        }
+        assert!(dns_answer_ok("relay.example.org", ip("8.8.8.8"), false));
+        assert!(dns_answer_ok("relay.example.org", ip("2606:4700:4700::1111"), false));
+        // An owner-added name may resolve to the LAN or tailnet, never to metadata, multicast or reserved space.
+        assert!(dns_answer_ok("nas.example.org", ip("192.168.1.9"), true));
+        assert!(dns_answer_ok("nas.example.org", ip("100.64.1.1"), true));
+        assert!(!dns_answer_ok("nas.example.org", ip("169.254.169.254"), true));
+        assert!(!dns_answer_ok("nas.example.org", ip("224.0.0.1"), true));
+        assert!(dns_answer_ok("localhost", ip("127.0.0.1"), false));
+        assert!(!dns_answer_ok("relay.example.org", ip("127.0.0.1"), false));
     }
 }

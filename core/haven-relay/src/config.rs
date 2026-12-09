@@ -82,10 +82,10 @@ pub struct Config {
     /// members and their devices may use them). `--derp-open` / `HAVEN_RELAY_DERP_OPEN=1` /
     /// `"derp_open": true`.
     pub derp_open: bool,
-    /// Accept the legacy (`Haven`, node-id-free) request signature. Default true through 2.3.x (apps
-    /// already in the field); `--legacy-auth off` / `HAVEN_RELAY_LEGACY_AUTH=0` / `"legacy_auth": false`
-    /// refuses it once every member has updated. Planned default-off date:
-    /// `haven_net::httprelay::LEGACY_AUTH_DEFAULT_OFF_FROM`.
+    /// Accept the legacy (`Haven`, node-id-free) request signature. `--legacy-auth on|off` /
+    /// `HAVEN_RELAY_LEGACY_AUTH` / `"legacy_auth"` decide when set. Otherwise it is on for a relay
+    /// set up before `haven_net::httprelay::LEGACY_AUTH_DEFAULT_OFF_FROM` (2027-03-01; members on
+    /// older apps may still need it) and off for a relay first set up on or after that date.
     pub legacy_auth: bool,
     /// Local bind for iroh-relay HTTP (TLS off — front door terminates). Default 127.0.0.1:3340.
     pub derp_bind: String,
@@ -356,7 +356,7 @@ impl Config {
             matches!(backend, StoreBackend::Local)
         };
         let derp_open = derp_open_from(args.iter().any(|a| a == "--derp-open"), process_env("HAVEN_RELAY_DERP_OPEN"));
-        let legacy_auth = legacy_auth_from(arg_value(args, "--legacy-auth"), process_env("HAVEN_RELAY_LEGACY_AUTH"), None)?;
+        let legacy_auth_choice = legacy_auth_from(arg_value(args, "--legacy-auth"), process_env("HAVEN_RELAY_LEGACY_AUTH"), None)?;
         let derp_bind =
             arg_value(args, "--derp-bind").unwrap_or_else(|| "127.0.0.1:3340".to_string());
         let derp_url = arg_value(args, "--derp-url");
@@ -402,6 +402,7 @@ impl Config {
         )?;
 
         let seed = load_or_create_seed(&data_dir)?;
+        let legacy_auth = legacy_auth_resolved(legacy_auth_choice, relay_created_ms(&data_dir));
         let http_token = load_or_create_http_token(&data_dir)?;
         let turn_token = load_or_create_turn_token(&data_dir)?;
         Ok(Self {
@@ -422,6 +423,8 @@ impl Config {
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(default_data_dir()));
         let seed = load_or_create_seed(&data_dir)?;
+        let legacy_auth_choice = legacy_auth_from(None, process_env("HAVEN_RELAY_LEGACY_AUTH"), fc.legacy_auth)?;
+        let legacy_auth = legacy_auth_resolved(legacy_auth_choice, relay_created_ms(&data_dir));
 
         let backend = match (fc.rclone_remote, fc.storage.as_deref()) {
             (Some(remote), _) => StoreBackend::Rclone { remote },
@@ -450,7 +453,6 @@ impl Config {
         )?;
         let derp_enabled = fc.derp.unwrap_or(matches!(&backend, StoreBackend::Local));
         let derp_open = derp_open_from(fc.derp_open.unwrap_or(false), process_env("HAVEN_RELAY_DERP_OPEN"));
-        let legacy_auth = legacy_auth_from(None, process_env("HAVEN_RELAY_LEGACY_AUTH"), fc.legacy_auth)?;
         let derp_bind = fc.derp_bind.unwrap_or_else(|| "127.0.0.1:3340".to_string());
         let derp_url = fc.derp_url.filter(|u| !u.trim().is_empty());
         let proxy_bind = match fc.proxy_bind.as_deref() {
@@ -793,18 +795,35 @@ fn derp_open_from(flag: bool, env: Option<String>) -> bool {
     flag || env.is_some_and(|v| matches!(v.trim(), "1" | "true" | "yes"))
 }
 
-/// Whether the legacy request signature is accepted: the flag wins, then the environment, then the
-/// config file, else allowed. A value that is not on/off is an error (a typo must not silently keep
-/// the weaker form on).
-fn legacy_auth_from(flag: Option<String>, env: Option<String>, file: Option<bool>) -> Result<bool> {
+/// The operator's explicit choice about the legacy request signature, if there is one: the flag
+/// wins, then the environment, then the config file. A value that is not on/off is an error (a typo
+/// must not silently keep the weaker form on). `None` = nothing chosen (see [`legacy_auth_resolved`]).
+fn legacy_auth_from(flag: Option<String>, env: Option<String>, file: Option<bool>) -> Result<Option<bool>> {
     for v in [flag, env].into_iter().flatten() {
         if v.trim().is_empty() {
             continue;
         }
         return haven_net::httprelay::parse_legacy_auth(&v)
+            .map(Some)
             .ok_or_else(|| anyhow!("--legacy-auth / HAVEN_RELAY_LEGACY_AUTH takes on or off (got {v:?})"));
     }
-    Ok(file.unwrap_or(true))
+    Ok(file)
+}
+
+/// The setting in force: the operator's choice, else the dated default (on for a relay set up before
+/// 2027-03-01, off for one set up on or after it).
+fn legacy_auth_resolved(choice: Option<bool>, created_ms: u64) -> bool {
+    choice.unwrap_or_else(|| haven_net::httprelay::legacy_auth_default_for(created_ms))
+}
+
+/// When this relay was first set up, from its identity file (`0` when unknown, which counts as
+/// "before the date": a relay seeded from the environment has no file, and an older one has no record).
+fn relay_created_ms(data_dir: &Path) -> u64 {
+    let meta = std::fs::metadata(data_dir.join("identity.json")).ok();
+    meta.and_then(|m| m.created().or_else(|_| m.modified()).ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 fn decode_hex32(s: &str) -> Result<[u8; 32]> {
@@ -834,14 +853,36 @@ mod tests {
     }
 
     #[test]
-    fn legacy_auth_is_on_by_default_and_the_operator_can_turn_it_off() {
-        assert!(legacy_auth_from(None, None, None).unwrap());
-        assert!(!legacy_auth_from(Some("off".into()), None, None).unwrap());
-        assert!(!legacy_auth_from(None, Some("0".into()), None).unwrap());
-        assert!(!legacy_auth_from(None, None, Some(false)).unwrap());
-        assert!(legacy_auth_from(Some("on".into()), Some("0".into()), Some(false)).unwrap(), "the flag wins");
-        assert!(!legacy_auth_from(None, Some("off".into()), Some(true)).unwrap(), "the environment beats the file");
+    fn legacy_auth_follows_the_operator_and_otherwise_the_dated_default() {
+        use haven_net::httprelay::LEGACY_AUTH_DEFAULT_OFF_FROM_MS as CUTOFF;
+        assert_eq!(legacy_auth_from(None, None, None).unwrap(), None, "nothing chosen");
+        assert_eq!(legacy_auth_from(Some("off".into()), None, None).unwrap(), Some(false));
+        assert_eq!(legacy_auth_from(None, Some("0".into()), None).unwrap(), Some(false));
+        assert_eq!(legacy_auth_from(None, None, Some(false)).unwrap(), Some(false));
+        assert_eq!(legacy_auth_from(Some("on".into()), Some("0".into()), Some(false)).unwrap(), Some(true), "the flag wins");
+        assert_eq!(legacy_auth_from(None, Some("off".into()), Some(true)).unwrap(), Some(false), "the environment beats the file");
         assert!(legacy_auth_from(Some("maybe".into()), None, None).is_err(), "a typo is an error, not a silent default");
+        // Nothing chosen: on for a relay set up before the date (or of unknown age), off from the date on.
+        assert!(legacy_auth_resolved(None, 0));
+        assert!(legacy_auth_resolved(None, CUTOFF - 1));
+        assert!(!legacy_auth_resolved(None, CUTOFF));
+        assert!(!legacy_auth_resolved(None, CUTOFF + 1));
+        // An explicit choice beats the date either way.
+        assert!(legacy_auth_resolved(Some(true), CUTOFF + 1));
+        assert!(!legacy_auth_resolved(Some(false), 0));
+    }
+
+    #[test]
+    fn a_relays_age_comes_from_its_identity_file() {
+        let dir = std::env::temp_dir().join(format!("haven-relay-age-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(relay_created_ms(&dir), 0, "no identity file: unknown, counts as before the date");
+        std::fs::write(dir.join("identity.json"), b"{}").unwrap();
+        let made = relay_created_ms(&dir);
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        assert!(made > 0 && made.abs_diff(now) < 60_000, "a file just written is new");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

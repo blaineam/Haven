@@ -937,6 +937,26 @@ private fun RelaysHubCard(context: android.content.Context) {
                     checkedThumbColor = Color.White, checkedTrackColor = HavenTheme.pink),
             )
         }
+        // The older request signature on the relay this phone hosts: the owner's switch.
+        Spacer(Modifier.height(12.dp))
+        var legacyAuth by remember { mutableStateOf(HavenNet.hostedRelayLegacyAuth()) }
+        Text(stringResource(R.string.settings_legacy_sig_title), color = HavenTheme.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+        Spacer(Modifier.height(2.dp))
+        Text(stringResource(R.string.settings_legacy_sig_desc), color = HavenTheme.textSecondary, fontSize = 11.sp)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.settings_legacy_sig_on), color = HavenTheme.textPrimary, fontSize = 14.sp, modifier = Modifier.weight(1f))
+            androidx.compose.material3.Switch(
+                checked = legacyAuth.first,
+                onCheckedChange = { on -> HavenNet.setHostedRelayLegacyAuth(on); legacyAuth = HavenNet.hostedRelayLegacyAuth() },
+                colors = androidx.compose.material3.SwitchDefaults.colors(
+                    checkedThumbColor = Color.White, checkedTrackColor = HavenTheme.pink),
+            )
+        }
+        if (legacyAuth.second != null) {
+            TextButton(onClick = { HavenNet.setHostedRelayLegacyAuth(null); legacyAuth = HavenNet.hostedRelayLegacyAuth() }) {
+                Text(stringResource(R.string.settings_legacy_sig_default), color = HavenTheme.pink, fontSize = 13.sp)
+            }
+        }
         // How much of your circles' media this phone is willing to hold, and for how long.
         // Volunteering a device shouldn't mean volunteering the whole disk.
         if (hosting) {

@@ -975,4 +975,8 @@ Tout ce que vous publiez est chiffré de bout en bout pour votre cercle.</string
     <string name="settings_about">À propos</string>
     <string name="licenses_title">Licences open source</string>
     <string name="licenses_intro">Haven est construit avec des logiciels open source. L’avis de droit d’auteur et le texte de licence de chaque projet figurent ci-dessous. Le code source de Haven lui-même est disponible dans son dépôt public.</string>
+    <string name="settings_legacy_sig_title">Anciennes signatures de requête</string>
+    <string name="settings_legacy_sig_on">Accepter les anciennes signatures de requête</string>
+    <string name="settings_legacy_sig_desc">Les personnes qui utilisent une ancienne version de Haven signent leurs requêtes vers un relay que vous hébergez à l’ancienne, de façon plus faible. Laissez cette option activée jusqu’à ce que tout le monde dans vos cercles ait mis à jour. Elle est désactivée au départ pour Haven lancé pour la première fois à partir du 1er mars 2027.</string>
+    <string name="settings_legacy_sig_default">Utiliser la valeur par défaut</string>
 </resources>

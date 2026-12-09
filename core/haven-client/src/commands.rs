@@ -789,6 +789,17 @@ pub struct CircleWebAccessDto {
     pub this_is_web: bool,
 }
 
+/// The legacy request-signature switch of the relay THIS device hosts.
+#[derive(Serialize)]
+pub struct LegacyAuthDto {
+    /// This build can host a relay at all (a browser tab cannot).
+    pub available: bool,
+    /// Whether the older request signature is accepted right now (the owner's choice, else the default).
+    pub accepted: bool,
+    /// The owner's explicit choice; `None` = they never touched the switch (the default decides).
+    pub explicit: Option<bool>,
+}
+
 #[derive(Serialize)]
 pub struct WebAccessDto {
     /// This build ships the web client, so its relay CAN serve it.
@@ -1992,6 +2003,34 @@ pub fn relay_web_access(engine: Eng) -> WebAccessDto {
 /// Turn web access on or off. Takes effect the next time hosting starts.
 pub fn set_relay_web_access(engine: Eng, on: bool) {
     engine.set_relay_web_access(on);
+}
+
+/// Does the relay this device hosts accept the older (node-id-free) request signature?
+pub fn hosted_relay_legacy_auth(engine: Eng) -> LegacyAuthDto {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let accepted = engine.apply_hosted_relay_legacy_auth();
+        LegacyAuthDto { available: true, accepted, explicit: engine.hosted_relay_legacy_auth().1 }
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = engine;
+        LegacyAuthDto { available: false, accepted: false, explicit: None }
+    }
+}
+
+/// The owner's switch: `Some(false)` refuses the older signature, `Some(true)` accepts it, `None`
+/// goes back to the default. Applies at once; returns whether it is accepted now.
+pub fn set_hosted_relay_legacy_auth(engine: Eng, choice: Option<bool>) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        engine.set_hosted_relay_legacy_auth(choice)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (engine, choice);
+        false
+    }
 }
 
 pub fn relay_public_settings(engine: Eng) -> RelayPublicSettingsDto {

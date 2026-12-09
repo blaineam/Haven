@@ -11,6 +11,9 @@ class HavenApplication : Application() {
         // An erase the user confirmed and the previous process left unfinished: finish it (off this thread) and
         // relaunch. Until then NOTHING else initialises — the stores below would recreate files mid-wipe.
         if (com.blaineam.haven.core.IdentityGate.beginResumeIfPending(this)) return
+        // Record the install date BEFORE anything writes Haven state, so a new install is stamped with the
+        // day it first ran (the dated default of the hosted relay's older request signature).
+        runCatching { com.blaineam.haven.core.InstallRecord.ensure(this) }
         com.blaineam.haven.core.QaStats.mark("app_create")   // DEBUG launch timeline
         com.blaineam.haven.core.AnswerToken.init(this)  // per-install, so an earlier process's Answer tap still works
         Notifications.ensureChannel(this)

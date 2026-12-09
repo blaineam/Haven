@@ -97,6 +97,24 @@ enum RelayAnnounceTrust {
     }
     nonisolated(unsafe) static var announcePolicy: AnnouncePolicy = CorePolicy()
 
+    /// What a relay entry's owner flag becomes once provenance is recorded. An explicit flag stands. An
+    /// entry saved before the flag existed (`stored == nil`) may have come from a circle announcement,
+    /// so it keeps owner trust only when an address it stores could NOT have been taught by one (it
+    /// fails the public-https rule: a LAN, tailnet, plain-http or bare-name address can only have been
+    /// typed, scanned or hosted by the owner). Every other legacy entry becomes an announced relay; a
+    /// public-https relay loses nothing by that.
+    static func settledOwnerAdded(stored: Bool?, httpUrls: [String], derpUrl: String, turnUrls: [String]) -> Bool {
+        if let stored { return stored }
+        return announcePolicy.legacyKeepsOwnerTrust(httpUrls: httpUrls, derpUrl: derpUrl, turnUrls: turnUrls)
+    }
+
+    /// May this relay go in a frame 37 (the account's own devices)? Only a relay the owner added: one
+    /// that a circle announcement introduced is never vouched for to my other devices. A flag that is
+    /// not settled yet counts as not owner-added.
+    static func mayTeachMyDevices(hex: String, isOwnerAdded: Bool) -> Bool {
+        isOwnerAdded && hex.count == 64 && !hex.hasPrefix("s3:")
+    }
+
     /// Whether one HTTP media URL is acceptable. Announced URLs (another member's frame 19, a relay's
     /// own published interface) must be `https://` on a public host (`alreadyHeld`: the URLs this
     /// device already stores for that same relay, which keep a private or CGNAT address the owner
@@ -219,16 +237,25 @@ enum RelayAnnounceTrust {
 /// rules here (unit-tested); `RelayHost` reads and writes the stored values and calls the core.
 enum HostedRelayLegacyAuth {
     static let explicitKey = "haven.hostedRelay.legacyAuth"
-    static let installedKey = "haven.install.firstRunMs"
 
     /// The owner's explicit choice, or nil when they never set the switch.
     static func explicit(stored: Any?) -> Bool? { stored as? Bool }
 
-    /// When this install first ran, in ms. An install that already held an account when this record
-    /// was first made predates it (`0`, so the dated default keeps the legacy form ON for it); a new
-    /// one is stamped with `now`. A stored value is never changed.
-    static func installedMs(stored: UInt64?, hasAccount: Bool, nowMs: UInt64) -> UInt64 {
+    /// When this install first ran, in ms. A value already recorded is never changed. Otherwise an
+    /// install that already held Haven's own state when the record was first made predates it (`0`,
+    /// so the dated default keeps the legacy form ON for it) and a new one is stamped with `now`.
+    static func installedMs(stored: UInt64?, hadPriorState: Bool, nowMs: UInt64) -> UInt64 {
         if let stored { return stored }
+        return hadPriorState ? 0 : nowMs
+    }
+
+    /// 8 bytes, big endian: how the install date is kept in the keychain.
+    static func encode(_ ms: UInt64) -> Data { withUnsafeBytes(of: ms.bigEndian) { Data($0) } }
+    static func decode(_ data: Data) -> UInt64? {
+        guard data.count == 8 else { return nil }
+        return data.reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
+    }
+}
         return hasAccount ? 0 : nowMs
     }
 }

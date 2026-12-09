@@ -49962,6 +49962,162 @@
           }
         }
       }
+    },
+    "Accept older request signatures" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ältere Anfragesignaturen akzeptieren"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aceptar firmas de solicitud antiguas"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Accepter les anciennes signatures de requête"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Accetta le firme delle richieste precedenti"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "古いリクエスト署名を受け付ける"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이전 요청 서명 허용"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aceitar assinaturas de solicitação antigas"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接受旧版请求签名"
+          }
+        }
+      }
+    },
+    "People on an older version of Haven sign their requests to a relay you host the older, weaker way. Leave this on until everyone in your circles has updated. It starts off for Haven first run on or after March 1, 2027." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Personen mit einer älteren Haven-Version signieren ihre Anfragen an ein Relay, das du betreibst, auf die ältere, schwächere Art. Lass das eingeschaltet, bis alle in deinen Kreisen aktualisiert haben. Bei Haven, das am oder nach dem 1. März 2027 zum ersten Mal gestartet wurde, ist es von Anfang an aus."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las personas con una versión anterior de Haven firman sus solicitudes a un relay que alojas de la forma antigua, más débil. Déjalo activado hasta que todos en tus círculos hayan actualizado. Empieza desactivado en Haven abierto por primera vez a partir del 1 de marzo de 2027."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les personnes qui utilisent une ancienne version de Haven signent leurs requêtes vers un relay que vous hébergez à l’ancienne, de façon plus faible. Laissez cette option activée jusqu’à ce que tout le monde dans vos cercles ait mis à jour. Elle est désactivée au départ pour Haven lancé pour la première fois à partir du 1er mars 2027."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chi usa una versione precedente di Haven firma le richieste a un relay che ospiti nel modo precedente, più debole. Lascialo attivo finché tutti nei tuoi cerchi non hanno aggiornato. Parte disattivato in Haven avviato per la prima volta dal 1° marzo 2027."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "古いバージョンの Haven を使っている人は、あなたがホストするリレーへのリクエストに、古い（より弱い）方式で署名します。サークルの全員が更新するまでオンのままにしてください。2027年3月1日以降に初めて起動した Haven では、最初からオフです。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이전 버전의 Haven을 쓰는 사람은 내가 호스팅하는 릴레이에 보내는 요청에 이전의(더 약한) 방식으로 서명합니다. 서클의 모든 사람이 업데이트할 때까지 켜 두세요. 2027년 3월 1일 이후 처음 실행한 Haven에서는 처음부터 꺼져 있습니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quem usa uma versão mais antiga do Haven assina as solicitações a um relay que você hospeda do jeito antigo, mais fraco. Deixe ativado até que todos nos seus círculos tenham atualizado. Começa desativado no Haven aberto pela primeira vez a partir de 1º de março de 2027."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用旧版 Haven 的人会以较旧、较弱的方式为发往你托管的 relay 的请求签名。在圈子里的每个人都更新之前，请保持开启。2027 年 3 月 1 日或之后首次运行的 Haven 默认关闭。"
+          }
+        }
+      }
+    },
+    "Use the default" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Standard verwenden"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usar el valor predeterminado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utiliser la valeur par défaut"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usa il valore predefinito"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "既定に戻す"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기본값 사용"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usar o padrão"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用默认设置"
+          }
+        }
+      }
     }
   },
   "version" : "1.1"

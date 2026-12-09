@@ -974,4 +974,8 @@
     <string name="settings_about">关于</string>
     <string name="licenses_title">开源许可证</string>
     <string name="licenses_intro">Haven 使用开源软件构建。每个项目的版权声明和许可证全文见下方。Haven 自身的源代码可在其公开仓库获取。</string>
+    <string name="settings_legacy_sig_title">旧版请求签名</string>
+    <string name="settings_legacy_sig_on">接受旧版请求签名</string>
+    <string name="settings_legacy_sig_desc">使用旧版 Haven 的人会以较旧、较弱的方式为发往你托管的 relay 的请求签名。在圈子里的每个人都更新之前，请保持开启。2027 年 3 月 1 日或之后首次运行的 Haven 默认关闭。</string>
+    <string name="settings_legacy_sig_default">使用默认设置</string>
 </resources>

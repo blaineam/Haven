@@ -1282,6 +1282,32 @@ async fn a_relay_interface_marks_owner_added_only_on_the_signed_flag() {
 }
 
 
+/// The dated default of the legacy request signature follows the install date recorded at first run
+/// (not the date the hosted relay first started), the owner's switch beats it, and erasing an identity
+/// keeps the install date.
+#[tokio::test]
+async fn the_hosted_relay_legacy_signature_follows_the_recorded_install_date_and_the_owners_switch() {
+    std::env::remove_var("HAVEN_RELAY_LEGACY_AUTH");
+    let (p, _) = new_engine(248);
+    let off_from = 1_803_859_200_000u64; // 2027-03-01 00:00 UTC
+    p.prefs.lock().install_first_run_ms = Some(off_from + 86_400_000);
+    assert!(!p.apply_hosted_relay_legacy_auth(), "an install first run after the date: off by default");
+    p.prefs.lock().install_first_run_ms = Some(0);
+    assert!(p.apply_hosted_relay_legacy_auth(), "an install that predates the record: on");
+    p.prefs.lock().install_first_run_ms = Some(off_from + 86_400_000);
+    assert!(p.set_hosted_relay_legacy_auth(Some(true)), "the owner's switch beats the date");
+    assert_eq!(p.hosted_relay_legacy_auth(), (true, Some(true)));
+    assert!(!p.set_hosted_relay_legacy_auth(None), "back to the default");
+    // The command surface the desktop settings use.
+    let dto = crate::commands::hosted_relay_legacy_auth(crate::commands::Eng(&p));
+    assert!(dto.available && !dto.accepted && dto.explicit.is_none());
+    assert!(crate::commands::set_hosted_relay_legacy_auth(crate::commands::Eng(&p), Some(true)));
+    // Erasing an identity does not make it a new install.
+    p.reset();
+    assert_eq!(p.prefs.lock().install_first_run_ms, Some(off_from + 86_400_000));
+}
+
+
 /// A call frame is LEFT on the relay's live lane as well as sent: that is where a phone in a call
 /// looks. Sent only, everything after a call's opening frames — the camera coming on, a shared
 /// screen starting, hanging up — never reached a phone that had stopped listening on its node.

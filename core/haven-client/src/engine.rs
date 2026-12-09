@@ -7645,7 +7645,8 @@ impl Engine {
     pub fn apply_hosted_relay_legacy_auth(&self) -> bool {
         let (explicit, installed) = {
             let p = self.prefs.lock();
-            (p.hosted_relay_legacy_auth, p.dm_read_seeded_at)
+            // `0` (no record) counts as an install that predates the record: the legacy form stays on.
+            (p.hosted_relay_legacy_auth, p.install_first_run_ms.unwrap_or(0))
         };
         haven_net::httprelay::apply_legacy_auth_setting(explicit, installed)
     }
@@ -15433,7 +15434,12 @@ impl Engine {
     pub fn reset(self: &Arc<Self>) {
         {
             let mut p = self.prefs.lock();
+            // Which install this is does not change when an identity is erased: keep the install date.
+            let installed = p.install_first_run_ms;
             *p = Prefs::default();
+            p.install_first_run_ms = installed;
+            // Nothing saved before provenance existed is left, so there is nothing to settle again.
+            p.relay_owner_migrated = true;
             // Re-stamp the unread seed for the next identity (0 would badge all of history).
             p.dm_read_seeded_at = now_ms();
             let _ = p.save(&self.paths);

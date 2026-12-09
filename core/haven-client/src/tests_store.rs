@@ -469,16 +469,17 @@ fn legacy_relay_entry(hex: &str, urls: &[&str]) -> serde_json::Value {
 #[test]
 fn legacy_relay_entries_migrate_to_owner_added_only_when_an_announcement_could_not_have_taught_them() {
     let paths = tmp_paths();
-    let r3 = "c".repeat(64);
-    let r4 = "d".repeat(64);
+    const R3: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+    const R4: &str = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
+    let (r3, r4) = (R3.to_string(), R4.to_string());
     let doc = serde_json::json!({
         "relay_entries": {
             R1: legacy_relay_entry(R1, &["https://announced.example:8443"]),   // public https: an announce could have taught it
             R2: legacy_relay_entry(R2, &["http://192.168.1.20:8674"]),         // typed LAN relay
-            r3: legacy_relay_entry(&r3, &["https://100.101.102.103:8443"]),    // typed tailnet relay
-            r4: legacy_relay_entry(&r4, &["https://ok.example:8443", "http://nas.local:8674"]), // mixed
+            R3: legacy_relay_entry(R3, &["https://100.101.102.103:8443"]),    // typed tailnet relay
+            R4: legacy_relay_entry(R4, &["https://ok.example:8443", "http://nas.local:8674"]), // mixed
         },
-        "relays": { "default": [R1, R2, r3, r4] },
+        "relays": { "default": [R1, R2, R3, R4] },
         "dm_read_seeded_at": 5
     });
     std::fs::write(paths.prefs_file(), serde_json::to_vec(&doc).unwrap()).unwrap();
@@ -520,4 +521,25 @@ fn a_deleted_legacy_relay_is_settled_the_same_way_before_it_is_restored() {
     let p = Prefs::load(&paths);
     assert!(!p.erased_relays[R1].entry.owner_added);
     assert!(p.erased_relays[R2].entry.owner_added);
+}
+
+// ── the install date behind the dated legacy-signature default ──────────────────────────────────
+
+#[test]
+fn the_install_date_is_recorded_at_first_run_and_never_moves() {
+    let paths = tmp_paths();
+    let before = Prefs::now_ms();
+    let first = Prefs::load(&paths);
+    let stamp = first.install_first_run_ms.expect("recorded at first run");
+    assert!(stamp >= before && stamp <= Prefs::now_ms(), "a fresh install records now, before any account exists");
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    assert_eq!(Prefs::load(&paths).install_first_run_ms, Some(stamp), "it never moves");
+}
+
+#[test]
+fn an_install_that_already_had_prefs_predates_the_record() {
+    let paths = tmp_paths();
+    std::fs::write(paths.prefs_file(), serde_json::to_vec(&serde_json::json!({ "profile": { "name": "Ada" }, "dm_read_seeded_at": 5 })).unwrap()).unwrap();
+    assert_eq!(Prefs::load(&paths).install_first_run_ms, Some(0), "an existing install keeps the legacy form on");
+    assert_eq!(Prefs::load(&paths).install_first_run_ms, Some(0), "and stays that way");
 }

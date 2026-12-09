@@ -837,6 +837,29 @@ struct RelayRetentionControls: View {
     }
 }
 
+/// The older request signature on the relay this device hosts: the owner's switch. It starts on for an
+/// install that existed before 2027-03-01 and off for one first run after it; "Use the default" clears
+/// the owner's choice.
+struct LegacyRequestSignatureControls: View {
+    @State private var state = RelayMailboxStore.hostedLegacyAuthState()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle("Accept older request signatures", isOn: Binding(
+                get: { state.accepted },
+                set: { RelayMailboxStore.setHostedLegacyAuth($0); state = RelayMailboxStore.hostedLegacyAuthState() }))
+                .tint(HavenTheme.pink)
+            Text("People on an older version of Haven sign their requests to a relay you host the older, weaker way. Leave this on until everyone in your circles has updated. It starts off for Haven first run on or after March 1, 2027.")
+                .font(.caption2).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if state.explicit != nil {
+                Button("Use the default") { RelayMailboxStore.setHostedLegacyAuth(nil); state = RelayMailboxStore.hostedLegacyAuthState() }
+                    .font(.caption).foregroundStyle(HavenTheme.pink)
+            }
+        }
+    }
+}
+
 struct RelaysView: View {
     @ObservedObject private var store = RelayMailboxStore.shared
     @ObservedObject private var health = RelayHealth.shared
@@ -870,6 +893,7 @@ struct RelaysView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     RelayRetentionControls()
+                    LegacyRequestSignatureControls()
                     // Mac hosts need front-door controls here too — this is the path Circle settings
                     // → Manage relays opens, and Storage was previously the only place that had
                     // the toggle without the Cloudflare/Manual settings.

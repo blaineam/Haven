@@ -980,4 +980,8 @@ Se configura para arrancar en cada reinicio y luego muestra un id de nodo. Añá
     <string name="settings_about">Acerca de</string>
     <string name="licenses_title">Licencias de código abierto</string>
     <string name="licenses_intro">Haven está hecho con software de código abierto. A continuación figuran el aviso de derechos de autor y el texto de la licencia de cada proyecto. El código fuente del propio Haven está disponible en su repositorio público.</string>
+    <string name="settings_legacy_sig_title">Firmas de solicitud antiguas</string>
+    <string name="settings_legacy_sig_on">Aceptar firmas de solicitud antiguas</string>
+    <string name="settings_legacy_sig_desc">Las personas con una versión anterior de Haven firman sus solicitudes a un relay que alojas de la forma antigua, más débil. Déjalo activado hasta que todos en tus círculos hayan actualizado. Empieza desactivado en Haven abierto por primera vez a partir del 1 de marzo de 2027.</string>
+    <string name="settings_legacy_sig_default">Usar el valor predeterminado</string>
 </resources>

@@ -6373,7 +6373,7 @@ final class FeedStore: ObservableObject {
 
     /// The relays (sorted) a frame 37 body may carry: those the owner added, and only those.
     nonisolated static func interfaceRelayHexes(entries: [String: RelayEntry]) -> [String] {
-        entries.filter { $0.key.count == 64 && !$0.key.hasPrefix("s3:") && $0.value.isOwnerAdded }.keys.sorted()
+        entries.filter { RelayAnnounceTrust.mayTeachMyDevices(hex: $0.key, isOwnerAdded: $0.value.isOwnerAdded) }.keys.sorted()
     }
 
     /// The circles (sorted) whose relay list holds `hex` — frame 37's `circles` for that relay.

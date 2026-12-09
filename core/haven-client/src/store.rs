@@ -433,6 +433,13 @@ pub struct Prefs {
     /// owner's. Never cleared.
     #[serde(default)]
     pub relay_owner_migrated: bool,
+    /// When this install first ran, in ms: recorded by the first `Prefs::load` that finds no prefs
+    /// file, and `0` when the first load of this build finds an existing one (an install that
+    /// predates the record). Never changes afterwards, and an identity erase keeps it. It decides the
+    /// dated default of the legacy request signature on the relay this device hosts (off for an
+    /// install first run on or after 2027-03-01). `None` only until that first load has run.
+    #[serde(default)]
+    pub install_first_run_ms: Option<u64>,
     /// Local notification preview detail: "full" | "private" | "minimal" (Apple/Android parity).
     #[serde(default)]
     pub notification_detail: Option<String>,
@@ -786,10 +793,18 @@ impl Prefs {
 
     pub fn load(paths: &Paths) -> Self {
         // Sealed prefs are opened with the at-rest key; legacy plaintext is read and re-saved sealed.
-        let mut prefs: Prefs = match at_rest::read_tracked(paths, &paths.prefs_file()) {
+        let existing = at_rest::read_tracked(paths, &paths.prefs_file());
+        let had_prefs = existing.is_some();
+        let mut prefs: Prefs = match existing {
             Some(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
             None => Prefs::default(),
         };
+        // The install date: first run now, or `0` for an install that already had prefs when this
+        // record was introduced (it predates it, so the dated default keeps the legacy form on).
+        if prefs.install_first_run_ms.is_none() {
+            prefs.install_first_run_ms = Some(if had_prefs { 0 } else { Self::now_ms() });
+            let _ = prefs.save(paths);
+        }
         // Migrate the legacy single-relay-per-circle map into the redundant `relays` list.
         // Idempotent: re-runs harmlessly on every load until the next save clears `relay_nodes`.
         for (cid, hex) in std::mem::take(&mut prefs.relay_nodes) {
@@ -936,7 +951,7 @@ impl Prefs {
         self.setting_ts.insert(key.to_string(), Self::now_ms());
     }
 
-    fn now_ms() -> u64 {
+    pub(crate) fn now_ms() -> u64 {
         web_time::SystemTime::now()
             .duration_since(web_time::UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)

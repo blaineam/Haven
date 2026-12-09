@@ -295,11 +295,28 @@ final class HostedRelayLegacyAuthTests: XCTestCase {
         XCTAssertEqual(HostedRelayLegacyAuth.explicit(stored: true), true)
     }
 
-    func testAnInstallThatAlreadyHadAnAccountPredatesTheRecordAndANewOneDoesNot() {
-        XCTAssertEqual(HostedRelayLegacyAuth.installedMs(stored: nil, hasAccount: true, nowMs: 1_900_000_000_000), 0)
-        XCTAssertEqual(HostedRelayLegacyAuth.installedMs(stored: nil, hasAccount: false, nowMs: 1_900_000_000_000), 1_900_000_000_000)
-        XCTAssertEqual(HostedRelayLegacyAuth.installedMs(stored: 5, hasAccount: false, nowMs: 9), 5, "a recorded date never moves")
-        XCTAssertEqual(HostedRelayLegacyAuth.installedMs(stored: 0, hasAccount: false, nowMs: 9), 0)
+    func testAnInstallThatAlreadyHeldStatePredatesTheRecordAndANewOneDoesNot() {
+        XCTAssertEqual(HostedRelayLegacyAuth.installedMs(stored: nil, hadPriorState: true, nowMs: 1_900_000_000_000), 0)
+        XCTAssertEqual(HostedRelayLegacyAuth.installedMs(stored: nil, hadPriorState: false, nowMs: 1_900_000_000_000), 1_900_000_000_000)
+        XCTAssertEqual(HostedRelayLegacyAuth.installedMs(stored: 5, hadPriorState: false, nowMs: 9), 5, "a recorded date never moves")
+        XCTAssertEqual(HostedRelayLegacyAuth.installedMs(stored: 0, hadPriorState: false, nowMs: 9), 0)
+    }
+
+    /// The date kept in the keychain survives a round trip, and anything that is not 8 bytes is unreadable.
+    func testTheInstallDateRoundTripsThroughItsKeychainEncoding() {
+        for ms: UInt64 in [0, 1, 1_803_859_200_000, UInt64.max] {
+            XCTAssertEqual(HostedRelayLegacyAuth.decode(HostedRelayLegacyAuth.encode(ms)), ms)
+        }
+        XCTAssertNil(HostedRelayLegacyAuth.decode(Data([1, 2, 3])))
+        XCTAssertNil(HostedRelayLegacyAuth.decode(Data()))
+    }
+
+    /// A new install stamped at its first run lands on the right side of the 2027-03-01 cut-off; an
+    /// upgrade (0) never does, so its relay keeps the older signature on.
+    func testTheStampDecidesTheDefaultAcrossTheCutOff() {
+        let cutOff: UInt64 = 1_803_859_200_000
+        XCTAssertGreaterThanOrEqual(HostedRelayLegacyAuth.installedMs(stored: nil, hadPriorState: false, nowMs: cutOff + 1), cutOff)
+        XCTAssertLessThan(HostedRelayLegacyAuth.installedMs(stored: nil, hadPriorState: true, nowMs: cutOff + 1), cutOff)
     }
 }
 
@@ -522,50 +539,35 @@ final class StateGenerationTests: XCTestCase {
 
 /// Relay provenance: frame 37 sends only relays the owner added, and a relay saved before provenance
 /// was recorded keeps owner trust only when an announcement could not have taught its addresses.
-@MainActor
 final class RelayProvenanceTests: XCTestCase {
     override func setUp() { RelayAnnounceTrust.announcePolicy = StandInAnnouncePolicy() }
 
-    private func entry(_ hex: String, urls: [String], owner: Bool?) -> RelayEntry {
-        var e = RelayEntry(hex: hex, name: "r", active: true, lastSeenMs: 1, isS3: false)
-        e.httpUrls = urls
-        e.ownerAdded = owner
-        return e
+    private func settled(_ stored: Bool?, _ urls: [String], derp: String = "", turn: [String] = []) -> Bool {
+        RelayAnnounceTrust.settledOwnerAdded(stored: stored, httpUrls: urls, derpUrl: derp, turnUrls: turn)
     }
 
     func testFrame37CarriesOnlyOwnerAddedRelays() {
-        let a = String(repeating: "a", count: 64), b = String(repeating: "b", count: 64), c = String(repeating: "c", count: 64)
-        let entries = [
-            a: entry(a, urls: ["http://192.168.1.5:8674"], owner: true),
-            b: entry(b, urls: ["https://relay.example.org:8443"], owner: false),   // announced
-            c: entry(c, urls: ["https://relay.example.org:8443"], owner: nil),     // not yet settled counts as not owner-added
-            "s3:bucket": entry("s3:bucket", urls: [], owner: true),
-        ]
-        XCTAssertEqual(FeedStore.interfaceRelayHexes(entries: entries), [a])
+        let hex = String(repeating: "a", count: 64)
+        XCTAssertTrue(RelayAnnounceTrust.mayTeachMyDevices(hex: hex, isOwnerAdded: true))
+        XCTAssertFalse(RelayAnnounceTrust.mayTeachMyDevices(hex: hex, isOwnerAdded: false), "an announced relay is never sent")
+        XCTAssertFalse(RelayAnnounceTrust.mayTeachMyDevices(hex: "s3:bucket", isOwnerAdded: true))
+        XCTAssertFalse(RelayAnnounceTrust.mayTeachMyDevices(hex: "abc", isOwnerAdded: true))
     }
 
     func testLegacyEntriesAreSettledByTheirAddresses() {
-        let pub = String(repeating: "1", count: 64), lan = String(repeating: "2", count: 64), tail = String(repeating: "3", count: 64)
-        let none = String(repeating: "4", count: 64), explicit = String(repeating: "5", count: 64)
-        let (out, changed) = RelayMailboxStore.settleLegacyProvenance([
-            pub: entry(pub, urls: ["https://relay.example.org:8443"], owner: nil),
-            lan: entry(lan, urls: ["http://192.168.1.20:8674"], owner: nil),
-            tail: entry(tail, urls: ["https://100.101.102.103:8443"], owner: nil),
-            none: entry(none, urls: [], owner: nil),
-            explicit: entry(explicit, urls: ["https://relay.example.org:8443"], owner: true),
-        ])
-        XCTAssertTrue(changed)
-        XCTAssertEqual(out[pub]?.ownerAdded, false, "a public https relay could have been announced: not owner-added")
-        XCTAssertEqual(out[lan]?.ownerAdded, true, "a typed LAN relay keeps working")
-        XCTAssertEqual(out[tail]?.ownerAdded, true, "a typed tailnet relay keeps working")
-        XCTAssertEqual(out[none]?.ownerAdded, false)
-        XCTAssertEqual(out[explicit]?.ownerAdded, true, "an explicit choice is never re-derived")
-        XCTAssertFalse(RelayMailboxStore.settleLegacyProvenance(out).1, "settled once")
+        XCTAssertFalse(settled(nil, ["https://relay.example.org:8443"]), "a public https relay could have been announced")
+        XCTAssertFalse(settled(nil, []), "nothing stored, nothing to trust")
+        XCTAssertTrue(settled(nil, ["http://192.168.1.20:8674"]), "a typed LAN relay keeps working")
+        XCTAssertTrue(settled(nil, ["https://100.101.102.103:8443"]), "a typed tailnet relay keeps working")
+        XCTAssertTrue(settled(nil, ["https://relay.example.org:8443", "http://10.0.0.2:8674"]), "one private address is enough")
+        XCTAssertTrue(settled(nil, [], derp: "http://192.168.1.20:3340"))
+        XCTAssertTrue(settled(nil, [], turn: ["turn:192.168.1.20:3478"]))
+        XCTAssertTrue(settled(true, ["https://relay.example.org:8443"]), "an explicit choice is never re-derived")
+        XCTAssertFalse(settled(false, ["http://192.168.1.20:8674"]))
     }
 
     func testAnAnnouncedRelayNeverGainsPrivateAddressPrivileges() {
-        // Judged as announced: a LAN address in its document is dropped.
-        let urls = RelayAnnounceTrust.interfaceUrls(["https://relay.example.org:8443", "http://192.168.1.5:8674"], ownerAdded: entry("a", urls: [], owner: nil).isOwnerAdded)
+        let urls = RelayAnnounceTrust.interfaceUrls(["https://relay.example.org:8443", "http://192.168.1.5:8674"], ownerAdded: false)
         XCTAssertEqual(urls, ["https://relay.example.org:8443"])
     }
 }

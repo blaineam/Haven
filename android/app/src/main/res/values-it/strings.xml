@@ -974,4 +974,8 @@
     <string name="settings_about">Info</string>
     <string name="licenses_title">Licenze open source</string>
     <string name="licenses_intro">Haven è costruito con software open source. Qui sotto trovi l’avviso di copyright e il testo della licenza di ogni progetto. Il codice sorgente di Haven è disponibile nel suo repository pubblico.</string>
+    <string name="settings_legacy_sig_title">Firme delle richieste precedenti</string>
+    <string name="settings_legacy_sig_on">Accetta le firme delle richieste precedenti</string>
+    <string name="settings_legacy_sig_desc">Chi usa una versione precedente di Haven firma le richieste a un relay che ospiti nel modo precedente, più debole. Lascialo attivo finché tutti nei tuoi cerchi non hanno aggiornato. Parte disattivato in Haven avviato per la prima volta dal 1° marzo 2027.</string>
+    <string name="settings_legacy_sig_default">Usa il valore predefinito</string>
 </resources>

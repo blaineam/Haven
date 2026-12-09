@@ -974,4 +974,8 @@
     <string name="settings_about">Über</string>
     <string name="licenses_title">Open-Source-Lizenzen</string>
     <string name="licenses_intro">Haven basiert auf Open-Source-Software. Urheberrechtshinweis und Lizenztext jedes Projekts stehen unten. Der Quellcode von Haven selbst ist in seinem öffentlichen Repository verfügbar.</string>
+    <string name="settings_legacy_sig_title">Ältere Anfragesignaturen</string>
+    <string name="settings_legacy_sig_on">Ältere Anfragesignaturen akzeptieren</string>
+    <string name="settings_legacy_sig_desc">Personen mit einer älteren Haven-Version signieren ihre Anfragen an ein Relay, das du betreibst, auf die ältere, schwächere Art. Lass das eingeschaltet, bis alle in deinen Kreisen aktualisiert haben. Bei Haven, das am oder nach dem 1. März 2027 zum ersten Mal gestartet wurde, ist es von Anfang an aus.</string>
+    <string name="settings_legacy_sig_default">Standard verwenden</string>
 </resources>

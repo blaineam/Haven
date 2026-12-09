@@ -1027,6 +1027,35 @@ test('relays: web access is offered only by a host that ships the web client, an
   assert.match(on.app.q('#modal-root').textContent, /https:\/\/one\.example\/app\//);
 });
 
+test('relays: the older request signature has an owner switch where this device can host, and none otherwise', async () => {
+  // A host that does not know the command (or a browser tab): no card.
+  const without = await boot();
+  await openSettingsRow(without.app, /Relays/);
+  assert.doesNotMatch(without.app.q('#modal-root').textContent, /Older request signatures/);
+
+  // Off by default (a new install): the switch shows it off, and turning it on saves the choice.
+  const off = await boot({ be: { hosted_relay_legacy_auth: { available: true, accepted: false, explicit: null } } });
+  await openSettingsRow(off.app, /Relays/);
+  const text = off.app.q('#modal-root').textContent;
+  assert.match(text, /Older request signatures/);
+  assert.match(text, /March 1, 2027/, 'the card says when it starts off');
+  assert.doesNotMatch(text, /Use the default/, 'no reset link until the owner has chosen');
+  const box = [...off.app.qa('#modal-root input[type=checkbox]')].find((b) => b.parentElement.textContent.includes('Accept older request signatures'));
+  assert.ok(box && !box.checked);
+  box.checked = true;
+  box.dispatchEvent(new off.app.ctx.Event('change'));
+  await off.app.settle();
+  assert.equal(lastCall(off.app, 'set_hosted_relay_legacy_auth').args.choice, true);
+
+  // An install that predates the date, with the owner's explicit choice: on, with a way back to the default.
+  const on = await boot({ be: { hosted_relay_legacy_auth: { available: true, accepted: true, explicit: true } } });
+  await openSettingsRow(on.app, /Relays/);
+  const box2 = [...on.app.qa('#modal-root input[type=checkbox]')].find((b) => b.parentElement.textContent.includes('Accept older request signatures'));
+  assert.ok(box2 && box2.checked);
+  await click(on.app, modalBtn(on.app, /Use the default/i));
+  assert.equal(lastCall(on.app, 'set_hosted_relay_legacy_auth').args.choice, null);
+});
+
 test('relays: the front-door mode and URLs are saved together; token entry follows the mode', async () => {
   const { app } = await boot();
   await openSettingsRow(app, /Relays/);

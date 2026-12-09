@@ -7300,11 +7300,29 @@ async function relaySheet() {
       live ? el("div", { class: "muted small", style: "word-break:break-all" }, t("web_access_address"), " ", el("span", { style: "color:var(--tint)" }, live)) : null,
       el("div", { class: "muted small", style: "white-space:normal" }, t("web_access_warn")));
   })();
+  // The older (node-id-free) request signature on the relay THIS device hosts: the owner's switch. It
+  // starts on for an install that existed before 2027-03-01 and off for one first run after it.
+  const la = (HOST_WEB ? null : await invoke("hosted_relay_legacy_auth").catch(() => null)) || { available: false };
+  const legacyCard = (() => {
+    if (!la.available) return null;
+    const chk = el("input", { type: "checkbox", style: "width:auto" }); chk.checked = !!la.accepted;
+    const save = async (choice) => {
+      try { await invoke("set_hosted_relay_legacy_auth", { choice }); toast(t("saved")); renderRelay(); }
+      catch (e) { chk.checked = !chk.checked; toast("" + e); }
+    };
+    chk.addEventListener("change", () => save(chk.checked));
+    return el("div", { class: "card col" },
+      el("h3", {}, t("relay_legacy_title")),
+      el("div", { class: "muted small", style: "white-space:normal" }, t("relay_legacy_hint")),
+      el("label", { class: "row", style: "gap:8px;align-items:center;margin-top:6px" }, chk, el("span", {}, t("relay_legacy_on"))),
+      la.explicit === null || la.explicit === undefined ? null
+        : el("div", { class: "row" }, el("button", { class: "btn small", onclick: () => save(null) }, t("relay_legacy_default"))));
+  })();
   // A tab cannot listen, so it cannot host: in a browser the sheet is the relays this account
   // USES (adopt, activate, S3) and none of the hosting controls.
   const cards = HOST_WEB
     ? [adoptCard, s3card]
-    : [hostCard, liveTunnelCard, publicCard, webCard, alwaysOn, adoptCard, s3card, headless];
+    : [hostCard, liveTunnelCard, publicCard, webCard, legacyCard, alwaysOn, adoptCard, s3card, headless];
   sheet(t("relays"), el("div", { class: "col", style: "gap:16px" }, ...cards));
 }
 

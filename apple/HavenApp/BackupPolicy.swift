@@ -2,23 +2,27 @@ import Foundation
 
 /// Whether Haven's sensitive local files ride the device backup (iCloud / Finder / Quick Start).
 ///
-/// The files: the engine state (`haven-feed.json` + shelves — sealed at rest, see `StateAtRest`) and
-/// the decrypted media store (`haven-media`). They are only useful in a backup together with the
-/// account identity, which travels through the device-backup escrow (`AccountStore`, on by default,
-/// Settings can turn it off). So the rule follows the escrow:
-///   * escrow ON  → the files stay in the backup (that is how moving to a new iPhone keeps your
-///     history), and the state-sealing key migrates with it under the same rules as the escrowed
-///     seed (`kSecAttrAccessibleAfterFirstUnlock`, never synced): an unencrypted Finder backup
-///     cannot bring it to another device, so there the state is unreadable ciphertext;
-///   * escrow OFF → the identity cannot come back from a backup anyway, so the files are excluded
-///     and the sealing key is this-device-only.
-/// `excludeEvenWithEscrow` is the one switch that makes exclusion unconditional (the new-phone
-/// restore would then bring the identity back with an empty feed, refilled from other devices and
-/// relays only).
+/// The files: the engine state (`haven-feed.json` + shelves, sealed at rest, see `StateAtRest`), the
+/// side files (scheduled / held / activity), the media-and-reference maps and the decrypted media
+/// store (`haven-media`). They never ride a backup, whatever the identity escrow is set to:
+///   * the files are excluded from every device backup (iCloud, Finder, Quick Start);
+///   * the state-sealing key is `ThisDeviceOnly`, so a backup could not open them anyway;
+///   * the identity itself still comes back through the escrow (`AccountStore`, a setting the user
+///     controls: "Include in device backups"), and a restore onto a new phone then starts from the
+///     account seed with an empty feed, which refills from the user's other devices and relays
+///     (`HistoryHandoff`, the mailbox) with one calm "Restoring your history" notice.
+/// `excludeEvenWithEscrow` is the one switch for this rule. Turning it off again would put the
+/// files (sealed, with a key that migrates under the escrow's own rules) back into backups.
 enum BackupPolicy {
-    static let excludeEvenWithEscrow = false
+    static let excludeEvenWithEscrow = true
 
     static func excludeSensitiveFiles(escrowEnabled: Bool) -> Bool { excludeEvenWithEscrow || !escrowEnabled }
+
+    /// First launch after a restore onto a new device whose backup carried no state file (it never
+    /// does now): say once, calmly, that the history is coming back from the other devices and relays.
+    static func shouldExplainEmptyRestore(stateAbsent: Bool, restoredToNewDevice: Bool, alreadyExplained: Bool) -> Bool {
+        stateAbsent && restoredToNewDevice && !alreadyExplained
+    }
 
     /// The state-sealing key may leave this device (inside a backup) only when the state does.
     static func stateKeyMigrates(escrowEnabled: Bool) -> Bool { !excludeSensitiveFiles(escrowEnabled: escrowEnabled) }

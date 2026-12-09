@@ -100,6 +100,7 @@ enum RestoreDetector {
     static func forgetPreviousDeviceState() {
         let d = UserDefaults.standard
         d.removeObject(forKey: "haven.deviceKeySeed.v1")
+        DeviceKeyMirror.delete()
         d.removeObject(forKey: "haven.ephemeralSeed.v1")
         DeviceCredentialStore.clear()
         SeedlessState.disable()

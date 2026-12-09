@@ -511,7 +511,7 @@ struct IdentityBackupView: View {
             .tint(HavenTheme.pink)
             .onChange(of: iCloudSync) { _, on in accountStore.setICloudSync(on) }
         } header: { Text("Backup") }
-        footer: { Text("With device backups on, restoring an iCloud or encrypted Finder backup to a new iPhone brings this identity with it, so you stay you. Turn on Advanced Data Protection to make the iCloud copy end-to-end encrypted. Past identities can separately be kept in iCloud Keychain so you can switch back to them on any of your devices.") }
+        footer: { Text("With device backups on, restoring an iCloud or encrypted Finder backup to a new iPhone brings this identity with it, so you stay you. Turn on Advanced Data Protection to make the iCloud copy end-to-end encrypted. Past identities can separately be kept in iCloud Keychain so you can switch back to them on any of your devices.") + Text(" Your messages and photos are never placed in a device backup: on a new phone they sync back from your other devices and relays.") }
     }
 
     var body: some View {

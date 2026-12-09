@@ -145,15 +145,26 @@ final class StateAtRestTests: XCTestCase {
         XCTAssertFalse(StateAtRest.isStateFileName("haven-feed.unreadable-1-x-haven-feed.json"))
     }
 
-    func testBackupPolicyFollowsTheEscrow() throws {
-        XCTAssertFalse(BackupPolicy.excludeSensitiveFiles(escrowEnabled: true))
+    func testBackupPolicyExcludesTheStateWhateverTheEscrowSays() throws {
+        // Message state, media and the sealing key stay out of every device backup. The identity
+        // escrow only decides whether the ACCOUNT comes back after a restore, never the history.
+        XCTAssertTrue(BackupPolicy.excludeEvenWithEscrow)
+        XCTAssertTrue(BackupPolicy.excludeSensitiveFiles(escrowEnabled: true))
         XCTAssertTrue(BackupPolicy.excludeSensitiveFiles(escrowEnabled: false))
-        XCTAssertTrue(BackupPolicy.stateKeyMigrates(escrowEnabled: true))
+        XCTAssertFalse(BackupPolicy.stateKeyMigrates(escrowEnabled: true))
         XCTAssertFalse(BackupPolicy.stateKeyMigrates(escrowEnabled: false))
         try legacy.write(to: live)
         XCTAssertTrue(BackupPolicy.setExcluded(live, true))
         XCTAssertTrue(BackupPolicy.isExcluded(live))
         XCTAssertTrue(BackupPolicy.setExcluded(live, false))
         XCTAssertFalse(BackupPolicy.isExcluded(live))
+    }
+
+    func testRestoreWithoutHistoryIsExplainedOnce() {
+        XCTAssertTrue(BackupPolicy.shouldExplainEmptyRestore(stateAbsent: true, restoredToNewDevice: true, alreadyExplained: false))
+        XCTAssertFalse(BackupPolicy.shouldExplainEmptyRestore(stateAbsent: true, restoredToNewDevice: true, alreadyExplained: true))
+        XCTAssertFalse(BackupPolicy.shouldExplainEmptyRestore(stateAbsent: false, restoredToNewDevice: true, alreadyExplained: false))
+        XCTAssertFalse(BackupPolicy.shouldExplainEmptyRestore(stateAbsent: true, restoredToNewDevice: false, alreadyExplained: false),
+                       "a brand-new install is not a restore")
     }
 }

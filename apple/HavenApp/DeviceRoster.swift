@@ -52,6 +52,7 @@ enum DeviceKeyStore {
             // reusing it would put two phones on one device id. Drop it so this device mints its own.
             if RestoreDetector.wasRestoredToNewDevice {
                 UserDefaults.standard.removeObject(forKey: udSeedKey)
+                DeviceKeyMirror.delete()
             }
             // Prefer a stable UserDefaults seed when keychain cannot persist (unsigned sim / matrix QA)
             // so HTTP mailbox auth does not remint a new device id every launch.
@@ -76,14 +77,13 @@ enum DeviceKeyStore {
     /// until a (then-stale) roster lands, and reverse-path delivery dies.
     private static let udSeedKey = "haven.deviceKeySeed.v1"
     private static func loadOrMintUserDefaultsSeed() -> Data? {
-        if let b64 = UserDefaults.standard.string(forKey: udSeedKey),
-           let existing = Data(base64Encoded: b64), existing.count == 32 {
-            return existing
-        }
+        if let existing = DeviceKeyMirror.adopt(defaults: .standard, legacyKey: udSeedKey) { return existing }
         var bytes = [UInt8](repeating: 0, count: 32)
         guard SecRandomCopyBytes(kSecRandomDefault, 32, &bytes) == errSecSuccess else { return nil }
         let seed = Data(bytes)
-        UserDefaults.standard.set(seed.base64EncodedString(), forKey: udSeedKey)
+        // A file that cannot be written (read-only container) still leaves the process a stable key
+        // for this launch; it never goes back into the backed-up plist.
+        _ = DeviceKeyMirror.write(seed)
         return seed
     }
 

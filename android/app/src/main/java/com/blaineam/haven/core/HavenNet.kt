@@ -5829,7 +5829,7 @@ object HavenNet : InboundListener {
 
     /** The account (or this device's own key) whose node id is [me]: the one allowed to sign a hairpin join. */
     fun hairpinSigner(me: String): uniffi.haven_ffi.Account? {
-        val candidates = listOfNotNull(core.account, runCatching { DeviceRoster.deviceAccount() }.getOrNull())
+        val candidates = listOfNotNull(core.account, runCatching { DeviceKeyStore.deviceAccount() }.getOrNull())
         return candidates.firstOrNull { runCatching { it.nodeIdHex() }.getOrNull().equals(me, ignoreCase = true) }
     }
 

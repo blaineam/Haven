@@ -1,11 +1,11 @@
-Haven is a private social network for the people who actually matter. No ads. No tracking. No algorithm deciding what you see. No company server holding your memories.
+Haven is a private social network for the people who actually matter. No ads. No tracking. No algorithm deciding what you see. No server of ours holding your memories.
 
 Everything you share is end-to-end encrypted with hybrid post-quantum cryptography and travels between your devices over the internet — directly, or through a relay that can't read it — or over Bluetooth and Wi-Fi when you're together offline. Even we can't read it.
 
 • Private circles — share with family and close friends in separate, invite-only circles, and always see exactly who a post will reach
 • Posts, photos, videos & stories — with a modern camera, easy captions, and a song
 • Direct & group messages — sender names, timestamps, delivery checks, plus scheduled and screenshot-protected secret messages
-• Group voice & video calls — 1:1 and group, with screen sharing, peer-to-peer, with no call server in the middle
+• Group voice & video calls — 1:1 and group, with screen sharing, peer-to-peer and end-to-end encrypted, with no call server of ours in the middle
 • All your devices in sync — start on your phone, pick up on a tablet or desktop
 • Disappearing posts — you decide how long things stick around
 • Nearby sharing — works with no internet at all, phone to phone
@@ -13,6 +13,6 @@ Everything you share is end-to-end encrypted with hybrid post-quantum cryptograp
 • Stays out of your way — big transfers wait while you're on a call, or when your phone is hot or in Battery Saver
 • No account, no phone number, no email — your identity lives only on your device
 
-Haven is a stronghold for the people you love. It's built so that no one — not advertisers, not data brokers, not even the people who made it — can get between you and your circle.
+Haven is a stronghold for the people you love. Everything is end-to-end encrypted between your devices, so advertisers, data brokers and even the people who made it have no way into your circle's content.
 
-Why there's no content moderation: your posts are end-to-end encrypted between the members of your own private circles. We run no server that can see them and we log nothing, so there is nothing for us to scan, sell, or hand over. You stay in control — you approve everyone who joins, and you can remove or block anyone at any time.
+Why there's no content moderation: your posts are end-to-end encrypted between the members of your own private circles. No server of ours can see them and relays only carry ciphertext, so there is nothing readable for us to scan, sell, or hand over. You stay in control — you approve everyone who joins, and you can remove or block anyone at any time.

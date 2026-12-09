@@ -25,7 +25,7 @@
   <link rel="alternate" hreflang="ko" href="https://wemiller.com/apps/haven/features/?lang=ko">
   <link rel="alternate" hreflang="pt-BR" href="https://wemiller.com/apps/haven/features/?lang=pt-BR">
   <link rel="alternate" hreflang="it" href="https://wemiller.com/apps/haven/features/?lang=it">
-  <script src="../i18n/i18n.js?v=9b769779" defer data-page="features" data-langs="en,ja,de,es,ko,pt-BR,it,fr,zh-Hans" data-pos="bottom-left"></script>
+  <script src="../i18n/i18n.js?v=334eeb76" defer data-page="features" data-langs="en,ja,de,es,ko,pt-BR,it,fr,zh-Hans" data-pos="bottom-left"></script>
 </head>
 <body>
 <a class="skip" href="#main" data-i18n="skip-to-content.0a4470">Skip to content</a>
@@ -105,8 +105,7 @@
                   media file is sealed to the exact set of members with a fresh content key, wrapped
                   individually for each member using a hybrid post-quantum key exchange
                   (X25519 + ML-KEM-768) and signed (Ed25519 + ML-DSA-65).</p>
-                <p data-i18n="membership-is-enforced-by.20a5de">Membership is enforced by the math, not by a server's permission check — there is no
-                  server. Posts are signed by the author's identity key, so members can always attribute
+                <p data-i18n="membership-is-enforced-by.20a5de">Membership is enforced by cryptography, not by a server's permission check: no Haven-run server decides who is in a circle. Posts are signed by the author's identity key, so members can always attribute
                   and, if needed, remove a bad actor. Per-circle privacy (Spotlight exclusion + Face ID
                   lock) is built in.</p>
               </div>
@@ -254,9 +253,7 @@
               its own mute in the corner — and ducks by itself under a video that has sound of its own,
               then comes back on the next photo.
             </p>
-            <p class="why" data-i18n-html="why-it-matters-the.6cdb1d"><b>Why it matters:</b> the right song makes a memory. And because Haven only
-              sends a reference to the track — never the audio — it's the only model that's truly legal,
-              private, and piracy-free.</p>
+            <p class="why" data-i18n-html="why-it-matters-the.6cdb1d"><b>Why it matters:</b> the right song makes a memory. And because Haven only sends a reference to the track, never the audio, each person hears it through their own Apple Music subscription, so nothing is copied or passed along.</p>
             <details class="tech">
               <summary><span class="tag-tech" data-i18n="how-this-works.b895a8">How this works</span><span class="chev">›</span></summary>
               <div class="tbody">

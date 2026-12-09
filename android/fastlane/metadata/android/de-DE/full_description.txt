@@ -1,11 +1,11 @@
-Haven ist ein privates soziales Netzwerk für die Menschen, auf die es wirklich ankommt. Keine Werbung. Kein Tracking. Kein Algorithmus, der entscheidet, was du siehst. Kein Firmenserver, der deine Erinnerungen verwahrt.
+Haven ist ein privates soziales Netzwerk für die Menschen, auf die es wirklich ankommt. Keine Werbung. Kein Tracking. Kein Algorithmus, der entscheidet, was du siehst. Kein Server von uns, der deine Erinnerungen verwahrt.
 
 Alles, was du teilst, ist Ende-zu-Ende-verschlüsselt mit hybrider Post-Quanten-Kryptografie und wandert über das Internet zwischen deinen Geräten – direkt oder über ein Relay, das nichts davon lesen kann – oder über Bluetooth und WLAN, wenn ihr offline beisammen seid. Nicht einmal wir können es lesen.
 
 • Private Kreise – teile mit Familie und engen Freunden in getrennten Kreisen, nur auf Einladung, und sieh immer genau, wen ein Beitrag erreicht
 • Beiträge, Fotos, Videos & Storys – mit moderner Kamera, einfachen Bildunterschriften und einem Song
 • Einzel- & Gruppennachrichten – mit Absendernamen, Zeitstempeln und Zustellbestätigungen, dazu geplante und vor Screenshots geschützte geheime Nachrichten
-• Sprach- & Videoanrufe – einzeln und in Gruppen, mit Bildschirmfreigabe, direkt von Gerät zu Gerät, ganz ohne Anrufserver dazwischen
+• Sprach- & Videoanrufe – einzeln und in Gruppen, mit Bildschirmfreigabe, direkt von Gerät zu Gerät und Ende-zu-Ende-verschlüsselt, ganz ohne Anrufserver von uns dazwischen
 • Alle Geräte synchron – auf dem iPhone anfangen, auf iPad oder Mac weitermachen; deine Beiträge und Nachrichten kommen mit
 • Verschwindende Beiträge – du bestimmst, wie lange etwas bleibt
 • Teilen in der Nähe – funktioniert ganz ohne Internet, von Handy zu Handy
@@ -13,4 +13,4 @@ Alles, was du teilst, ist Ende-zu-Ende-verschlüsselt mit hybrider Post-Quanten-
 • Hält sich zurück – große Übertragungen warten, während du telefonierst oder wenn dein Handy heiß ist oder im Energiesparmodus läuft
 • Kein Konto, keine Telefonnummer, keine E-Mail – deine Identität bleibt allein auf deinem Gerät
 
-Haven ist ein sicherer Hafen für die Menschen, die du liebst. Es ist so gebaut, dass niemand – weder Werbetreibende noch Datenhändler, nicht einmal die Entwickler selbst – zwischen dich und deinen Kreis kommt.
+Haven ist ein sicherer Hafen für die Menschen, die du liebst. Alles ist zwischen deinen Geräten Ende-zu-Ende-verschlüsselt, sodass Werbetreibende, Datenhändler und nicht einmal die Entwickler selbst Zugriff auf die Inhalte deines Kreises haben.

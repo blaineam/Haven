@@ -1,6 +1,6 @@
 # Contributing to Haven
 
-Haven is a private, end‑to‑end‑encrypted, serverless social network. Contributions are
+Haven is a private, end‑to‑end‑encrypted, peer‑to‑peer social network. Contributions are
 welcome — the bar is that every change keeps the product trustworthy for the people whose
 family photos ride on it.
 

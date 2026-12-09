@@ -150,7 +150,7 @@ per-circle**; the MLS-style layer applies **only to circles with a verified owne
   behind reverts within one sync — it only ever changes *which key* seals content, never *whether*.
   See `TREEKEM-DESIGN.md`.
 - **Internal adversarial crypto audit** (`docs/audits/SECURITY-AUDIT-crypto-2026-07-16.md`): an
-  AI-driven, human-directed review of the committed code found **0 critical / 0 high**. It is
+  AI-driven, human-directed review of the committed code found no critical or high findings when it was run (2026-07-16; superseded by later audits). It is
   explicitly **not** a substitute for a formal
   external cryptographer's audit — **that review (M7) is the remaining gate** before the MLS keying
   switch may default ON.

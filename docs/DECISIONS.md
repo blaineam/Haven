@@ -249,9 +249,7 @@ your IP" is false and we won't claim it. We **do** guarantee, by default config:
   and **declined**: Tor is TCP-only and cannot carry iroh's QUIC/UDP data plane or WebRTC
   calls, and the only constructible variant deletes direct P2P and calling (see `TOR.md`).
 
-Promise: **never logged, never sold, never readable.** Not "never seen" — a relay
-necessarily learns `IP ↔ node id` for as long as it is moving your bytes, and nothing
-persists it.
+Promise: the Haven relay software is built **not to log or persist, and to carry only ciphertext it cannot read**; Haven never sells data. Not "never seen" — a relay necessarily learns `IP ↔ node id` for as long as it is moving your bytes, and the software keeps none of it. A relay run by someone else is theirs to configure, so run your own if that matters.
 
 **Why:** Removes you as a central operator, lets the network be genuinely federated,
 and makes the strongest IP claim that is actually true rather than a comforting lie.

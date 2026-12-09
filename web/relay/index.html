@@ -399,8 +399,7 @@ cargo build --release -p haven-relay --target x86_64-pc-windows-gnu</code></pre>
 
       <div class="callout reveal" style="margin-top:18px">
         <b>On your IP address, honestly:</b> a relay <em>does</em> briefly handle your IP — that's
-        physically how bytes reach you. Haven's hardened defaults mean it's <b>never logged, never
-        persisted, and never tied to a real-world you</b> — there's no account, name or email in the
+        physically how bytes reach you. The Haven relay software is <b>built not to log or persist it, and nothing in the system ties it to a real-world you</b> (a relay run by someone else is theirs to configure) — there's no account, name or email in the
         system to tie it to. Being precise: a relay authenticates each peer by its node id (which is
         that peer's public key), because that check is what stops a stranger who learns the relay id
         from enumerating a circle's mailbox — so it does hold <b>IP ↔ node id</b> in memory while it

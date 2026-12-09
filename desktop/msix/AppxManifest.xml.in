@@ -37,7 +37,7 @@
     <Application Id="Haven" Executable="Haven.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
         DisplayName="Haven 〇"
-        Description="A private home for your people — end-to-end encrypted, serverless social."
+        Description="A private home for your people — end-to-end encrypted, peer-to-peer social."
         Square150x150Logo="Assets\Square150x150Logo.png"
         Square44x44Logo="Assets\Square44x44Logo.png"
         BackgroundColor="#140A24">

@@ -63,7 +63,7 @@ This document records what Haven protects, how, and the limits — including the
   every member's devices have updated and joined, and circles that predate 1.0.7 have no owner to
   anchor it (one can't be added after the fact in a way other members could trust), so they keep the
   epoch scheme described above — which still cuts off anyone you remove. Two honest qualifiers: its
-  audit to date is an **internal** AI-driven adversarial review (0 critical, 0 high), **not** a formal
+  audit to date is an **internal** AI-driven adversarial review (no critical or high findings in our latest security audit, <!-- claim:auditDate -->date set at release<!-- /claim -->), **not** a formal
   external one, and no paid external audit is planned (see [Security review](#security-review)) — and
   it is MLS-*shaped*, TreeKEM mechanisms over Haven's own post-quantum primitives, **not** RFC-9420
   wire-interoperable.
@@ -206,7 +206,7 @@ a title — and it cannot happen at all without an explicit tap on that specific
 
 ## Security review
 
-Haven's audit to date is an **internal adversarial review** (0 critical, 0 high). There is **no paid
+Haven's audit to date is an **internal adversarial review**: no critical or high findings in our latest security audit (<!-- claim:auditDate -->date set at release<!-- /claim -->). There is **no paid
 external audit and none is planned** — Haven is free, unfunded, and a paid engagement is not something
 this project can carry.
 

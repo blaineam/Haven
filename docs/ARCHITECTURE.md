@@ -117,7 +117,7 @@ service. Full detail in [`RELAY-AND-DEPLOY.md`](RELAY-AND-DEPLOY.md).
   chain). This is the BYO / quota'd-bucket model — the user's own storage, or any
   community member's, never required to be yours.
 
-Both run with **hardened, no-log defaults**; IPs are never logged or persisted, and there
+Both run with **hardened, no-log defaults**; the relay software does not log or persist IPs, and there
 is no account, name or email in the system to tie one to — though a relay does authenticate
 peers by node id (= their public key) to enforce membership, so `IP ↔ node id` is visible to
 it in memory while it moves bytes (see `THREAT-MODEL.md`). IP privacy is **relay-mediated**

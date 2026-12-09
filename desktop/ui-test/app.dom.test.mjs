@@ -1474,6 +1474,16 @@ test('terms gate: agreement to the previous version is not enough, the new terms
   assert.equal(again.q('#onboard-overlay'), null, 'agreed to version 2: never asked again');
 });
 
+test('licenses: Settings, About opens the open-source notices screen with its intro', async () => {
+  const { be } = fakeBackend({});
+  const app = await loadApp({ backend: be, local: { 'haven-terms-accepted-version': '2', 'haven-named-nudged': '1' } });
+  await app.ev('licensesSheet()');
+  const root = app.q('#modal-root');
+  assert.match(root.textContent, /Open source licenses/);
+  assert.match(root.textContent, /open-source software/);
+  assert.ok(root.querySelector('[data-testid="licenses-text"]'), 'the notices text area is present');
+});
+
 test('terms: acceptance survives broken storage through the in-memory mirror', async () => {
   const { be } = fakeBackend({});
   const app = await loadApp({ backend: be, local: {} });

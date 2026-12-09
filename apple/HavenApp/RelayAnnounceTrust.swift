@@ -256,6 +256,3 @@ enum HostedRelayLegacyAuth {
         return data.reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
     }
 }
-        return hasAccount ? 0 : nowMs
-    }
-}

@@ -949,4 +949,28 @@
     <string name="settings_legacy_link_approve">关联</string>
     <string name="settings_legacy_link_reject">拒绝</string>
     <string name="settings_legacy_link_stop">停止</string>
+
+    <!-- ── Terms gate (version 2) and open source licenses ── -->
+    <string name="terms_title">基本规则</string>
+    <string name="terms_intro">Haven 属于你和你的人，别人看不到里面的内容，所以维护好它要靠我们每个人。我们对令人反感的内容和滥用行为零容忍。</string>
+    <string name="terms_never_t">绝不允许</string>
+    <string name="terms_never_b">骚扰或欺凌、仇恨、威胁或暴力、涉及未成年人的性内容、未经同意的私密内容、诈骗、冒充他人，或任何违法内容。</string>
+    <string name="terms_enforces_t">你的圈子负责执行</string>
+    <string name="terms_enforces_b">任何人都可以举报帖子——整个圈子都会看到举报，并可以隐藏该帖子、移除此人或立即屏蔽。</string>
+    <string name="terms_report_t">举报是匿名的</string>
+    <string name="terms_report_b">屏蔽只保留在你的设备上。举报只会在开发者维护的日志中添加被举报的身份、类别和日期，绝不包含内容，也不记录举报人。记录最多保留 90 天。</string>
+    <string name="terms_own_t">你拥有自己分享的内容</string>
+    <string name="terms_own_b">所有内容都经过端到端加密，只有你的圈子能看到。你要对自己分享的内容和添加的人负责，Haven 无法读取，也无法管理这些内容。</string>
+    <string name="terms_age_t">谁可以使用 Haven</string>
+    <string name="terms_age_b">你必须年满 13 岁（当地法律要求的地区为 16 岁）。家庭圈子中的儿童由其父母或监护人负责。</string>
+    <string name="terms_calls_t">通话与紧急情况</string>
+    <string name="terms_calls_b">通话中的其他人可能会录音，所以只分享你放心的内容。Haven 不会录制通话，也无法拨打紧急电话。</string>
+    <string name="terms_asis_t">按现状提供</string>
+    <string name="terms_asis_b">Haven 按现状提供，不保证始终可用，也不保证送达每一条消息。在法律允许的范围内，开发者的责任是有限的。争议将依据加利福尼亚州法律通过个人仲裁解决，你可在 30 天内选择退出，详见完整使用条款。</string>
+    <string name="terms_agree_note">同意即表示你接受这些规则以及完整的使用条款。</string>
+    <string name="terms_read_full">阅读完整使用条款</string>
+    <string name="terms_privacy_link">隐私政策</string>
+    <string name="terms_i_agree">我同意</string>
+    <string name="licenses_title">开源许可证</string>
+    <string name="licenses_intro">Haven 使用开源软件构建。每个项目的版权声明和许可证全文见下方。Haven 自身的源代码可在其公开仓库获取。</string>
 </resources>

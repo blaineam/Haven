@@ -949,4 +949,28 @@
     <string name="settings_legacy_link_approve">연결</string>
     <string name="settings_legacy_link_reject">거절</string>
     <string name="settings_legacy_link_stop">중지</string>
+
+    <!-- ── Terms gate (version 2) and open source licenses ── -->
+    <string name="terms_title">기본 규칙</string>
+    <string name="terms_intro">Haven은 나와 내 사람들의 공간이에요. 다른 누구도 안을 들여다볼 수 없으니, 좋은 공간으로 지키는 건 우리 모두의 몫입니다. 불쾌한 콘텐츠나 폭력적인 행동은 절대 용납되지 않습니다.</string>
+    <string name="terms_never_t">절대 허용되지 않는 것</string>
+    <string name="terms_never_b">괴롭힘이나 따돌림, 혐오, 위협이나 폭력, 미성년자가 등장하는 성적 콘텐츠, 동의 없는 사적 콘텐츠, 사기, 사칭, 그 밖의 모든 불법 행위.</string>
+    <string name="terms_enforces_t">서클이 직접 관리합니다</string>
+    <string name="terms_enforces_b">누구나 게시물을 신고할 수 있고, 서클 전체가 그 신고를 확인해 게시물을 숨기거나 해당 사용자를 내보내거나 즉시 차단할 수 있습니다.</string>
+    <string name="terms_report_t">신고는 익명입니다</string>
+    <string name="terms_report_b">차단은 내 기기에만 남습니다. 신고하면 개발자가 운영하는 기록에 신고된 ID, 분류, 날짜만 추가되며, 내용이나 신고한 사람은 절대 기록되지 않습니다. 기록은 최대 90일간 보관됩니다.</string>
+    <string name="terms_own_t">공유한 것은 본인의 것입니다</string>
+    <string name="terms_own_b">모든 내용은 종단간 암호화되어 서클만 볼 수 있습니다. 공유하는 내용과 추가하는 사람에 대한 책임은 본인에게 있으며, Haven은 이를 읽거나 관리할 수 없습니다.</string>
+    <string name="terms_age_t">이용 가능 대상</string>
+    <string name="terms_age_b">만 13세 이상이어야 합니다(현지 법률이 요구하는 곳에서는 만 16세). 가족 서클의 아이에 대해서는 부모와 보호자가 책임집니다.</string>
+    <string name="terms_calls_t">통화와 긴급 상황</string>
+    <string name="terms_calls_b">통화 중 다른 참여자가 통화를 녹음할 수 있으니, 괜찮다고 생각하는 내용만 공유하세요. Haven은 통화를 녹음하지 않으며 긴급 전화를 걸 수 없습니다.</string>
+    <string name="terms_asis_t">있는 그대로 제공</string>
+    <string name="terms_asis_b">Haven은 있는 그대로 제공되며, 항상 이용할 수 있거나 모든 메시지가 전달된다는 보장은 없습니다. 법이 허용하는 범위에서 개발자의 책임은 제한됩니다. 분쟁은 캘리포니아 법에 따라 개별 중재로 해결되며, 30일 이내에 거부할 수 있습니다. 자세한 내용은 이용약관 전문을 확인하세요.</string>
+    <string name="terms_agree_note">동의하면 이 규칙과 이용약관 전문에 동의하는 것으로 간주됩니다.</string>
+    <string name="terms_read_full">이용약관 전문 읽기</string>
+    <string name="terms_privacy_link">개인정보 처리방침</string>
+    <string name="terms_i_agree">동의합니다</string>
+    <string name="licenses_title">오픈 소스 라이선스</string>
+    <string name="licenses_intro">Haven은 오픈 소스 소프트웨어로 만들어졌습니다. 각 프로젝트의 저작권 고지와 라이선스 전문은 아래와 같습니다. Haven 자체의 소스 코드는 공개 저장소에서 받을 수 있습니다.</string>
 </resources>

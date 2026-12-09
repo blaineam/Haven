@@ -950,4 +950,28 @@ Tout ce que vous publiez est chiffré de bout en bout pour votre cercle.</string
     <string name="settings_legacy_link_approve">Associer</string>
     <string name="settings_legacy_link_reject">Refuser</string>
     <string name="settings_legacy_link_stop">Arrêter</string>
+
+    <!-- ── Terms gate (version 2) and open source licenses ── -->
+    <string name="terms_title">Les règles de base</string>
+    <string name="terms_intro">Haven vous appartient, à vous et à vos proches — personne d\'autre ne peut voir à l\'intérieur, alors c\'est à nous tous d\'en prendre soin. Aucune tolérance envers les contenus choquants ou les comportements abusifs.</string>
+    <string name="terms_never_t">Jamais autorisé</string>
+    <string name="terms_never_b">Harcèlement ou intimidation, haine, menaces ou violence, contenu sexuel impliquant des mineurs, contenu intime non consenti, arnaques, usurpation d’identité, ou tout ce qui est illégal.</string>
+    <string name="terms_enforces_t">Votre cercle applique les règles</string>
+    <string name="terms_enforces_b">Chacun peut signaler une publication — tout le cercle voit le signalement et peut la masquer, retirer la personne ou la bloquer instantanément.</string>
+    <string name="terms_report_t">Les signalements sont anonymes</string>
+    <string name="terms_report_b">Le blocage reste sur votre appareil. Un signalement ajoute à un journal tenu par le développeur uniquement l’identité signalée, la catégorie et la date — jamais le contenu, ni l’auteur du signalement. Les notes sont conservées jusqu’à 90 jours.</string>
+    <string name="terms_own_t">Vous possédez ce que vous partagez</string>
+    <string name="terms_own_b">Tout est chiffré de bout en bout : seul votre cercle le voit. Vous êtes responsable de ce que vous partagez et des personnes que vous ajoutez — Haven ne peut ni le lire ni le modérer.</string>
+    <string name="terms_age_t">Qui peut utiliser Haven</string>
+    <string name="terms_age_b">Vous devez avoir 13 ans ou plus (16 là où votre loi locale l’exige). Les parents et tuteurs sont responsables des enfants dans les cercles familiaux.</string>
+    <string name="terms_calls_t">Appels et urgences</string>
+    <string name="terms_calls_b">Les autres participants d’un appel peuvent l’enregistrer ; ne partagez donc que ce qui vous convient. Haven n’enregistre pas les appels et ne peut pas passer d’appels d’urgence.</string>
+    <string name="terms_asis_t">Fourni tel quel</string>
+    <string name="terms_asis_b">Haven est fourni tel quel, sans promesse d’être toujours disponible ni de remettre chaque message. Dans la mesure permise par la loi, la responsabilité du développeur est limitée. Les litiges sont réglés par arbitrage individuel selon le droit californien, et vous pouvez vous y opposer dans les 30 jours — voir les conditions complètes.</string>
+    <string name="terms_agree_note">En acceptant, vous acceptez ces règles et les conditions d’utilisation complètes.</string>
+    <string name="terms_read_full">Lire les conditions d\'utilisation complètes</string>
+    <string name="terms_privacy_link">Politique de confidentialité</string>
+    <string name="terms_i_agree">J\'accepte</string>
+    <string name="licenses_title">Licences open source</string>
+    <string name="licenses_intro">Haven est construit avec des logiciels open source. L’avis de droit d’auteur et le texte de licence de chaque projet figurent ci-dessous. Le code source de Haven lui-même est disponible dans son dépôt public.</string>
 </resources>

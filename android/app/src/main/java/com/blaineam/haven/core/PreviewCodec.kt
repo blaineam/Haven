@@ -1,7 +1,11 @@
 package com.blaineam.haven.core
 
 import android.graphics.Bitmap
-import com.radzivon.bartoshyk.avif.coder.HeifCoder
+import com.radzivon.bartoshyk.avif.coder.AvKind
+import com.radzivon.bartoshyk.avif.coder.AvifChromaSubsampling
+import com.radzivon.bartoshyk.avif.coder.AvifEncodingOptions
+import com.radzivon.bartoshyk.avif.coder.Coder
+import com.radzivon.bartoshyk.avif.coder.PreciseMode
 import com.radzivon.bartoshyk.avif.coder.PreferredColorConfig
 
 /**
@@ -39,7 +43,7 @@ object PreviewCodec {
      */
     private val QUALITY_LADDER = intArrayOf(60, 50, 42, 35, 28, 22, 16, 10)
 
-    private val coder by lazy { HeifCoder() }
+    private val coder by lazy { Coder() }
 
     /**
      * Encode a preview, or null if even the lowest quality will not fit (a pathological image, or
@@ -49,7 +53,14 @@ object PreviewCodec {
     fun encode(source: Bitmap): ByteArray? {
         val scaled = downscale(source) ?: return null
         for (q in QUALITY_LADDER) {
-            val bytes = runCatching { coder.encodeAvif(scaled, q) }.getOrNull() ?: continue
+            // AV1 explicitly: the library can also write AV2, which no other Haven client can read.
+            val options = AvifEncodingOptions(
+                quality = q,
+                preciseMode = PreciseMode.LOSSY,
+                chromaSubsampling = AvifChromaSubsampling.YUV420,
+                avKind = AvKind.AV1,
+            )
+            val bytes = runCatching { coder.encodeAvif(scaled, options = options) }.getOrNull() ?: continue
             if (bytes.size <= MAX_BYTES) return bytes
         }
         return null

@@ -24,6 +24,9 @@ on:
       - ".github/actions/**"
       - "Scripts/check-actions-pinned.*"
       - "Scripts/check-floating-installs.*"
+      - "Scripts/check-play-single-commit.*"
+      - "Scripts/play-review-state.rb"
+      - "Scripts/supply-with-hold.sh"
       - "android/gradle/**"
       - "android/**/*.gradle.kts"
       - "tools/ci-node/**"
@@ -37,6 +40,9 @@ on:
       - ".github/actions/**"
       - "Scripts/check-actions-pinned.*"
       - "Scripts/check-floating-installs.*"
+      - "Scripts/check-play-single-commit.*"
+      - "Scripts/play-review-state.rb"
+      - "Scripts/supply-with-hold.sh"
       - "android/gradle/**"
       - "android/**/*.gradle.kts"
       - "tools/ci-node/**"
@@ -105,6 +111,8 @@ jobs:
         run: ruby Scripts/check-floating-installs.rb
       - name: The floating-install guard still catches what it exists to catch
         run: node --test Scripts/check-floating-installs.test.mjs
+      - name: Play - one commit (one submission) per release, one concurrency group
+        run: node --test Scripts/check-play-single-commit.test.mjs
       - name: The relay installer's download check
         run: node --test relay/install.test.mjs
 

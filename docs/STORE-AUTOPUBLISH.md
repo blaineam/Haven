@@ -25,17 +25,54 @@ secrets below exist.
 
 | Thing | How | Tool |
 |---|---|---|
-| Signed **AAB** upload | to the resolved track | `r0adkll/upload-google-play@v1` |
-| **What's-new** (release notes) | per locale: `<locale>/changelogs/<versionCode>.txt` → falls back to `<locale>/changelogs/default.txt` (all nine locale dirs ship; en-US is required) | same action, `whatsNewDirectory` |
-| **Title, short + full description** | `android/fastlane/metadata/android/en-US/*.txt` | `fastlane supply` |
-| **Feature graphic + screenshots** | `…/en-US/images/` (`featureGraphic.png`, `phoneScreenshots/`) | `fastlane supply` |
-| **Track promotion** (`internal`→`alpha`/`beta`→`production`) | a repo variable or a manual run | `r0adkll` `track` |
-| **Staged production rollout** | `userFraction` + `status=inProgress` | `r0adkll` `userFraction` |
+| Signed **AAB** + R8 mapping | to the resolved track | `fastlane supply --aab --mapping --track` |
+| **What's-new** (release notes) | per locale: `<locale>/changelogs/<versionCode>.txt` → falls back to `<locale>/changelogs/default.txt` (all nine locale dirs ship; en-US is required) | same `supply` call (staged copy, 500-char cap) |
+| **Title, short + full description** | `android/fastlane/metadata/android/en-US/*.txt` | same `supply` call |
+| **Feature graphic + screenshots** | `…/en-US/images/` (`featureGraphic.png`, `phoneScreenshots/`) | same `supply` call |
+| **Track promotion** (`internal`→`alpha`/`beta`→`production`) | a repo variable or a manual run | `--track` |
+| **Staged production rollout** | `--rollout` + `--release_status inProgress` | same call |
 
 The listing text/images all live under **`android/fastlane/metadata/android/en-US/`** — one source of
-truth, edited in the repo. (`r0adkll` itself only uploads the binary + release notes; it has *no*
-inputs for title/description/graphics, so `fastlane supply` — which reads that exact fastlane layout —
-does the rest. Both run in the same job.)
+truth, edited in the repo. Everything above is **one `fastlane supply` call, which is one Play edit,
+which is one commit, which is one submission.**
+
+### One commit per release (the rule)
+
+Google cancels an in-review submission whenever a newer edit is committed, and the review clock
+restarts. Every extra commit is therefore a delay. (Until 2.3.0 the tag run committed twice a minute
+apart — `r0adkll` for the bundle, then `supply` for the listing — which showed up in the Console as a
+Canceled *Production + Store Listing* submission followed by one that began review from zero.)
+
+**Never push `main` again, re-run, or dispatch while a production release is in review.**
+
+How the workflow enforces it:
+
+- The bundle, mapping, release notes, track, rollout and listing text/images are one `supply` call.
+  A production release has no companion track and no listing-sync step after it.
+- The only second commit that can exist is the **testing-track companion** (rc: `internal` ⇄ `alpha`).
+  It is gated so it can never run for `production`, and it runs after the publish, never after a
+  production commit. It is non-fatal.
+- Every job that commits to Play (tag/dispatch build, notes-only lane, *Play listing images*) is in the
+  single `android-play-publish` concurrency group with `cancel-in-progress: false`, so two runs queue
+  instead of colliding (`This edit has expired`).
+- A `main` push builds an APK and **never touches Play** (its Play steps are gated on a tag or dispatch).
+  So pushing `main` and the `vX.Y.Z` tag together is harmless to Play now, but still do not push `main`
+  afterwards during review.
+- A notes-only dispatch no longer also starts the build job (it used to when the last commit touched
+  `android/`, which produced two commits).
+- **Play review state** step (read-only: `Scripts/play-review-state.rb` opens an uncommitted edit,
+  reads the track, deletes the edit). It warns when production has an unfinished release
+  (`inProgress` staged rollout, `halted`, `draft`). The API cannot say "in review" for a fully-live
+  release, so the notes-only lane also refuses when that versionCode's tag run started under 72 hours ago.
+  Override with the dispatch input **`force_listing_during_review`** (restarts the review).
+- **Held edits are loud.** After a rejected review or an open policy issue Play refuses to send an edit
+  for review by itself (commit answers 400 `changesNotSentForReview`). `Scripts/supply-with-hold.sh`
+  retries that one failed commit with `--changes_not_sent_for_review true` (still one commit), warns,
+  writes a job-summary line and turns the step red: *edit committed but NOT sent for review - open
+  Publishing overview and press Send (resolve the policy issue first)*. The read-only pre-check cannot
+  see a rejection (the Publishing API does not expose review or policy state), so this is where it shows.
+- `Scripts/check-play-single-commit.test.mjs` (in the `dependency-audit` workflow) fails if any workflow
+  gains a second Play-committing step on one run path.
 
 > Google caps the "what's new" note at **500 characters per language**. Every locale's
 > `changelogs/default.txt` is kept under that (the prep step counts characters in Python — `wc -m`

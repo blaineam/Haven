@@ -8,7 +8,7 @@ Input digest: 64373d84772f9652c7c972f5dbc568f591a122eb3622a2fc694c4110686a9cb4
 
 ## Source code
 
-The complete source code of Haven, including the build scripts, is published at https://github.com/blaineam/haven under the licence in the `LICENSE` file. For any component below that is under a licence asking that its source be available (for example MPL-2.0), the source is the upstream project linked beside it, at the version shown, and is also obtainable from the Haven repository's lockfiles; write to apps@wemiller.com if you cannot get it.
+Haven's complete source code, including the build scripts, is public at https://github.com/blaineam/haven under the licence in the `LICENSE` file. The upstream project of each component below is linked beside it.
 
 ## Components
 

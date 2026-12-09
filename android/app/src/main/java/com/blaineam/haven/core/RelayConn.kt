@@ -34,6 +34,33 @@ internal class RelayPinnedDns(
 }
 
 /**
+ * The one OkHttp client every relay request is made from. Its connection pool is shared, so a sync
+ * that sends many requests to one relay reuses TLS connections (as `HttpURLConnection` keep-alive
+ * did) instead of paying a handshake each time. The policy that makes a relay request safe is fixed
+ * HERE and cannot be left out by a caller: no proxy (the name is resolved by the vetted resolver, never
+ * by a proxy), no redirects, and only the pinned [okhttp3.Dns] it is given. A pooled connection was
+ * made to addresses that resolver checked when it was opened; the resolver is looked at again for every
+ * new connection. Pass the SAME [okhttp3.Dns] instance each time: OkHttp keys pooled connections by it.
+ */
+internal object RelayHttp {
+    private val base: okhttp3.OkHttpClient by lazy {
+        okhttp3.OkHttpClient.Builder()
+            .connectionPool(okhttp3.ConnectionPool(8, 60, TimeUnit.SECONDS))
+            .proxy(java.net.Proxy.NO_PROXY)
+            .followRedirects(false).followSslRedirects(false)
+            .build()
+    }
+
+    /** A client with this resolver and these timeouts; it shares the pool (and dispatcher) of [base]. */
+    fun client(dns: okhttp3.Dns, connectTimeoutMs: Int, readTimeoutMs: Int): okhttp3.OkHttpClient =
+        base.newBuilder()
+            .dns(dns)
+            .connectTimeout(connectTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+            .readTimeout(readTimeoutMs.toLong(), TimeUnit.MILLISECONDS)
+            .build()
+}
+
+/**
  * The slice of `HttpURLConnection` the relay paths use, backed by OkHttp so the connection goes to the
  * addresses [RelayPinnedDns] vetted instead of a second, unchecked lookup. The request runs on the
  * first call that needs an answer (`responseCode`, a header, the body), like `HttpURLConnection`.
@@ -60,13 +87,7 @@ internal class RelayConn(private val url: String, private val dns: okhttp3.Dns) 
     private fun execute(): okhttp3.Response {
         response?.let { return it }
         val payload = body ?: out?.toByteArray()
-        val client = okhttp3.OkHttpClient.Builder()
-            .dns(dns)
-            .proxy(java.net.Proxy.NO_PROXY)   // the name is resolved HERE, by the vetted resolver, never by a proxy
-            .followRedirects(false).followSslRedirects(false)
-            .connectTimeout(connectTimeout.toLong(), TimeUnit.MILLISECONDS)
-            .readTimeout(readTimeout.toLong(), TimeUnit.MILLISECONDS)
-            .build()
+        val client = RelayHttp.client(dns, connectTimeout, readTimeout)
         val rb = okhttp3.Request.Builder().url(url)
         headers.forEach { (k, v) -> rb.header(k, v) }
         val reqBody = when {

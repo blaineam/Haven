@@ -8756,10 +8756,15 @@ object HavenNet : InboundListener {
 
     /** One relay request's connection. The name is resolved and checked once, by [RelayPinnedDns], and
      *  the connection is made to exactly the addresses that were checked. */
-    private fun openRelayConn(url: String): RelayConn =
-        RelayConn(url, RelayPinnedDns(ownerTrusted = ::relayHostOwnerTrusted, resolve = { h ->
+    private fun openRelayConn(url: String): RelayConn = RelayConn(url, relayDns)
+
+    /** The one resolver every relay request uses. It reads [relayEntries] and [relayNameResolver] live
+     *  on each lookup, and being a single instance lets the shared client reuse pooled connections. */
+    private val relayDns: okhttp3.Dns by lazy {
+        RelayPinnedDns(ownerTrusted = ::relayHostOwnerTrusted, resolve = { h ->
             relayNameResolver(h).map { java.net.InetAddress.getByName(it) }
-        }))
+        })
+    }
 
     /** The resolver [relayDnsGuard] uses; a unit test swaps it (the JVM has no network to ask). */
     internal var relayNameResolver: (String) -> List<String> = { h ->

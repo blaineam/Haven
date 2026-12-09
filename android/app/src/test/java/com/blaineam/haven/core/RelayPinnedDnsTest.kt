@@ -82,4 +82,42 @@ class RelayPinnedDnsTest {
             conn.disconnect()
         } finally { s.stop(0) }
     }
+
+    @Test fun everyRelayRequestSharesOnePoolAndKeepsThePinnedPolicy() {
+        val dns = RelayPinnedDns(ownerTrusted = { false }, resolve = { listOf(ip("93.184.216.34")) })
+        val a = RelayHttp.client(dns, 1500, 2500)
+        val b = RelayHttp.client(dns, 3000, 4000)
+        assertTrue("one connection pool for every request", a.connectionPool === b.connectionPool)
+        assertTrue("one dispatcher too", a.dispatcher === b.dispatcher)
+        assertEquals(1500, a.connectTimeoutMillis); assertEquals(2500, a.readTimeoutMillis)
+        assertEquals(3000, b.connectTimeoutMillis); assertEquals(4000, b.readTimeoutMillis)
+        for (c in listOf(a, b)) {
+            assertTrue("the pinned resolver, not the system one", c.dns === dns)
+            assertEquals("no proxy", java.net.Proxy.NO_PROXY, c.proxy)
+            assertTrue("no redirects", !c.followRedirects && !c.followSslRedirects)
+        }
+    }
+
+    @Test fun requestsToOneRelayReuseOneConnection() {
+        val ports = java.util.Collections.synchronizedSet(HashSet<Int>())
+        val s = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        s.createContext("/") { ex -> ports.add(ex.remoteAddress.port); val b = "ok".toByteArray(); ex.sendResponseHeaders(200, b.size.toLong()); ex.responseBody.use { it.write(b) } }
+        s.start()
+        try {
+            repeat(5) {
+                val conn = RelayConn("http://127.0.0.1:${s.address.port}/k/$it", okhttp3.Dns.SYSTEM).apply { connectTimeout = 2000; readTimeout = 2000 }
+                assertEquals(200, conn.responseCode)
+                assertEquals("ok", conn.inputStream.readBytes().decodeToString())
+                conn.disconnect()
+            }
+            assertEquals("five requests, one connection (no handshake each time)", 1, ports.size)
+        } finally { s.stop(0) }
+    }
+
+    @Test fun aSharedClientStillRefusesAPrivateAnswerForAnAnnouncedName() {
+        // The same shared client, but the resolver is the vetted one: a request by NAME to a refused address fails.
+        val dns = RelayPinnedDns(ownerTrusted = { false }, resolve = { listOf(ip("127.0.0.1")) })
+        val conn = RelayConn("http://relay.example.org:9/k/x", dns).apply { connectTimeout = 1000; readTimeout = 1000 }
+        try { conn.responseCode; fail("the name resolves to loopback") } catch (_: java.io.IOException) {}
+    }
 }

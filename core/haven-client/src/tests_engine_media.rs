@@ -1603,3 +1603,26 @@ async fn an_announce_carries_a_bounded_interface() {
     assert!(e.http_urls.len() <= 4 && !e.http_urls.is_empty());
     assert!(e.turn_urls.len() <= 4 && !e.turn_urls.is_empty());
 }
+
+#[tokio::test]
+async fn a_relayed_frame_is_only_passed_toward_trusted_addresses() {
+    let (a, b) = pair(123, 124);
+    let (stranger, _) = new_engine(125);
+    // B's contact A (account id and its devices) is a valid forward target.
+    assert!(b.forward_target_trusted(&a.node_id_hex()));
+    assert!(b.forward_target_trusted(&a.node_id_hex().to_uppercase()));
+    // A device the contact's roster names, and a dial hint recorded for the contact.
+    for d in b.social.device_node_ids_for(a.node_id_hex()) {
+        assert!(b.forward_target_trusted(&d));
+    }
+    let hinted = "ab".repeat(32);
+    assert!(!b.forward_target_trusted(&hinted));
+    b.prefs.lock().device_hints.insert(a.node_id_hex().to_lowercase(), vec![hinted.clone()]);
+    assert!(b.forward_target_trusted(&hinted));
+    // This device's relays are targets; an unrelated id is not.
+    b.prefs.lock().relays.entry(DEFAULT_CIRCLE.into()).or_default().push(R1.to_string());
+    assert!(b.forward_target_trusted(R1));
+    assert!(!b.forward_target_trusted(R2));
+    assert!(!b.forward_target_trusted(&stranger.node_id_hex()));
+    assert!(!b.forward_target_trusted(&"0".repeat(64)));
+}

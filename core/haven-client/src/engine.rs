@@ -14262,6 +14262,27 @@ impl Engine {
         }
     }
 
+    /// Whether `dest_hex` is somewhere this device may forward a frame-9 payload: a contact's account
+    /// id, a device the contact's signed roster names, a dial hint recorded for a contact, or one of
+    /// this device's relays.
+    pub(crate) fn forward_target_trusted(&self, dest_hex: &str) -> bool {
+        let dest = dest_hex.to_lowercase();
+        if self.is_my_relay(&dest) {
+            return true;
+        }
+        let contacts: Vec<String> = self.prefs.lock().contacts.iter().map(|c| c.id_hex.to_lowercase()).collect();
+        if contacts.iter().any(|c| *c == dest) {
+            return true;
+        }
+        if let Some(acct) = self.social.account_for_device(dest.clone()) {
+            if contacts.iter().any(|c| c.eq_ignore_ascii_case(&acct)) {
+                return true;
+            }
+        }
+        let p = self.prefs.lock();
+        contacts.iter().any(|c| p.device_hints.get(c).is_some_and(|h| h.iter().any(|d| d.eq_ignore_ascii_case(&dest))))
+    }
+
     /// Frame-9 mesh relay: process the inner frame if we're a destination, and forward it onward to
     /// the other destinations over our own connections (we may be the relay host the sender hopped
     /// through). Dedup by msgId (loop protection, parity with iOS handleRelay).
@@ -14315,6 +14336,12 @@ impl Engine {
         for dest in dests {
             let l = dest.to_lowercase();
             if l == me_acct || l == me_dev {
+                continue;
+            }
+            // Pass a frame on only toward addresses this device already trusts: a contact, one of a
+            // contact's devices, or one of this device's relays. An instruction naming anyone else is
+            // not carried out, so a forwarded frame cannot make this device dial third parties.
+            if !self.forward_target_trusted(&l) {
                 continue;
             }
             let node = node.clone();

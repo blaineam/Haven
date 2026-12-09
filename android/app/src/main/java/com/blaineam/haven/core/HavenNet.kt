@@ -5232,6 +5232,46 @@ object HavenNet : InboundListener {
             .put("platform", "android")
             .put("ts", ts)
             .put("sig", Base64.encodeToString(sig, Base64.NO_WRAP)))
+        FcmPush.noteRegistered(appContext, token)
+    }
+
+    /** Ask the push worker to forget an FCM token (`/unregister`, signed by the identity over
+     *  `unregister-v1:<token>`). [onSettled] gets true once the worker answered definitively; false (offline,
+     *  5xx, no account here) leaves the removal queued by [FcmPush] for the next launch. */
+    fun unregisterAndroidPushToken(token: String, onSettled: (Boolean) -> Unit) {
+        val acct = core.account
+        if (acct == null || token.isEmpty() || HavenOffline.enabled) { onSettled(false); return }
+        val ts = System.currentTimeMillis() / 1000
+        val sig = acct.signPushRegistration(FcmPolicy.unregisterMaterial(token), ts.toULong())
+        val body = JSONObject().put("nodeId", accountNodeHex).put("token", token).put("ts", ts)
+            .put("sig", Base64.encodeToString(sig, Base64.NO_WRAP)).toString().toByteArray(Charsets.UTF_8)
+        scope.launch { onSettled(postForStatus("/unregister", body)?.let { FcmPolicy.isSettled(it) } ?: false) }
+    }
+
+    /** POST `body` to the push worker and return the HTTP status, or null when it could not be reached. */
+    private fun postForStatus(path: String, body: ByteArray, timeoutMs: Int = 8000): Int? = runCatching {
+        val c = (java.net.URL(pushRelayBase + path).openConnection() as java.net.HttpURLConnection).apply {
+            requestMethod = "POST"; doOutput = true; connectTimeout = timeoutMs; readTimeout = timeoutMs
+            setRequestProperty("Content-Type", "application/json")
+        }
+        try { c.outputStream.use { it.write(body) }; c.responseCode } finally { c.disconnect() }
+    }.getOrNull()
+
+    /** "Start over": tell the worker to forget this device's token under the identity that is about to be
+     *  erased, while its key still exists. Blocking and bounded (the caller runs it off the main thread); not
+     *  retried — nothing is left to sign a retry — so a failure falls back to the worker's 120-day expiry. */
+    fun unregisterPushForErase(ctx: Context, timeoutMs: Int = 4000) {
+        val acct = core.account ?: return
+        if (HavenOffline.enabled) return
+        val prefs = ctx.applicationContext.getSharedPreferences(FcmPolicy.PREF, Context.MODE_PRIVATE)
+        val tokens = (prefs.getStringSet("pendingRemovals", emptySet())!! + listOfNotNull(prefs.getString("token", null))).filter { it.isNotEmpty() }
+        for (t in tokens) {
+            val ts = System.currentTimeMillis() / 1000
+            val sig = acct.signPushRegistration(FcmPolicy.unregisterMaterial(t), ts.toULong())
+            val body = JSONObject().put("nodeId", accountNodeHex).put("token", t).put("ts", ts)
+                .put("sig", Base64.encodeToString(sig, Base64.NO_WRAP)).toString().toByteArray(Charsets.UTF_8)
+            postForStatus("/unregister", body, timeoutMs)
+        }
     }
 
     /** Browsers this account revoked that the push worker has not yet acknowledged (device hex). */

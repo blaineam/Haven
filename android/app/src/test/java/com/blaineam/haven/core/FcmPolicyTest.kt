@@ -44,16 +44,14 @@ class FcmPolicyTest {
     }
 
     @Test fun switchingPushOffOrRevokingPermissionUnregistersARegisteredDevice() {
-        val D = FcmPolicy.Decision
-        assertEquals(D.UNREGISTER, FcmPolicy.decide(optedIn = false, configured = true, playServices = true, notificationsAllowed = true, hasRegistration = true))
-        assertEquals(D.UNREGISTER, FcmPolicy.decide(true, true, true, notificationsAllowed = false, hasRegistration = true))
-        assertEquals(D.UNREGISTER, FcmPolicy.decide(true, true, playServices = false, notificationsAllowed = true, hasRegistration = true))
+        assertEquals(FcmPolicy.Decision.UNREGISTER, FcmPolicy.decide(optedIn = false, configured = true, playServices = true, notificationsAllowed = true, hasRegistration = true))
+        assertEquals(FcmPolicy.Decision.UNREGISTER, FcmPolicy.decide(true, true, true, notificationsAllowed = false, hasRegistration = true))
+        assertEquals(FcmPolicy.Decision.UNREGISTER, FcmPolicy.decide(true, true, playServices = false, notificationsAllowed = true, hasRegistration = true))
     }
 
     @Test fun nothingToRemoveMeansNothingHappens() {
-        val D = FcmPolicy.Decision
-        assertEquals(D.NOTHING, FcmPolicy.decide(false, true, true, true, hasRegistration = false))
-        assertEquals(D.NOTHING, FcmPolicy.decide(true, true, true, notificationsAllowed = false, hasRegistration = false))
+        assertEquals(FcmPolicy.Decision.NOTHING, FcmPolicy.decide(false, true, true, true, hasRegistration = false))
+        assertEquals(FcmPolicy.Decision.NOTHING, FcmPolicy.decide(true, true, true, notificationsAllowed = false, hasRegistration = false))
     }
 
     @Test fun optedInAndAllowedRegisters() {

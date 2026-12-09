@@ -142,6 +142,8 @@ const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
 struct Waiting {
     peer: String,
+    /// Which parking this is, so a replaced waiter's cleanup never removes its replacement.
+    gen: u64,
     /// Receives the partner stream once the second peer joins.
     deliver: oneshot::Sender<TcpStream>,
 }
@@ -150,6 +152,8 @@ struct Waiting {
 #[derive(Default)]
 pub struct HairpinHub {
     inner: Mutex<HashMap<String, Waiting>>,
+    /// Source of [`Waiting::gen`].
+    next_gen: std::sync::atomic::AtomicU64,
     /// Paired hairpins currently piping (see [`MAX_ACTIVE_PAIRS`]).
     active: std::sync::atomic::AtomicUsize,
     /// Hairpins (waiting or piping) per member (see [`MAX_PER_PEER`]).
@@ -196,6 +200,14 @@ impl HairpinHub {
         }
         *n += 1;
         Some(PeerSlot { hub: self, peer: peer.to_string() })
+    }
+
+    /// Remove this parking (and only this one: a replacement under the same key stays).
+    async fn unpark(&self, key: &str, gen: u64) {
+        let mut map = self.inner.lock().await;
+        if map.get(key).is_some_and(|w| w.gen == gen) {
+            map.remove(key);
+        }
     }
 
     fn pair_key(session: &str, a: &str, b: &str) -> String {
@@ -290,24 +302,33 @@ pub async fn handle_hairpin(
     let key = HairpinHub::pair_key(&session, &peer, &remote);
     let partner = {
         let mut map = hub.inner.lock().await;
-        if let Some(waiting) = map.remove(&key) {
-            // Second peer must be the first peer's `remote`.
-            if !waiting.peer.eq_ignore_ascii_case(&remote) {
-                map.insert(key, waiting);
-                drop(map);
-                let _ = send_ws_text(
-                    &mut client,
-                    r#"{"ok":false,"err":"peer mismatch for session"}"#,
-                )
-                .await;
-                let _ = send_ws_close(&mut client).await;
-                bail!("peer mismatch");
+        match map.remove(&key) {
+            // The SAME authenticated member joining again (its relay socket dropped and re-opened
+            // mid-call, or the app retried) while its earlier socket is still parked: the new join
+            // replaces the parked one at once instead of being refused until the old one times out.
+            // The signature, timestamp and member checks above are unchanged, so only that member
+            // can take over its own slot; the replaced socket is told and closed by its own task.
+            Some(old) if old.peer.eq_ignore_ascii_case(&peer) => drop(old),
+            Some(waiting) => {
+                // Second peer must be the first peer's `remote`.
+                if !waiting.peer.eq_ignore_ascii_case(&remote) {
+                    map.insert(key, waiting);
+                    drop(map);
+                    let _ = send_ws_text(
+                        &mut client,
+                        r#"{"ok":false,"err":"peer mismatch for session"}"#,
+                    )
+                    .await;
+                    let _ = send_ws_close(&mut client).await;
+                    bail!("peer mismatch");
+                }
+                // Hand our stream to the waiter; their task bipipes both sides.
+                if waiting.deliver.send(client).is_err() {
+                    bail!("partner gone");
+                }
+                return Ok(());
             }
-            // Hand our stream to the waiter; their task bipipes both sides.
-            if waiting.deliver.send(client).is_err() {
-                bail!("partner gone");
-            }
-            return Ok(());
+            None => {}
         }
         // First peer — park and wait for remote (bounded: a flood of joins that never pair must
         // not grow the table without limit).
@@ -318,10 +339,12 @@ pub async fn handle_hairpin(
             bail!("too many waiting");
         }
         let (tx, rx) = oneshot::channel();
+        let gen = hub.next_gen.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         map.insert(
             key.clone(),
             Waiting {
                 peer: peer.clone(),
+                gen,
                 deliver: tx,
             },
         );
@@ -330,13 +353,13 @@ pub async fn handle_hairpin(
         match timeout(PAIR_TIMEOUT, rx).await {
             Ok(Ok(partner)) => partner,
             Ok(Err(_)) => {
-                hub.inner.lock().await.remove(&key);
+                hub.unpark(&key, gen).await;
                 let _ = send_ws_text(&mut client, r#"{"ok":false,"err":"cancelled"}"#).await;
                 let _ = send_ws_close(&mut client).await;
                 bail!("pair cancelled");
             }
             Err(_) => {
-                hub.inner.lock().await.remove(&key);
+                hub.unpark(&key, gen).await;
                 let _ = send_ws_text(&mut client, r#"{"ok":false,"err":"pair timeout"}"#).await;
                 let _ = send_ws_close(&mut client).await;
                 bail!("pair timeout");
@@ -771,5 +794,76 @@ mod tests {
         .unwrap();
         assert_eq!((j.session.as_str(), j.peer.as_str(), j.remote.as_str()), ("abc", "aa", "bb"));
         assert_eq!((j.token.as_str(), j.ts, j.sig.as_str()), ("tok", 7, "cc"));
+    }
+
+    // ── a re-join by the same member replaces its parked socket ──
+
+    fn upgrade_head() -> Vec<u8> {
+        b"GET /webrtc/hairpin HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n".to_vec()
+    }
+
+    /// Open a client socket against `handle_hairpin` (open gate) and send its join.
+    async fn join(hub: &Arc<HairpinHub>, peer: &str, remote: &str) -> TcpStream {
+        let (mut client, server) = tcp_pair().await;
+        let hub = hub.clone();
+        tokio::spawn(async move {
+            let _ = handle_hairpin(server, &upgrade_head(), hub, "", &Gate::Open).await;
+        });
+        let body = format!(r#"{{"v":1,"session":"s1","peer":"{peer}","remote":"{remote}"}}"#);
+        let mut frame = vec![0x81u8, body.len() as u8];
+        frame.extend_from_slice(body.as_bytes());
+        client.write_all(&frame).await.unwrap();
+        client
+    }
+
+    /// The server's next text message on a client socket (skipping the 101 response head).
+    async fn next_text(c: &mut TcpStream, head_pending: &mut bool) -> String {
+        use tokio::io::AsyncReadExt;
+        if *head_pending {
+            let mut seen = Vec::new();
+            while !seen.ends_with(b"\r\n\r\n") {
+                seen.push(c.read_u8().await.unwrap());
+            }
+            *head_pending = false;
+        }
+        let mut h = [0u8; 2];
+        c.read_exact(&mut h).await.unwrap();
+        let mut payload = vec![0u8; (h[1] & 0x7f) as usize];
+        c.read_exact(&mut payload).await.unwrap();
+        String::from_utf8(payload).unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_same_member_rejoining_replaces_its_parked_socket_at_once() {
+        let hub = Arc::new(HairpinHub::new());
+        let mut first = join(&hub, "aa", "bb").await;
+        let mut first_head = true;
+        assert!(next_text(&mut first, &mut first_head).await.contains("waiting"));
+        // The member's socket dropped and re-opened while the old one is still parked: no 90 s wait,
+        // no "peer mismatch" for itself.
+        let mut second = join(&hub, "aa", "bb").await;
+        let mut second_head = true;
+        assert!(next_text(&mut second, &mut second_head).await.contains("waiting"), "the re-join is accepted");
+        assert!(next_text(&mut first, &mut first_head).await.contains("cancelled"), "the replaced socket is told and closed");
+        // The old socket's clean-up must not unpark its replacement: the partner pairs with the new one.
+        let mut partner = join(&hub, "bb", "aa").await;
+        let mut partner_head = true;
+        assert!(next_text(&mut partner, &mut partner_head).await.contains("paired"));
+        assert!(next_text(&mut second, &mut second_head).await.contains("paired"));
+        assert_eq!(hub.inner.lock().await.len(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_different_member_leaves_a_parked_slot_alone() {
+        let hub = Arc::new(HairpinHub::new());
+        let mut first = join(&hub, "aa", "bb").await;
+        let mut first_head = true;
+        assert!(next_text(&mut first, &mut first_head).await.contains("waiting"));
+        // A different member naming the same session and a different remote: its own key, no effect
+        // on aa's parked slot.
+        let mut other = join(&hub, "cc", "bb").await;
+        let mut other_head = true;
+        assert!(next_text(&mut other, &mut other_head).await.contains("waiting"));
+        assert_eq!(hub.inner.lock().await.len(), 2);
     }
 }

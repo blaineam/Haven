@@ -70,6 +70,14 @@ test('the worker is only ever registered while a browser stays linked, and unlin
   assert.match(src, /async function eraseEverything\(\) \{[\s\S]*releaseScope\(\)/);
 });
 
+test('turning notifications off tells the push worker before the browser unsubscribes, and tolerates a failure', () => {
+  const src = read('./web-host.js');
+  const fn = src.slice(src.indexOf('async function pushDisable()'), src.indexOf('async function pushRenew()'));
+  const tell = fn.indexOf('engineCall("web_push_unregister", { endpoint: sub.endpoint }).catch(');
+  const drop = fn.indexOf('sub.unsubscribe()');
+  assert.ok(tell > 0 && drop > tell, 'the worker is told while the endpoint is still known, then the browser unsubscribes');
+});
+
 test('connections: https/wss anywhere, plain http only to this machine or the page\'s own origin, no credentials', () => {
   const { win } = loadHost();
   const ok = win.__HAVEN_CONNECTABLE__;

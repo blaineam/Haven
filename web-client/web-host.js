@@ -284,6 +284,10 @@
     const reg = await pushRegistration();
     if (!reg) return;
     const sub = await reg.pushManager.getSubscription();
+    // Tell the push worker first, signed with this browser's own key, so its row goes now rather than
+    // when the push service reports the endpoint dead. Best effort: if it cannot be reached the row
+    // still lapses by itself (about thirty days) and is dropped the next time the endpoint fails.
+    if (sub) await engineCall("web_push_unregister", { endpoint: sub.endpoint }).catch(() => {});
     if (sub) await sub.unsubscribe().catch(() => {});
     // In "my computer" mode the worker stays (it holds this page's scope); anywhere else, or when
     // unlinking (eraseEverything), it goes.

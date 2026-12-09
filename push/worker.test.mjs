@@ -1412,3 +1412,21 @@ test('a browser turning notifications off removes only its own endpoint, with it
   await send(env, '/unregister-web', off(d)); await send(env, '/unregister-web', off(other, next));
   assert.equal(await env.TOKENS.get(account.hex, 'json'), null);
 });
+
+test('a browser "off" request built by the Rust core (shared vector) verifies in the worker', async () => {
+  const { readFileSync } = await import('node:fs');
+  const reg = JSON.parse(readFileSync(new URL('./webpush-vector.json', import.meta.url), 'utf8'));
+  const off = JSON.parse(readFileSync(new URL('./webpush-off-vector.json', import.meta.url), 'utf8'));
+  const realNow = Date.now;
+  Date.now = () => off.ts * 1000 + 10_000;
+  try {
+    const env = webEnv();
+    assert.equal((await send(env, '/register', reg)).res.status, 200);
+    assert.equal((await env.TOKENS.get(reg.nodeId, 'json')).tokens.length, 1);
+    const bad = await send(env, '/unregister-web', { ...off, sig: reg.sig });
+    assert.equal(bad.res.status, 401, 'the registration signature is not an off');
+    const ok = await send(env, '/unregister-web', off);
+    assert.equal(ok.res.status, 200, JSON.stringify(ok.body));
+    assert.equal(await env.TOKENS.get(reg.nodeId, 'json'), null);
+  } finally { Date.now = realNow; }
+});

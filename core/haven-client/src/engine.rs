@@ -1371,6 +1371,23 @@ impl Engine {
         }))
     }
 
+    /// The body of this browser's request to end its registration for `endpoint` (notifications
+    /// turned off): the device key's signature over `webpush-off-v1:<endpoint>`, plus the credential.
+    fn web_push_unregistration_body(&self, endpoint: &str, ts_secs: u64) -> Option<serde_json::Value> {
+        let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+        let roster = self.roster.lock();
+        let reg = haven_ffi::multidevice::web_push_unregistration(&roster.device_seed, roster.credential.as_deref()?, endpoint, ts_secs)?;
+        Some(serde_json::json!({
+            "nodeId": reg.account_hex,
+            "deviceId": reg.device_hex,
+            "token": endpoint,
+            "ts": ts_secs,
+            "sig": b64(&reg.sig),
+            "cred": b64(&reg.cred),
+            "credSig": b64(&reg.cred_sig),
+        }))
+    }
+
     /// The key a browser subscribes to push with (the worker's VAPID public key). `None` when the
     /// worker has no Web Push configured, cannot be reached, or this process must not call it.
     pub async fn web_push_key(&self) -> Option<String> {
@@ -1408,6 +1425,31 @@ impl Engine {
             Ok(())
         } else {
             Err(format!("the push service refused the registration ({})", res.status().as_u16()))
+        }
+    }
+
+    /// Notifications turned off in this browser: tell the push worker to forget this browser's
+    /// endpoint now (the browser also unsubscribes locally). Not a revocation; it may register again.
+    pub async fn web_push_unregister(&self, endpoint: String) -> Result<(), String> {
+        if crate::netgate::push_off() {
+            return Err("push is turned off for this session".into());
+        }
+        let body = self
+            .web_push_unregistration_body(&endpoint, now_ms() / 1000)
+            .ok_or("only a linked browser registers for web push")?;
+        let res = self
+            .http
+            .post(format!("{PUSH_RELAY}/unregister-web"))
+            .header("content-type", "application/json")
+            .timeout(std::time::Duration::from_secs(15))
+            .body(body.to_string())
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if res.status().is_success() {
+            Ok(())
+        } else {
+            Err(format!("the push service refused the request ({})", res.status().as_u16()))
         }
     }
 

@@ -45,9 +45,51 @@ final class PushRegistrationPolicyTests: XCTestCase {
 
     func testOnlyDefinitiveAnswersSettleARemoval() {
         XCTAssertTrue(P.isSettled(status: 200))
-        XCTAssertTrue(P.isSettled(status: 401), "a refused request will not get better by retrying")
+        XCTAssertFalse(P.isSettled(status: 401), "an unauthorised or missing answer is retried, not treated as removed")
+        XCTAssertFalse(P.isSettled(status: 404), "a route mid-deploy is not proof the row is gone")
+        XCTAssertFalse(P.isSettled(status: 400))
         XCTAssertFalse(P.isSettled(status: nil), "offline: retry next launch")
         XCTAssertFalse(P.isSettled(status: 503))
         XCTAssertFalse(P.isSettled(status: 429))
+    }
+
+    func testUnsettledRemovalsBackOffAndAreEventuallyGivenUp() {
+        let r = P.Removal(token: "aa", voip: false)
+        let t0 = Date(timeIntervalSince1970: 1_000_000)
+        XCTAssertTrue(P.sendDue(r, now: t0), "a fresh removal goes at once")
+        var q = P.afterFailedSend([r], r, now: t0)
+        XCTAssertEqual(q.first?.attempts, 1)
+        XCTAssertFalse(P.sendDue(q[0], now: t0.addingTimeInterval(30)))
+        XCTAssertTrue(P.sendDue(q[0], now: t0.addingTimeInterval(61)))
+        XCTAssertEqual(P.retryDelay(afterAttempts: 3), 240)
+        XCTAssertEqual(P.retryDelay(afterAttempts: 40), 12 * 3600, "capped")
+        for _ in 0..<(P.maxAttempts - 1) { q = P.afterFailedSend(q, r, now: t0) }
+        XCTAssertTrue(q.isEmpty, "given up after the bounded number of tries; the relay's expiry covers the rest")
+    }
+
+    func testAttemptCountersDoNotChangeWhichRemovalIsWhich() {
+        let a = P.Removal(token: "aa", voip: false)
+        let b = P.Removal(token: "aa", voip: false, attempts: 5, lastTryAt: 9)
+        XCTAssertEqual(a, b)
+        XCTAssertEqual(P.queue([b], a), [b], "no duplicate")
+        XCTAssertEqual(P.cancelling([b], registered: "aa", voip: false), [])
+        let old = Data(#"[{"token":"aa","voip":true}]"#.utf8)
+        XCTAssertEqual(try JSONDecoder().decode([P.Removal].self, from: old).first?.attempts, 0, "a queue saved by an older version still loads")
+    }
+
+    func testTurningNotificationsOffAndBackOnCancelsTheQueuedRemovalAndRegistersAgain() {
+        let q = P.removals(token: "aa", voipToken: "vv")
+        XCTAssertEqual(P.cancelling(P.cancelling(q, registered: "aa", voip: false), registered: "vv", voip: true), [])
+        XCTAssertTrue(P.reRegistrationDue(hasToken: false, hadPendingRemoval: true, lastRegisteredAt: Date(), now: Date()), "a pending removal means we were off: register again now")
+        XCTAssertTrue(P.reRegistrationDue(hasToken: false, hadPendingRemoval: false, lastRegisteredAt: Date(), now: Date()))
+        XCTAssertFalse(P.reRegistrationDue(hasToken: true, hadPendingRemoval: false, lastRegisteredAt: Date(), now: Date()))
+    }
+
+    func testADeviceThatWasOffBeforeTheUpdateRemovesItsOldTokenOnce() {
+        XCTAssertEqual(P.action(for: .denied, hasRegistration: false, legacyCleanupDone: false), .removeLegacy)
+        XCTAssertEqual(P.action(for: .denied, hasRegistration: false, legacyCleanupDone: true), .nothing)
+        XCTAssertEqual(P.action(for: .denied, hasRegistration: true, legacyCleanupDone: false), .unregister)
+        XCTAssertEqual(P.action(for: .notDetermined, hasRegistration: false, legacyCleanupDone: false), .nothing)
+        XCTAssertEqual(P.action(for: .authorized, hasRegistration: false, legacyCleanupDone: false), .register)
     }
 }

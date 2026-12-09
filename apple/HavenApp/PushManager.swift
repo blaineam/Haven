@@ -71,7 +71,8 @@ final class PushManager: NSObject, ObservableObject {
             }
             DispatchQueue.main.async { PlatformApp.registerForRemoteNotifications() }
         }
-        flushUnregisters()   // a removal that could not be sent last time goes now
+        // A removal that could not be sent last time goes now, unless this launch registers (registering
+        // cancels a removal for the same token first; `registered(deviceToken:)` flushes what is left).
     }
 
     // MARK: - Registration state (what the relay holds for this device)
@@ -83,6 +84,8 @@ final class PushManager: NSObject, ObservableObject {
     private static let voipTokenKey = "haven.push.voipToken"
     private static let lastRegisteredKey = "haven.push.lastRegisteredAt"
     private static let pendingRemovalsKey = "haven.push.pendingRemovals"
+    private static let legacyCleanupKey = "haven.push.legacyCleanupDone"
+    private var cleaningLegacyToken = false
 
     private var lastToken: String {
         get { UserDefaults.standard.string(forKey: Self.tokenKey) ?? "" }
@@ -118,7 +121,16 @@ final class PushManager: NSObject, ObservableObject {
     }
 
     private func apply(_ auth: PushRegistrationPolicy.Authorization) {
-        switch PushRegistrationPolicy.action(for: auth, hasRegistration: hasRegistration) {
+        let action = PushRegistrationPolicy.action(for: auth, hasRegistration: hasRegistration,
+                                                   legacyCleanupDone: UserDefaults.standard.bool(forKey: Self.legacyCleanupKey))
+        switch action {
+        case .removeLegacy:
+            // Notifications were already off before this version stored a token: take whatever token the OS
+            // still gives us off the relay once (registered(deviceToken:) queues it instead of registering).
+            UserDefaults.standard.set(true, forKey: Self.legacyCleanupKey)
+            cleaningLegacyToken = true
+            PlatformApp.registerForRemoteNotifications()
+            flushUnregisters()
         case .unregister:
             for r in PushRegistrationPolicy.removals(token: lastToken, voipToken: lastVoipToken) {
                 pendingRemovals = PushRegistrationPolicy.queue(pendingRemovals, r)
@@ -127,9 +139,10 @@ final class PushManager: NSObject, ObservableObject {
             UserDefaults.standard.removeObject(forKey: Self.lastRegisteredKey)
             flushUnregisters()
         case .register:
-            flushUnregisters()
+            UserDefaults.standard.set(true, forKey: Self.legacyCleanupKey)
             let last = UserDefaults.standard.object(forKey: Self.lastRegisteredKey) as? Date
-            if PushRegistrationPolicy.renewalDue(lastRegisteredAt: last, now: Date()) {
+            if PushRegistrationPolicy.reRegistrationDue(hasToken: !lastToken.isEmpty, hadPendingRemoval: !pendingRemovals.isEmpty,
+                                                        lastRegisteredAt: last, now: Date()) {
                 PlatformApp.registerForRemoteNotifications()
                 if !lastVoipToken.isEmpty { registerVoip(lastVoipToken) }
             }
@@ -142,13 +155,16 @@ final class PushManager: NSObject, ObservableObject {
     /// not definitively answer stays queued for the next launch.
     func flushUnregisters() {
         guard !HavenNet.offline, Self.pushEnabled else { return }
-        for r in pendingRemovals {
+        for r in pendingRemovals where PushRegistrationPolicy.sendDue(r, now: Date()) {
             guard let nodeId = myNodeId() else { return }
+            pendingRemovals = pendingRemovals.map { $0 == r ? PushRegistrationPolicy.Removal(token: r.token, voip: r.voip, attempts: r.attempts, lastTryAt: Date().timeIntervalSince1970) : $0 }
             let signed = signedReg(token: r.material)
             guard !signed.isEmpty else { return }
             sendRemoval(r, nodeId: nodeId, signed: signed) { settled in
-                guard settled else { return }
-                Task { @MainActor in self.pendingRemovals.removeAll { $0 == r } }
+                Task { @MainActor in
+                    if settled { self.pendingRemovals.removeAll { $0 == r } }
+                    else { self.pendingRemovals = PushRegistrationPolicy.afterFailedSend(self.pendingRemovals, r, now: Date()) }
+                }
             }
         }
     }
@@ -214,6 +230,7 @@ final class PushManager: NSObject, ObservableObject {
         lastVoipToken = tokenHex
         pendingRemovals = PushRegistrationPolicy.cancelling(pendingRemovals, registered: tokenHex, voip: true)
         post("/register-voip", ["nodeId": nodeId, "token": tokenHex, "sandbox": isSandbox].merging(signedReg(token: tokenHex)) { $1 })
+        flushUnregisters()
     }
 
     /// Wake a peer for an incoming call (VoIP push). `ciphertext` = caller name sealed to them.
@@ -225,6 +242,13 @@ final class PushManager: NSObject, ObservableObject {
     /// APNs handed us a device token → register it with the relay under our node id.
     func registered(deviceToken: Data) {
         let hex = deviceToken.map { String(format: "%02x", $0) }.joined()
+        if cleaningLegacyToken {
+            // Only here to remove a registration an older version left: notifications are off.
+            cleaningLegacyToken = false
+            pendingRemovals = PushRegistrationPolicy.queue(pendingRemovals, .init(token: hex, voip: false))
+            flushUnregisters()
+            return
+        }
         lastToken = hex
         UserDefaults.standard.set(Date(), forKey: Self.lastRegisteredKey)
         pendingRemovals = PushRegistrationPolicy.cancelling(pendingRemovals, registered: hex, voip: false)
@@ -237,6 +261,7 @@ final class PushManager: NSObject, ObservableObject {
         let platform = "ios"
         #endif
         post("/register", ["nodeId": nodeId, "token": hex, "sandbox": isSandbox, "platform": platform].merging(signedReg(token: hex)) { $1 })
+        flushUnregisters()      // what is still owed (a different token, a VoIP one) goes now
         flushWebPushRevokes()   // a browser revoked while offline is reported now
     }
 

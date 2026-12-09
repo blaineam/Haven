@@ -2106,6 +2106,23 @@ enum SharedStore {
         return true
     }
 
+    /// Connect-time rule for a relay reached by a DNS NAME. `URLSession` has no resolver hook, so the
+    /// name is resolved here first and the request goes ahead only when EVERY answer is one a relay may
+    /// use (`RelayAnnounceTrust.refusedAnswer`): a public-looking name cannot be pointed at loopback,
+    /// the local network or a metadata address (the owner's own relays may use a private one). The
+    /// session then resolves the name again itself, so a record that changes between the two lookups
+    /// is not covered (core and desktop connect to exactly the addresses their own resolver returned).
+    /// IP literals are not resolved and are judged by the URL rules.
+    static func relayNameRefused(_ base: String) async -> Bool {
+        guard let host = URL(string: base)?.host?.lowercased(), !RelayAnnounceTrust.isIpLiteral(host) else { return false }
+        let trusted = await MainActor.run {
+            RelayMailboxStore.shared.entries.values.contains { e in
+                e.isOwnerAdded && ((e.httpUrls ?? []) + [e.derpUrl ?? ""]).contains { URL(string: $0)?.host?.lowercased() == host }
+            }
+        }
+        return RelayAnnounceTrust.refusedAnswer(host: host, ownerTrusted: trusted, resolve: RelayAnnounceTrust.systemResolve) != nil
+    }
+
     private static func httpKeyURL(_ base: String, _ key: String) -> URL? {
         let trimmed = base.hasSuffix("/") ? String(base.dropLast()) : base
         let enc = key.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? key
@@ -2134,6 +2151,7 @@ enum SharedStore {
     private static func httpListDelta(_ base: String, _ token: String, _ prefix: String,
                                       digest: String?) async -> Result<(keys: [String]?, digest: String?), Error> {
         guard !HavenNet.httpOffline else { return .failure(URLError(.notConnectedToInternet)) }
+        guard !(await relayNameRefused(base)) else { return .failure(URLError(.cannotFindHost)) }
         guard let url = httpListURL(base, prefix) else { return .failure(URLError(.badURL)) }
         guard let auth = httpAuth(token, "GET", prefix, Data()) else { return .failure(URLError(.userAuthenticationRequired)) }
         var req = URLRequest(url: url, timeoutInterval: 60)
@@ -2189,6 +2207,7 @@ enum SharedStore {
 
     private static func httpGet(_ base: String, _ token: String, _ key: String) async -> Result<Data?, Error> {
         guard !HavenNet.httpOffline else { return .failure(URLError(.notConnectedToInternet)) }
+        guard !(await relayNameRefused(base)) else { return .failure(URLError(.cannotFindHost)) }
         guard let url = httpKeyURL(base, key) else { return .failure(URLError(.badURL)) }
         guard let auth = httpAuth(token, "GET", key, Data()) else { return .failure(URLError(.userAuthenticationRequired)) }
         // 20s not 60s: a dead NAS / expired trycloudflare was burning a full minute *before*
@@ -2221,6 +2240,7 @@ enum SharedStore {
     private static func httpGetTail(_ base: String, _ token: String, _ key: String) async
         -> Result<(data: Data, partial: Bool)?, Error> {
         guard !HavenNet.httpOffline else { return .failure(URLError(.notConnectedToInternet)) }
+        guard !(await relayNameRefused(base)) else { return .failure(URLError(.cannotFindHost)) }
         guard let url = httpKeyURL(base, key) else { return .failure(URLError(.badURL)) }
         guard let auth = httpAuth(token, "GET", key, Data()) else { return .failure(URLError(.userAuthenticationRequired)) }
         var req = URLRequest(url: url, timeoutInterval: 20)
@@ -2344,6 +2364,7 @@ enum SharedStore {
     /// old relay or a proxy that won't pass HEAD — is `.unsupported`, and the caller falls back to GET.
     private static func httpHead(_ base: String, _ token: String, _ key: String) async -> MediaHolding.Head {
         guard !HavenNet.httpOffline else { return .unreachable }
+        guard !(await relayNameRefused(base)) else { return .unreachable }
         guard let url = httpKeyURL(base, key) else { return .unreachable }
         guard let auth = httpAuth(token, "HEAD", key, Data()) else { return .unreachable }
         var req = URLRequest(url: url, timeoutInterval: 20)
@@ -2461,6 +2482,7 @@ enum SharedStore {
         // but these four primitives are the only place the app's own bytes hit the relay wire, and
         // a future route built from a base URL and token some other way must not slip past.
         guard !HavenNet.httpOffline else { return .failure(URLError(.notConnectedToInternet)) }
+        guard !(await relayNameRefused(base)) else { return .failure(URLError(.cannotFindHost)) }
         guard let url = httpKeyURL(base, key) else { return .failure(URLError(.badURL)) }
         // Digest over the EXACT bytes that go on the wire — `upload(for:from:)` sends `body` verbatim.
         guard let auth = httpAuth(token, "PUT", key, body) else { return .failure(URLError(.userAuthenticationRequired)) }

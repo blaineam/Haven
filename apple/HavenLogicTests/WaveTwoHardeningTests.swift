@@ -262,6 +262,26 @@ struct StandInAnnouncePolicy: RelayAnnounceTrust.AnnouncePolicy {
         guard url.hasPrefix("turn:") || url.hasPrefix("turns:"), let h = host("turn://" + url.drop(while: { $0 != ":" }).dropFirst().split(separator: "?")[0]) else { return false }
         return isPublic(h)
     }
+    private func neverTaught(_ h: String) -> Bool {
+        h == "localhost" || h.hasSuffix(".localhost") || h.hasPrefix("127.") || h.hasPrefix("169.254.") || h.hasPrefix("0.") || h == "::1" || h == "[::1]"
+    }
+    func interfaceUrlOk(_ url: String, ownerAdded: Bool) -> Bool {
+        guard let u = URL(string: url), u.user == nil, let h = host(url), !neverTaught(h) else { return false }
+        if url.hasPrefix("https://") { return ownerAdded || isPublic(h) }
+        return ownerAdded && url.hasPrefix("http://")
+    }
+    func interfaceDerpOk(_ url: String, ownerAdded: Bool) -> Bool { interfaceUrlOk(url, ownerAdded: ownerAdded) }
+    func interfaceTurnOk(_ url: String, ownerAdded: Bool) -> Bool {
+        guard url.hasPrefix("turn:") || url.hasPrefix("turns:"),
+              let h = host("turn://" + url.drop(while: { $0 != ":" }).dropFirst().split(separator: "?")[0]), !neverTaught(h) else { return false }
+        return ownerAdded || isPublic(h)
+    }
+    func dnsAnswerOk(name: String, ip: String, ownerTrusted: Bool) -> Bool {
+        if ip.hasPrefix("127.") || ip == "::1" { return ownerTrusted || name == "localhost" }
+        if ip.hasPrefix("169.254.") || ip.hasPrefix("0.") || ip.hasPrefix("fe80") { return false }
+        let private4 = ip.hasPrefix("10.") || ip.hasPrefix("192.168.") || ip.hasPrefix("fd") || ip.hasPrefix("fc")
+        return private4 ? ownerTrusted : true
+    }
 }
 
 final class RelayAnnounceTrustTests: XCTestCase {
@@ -277,6 +297,38 @@ final class RelayAnnounceTrustTests: XCTestCase {
         XCTAssertTrue(RelayAnnounceTrust.acceptableHttpUrl(nas, userAdded: true), "typed in by the owner")
         XCTAssertTrue(RelayAnnounceTrust.acceptableHttpUrl("https://100.101.102.103:8443", userAdded: true), "an owner's Tailscale relay")
         XCTAssertFalse(RelayAnnounceTrust.acceptableHttpUrl("https://user@192.168.1.50:8443", userAdded: true), "credentials in the URL are never fine")
+    }
+
+    /// A relay's own interface document is remote data: an announced relay (never owner-added) may only
+    /// teach public https urls, a public derp host and public turn hosts, whatever the document says.
+    func testAnnouncedRelaysInterfaceDocumentCannotSmuggleUnsafeAddresses() {
+        let evil = ["http://127.0.0.1:9/x?", "http://169.254.169.254/latest", "https://[::1]:8443", "https://192.168.1.5:8443", "https://localhost", "https://relay.example.org:8443"]
+        XCTAssertEqual(RelayAnnounceTrust.interfaceUrls(evil, ownerAdded: false), ["https://relay.example.org:8443"])
+        XCTAssertNil(RelayAnnounceTrust.interfaceDerp("https://10.0.0.1", ownerAdded: false))
+        XCTAssertEqual(RelayAnnounceTrust.interfaceDerp("https://derp.example.org/", ownerAdded: false), "https://derp.example.org")
+        XCTAssertEqual(RelayAnnounceTrust.interfaceTurn(["turn:127.0.0.1:3478", "turn:169.254.169.254", "turn:192.168.1.5:3478", "turn:turn.example.org:3478"], ownerAdded: false),
+                       ["turn:turn.example.org:3478"])
+    }
+
+    func testAnOwnerAddedRelayMayDescribeItselfOnTheLanButNeverAtLoopbackOrMetadata() {
+        XCTAssertEqual(RelayAnnounceTrust.interfaceUrls(["http://192.168.1.5:8674", "https://192.168.1.50:8443", "http://127.0.0.1:8674", "http://169.254.169.254/"], ownerAdded: true),
+                       ["http://192.168.1.5:8674", "https://192.168.1.50:8443"])
+        XCTAssertEqual(RelayAnnounceTrust.interfaceTurn(["turn:192.168.1.5:3478", "turn:127.0.0.1", "turn:169.254.169.254"], ownerAdded: true), ["turn:192.168.1.5:3478"])
+    }
+
+    /// A name that resolves to loopback, the LAN or a metadata address is refused unless the owner added the relay.
+    func testANameThatResolvesToAnUnsafeAddressIsRefused() {
+        func refused(_ host: String, _ trusted: Bool, _ answers: [String]) -> String? {
+            RelayAnnounceTrust.refusedAnswer(host: host, ownerTrusted: trusted, resolve: { _ in answers })
+        }
+        XCTAssertEqual(refused("relay.example.org", false, ["8.8.8.8", "127.0.0.1"]), "127.0.0.1")
+        XCTAssertEqual(refused("relay.example.org", false, ["10.0.0.5"]), "10.0.0.5")
+        XCTAssertEqual(refused("relay.example.org", true, ["169.254.169.254"]), "169.254.169.254")
+        XCTAssertNil(refused("relay.example.org", false, ["8.8.8.8"]))
+        XCTAssertNil(refused("nas.example.org", true, ["192.168.1.9"]))
+        XCTAssertNil(refused("localhost", false, ["127.0.0.1"]))
+        XCTAssertNil(RelayAnnounceTrust.refusedAnswer(host: "127.0.0.1", ownerTrusted: false, resolve: { _ in XCTFail("resolved a literal"); return [] }))
+        XCTAssertTrue(RelayAnnounceTrust.isIpLiteral("10.0.0.5")); XCTAssertTrue(RelayAnnounceTrust.isIpLiteral("[::1]")); XCTAssertFalse(RelayAnnounceTrust.isIpLiteral("relay.example.org"))
     }
 
     func testOnlyTheOwnerOrMyDevicesMayChangeAKnownRelay() {

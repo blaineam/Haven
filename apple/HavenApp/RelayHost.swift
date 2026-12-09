@@ -240,7 +240,7 @@ final class RelayHost: ObservableObject {
             self.mediaHttpPort = port
             let urls = Self.announceHttpUrls(mediaPort: port)
             if !urls.isEmpty, !self.nodeId.isEmpty {
-                RelayMailboxStore.shared.setHttpInterface(self.nodeId, urls: urls, token: token)
+                RelayMailboxStore.shared.setHttpInterface(self.nodeId, urls: urls, token: token, ownerAdded: true)
                 self.publishOwnInterface(urls: urls, token: token)
                 // Keep DERP on the same public origin when path-proxy single-tunnel is live.
                 #if os(macOS)
@@ -446,7 +446,7 @@ final class RelayHost: ObservableObject {
                 "relay http on :\(port) front=:\(frontPort) pathRouted=\(pathRouted) urls=\(urls.joined(separator: " "))"
             )
             guard !urls.isEmpty, !self.nodeId.isEmpty else { return }
-            RelayMailboxStore.shared.setHttpInterface(self.nodeId, urls: urls, token: token)
+            RelayMailboxStore.shared.setHttpInterface(self.nodeId, urls: urls, token: token, ownerAdded: true)
             self.publishOwnInterface(urls: urls, token: token)
             // New public origin — drop cool-downs so phones don't sit on stale trycloudflare skips.
             SharedStore.clearAllHttpUrlBad()
@@ -471,7 +471,7 @@ final class RelayHost: ObservableObject {
                 "relay http on :\(port) front=:\(frontPort) pathRouted=\(pathRouted) urls=\(urls.joined(separator: " "))"
             )
             guard !urls.isEmpty, !self.nodeId.isEmpty else { return }
-            RelayMailboxStore.shared.setHttpInterface(self.nodeId, urls: urls, token: token)
+            RelayMailboxStore.shared.setHttpInterface(self.nodeId, urls: urls, token: token, ownerAdded: true)
             self.publishOwnInterface(urls: urls, token: token)
             SharedStore.clearAllHttpUrlBad()
             self.reannounceBurst()
@@ -732,7 +732,7 @@ final class RelayHost: ObservableObject {
                 HavenLog.relay("relay front door recover produced no public URL")
             }
             if !urls.isEmpty {
-                RelayMailboxStore.shared.setHttpInterface(self.nodeId, urls: urls, token: token)
+                RelayMailboxStore.shared.setHttpInterface(self.nodeId, urls: urls, token: token, ownerAdded: true)
                 self.publishOwnInterface(urls: urls, token: token)
             }
         }
@@ -899,7 +899,7 @@ final class RelayHost: ObservableObject {
         var t = live
         while t.hasSuffix("/") { t.removeLast() }
         let urls = [CloudflaredTunnel.normalizePublicURL(t) ?? t]
-        RelayMailboxStore.shared.setHttpInterface(nodeId, urls: urls, token: token)
+        RelayMailboxStore.shared.setHttpInterface(nodeId, urls: urls, token: token, ownerAdded: true)
         publishOwnInterface(urls: urls, token: token)
         if CloudflaredTunnel.shared.usesPathProxy, let pub = Self.publicDerpCandidate(urls) {
             RelayMailboxStore.shared.setDerpUrl(nodeId, url: pub)
@@ -1310,7 +1310,14 @@ struct RelayEntry: Codable, Identifiable, Equatable {
     /// which carries the original, older timestamp — loses and stays forgotten. Defaulted (0) so old
     /// state files load; a 0 announce never beats a real forget time.
     var addedAtMs: UInt64?
+    /// True when the OWNER added this relay (typed or scanned it, or hosts it on this device); false
+    /// when only a circle announcement introduced it. Only an owner-added relay may be reached at, or
+    /// describe itself at, a private / tailnet address: an announced relay is judged by the
+    /// public-https rule every time, so being "already held" never promotes it. nil = an entry saved
+    /// before this field existed, which keeps what it had (counts as owner-added).
+    var ownerAdded: Bool?
     var id: String { hex }
+    var isOwnerAdded: Bool { ownerAdded ?? true }
 }
 
 @MainActor
@@ -1605,7 +1612,8 @@ final class RelayMailboxStore: ObservableObject {
         } else {
             entries[hex] = RelayEntry(hex: hex, name: name ?? Self.shortName(hex),
                                       active: activate ? true : true, lastSeenMs: nowMs(), isS3: isS3,
-                                      addedAtMs: adoptedAtMs > 0 ? adoptedAtMs : nowMs())
+                                      addedAtMs: adoptedAtMs > 0 ? adoptedAtMs : nowMs(),
+                                      ownerAdded: false)   // introduced by an announce until the owner says otherwise
         }
         persistEntries()
     }
@@ -1638,8 +1646,20 @@ final class RelayMailboxStore: ObservableObject {
         return resp is HTTPURLResponse
     }
 
-    func setHttpInterface(_ hex: String, urls: [String], token: String) {
+    /// The owner added this relay themselves (typed, scanned, hosted here): see `RelayEntry.ownerAdded`.
+    func markOwnerAdded(_ hex: String) {
         ensureEntry(hex, activate: true)
+        guard var e = entries[hex], e.ownerAdded != true else { return }
+        e.ownerAdded = true
+        entries[hex] = e
+        persistEntries()
+    }
+
+    /// `ownerAdded: true` only from the owner's own paths (a pasted/scanned relay, the relay this
+    /// device hosts); everything learned from a circle announcement or a relay's own document passes false.
+    func setHttpInterface(_ hex: String, urls: [String], token: String, ownerAdded: Bool = false) {
+        ensureEntry(hex, activate: true)
+        if ownerAdded { markOwnerAdded(hex) }
         guard var e = entries[hex] else { return }
         if e.httpUrls == urls, e.httpToken == token { return }
         e.httpUrls = urls

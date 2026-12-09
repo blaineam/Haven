@@ -8832,7 +8832,9 @@ final class FeedStore: ObservableObject {
         guard let engine, hex.count == 64 else { return }
         RelayMailboxStore.shared.unforget(hex)   // explicit adoption overrides a prior Forget
         if !announcedUrls.isEmpty, !announcedToken.isEmpty {
-            RelayMailboxStore.shared.setHttpInterface(hex, urls: announcedUrls, token: announcedToken)
+            RelayMailboxStore.shared.setHttpInterface(hex, urls: announcedUrls, token: announcedToken, ownerAdded: true)
+        } else {
+            RelayMailboxStore.shared.markOwnerAdded(hex)   // pasted or scanned by the owner
         }
         if let announcedDerp {
             RelayMailboxStore.shared.setDerpUrl(hex, url: announcedDerp)
@@ -9417,7 +9419,8 @@ final class FeedStore: ObservableObject {
               let user = obj["turnUser"] as? String, let pass = obj["turnPass"] as? String,
               !user.isEmpty, !pass.isEmpty,
               TurnCredentialPolicy.mayUse(user, now: TurnCredentialPolicy.nowSeconds()) else { return }
-        let published = (obj["turn"] as? [String])?.filter { RelayAnnounceTrust.acceptableTurnUrl($0) } ?? []
+        let published = RelayAnnounceTrust.interfaceTurn(obj["turn"] as? [String] ?? [],
+                                                         ownerAdded: RelayMailboxStore.shared.entries[lower]?.isOwnerAdded ?? false)
         let urls = published.isEmpty ? (RelayMailboxStore.shared.entries[lower]?.turnUrls ?? []) : published
         guard !urls.isEmpty else { return }
         RelayMailboxStore.shared.setTurn(lower, urls: urls, user: user, pass: pass)
@@ -9459,11 +9462,13 @@ final class FeedStore: ObservableObject {
                   // A relay may only describe ITSELF — the key is served from its own store, but
                   // never adopt a doc whose node field disagrees with who we asked.
                   (obj["node"] as? String)?.lowercased() == lower,
-                  // The relay describes itself, but its URLs still get the same vetting as an announce.
-                  let urls = (obj["urls"] as? [String])?.filter({ RelayAnnounceTrust.acceptableHttpUrl($0, alreadyHeld: RelayMailboxStore.shared.entries[lower]?.httpUrls ?? []) }),
-                  !urls.isEmpty,
                   let token = obj["token"] as? String, !token.isEmpty
             else { return }
+            // The relay describes itself, but the document is REMOTE data: urls, derp and turn all get
+            // the same vetting as an announce (core's shared predicate), judged by who added the relay.
+            let ownerAdded = RelayMailboxStore.shared.entries[lower]?.isOwnerAdded ?? false
+            let urls = RelayAnnounceTrust.interfaceUrls(obj["urls"] as? [String] ?? [], ownerAdded: ownerAdded)
+            guard !urls.isEmpty else { return }
             HavenLog.relay("relay interface \(lower.prefix(10)): learned \(urls.count) url(s) over iroh — adopting + re-announcing")
             // The relay's own doc is authoritative: adopt it even over a guarded revert, and guard
             // what it replaced against stale frame-19 echoes (RelayAddress.isStaleRevert).
@@ -9475,10 +9480,11 @@ final class FeedStore: ObservableObject {
             }
             RelayMailboxStore.shared.setHttpInterface(lower, urls: urls, token: token)
             for u in urls { SharedStore.clearHttpUrlBad(u) }
-            if let derp = obj["derp"] as? String, RelayAnnounceTrust.acceptableDerpUrl(derp) {
+            if let derp = RelayAnnounceTrust.interfaceDerp(obj["derp"] as? String, ownerAdded: ownerAdded) {
                 RelayMailboxStore.shared.setDerpUrl(lower, url: derp)
             }
-            if let turn = (obj["turn"] as? [String])?.filter({ RelayAnnounceTrust.acceptableTurnUrl($0) }), !turn.isEmpty {
+            let turn = RelayAnnounceTrust.interfaceTurn(obj["turn"] as? [String] ?? [], ownerAdded: ownerAdded)
+            if !turn.isEmpty {
                 RelayMailboxStore.shared.setTurn(lower, urls: turn,
                                                  user: obj["turnUser"] as? String ?? "",
                                                  pass: obj["turnPass"] as? String ?? "")

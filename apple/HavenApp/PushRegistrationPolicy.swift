@@ -16,15 +16,18 @@ enum PushRegistrationPolicy {
         case register
         /// Notifications are off but the relay may still hold this device: remove it.
         case unregister
+        /// Notifications are off and this device never stored a token (it was turned off before the
+        /// update that keeps one): ask the OS for the current token once and remove it from the relay.
+        case removeLegacy
         case nothing
     }
 
     /// A device that is registered but whose permission is now denied must unregister; one that never
     /// registered has nothing to remove; an undecided prompt changes nothing.
-    static func action(for auth: Authorization, hasRegistration: Bool) -> Action {
+    static func action(for auth: Authorization, hasRegistration: Bool, legacyCleanupDone: Bool = true) -> Action {
         switch auth {
         case .authorized: return .register
-        case .denied: return hasRegistration ? .unregister : .nothing
+        case .denied: return hasRegistration ? .unregister : (legacyCleanupDone ? .nothing : .removeLegacy)
         case .notDetermined: return .nothing
         }
     }
@@ -39,10 +42,32 @@ enum PushRegistrationPolicy {
         return now.timeIntervalSince(last) >= interval || last > now.addingTimeInterval(interval)
     }
 
+    /// Foreground with notifications on: register again when nothing is stored, when a removal was
+    /// pending (the user turned notifications off and back on), or when the weekly renewal is due.
+    static func reRegistrationDue(hasToken: Bool, hadPendingRemoval: Bool, lastRegisteredAt: Date?, now: Date) -> Bool {
+        !hasToken || hadPendingRemoval || renewalDue(lastRegisteredAt: lastRegisteredAt, now: now)
+    }
+
     /// One removal still owed to the relay. `voip` picks `/unregister-voip` over `/unregister`.
     struct Removal: Codable, Equatable, Hashable {
         var token: String
         var voip: Bool
+        /// Sends that were not settled, and when the last one went (seconds since 1970). Not part of identity.
+        var attempts: Int = 0
+        var lastTryAt: Double = 0
+
+        init(token: String, voip: Bool, attempts: Int = 0, lastTryAt: Double = 0) {
+            self.token = token; self.voip = voip; self.attempts = attempts; self.lastTryAt = lastTryAt
+        }
+        init(from d: Decoder) throws {
+            let c = try d.container(keyedBy: CodingKeys.self)
+            token = try c.decode(String.self, forKey: .token)
+            voip = try c.decode(Bool.self, forKey: .voip)
+            attempts = try c.decodeIfPresent(Int.self, forKey: .attempts) ?? 0
+            lastTryAt = try c.decodeIfPresent(Double.self, forKey: .lastTryAt) ?? 0
+        }
+        static func == (a: Removal, b: Removal) -> Bool { a.token == b.token && a.voip == b.voip }
+        func hash(into h: inout Hasher) { h.combine(token); h.combine(voip) }
 
         var path: String { voip ? "/unregister-voip" : "/unregister" }
         /// What the identity signature covers (core's `sign_push_registration` takes it as the token).
@@ -68,11 +93,29 @@ enum PushRegistrationPolicy {
         return out
     }
 
-    /// After a send: a removal is finished on any answer that means the relay no longer holds the
-    /// token (200) or never will accept this request (4xx other than 429); a network failure, a 5xx or
-    /// a 429 keeps it queued for the next launch.
-    static func isSettled(status: Int?) -> Bool {
-        guard let s = status else { return false }
-        return s == 200 || (400..<500).contains(s) && s != 429 && s != 408
+    /// After a send: a removal is finished only on an explicit success (200, which the relay also answers
+    /// for a token it no longer holds). A 404 or 401 can be a deploy in progress or a proxy, not "gone",
+    /// and a 429, 5xx or network failure is temporary: all stay queued and are retried with backoff.
+    static func isSettled(status: Int?) -> Bool { status == 200 }
+
+    /// A removal is given up after this many unsettled sends; the relay's own expiry then removes the row.
+    static let maxAttempts = 12
+
+    /// Wait before the next send: 1 min, doubling, capped at 12 hours.
+    static func retryDelay(afterAttempts n: Int) -> TimeInterval {
+        n <= 0 ? 0 : min(60 * pow(2, Double(min(n - 1, 12))), 12 * 3600)
+    }
+
+    static func sendDue(_ r: Removal, now: Date) -> Bool {
+        r.attempts < maxAttempts && now.timeIntervalSince1970 - r.lastTryAt >= retryDelay(afterAttempts: r.attempts)
+    }
+
+    /// Record an unsettled send; nil once the removal has used all its attempts.
+    static func afterFailedSend(_ pending: [Removal], _ r: Removal, now: Date) -> [Removal] {
+        pending.compactMap { x in
+            guard x == r else { return x }
+            let n = x.attempts + 1
+            return n >= maxAttempts ? nil : Removal(token: x.token, voip: x.voip, attempts: n, lastTryAt: now.timeIntervalSince1970)
+        }
     }
 }

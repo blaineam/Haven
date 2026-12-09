@@ -59,16 +59,32 @@ enum RelayAnnounceTrust {
         func urlOk(_ url: String, alreadyHeld: [String]) -> Bool
         func derpOk(_ url: String) -> Bool
         func turnOk(_ url: String) -> Bool
+        /// A relay's own interface document (remote data too): `ownerAdded` relays may name LAN /
+        /// tailnet / `.local` addresses; every other relay is held to the public-https rule. Never
+        /// loopback or metadata.
+        func interfaceUrlOk(_ url: String, ownerAdded: Bool) -> Bool
+        func interfaceDerpOk(_ url: String, ownerAdded: Bool) -> Bool
+        func interfaceTurnOk(_ url: String, ownerAdded: Bool) -> Bool
+        /// May a connection made for the NAME `name` go to the resolved address `ip`?
+        func dnsAnswerOk(name: String, ip: String, ownerTrusted: Bool) -> Bool
     }
     struct CorePolicy: AnnouncePolicy {
         #if HAVEN_LOGIC_TESTS
         func urlOk(_ url: String, alreadyHeld: [String]) -> Bool { false }
         func derpOk(_ url: String) -> Bool { false }
         func turnOk(_ url: String) -> Bool { false }
+        func interfaceUrlOk(_ url: String, ownerAdded: Bool) -> Bool { false }
+        func interfaceDerpOk(_ url: String, ownerAdded: Bool) -> Bool { false }
+        func interfaceTurnOk(_ url: String, ownerAdded: Bool) -> Bool { false }
+        func dnsAnswerOk(name: String, ip: String, ownerTrusted: Bool) -> Bool { false }
         #else
         func urlOk(_ url: String, alreadyHeld: [String]) -> Bool { relayAnnounceUrlOk(url: url, alreadyHeld: alreadyHeld) }
         func derpOk(_ url: String) -> Bool { relayAnnounceDerpOk(url: url) }
         func turnOk(_ url: String) -> Bool { relayAnnounceTurnOk(url: url) }
+        func interfaceUrlOk(_ url: String, ownerAdded: Bool) -> Bool { relayInterfaceUrlOk(url: url, ownerAdded: ownerAdded) }
+        func interfaceDerpOk(_ url: String, ownerAdded: Bool) -> Bool { relayInterfaceDerpOk(url: url, ownerAdded: ownerAdded) }
+        func interfaceTurnOk(_ url: String, ownerAdded: Bool) -> Bool { relayInterfaceTurnOk(url: url, ownerAdded: ownerAdded) }
+        func dnsAnswerOk(name: String, ip: String, ownerTrusted: Bool) -> Bool { relayDnsAnswerOk(name: name, ip: ip, ownerTrusted: ownerTrusted) }
         #endif
     }
     nonisolated(unsafe) static var announcePolicy: AnnouncePolicy = CorePolicy()
@@ -129,5 +145,63 @@ enum RelayAnnounceTrust {
 
     static func acceptableTurnUrl(_ s: String) -> Bool {
         announcePolicy.turnOk(s.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    // MARK: A relay's own interface document
+
+    /// The addresses a relay's self-published interface document may teach, each judged by core's shared
+    /// predicate and by who added the relay (`ownerAdded`: only a relay the owner typed in, scanned or
+    /// hosts themselves). An announced relay never gets more than a circle announcement could teach, so
+    /// "already held" can no longer promote it.
+    static func interfaceUrls(_ urls: [String], ownerAdded: Bool) -> [String] {
+        var out: [String] = []
+        for u in urls.map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) })
+        where announcePolicy.interfaceUrlOk(u, ownerAdded: ownerAdded) && !out.contains(u) { out.append(u) }
+        return out
+    }
+
+    static func interfaceDerp(_ s: String?, ownerAdded: Bool) -> String? {
+        guard let s else { return nil }
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return !t.isEmpty && announcePolicy.interfaceDerpOk(t, ownerAdded: ownerAdded) ? t : nil
+    }
+
+    static func interfaceTurn(_ urls: [String], ownerAdded: Bool) -> [String] {
+        urls.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { announcePolicy.interfaceTurnOk($0, ownerAdded: ownerAdded) }
+    }
+
+    // MARK: Connect-time check of a DNS name
+
+    /// True for a host that is an IP literal: those never reach a resolver, and are judged by the URL rules.
+    static func isIpLiteral(_ host: String) -> Bool {
+        let h = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        return h.contains(":") || (!h.isEmpty && h.allSatisfy { $0.isNumber || $0 == "." })
+    }
+
+    /// The first resolved address of `host` that a relay may not use, or nil when every answer is fine.
+    /// Loopback, link-local (metadata), unspecified, multicast and reserved answers are refused for
+    /// every name; private and CGNAT answers unless the name belongs to a relay the owner added.
+    static func refusedAnswer(host: String, ownerTrusted: Bool, resolve: (String) -> [String]) -> String? {
+        let h = host.lowercased()
+        if isIpLiteral(h) { return nil }
+        return resolve(h).first { !announcePolicy.dnsAnswerOk(name: h, ip: $0, ownerTrusted: ownerTrusted) }
+    }
+
+    /// The system resolver's answers for `host` (numeric text), via getaddrinfo.
+    static func systemResolve(_ host: String) -> [String] {
+        var hints = addrinfo(); hints.ai_socktype = SOCK_STREAM
+        var res: UnsafeMutablePointer<addrinfo>?
+        guard getaddrinfo(host, nil, &hints, &res) == 0, let first = res else { return [] }
+        defer { freeaddrinfo(res) }
+        var out: [String] = []
+        var p: UnsafeMutablePointer<addrinfo>? = first
+        while let cur = p {
+            var buf = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            if getnameinfo(cur.pointee.ai_addr, cur.pointee.ai_addrlen, &buf, socklen_t(buf.count), nil, 0, NI_NUMERICHOST) == 0 {
+                out.append(String(cString: buf).split(separator: "%").first.map(String.init) ?? "")
+            }
+            p = cur.pointee.ai_next
+        }
+        return out
     }
 }

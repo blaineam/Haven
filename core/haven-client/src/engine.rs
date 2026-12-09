@@ -5712,6 +5712,8 @@ impl Engine {
             // `{t,b,bp,c,k,e?,p?}` — the cross-platform sealed-banner wire (Apple PushBanner.jsonObject).
             let mut o = serde_json::json!({
                 "t": title, "b": b.body, "bp": b.private_body, "c": circle_id, "k": b.kind,
+                // Send time (unix ms): lets a receiving extension refuse a copy replayed much later.
+                "ts": now_ms(),
             });
             if let Some(e) = &b.emoji {
                 o["e"] = e.clone().into();

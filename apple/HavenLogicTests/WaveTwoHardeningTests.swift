@@ -238,7 +238,47 @@ final class LegacyLinkTests: XCTestCase {
     }
 }
 
+/// The logic-test bundle has no FFI, so the announce policy (core's shared predicate in the app) is a
+/// stand-in here. It mirrors only the contract the Swift plumbing relies on; the real address rules
+/// are pinned by the table tests in core (haven-p2p relayurl, haven_ffi relay_url).
+struct StandInAnnouncePolicy: RelayAnnounceTrust.AnnouncePolicy {
+    private func host(_ s: String) -> String? { URL(string: s)?.host?.lowercased() }
+    private func isPublic(_ h: String) -> Bool {
+        if h == "localhost" || h.hasSuffix(".internal") || h.hasSuffix(".local") || h.contains(":") || !h.contains(".") { return false }
+        if h.allSatisfy({ $0.isNumber || $0 == "." }) {
+            let p = h.split(separator: ".").compactMap { Int($0) }
+            guard p.count == 4 else { return false }
+            return !(p[0] == 10 || p[0] == 127 || p[0] == 0 || (p[0] == 169 && p[1] == 254) || (p[0] == 192 && p[1] == 168) || (p[0] == 100 && (64...127).contains(p[1])))
+        }
+        return true
+    }
+    func urlOk(_ url: String, alreadyHeld: [String]) -> Bool {
+        guard url.hasPrefix("https://"), let u = URL(string: url), u.user == nil, let h = host(url) else { return false }
+        if isPublic(h) { return true }
+        return h.hasPrefix("192.168.") && alreadyHeld.contains(url)
+    }
+    func derpOk(_ url: String) -> Bool { urlOk(url, alreadyHeld: []) }
+    func turnOk(_ url: String) -> Bool {
+        guard url.hasPrefix("turn:") || url.hasPrefix("turns:"), let h = host("turn://" + url.drop(while: { $0 != ":" }).dropFirst().split(separator: "?")[0]) else { return false }
+        return isPublic(h)
+    }
+}
+
 final class RelayAnnounceTrustTests: XCTestCase {
+    override func setUp() { RelayAnnounceTrust.announcePolicy = StandInAnnouncePolicy() }
+
+    /// An announce (remote data) never teaches a private or CGNAT address unless this device already
+    /// holds that URL for that relay; a relay the user typed in themselves is not judged by it.
+    func testPrivateLiteralFromAnAnnounceNeedsAnExistingOwnerRelay() {
+        let nas = "https://192.168.1.50:8443"
+        XCTAssertFalse(RelayAnnounceTrust.acceptableHttpUrl(nas))
+        XCTAssertTrue(RelayAnnounceTrust.acceptableHttpUrl(nas, alreadyHeld: [nas]))
+        XCTAssertFalse(RelayAnnounceTrust.acceptableHttpUrl("https://192.168.1.51:8443", alreadyHeld: [nas]))
+        XCTAssertTrue(RelayAnnounceTrust.acceptableHttpUrl(nas, userAdded: true), "typed in by the owner")
+        XCTAssertTrue(RelayAnnounceTrust.acceptableHttpUrl("https://100.101.102.103:8443", userAdded: true), "an owner's Tailscale relay")
+        XCTAssertFalse(RelayAnnounceTrust.acceptableHttpUrl("https://user@192.168.1.50:8443", userAdded: true), "credentials in the URL are never fine")
+    }
+
     func testOnlyTheOwnerOrMyDevicesMayChangeAKnownRelay() {
         let devices = ["acct1": ["dev1", "dev2"], "acct2": ["dev3"]]
         XCTAssertTrue(RelayAnnounceTrust.senderOwnsRelay(senderHex: "dev1", relayHex: "dev2", deviceIds: devices), "owner's own device")

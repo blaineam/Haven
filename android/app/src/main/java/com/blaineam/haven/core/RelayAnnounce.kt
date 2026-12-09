@@ -22,19 +22,22 @@ internal data class RelayAnnounce(
     enum class Decision { DROP, REACTIVATE, KEEP }
 
     companion object {
-        private fun isTurn(u: String) = u.startsWith("turn:") || u.startsWith("turns:")
+        private fun isTurn(u: String) = RelayUrls.announcedTurnOk(u)
 
         /** Plain text = a bare node hex (legacy). `{…}` = the extended JSON announce. Null when the
          *  text isn't a usable announce (bad JSON, or the node id isn't 64 hex chars long). */
-        fun parse(rawText: String): RelayAnnounce? {
+        fun parse(rawText: String, heldUrls: (String) -> List<String> = { emptyList() }): RelayAnnounce? {
             val text = rawText.trim()
             if (!text.startsWith("{")) {
                 val hex = text.lowercase()
                 return if (hex.length == 64) RelayAnnounce(hex, emptyList(), "", 0L, null, emptyList(), "", "") else null
             }
             val o = runCatching { JSONObject(text) }.getOrNull() ?: return null
+            val hex = o.optString("node", "").trim().lowercase()
+            if (hex.length != 64) return null
+            val held = heldUrls(hex)
             val urls = o.optJSONArray("urls")?.let { a ->
-                (0 until a.length()).mapNotNull { i -> a.optString(i).takeIf { u -> RelayUrls.announcedOk(u) } }
+                (0 until a.length()).mapNotNull { i -> a.optString(i).takeIf { u -> RelayUrls.announcedOk(u, held) } }
             } ?: emptyList()
             val token = o.optString("token", "")
             val d = o.optString("derp", "").trim()
@@ -45,10 +48,8 @@ internal data class RelayAnnounce(
             var turnPass = o.optString("turnPass", "")
             if (turnUser.isEmpty() && turn.isNotEmpty()) turnUser = "haven"
             if (turnPass.isEmpty() && turn.isNotEmpty() && token.isNotEmpty()) turnPass = token
-            val hex = o.optString("node", "").trim().lowercase()
-            if (hex.length != 64) return null
             return RelayAnnounce(hex, urls, token, o.optLong("addedAt", 0L),
-                if (RelayUrls.announcedOk(d)) d.trimEnd('/') else null, turn, turnUser, turnPass)
+                if (RelayUrls.announcedDerpOk(d)) d.trimEnd('/') else null, turn, turnUser, turnPass)
         }
 
         /**

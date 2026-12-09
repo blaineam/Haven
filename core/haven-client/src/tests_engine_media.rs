@@ -335,6 +335,62 @@ async fn a_relay_announce_teaches_a_member_the_relay_and_its_interface() {
     haven_net::apply_derp_urls(vec![]);
 }
 
+/// Announced endpoints are REMOTE data: a member can name any URL. Only public https hosts are
+/// learned (the shared haven-p2p predicate), whatever numeric or IPv6 spelling hides the address.
+/// A relay the owner typed in on a LAN or Tailscale address is not judged here (see `relayurl`).
+#[tokio::test]
+async fn announced_endpoints_on_private_or_disguised_hosts_are_ignored() {
+    let (a, b) = pair(114, 115);
+    {
+        let mut p = a.prefs.lock();
+        p.ensure_relay_entry(R1, Some("Home"), false, true);
+        p.set_relay_added_at(R1, 0);
+        p.set_relay_http(
+            R1,
+            vec![
+                "https://relay.example:8443".into(),
+                "https://192.168.1.50:8443".into(),
+                "https://10.0.0.5".into(),
+                "https://100.101.102.103:8443".into(),
+                "https://100.100.100.200".into(),
+                "https://2130706433:8443".into(),
+                "https://0x7f.1".into(),
+                "https://[::ffff:127.0.0.1]".into(),
+                "https://[fe90::1]".into(),
+                "https://relay.example@127.0.0.1".into(),
+                "https://nas.local".into(),
+                "https://relay.example:22".into(),
+            ],
+            "tok".into(),
+        );
+        p.set_relay_derp(R1, "https://[fd00::1]");
+        p.set_relay_turn(R1, vec!["turn:192.168.1.5:3478".into(), "turn:t.example:3478".into()], "u", "pw");
+    }
+    b.ingest_relay_announce(&announce_frame(&a, R1)).expect("b opens and applies it");
+    {
+        let p = b.prefs.lock();
+        let e = &p.relay_entries[R1];
+        assert_eq!(e.http_urls, vec!["https://relay.example:8443".to_string()]);
+        assert_eq!(e.derp_url, "", "a unique-local DERP address is not learned");
+        assert_eq!(e.turn_urls, vec!["turn:t.example:3478".to_string()]);
+    }
+    // A relay whose ONLY announced address is private teaches no interface at all.
+    {
+        let mut p = a.prefs.lock();
+        p.ensure_relay_entry(R2, Some("Nas"), false, true);
+        p.set_relay_added_at(R2, 0);
+        p.set_relay_http(R2, vec!["https://192.168.1.50:8443".into()], "tok".into());
+    }
+    b.ingest_relay_announce(&announce_frame(&a, R2));
+    assert!(b.prefs.lock().relay_entries.get(R2).is_none_or(|e| e.http_urls.is_empty()), "ignored unless this device already uses that relay");
+    // The device that already holds that exact private URL for R2 (typed in by its owner) keeps it.
+    b.prefs.lock().ensure_relay_entry(R2, Some("Nas"), false, true);
+    b.prefs.lock().set_relay_http(R2, vec!["https://192.168.1.50:8443".into()], "tok".into());
+    b.ingest_relay_announce(&announce_frame(&a, R2));
+    assert_eq!(b.prefs.lock().relay_entries[R2].http_urls, vec!["https://192.168.1.50:8443".to_string()]);
+    haven_net::apply_derp_urls(vec![]);
+}
+
 #[tokio::test]
 async fn malformed_or_foreign_relay_announces_are_dropped() {
     let (a, b) = pair(112, 113);

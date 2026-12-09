@@ -100,14 +100,37 @@ object RelayUrls {
         return q[0] == 10 || (q[0] == 172 && q[1] in 16..31) || (q[0] == 192 && q[1] == 168)
     }
 
-    /** A relay endpoint ANOTHER member announced: https only, and never loopback or link-local. */
-    fun announcedOk(url: String): Boolean {
-        if (!url.startsWith("https://")) return false
-        val host = hostOf(url) ?: return false
-        return !isLoopbackOrLinkLocal(host)
+    /**
+     * The one judge of an address a circle ANNOUNCEMENT may teach: core's `haven_p2p::relayurl`, called
+     * through the FFI so Android, Apple, desktop and web cannot disagree (IPv4 in every numeric form,
+     * mapped / transition IPv6, private, CGNAT, link-local, `.local` / `.internal`, userinfo tricks,
+     * port policy). Remote data only: a relay the owner typed in or scanned is not judged here, and a
+     * private or CGNAT https literal survives only when this device already holds that exact URL for
+     * that relay. A test swaps [announcePolicy] because the JVM unit tests have no native library.
+     */
+    interface AnnouncePolicy {
+        fun urlOk(url: String, alreadyHeld: List<String>): Boolean
+        fun derpOk(url: String): Boolean
+        fun turnOk(url: String): Boolean
     }
 
-    fun announcedOnly(urls: List<String>): List<String> = urls.filter(::announcedOk).distinct()
+    private object FfiAnnouncePolicy : AnnouncePolicy {
+        override fun urlOk(url: String, alreadyHeld: List<String>) = uniffi.haven_ffi.relayAnnounceUrlOk(url, alreadyHeld)
+        override fun derpOk(url: String) = uniffi.haven_ffi.relayAnnounceDerpOk(url)
+        override fun turnOk(url: String) = uniffi.haven_ffi.relayAnnounceTurnOk(url)
+    }
+
+    @Volatile var announcePolicy: AnnouncePolicy = FfiAnnouncePolicy
+
+    /** A relay endpoint ANOTHER member announced: https on a public host ([alreadyHeld]: see [AnnouncePolicy]). */
+    fun announcedOk(url: String, alreadyHeld: List<String> = emptyList()): Boolean = announcePolicy.urlOk(url, alreadyHeld)
+
+    fun announcedDerpOk(url: String): Boolean = announcePolicy.derpOk(url)
+
+    fun announcedTurnOk(url: String): Boolean = announcePolicy.turnOk(url)
+
+    fun announcedOnly(urls: List<String>, alreadyHeld: List<String> = emptyList()): List<String> =
+        urls.filter { announcedOk(it, alreadyHeld) }.distinct()
 
     /** Plain http may carry relay traffic only to a private-network or loopback address. */
     fun cleartextAllowed(url: String): Boolean {

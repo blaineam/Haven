@@ -7220,18 +7220,21 @@ impl Engine {
             // relay's owner, the relay itself, or the account's own signed interface frame.
             let relay_known = p.relay_entries.contains_key(&node_hex) || p.relays.values().flatten().any(|h| *h == node_hex);
             let may_set_endpoints = announcer_owns_relay || !relay_known;
-            // An announce is not how this device learns a cleartext or local address. Only https
-            // endpoints on a non-loopback, non-link-local host are taken from one, whoever sent it;
-            // a relay reached over plain http (a home LAN relay) is added directly by the person
-            // on that network, and every other device reaches it over the iroh path.
-            announced_urls.retain(|u| {
-                u.len() >= 8 && u[..8].eq_ignore_ascii_case("https://") && !crate::store::host_is_loopback_or_linklocal(&crate::store::url_host(u))
-            });
-            if announced_derp.as_deref().is_some_and(|d| {
-                !(d.len() >= 8 && d[..8].eq_ignore_ascii_case("https://")) || crate::store::host_is_loopback_or_linklocal(&crate::store::url_host(d))
-            }) {
+            // An announce is REMOTE data: any member can send one naming any URL, and each device
+            // then makes signed requests there. So only https endpoints on a public host are taken
+            // from one (one shared predicate, haven-p2p `relayurl`: every numeric IPv4 form, mapped /
+            // transition / unique-local / link-local IPv6, RFC 1918, CGNAT, metadata, `.local` /
+            // `.internal` names, userinfo tricks, a port policy). A private or CGNAT literal is kept
+            // only when this device ALREADY holds that exact URL for that relay (a family NAS or
+            // Tailscale relay the owner typed in or scanned is not judged by this check, and other
+            // devices reach it over the iroh path). A relay reached over plain http (a home LAN relay)
+            // is added directly by the person on that network.
+            let held_urls: Vec<String> = p.relay_entries.get(&node_hex).map(|e| e.http_urls.clone()).unwrap_or_default();
+            announced_urls.retain(|u| haven_p2p::relayurl::announced_relay_url_ok_given(u, &held_urls));
+            if announced_derp.as_deref().is_some_and(|d| !haven_p2p::relayurl::announced_derp_url_ok(d)) {
                 announced_derp = None;
             }
+            announced_turn.retain(|u| haven_p2p::relayurl::announced_turn_url_ok(u));
             // Bounded learning: an announce may add a relay to a circle's pool only while the pool and the
             // account-wide table have room. A full pool REJECTS the newcomer (it never evicts a relay
             // the person or an earlier member set up), so no member can push the legitimate ones out

@@ -574,6 +574,8 @@ pub mod contact_sync;
 /// `pub` so the desktop backend can call the shared seed-drop S4 enrollment codec directly.
 pub mod enroll;
 pub mod friend_invite;
+/// The relay-address predicate for circle announcements, shared with Apple and Android.
+pub mod relay_url;
 /// "Load history from your relays": the deep mailbox resync's planner + ingested-key journal.
 /// `pub` so the desktop backend drives the same planner directly.
 pub mod history_resync;

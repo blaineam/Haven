@@ -2693,9 +2693,10 @@ pub(crate) fn url_host(url: &str) -> String {
     host.to_ascii_lowercase()
 }
 
-/// Loopback, link-local, unspecified: never an address an announce may teach.
+/// Loopback, link-local, unspecified or unparsable: never an address an announce may teach.
+/// The one shared predicate (haven-p2p `relayurl`), which Apple and Android call through the FFI too.
 pub(crate) fn host_is_loopback_or_linklocal(h: &str) -> bool {
-    h.is_empty() || h == "localhost" || h.ends_with(".localhost") || h == "0.0.0.0" || h == "::1" || h == "::" || h.starts_with("127.") || h.starts_with("169.254.") || h.starts_with("fe80:")
+    haven_p2p::relayurl::host_is_loopback_or_linklocal(h)
 }
 
 /// A host only reachable on a local network: loopback / link-local, RFC 1918, `.local` / `.lan`.

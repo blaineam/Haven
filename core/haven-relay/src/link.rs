@@ -80,6 +80,7 @@ impl RelayLink {
     }
 
     /// A v2 link granting several circles at once. Empty input yields an empty v1-shaped link.
+    #[cfg(test)]
     pub fn new_multi(grants: Vec<CircleGrant>) -> Self {
         let Some(first) = grants.first().cloned() else {
             return Self { version: 2, circle: String::new(), members: Vec::new(), grants: Vec::new() };

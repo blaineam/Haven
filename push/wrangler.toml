@@ -55,3 +55,13 @@ new_sqlite_classes = ["RegistrationBudget"]
 # KV's free plan allows 1,000 writes a day in total, shared with token pruning and the ledger.
 # REG_MAX_NEW_PER_DAY = "300"
 # REG_MAX_WRITES_PER_DAY = "600"
+
+# Optional but recommended: a secret salt for the source buckets (never put it in this file):
+#   wrangler secret put SOURCE_SALT
+# Buckets are an HMAC of the address (IPv4 as is, IPv6 by /64) with this salt and the UTC date, so a bucket
+# name is not an address. Without it a fixed built-in salt is used (still rotating daily, but guessable).
+# Per-bucket and per-network ceilings (defaults 20 / 30 new keys, 40 / 60 writes a day):
+# REG_MAX_NEW_PER_SOURCE = "20"
+# REG_MAX_NEW_PER_NET = "30"
+# REG_MAX_WRITES_PER_SOURCE = "40"
+# REG_MAX_WRITES_PER_NET = "60"

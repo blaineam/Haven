@@ -690,6 +690,22 @@ enum RelayErr {
     Forbidden,
 }
 
+/// Does `bytes` prove the answering host is relay `hex`: the relay's own interface document, which
+/// names its node id. A 404, an empty body, a CDN default page or another app's JSON proves nothing.
+fn relay_interface_proves(bytes: &[u8], hex: &str) -> bool {
+    serde_json::from_slice::<serde_json::Value>(bytes)
+        .ok()
+        .and_then(|v| v["node"].as_str().map(|n| n.trim().eq_ignore_ascii_case(hex)))
+        .unwrap_or(false)
+}
+
+/// The https upgrade of a stored cleartext URL is trusted only on a POSITIVE answer from the relay:
+/// a present interface document that names this relay. `Ok(None)` (HTTP 404: some other service
+/// answers on that host) and any error are not verification.
+fn https_upgrade_verified(answer: &Result<Option<Vec<u8>>, RelayErr>, hex: &str) -> bool {
+    matches!(answer, Ok(Some(doc)) if relay_interface_proves(doc, hex))
+}
+
 /// May a relay's self-published interface be fetched again? `last` = the previous fetch for that
 /// relay. The speculative path (no usable URL held) waits 5 minutes between fetches; a caller that
 /// watched the front door refuse to VERIFY us (`force`, a 401 on a rotated token) may ask once a
@@ -10491,7 +10507,8 @@ impl Engine {
     ///
     /// For each relay holding an `http://` URL on a public host, the `https://` form of the same host
     /// is tried with the usual signed request. Only a verified answer (a certificate the system
-    /// trusts, and the relay's own reply) replaces the http URL; otherwise the entry is left exactly
+    /// trusts, and the relay's own interface document naming this relay: a 404 or any other
+    /// service's reply does not count) replaces the http URL; otherwise the entry is left exactly
     /// as it was (it keeps working over the iroh path, and the http URL is not in the active set,
     /// see `Prefs::relay_http`). A relay entry is never removed. Rate-limited to once per ten minutes.
     pub async fn upgrade_relay_http(self: &Arc<Self>) {
@@ -10526,11 +10543,8 @@ impl Engine {
                     changed = true; // the https form is already held: just drop the cleartext one
                     continue;
                 }
-                let verified = matches!(
-                    self.http_get(https.trim_end_matches('/'), &token, crate::net::blobstore::RELAY_INTERFACE_KEY).await,
-                    Ok(_)
-                );
-                if verified {
+                let answer = self.http_get(https.trim_end_matches('/'), &token, crate::net::blobstore::RELAY_INTERFACE_KEY).await;
+                if https_upgrade_verified(&answer, &hex) {
                     next.push(https);
                     changed = true;
                 } else {

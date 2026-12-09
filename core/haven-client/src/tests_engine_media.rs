@@ -1682,3 +1682,21 @@ async fn a_relayed_frame_is_only_passed_toward_trusted_addresses() {
     assert!(!b.forward_target_trusted(&stranger.node_id_hex()));
     assert!(!b.forward_target_trusted(&"0".repeat(64)));
 }
+
+/// An https answer replaces the stored http URL only when the relay itself speaks: its interface
+/// document naming this relay. HTTP 404 (another service on that host), junk, other relays' docs
+/// and errors are not verification.
+#[test]
+fn the_https_upgrade_needs_a_positive_answer_from_the_relay() {
+    let doc = |node: &str| Some(format!(r#"{{"node":"{node}","urls":["https://relay.example"],"token":"t"}}"#).into_bytes());
+    assert!(https_upgrade_verified(&Ok(doc(R1)), R1));
+    assert!(https_upgrade_verified(&Ok(doc(&R1.to_uppercase())), R1), "id spelling does not matter");
+    assert!(!https_upgrade_verified(&Ok(None), R1), "HTTP 404 is not verification");
+    assert!(!https_upgrade_verified(&Ok(doc(R2)), R1), "another relay's document");
+    assert!(!https_upgrade_verified(&Ok(Some(Vec::new())), R1));
+    assert!(!https_upgrade_verified(&Ok(Some(b"<html>default site</html>".to_vec())), R1));
+    assert!(!https_upgrade_verified(&Ok(Some(br#"{"status":"ok"}"#.to_vec())), R1));
+    assert!(!https_upgrade_verified(&Err(RelayErr::Unreachable), R1));
+    assert!(!https_upgrade_verified(&Err(RelayErr::Forbidden), R1));
+    assert!(!relay_interface_proves(br#"{"node":7}"#, R1));
+}

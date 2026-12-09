@@ -9,6 +9,21 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+- **Calls: media over the relay fallback is now sealed between the two peers.** When a call cannot
+  pair directly and falls back to the relay's WebSocket path, audio and video used to travel as
+  plain frames, so that relay (or a proxy in front of it) could hear and see the call. Each side now
+  sends 32 random bytes inside its sealed, signed offer or answer; frames are AES-256-GCM under an
+  HKDF key per direction with a rising counter. Apple, Android and desktop share one wire format and
+  one test vector. A peer on an older build sends no key, so it gets no relayed media. The normal
+  paths (direct and TURN) were already DTLS-SRTP with signalling sealed and signed.
+- **Report ledger: 90-day expiry is enforced twice.** Rows keep their key-value expiry, and the push
+  worker's cron now also deletes any `ledger:` row older than 90 days or with an unreadable time,
+  which removes rows written before the expiry existed. Tests added. The ledger gains no field.
+- **Public copy says what the code proves.** Server, relay-log, IP, call, membership, post-quantum and
+  music wording now names the mechanism; the audit sentence is dated from one source
+  (`web/data/claims.json`, set with `Scripts/stamp-audit-date.sh`). `Scripts/check-claims.mjs` and
+  `Scripts/claims-rules.json` fail CI on absolutes; `--release` refuses a stale date.
+
 ## 2.3.2 (2026-12-07)
 
 A security hardening release, from our own review of every app, the core and the relay. Nothing here

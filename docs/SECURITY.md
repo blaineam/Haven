@@ -201,7 +201,10 @@ a title — and it cannot happen at all without an explicit tap on that specific
 - **iroh / number0 (n0)** public discovery + relay infrastructure for P2P NAT traversal (metadata only;
   no content).
 - **The user's own** relay binary and/or S3-compatible bucket (their infrastructure, blind storage).
-- **WebRTC** (DTLS-SRTP) for calls; STUN for connectivity. No analytics, telemetry, crash reporters,
+- **WebRTC** (DTLS-SRTP) for calls; STUN for connectivity. Call setup is sealed and signed to each recipient, so a
+  relay cannot rewrite the DTLS fingerprint. If a call falls back to the relay's WebSocket path, its media is sealed
+  between the two peers (AES-256-GCM, key halves exchanged inside the sealed offer and answer). Relays and TURN
+  servers still see an address and timing while they move bytes. No analytics, telemetry, crash reporters,
   or ad SDKs — verified by audit.
 
 ## Security review

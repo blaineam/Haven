@@ -334,8 +334,10 @@ test('web: a song waits for the sound switch; the desktop app plays it either wa
 test('both places the web policy is written allow blob: and Apple preview audio, and no data: media', () => {
   const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
   const media = (text) => /media-src ([^;"]+);/.exec(text)[1].trim();
-  const relay = media(read('core/haven-net/src/webbundle.rs'));
-  assert.equal(media(read('web-client/build.sh')), relay, 'a relay and a web site serve the same policy');
+  // The policy is written once, in web-client/csp.txt; the site build and the relay's bundle both read it.
+  const relay = media(read('web-client/csp.txt'));
+  assert.ok(/csp\.txt/.test(read('web-client/build.sh')), 'the site build reads the one policy file');
+  assert.equal(media(read('core/haven-net/src/webbundle.rs')), relay, 'a relay and a web site serve the same policy');
   assert.deepEqual(relay.split(' '), ["'self'", 'blob:', 'https://*.itunes.apple.com', 'https://*.mzstatic.com']);
 });
 

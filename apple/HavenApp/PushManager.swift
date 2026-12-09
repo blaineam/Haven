@@ -64,12 +64,125 @@ final class PushManager: NSObject, ObservableObject {
         // goes to the relay. The two `HavenApp` call sites already guard; this covers the rest.
         guard !HavenNet.offline else { return }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
-            guard granted else { return }
+            guard granted else {
+                // Notifications are off (declined, or turned off in Settings since): take this device off the relay.
+                Task { @MainActor in self.syncAuthorization() }
+                return
+            }
             DispatchQueue.main.async { PlatformApp.registerForRemoteNotifications() }
+        }
+        flushUnregisters()   // a removal that could not be sent last time goes now
+    }
+
+    // MARK: - Registration state (what the relay holds for this device)
+    //
+    // Kept in UserDefaults so a removal can be retried on a later launch and so the OS permission can be
+    // compared with what the relay was told. Tokens are device-local; they were already sent to the relay.
+
+    private static let tokenKey = "haven.push.token"
+    private static let voipTokenKey = "haven.push.voipToken"
+    private static let lastRegisteredKey = "haven.push.lastRegisteredAt"
+    private static let pendingRemovalsKey = "haven.push.pendingRemovals"
+
+    private var lastToken: String {
+        get { UserDefaults.standard.string(forKey: Self.tokenKey) ?? "" }
+        set { UserDefaults.standard.set(newValue, forKey: Self.tokenKey) }
+    }
+    private var lastVoipToken: String {
+        get { UserDefaults.standard.string(forKey: Self.voipTokenKey) ?? "" }
+        set { UserDefaults.standard.set(newValue, forKey: Self.voipTokenKey) }
+    }
+    private var pendingRemovals: [PushRegistrationPolicy.Removal] {
+        get {
+            (UserDefaults.standard.data(forKey: Self.pendingRemovalsKey))
+                .flatMap { try? JSONDecoder().decode([PushRegistrationPolicy.Removal].self, from: $0) } ?? []
+        }
+        set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: Self.pendingRemovalsKey) }
+    }
+    private var hasRegistration: Bool { !lastToken.isEmpty || !lastVoipToken.isEmpty }
+
+    /// Compare the OS notification permission with what the relay was told. Called at launch and
+    /// whenever the app returns to the foreground: permission revoked in Settings → remove this device
+    /// from the relay; permission on and the last registration a week old → register again.
+    func syncAuthorization() {
+        guard !HavenNet.offline, Self.pushEnabled else { return }
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            let auth: PushRegistrationPolicy.Authorization
+            switch settings.authorizationStatus {
+            case .denied: auth = .denied
+            case .notDetermined: auth = .notDetermined
+            default: auth = .authorized
+            }
+            Task { @MainActor in self.apply(auth) }
         }
     }
 
-    private var lastToken = ""
+    private func apply(_ auth: PushRegistrationPolicy.Authorization) {
+        switch PushRegistrationPolicy.action(for: auth, hasRegistration: hasRegistration) {
+        case .unregister:
+            for r in PushRegistrationPolicy.removals(token: lastToken, voipToken: lastVoipToken) {
+                pendingRemovals = PushRegistrationPolicy.queue(pendingRemovals, r)
+            }
+            lastToken = ""; lastVoipToken = ""
+            UserDefaults.standard.removeObject(forKey: Self.lastRegisteredKey)
+            flushUnregisters()
+        case .register:
+            flushUnregisters()
+            let last = UserDefaults.standard.object(forKey: Self.lastRegisteredKey) as? Date
+            if PushRegistrationPolicy.renewalDue(lastRegisteredAt: last, now: Date()) {
+                PlatformApp.registerForRemoteNotifications()
+                if !lastVoipToken.isEmpty { registerVoip(lastVoipToken) }
+            }
+        case .nothing:
+            flushUnregisters()
+        }
+    }
+
+    /// Send every removal still owed to the relay, signed now by this identity. A removal the relay did
+    /// not definitively answer stays queued for the next launch.
+    func flushUnregisters() {
+        guard !HavenNet.offline, Self.pushEnabled else { return }
+        for r in pendingRemovals {
+            guard let nodeId = myNodeId() else { return }
+            let signed = signedReg(token: r.material)
+            guard !signed.isEmpty else { return }
+            sendRemoval(r, nodeId: nodeId, signed: signed) { settled in
+                guard settled else { return }
+                Task { @MainActor in self.pendingRemovals.removeAll { $0 == r } }
+            }
+        }
+    }
+
+    /// The identity is being erased or replaced: tell the relay to forget this device under the OLD
+    /// identity while its key can still sign. Best effort and not retried (nothing is left to sign a
+    /// retry); if it cannot be sent, the relay's 120-day expiry removes the row.
+    func unregisterAll(account: Account) {
+        guard !HavenNet.offline, Self.pushEnabled else { return }
+        let nodeId = account.nodeIdHex()
+        let removals = PushRegistrationPolicy.removals(token: lastToken, voipToken: lastVoipToken)
+            + pendingRemovals
+        for r in removals {
+            let ts = UInt64(Date().timeIntervalSince1970)
+            let sig = account.signPushRegistration(token: r.material, tsSecs: ts)
+            sendRemoval(r, nodeId: nodeId, signed: ["ts": ts, "sig": sig.base64EncodedString()]) { _ in }
+        }
+        lastToken = ""; lastVoipToken = ""; pendingRemovals = []
+        UserDefaults.standard.removeObject(forKey: Self.lastRegisteredKey)
+    }
+
+    private func sendRemoval(_ r: PushRegistrationPolicy.Removal, nodeId: String, signed: [String: Any],
+                             done: @escaping (Bool) -> Void) {
+        guard let url = URL(string: Self.relay + r.path) else { return done(false) }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["nodeId": nodeId, "token": r.token].merging(signed) { $1 })
+        HavenHTTP.session.dataTask(with: req) { _, resp, _ in
+            let status = (resp as? HTTPURLResponse)?.statusCode
+            HavenLog.call("push \(r.path) \(status.map(String.init) ?? "no answer")")
+            done(PushRegistrationPolicy.isSettled(status: status))
+        }.resume()
+    }
     #if os(iOS)
     private var voipRegistry: PKPushRegistry?
     #endif
@@ -89,8 +202,17 @@ final class PushManager: NSObject, ObservableObject {
         #endif
     }
 
+    fileprivate func voipTokenInvalidated() {
+        let r = PushRegistrationPolicy.removals(token: nil, voipToken: lastVoipToken)
+        for x in r { pendingRemovals = PushRegistrationPolicy.queue(pendingRemovals, x) }
+        lastVoipToken = ""
+        flushUnregisters()
+    }
+
     func registerVoip(_ tokenHex: String) {
         guard let nodeId = myNodeId() else { return }
+        lastVoipToken = tokenHex
+        pendingRemovals = PushRegistrationPolicy.cancelling(pendingRemovals, registered: tokenHex, voip: true)
         post("/register-voip", ["nodeId": nodeId, "token": tokenHex, "sandbox": isSandbox].merging(signedReg(token: tokenHex)) { $1 })
     }
 
@@ -104,6 +226,8 @@ final class PushManager: NSObject, ObservableObject {
     func registered(deviceToken: Data) {
         let hex = deviceToken.map { String(format: "%02x", $0) }.joined()
         lastToken = hex
+        UserDefaults.standard.set(Date(), forKey: Self.lastRegisteredKey)
+        pendingRemovals = PushRegistrationPolicy.cancelling(pendingRemovals, registered: hex, voip: false)
         guard let nodeId = myNodeId() else { return }
         // platform tells the relay how to push: iOS gets alert+NSE; macOS gets a silent
         // content-available push it decrypts in-process (no NSE on macOS).
@@ -282,7 +406,10 @@ extension PushManager: PKPushRegistryDelegate {
         let hex = credentials.token.map { String(format: "%02x", $0) }.joined()
         Task { @MainActor in self.registerVoip(hex) }
     }
-    nonisolated func pushRegistry(_ registry: PKPushRegistry, didInvalidatePushTokenFor type: PKPushType) {}
+    /// PushKit says this VoIP token is no longer valid: the relay must stop holding it.
+    nonisolated func pushRegistry(_ registry: PKPushRegistry, didInvalidatePushTokenFor type: PKPushType) {
+        Task { @MainActor in self.voipTokenInvalidated() }
+    }
 
     /// A VoIP push arrived — we MUST report a call to CallKit before `completion()` on EVERY path,
     /// ringing or not (iOS terminates the app otherwise). `handleVoipPush` guarantees the report;

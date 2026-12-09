@@ -126,13 +126,30 @@ The registration routes are open to anyone who can make a key, so they are bound
 
 ### Owner deploy steps for this change
 
+Everything is declared in `wrangler.toml`; deploy is one command. Nothing to click in the dashboard, no API call, no KV namespace or secret to add.
+
 ```
+npm i -g wrangler@latest     # the rate-limit binding needs wrangler 4.36.0 or newer
 cd push
-npm i -g wrangler@latest            # the rate-limit binding needs wrangler 4.36 or newer
-wrangler deploy                     # creates the REG_BUDGET Durable Object (migration v1) and the REG_LIMITER binding
+wrangler deploy
 ```
 
-Nothing else to create: the `ratelimits` and `durable_objects` blocks and the `[[migrations]]` entry are already in `wrangler.toml`. If `namespace_id = "1002"` is already used in your account, pick another. Optional tuning vars `REG_MAX_NEW_PER_DAY` and `REG_MAX_WRITES_PER_DAY` are in `wrangler.toml`. After deploying, `wrangler tail` should show no errors on a launch of the app, and `wrangler kv key list --binding TOKENS --prefix ledger:` still lists reports as before.
+What `wrangler deploy` creates from the config (checked against the Cloudflare docs, December 2026):
+
+- **Workers Rate Limiting binding** `REG_LIMITER`, the exact lines already in `wrangler.toml`:
+  ```toml
+  [[ratelimits]]
+  name = "REG_LIMITER"
+  namespace_id = "1002"
+
+    [ratelimits.simple]
+    limit = 30
+    period = 60
+  ```
+  `namespace_id` is a string holding a positive integer, unique within your Cloudflare account (change `1002` if another Worker already uses it). `period` can only be `10` or `60` seconds. Counters are per Cloudflare location and eventually consistent ("approximate"), which is why the budget below exists as the hard stop. The docs page does not list plan restrictions or a price for the binding; if `wrangler deploy` is ever refused for it, delete that block and redeploy: the worker then relies on its in-memory per-source and per-node limits and the daily budget.
+- **Durable Object** `REG_BUDGET` (class `RegistrationBudget`, migration `v1`, `new_sqlite_classes`). This is the SQLite-backed kind, which **is available on the Workers Free plan** (free limits: 100,000 requests and 100,000 rows written a day; this uses a few hundred). It holds two counters and a date. If you would rather not use it, delete the `[[durable_objects.bindings]]` and `[[migrations]]` blocks; the worker then counts per isolate only, which is weaker.
+
+The existing zone rule set `cloudflare-flag-ratelimit.json` (for `/flag`) stays **optional** and is independent of this. Optional tuning vars `REG_MAX_NEW_PER_DAY` and `REG_MAX_WRITES_PER_DAY` are commented in `wrangler.toml`. After deploying, `wrangler tail` should show no errors while an app launches, and `wrangler kv key list --binding TOKENS --prefix ledger:` still lists reports as before.
 
 ## What the worker stores, and for how long
 

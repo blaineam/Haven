@@ -41,6 +41,10 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## 2.3.2 (2026-12-07)
 
+A security hardening release, from our own review of every app, the core and the relay. Nothing here
+changes how circles, posts or calls work day to day.
+
+### Security
 - **Push worker: registrations expire, are rate limited, and can really be removed.** Every
   registration row now carries a 120-day expiry that a device in use refreshes (apps re-register at
   launch; the worker spends a write only when the row is 30 days old; Apple and Android also renew
@@ -59,10 +63,6 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   now also rejects `gem install` of anything but Bundler, fastlane outside `bundle exec`, and a
   third-party Homebrew tap not pinned to a commit.
 
-A security hardening release, from our own review of every app, the core and the relay. Nothing here
-changes how circles, posts or calls work day to day.
-
-### Security
 - **Files and links from other members are checked before they touch your device's storage.** A
   member of one of your circles could send a post whose attachment reference was written to point
   somewhere other than Haven's media folder, which could make the app delete its own files. References

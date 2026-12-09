@@ -381,7 +381,7 @@ export default {
       description: 'Full cross-device E2E (iOS+Android+macStub+Tauri) with perf gates, run in the QA guest',
       tags: ['e2e', 'relay', 'perf'],
       // The release gate: the `responsive` step's perf fields must be present (absent = FAIL).
-      env: { E2E_REQUIRE_PERF: '1' },
+      env: { E2E_REQUIRE_PERF: '1', E2E_REQUIRE_ANDROID: '1' },
     },
 
     // The same fleet on this Mac's own simulator/emulator. Not a gate: for debugging a guest-only problem.

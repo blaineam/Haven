@@ -26,6 +26,8 @@ import { fileURLToPath } from 'node:url';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 // The shared tooling checkout sits next to the app folders; a worktree elsewhere names it with SOREN_SHARED.
 const SHARED = process.env.SOREN_SHARED || join(ROOT, '../_shared');
+import { connect } from 'node:net';
+import { forwardOverSsh } from './lib/tcp-over-ssh.mjs';
 const { acquireLock, ensureHostStartingVm, resolveVmConfig, sshBaseArgs, target } = await import(join(SHARED, 'soren/lib/vm.mjs'));
 const log = (m) => console.log(`[e2e-vm] ${m}`);
 const ANDROID = process.env.E2E_ANDROID !== '0';
@@ -285,19 +287,36 @@ const cfgUser = (ssh) => ssh.at(-1).split('@')[0];
 const adb = (...a) => (quiet('adb', ['-s', SERIAL, ...a], { timeout: 30_000 }).stdout || '').trim();
 
 // The emulator lives in a container on a KVM host; this Mac only relays loopback bytes to the guest.
-async function bootRemoteEmulator(cleanups) {
+async function bootRemoteEmulator(cleanups, sshArgs) {
   if (!existsSync(EMU_SCRIPT)) throw new Error(`missing ${EMU_SCRIPT} (the Hank checkout)`);
-  const dockerEnv = { ...process.env, DOCKER_HOST: EMU_DOCKER, EMU_PORT: String(EMU_PORT) };
+  // The emulator pre-authorizes the one adb key it is started with: hand it the guest's, so the guest's adb
+  // is trusted (otherwise it lists the device as offline and the android leg is silently skipped).
+  const adbKey = quiet('ssh', [...sshArgs, 'export PATH=$HOME/e2e-tools/platform-tools:$PATH; [ -f ~/.android/adbkey ] || adb keygen ~/.android/adbkey; base64 < ~/.android/adbkey; base64 < ~/.android/adbkey.pub']).stdout.trim().split('\n');
+  if (adbKey.length < 2 || !adbKey[0] || !adbKey[1]) throw new Error('could not read the guest adb key');
+  const dockerEnv = { ...process.env, DOCKER_HOST: EMU_DOCKER, EMU_PORT: String(EMU_PORT), EMU_ADB_KEY_B64: adbKey[0], EMU_ADB_PUB_B64: adbKey[1] };
   log(`booting the Android emulator on ${EMU_DOCKER} (cold, headless)`);
   cleanups.push(() => quiet('bash', [EMU_SCRIPT, 'stop'], { env: dockerEnv }));
   run('bash', [EMU_SCRIPT, 'start'], { env: dockerEnv });
   const host = EMU_DOCKER.replace(/^ssh:\/\//, '');
-  const tunnel = spawn('ssh', ['-N', '-o', 'ExitOnForwardFailure=yes', '-o', 'ServerAliveInterval=15',
-    '-L', `127.0.0.1:${EMU_PORT}:127.0.0.1:${EMU_PORT}`, '-L', `127.0.0.1:${EMU_PORT + 1}:127.0.0.1:${EMU_PORT + 1}`, host],
-  { stdio: 'ignore' });
-  cleanups.push(() => tunnel.kill());
-  await sleep(3000);
-  if (tunnel.exitCode !== null) throw new Error(`could not tunnel to the emulator on ${host}`);
+  // The NAS's sshd refuses port forwarding, so the loopback relay rides ssh commands (lib/tcp-over-ssh.mjs).
+  const fwd = forwardOverSsh(host, [EMU_PORT, EMU_PORT + 1], { log });
+  cleanups.push(() => fwd.close());
+  // Preflight in seconds, before the long builds: an adb handshake through the relay must answer CNXN, or the
+  // android leg would silently drop out of the fleet hours later.
+  await new Promise((resolve, reject) => {
+    const sock = connect(EMU_PORT + 1, '127.0.0.1');
+    const t = setTimeout(() => { sock.destroy(); reject(new Error('android leg missing: no adb answer through the emulator relay')); }, 15000);
+    sock.on('connect', () => {
+      const payload = Buffer.from('host::features=shell_v2\0');
+      const h = Buffer.alloc(24);
+      h.writeUInt32LE(0x4e584e43, 0); h.writeUInt32LE(0x01000001, 4); h.writeUInt32LE(262144, 8);
+      h.writeUInt32LE(payload.length, 12); h.writeUInt32LE(payload.reduce((a, b) => a + b, 0), 16); h.writeUInt32LE(~0x4e584e43 >>> 0, 20);
+      sock.write(Buffer.concat([h, payload]));
+    });
+    sock.once('data', (d) => { clearTimeout(t); sock.destroy(); d.subarray(0, 4).toString() === 'CNXN' ? resolve() : reject(new Error('android leg missing: bad adb reply')); });
+    sock.on('error', (e) => { clearTimeout(t); reject(new Error(`android leg missing: ${e.message}`)); });
+  });
+  log('android emulator reachable through the relay (adb CNXN ok)');
 }
 
 async function bootEmulator(outDir) {
@@ -380,14 +399,20 @@ async function main() {
 
   const forwards = [];
   if (ANDROID) {
-    if (EMU_DOCKER) await bootRemoteEmulator(cleanups);
+    if (EMU_DOCKER) await bootRemoteEmulator(cleanups, ssh());
     else { await bootEmulator(outDir); cleanups.push(() => adb('emu', 'kill')); }
     for (const p of [EMU_PORT, EMU_PORT + 1]) forwards.push('-R', `127.0.0.1:${p}:127.0.0.1:${p}`);
     forwards.push('-o', 'ExitOnForwardFailure=yes');
   }
 
   log(`running the harness in the guest (${target(cfg)})`);
-  const r = spawnSync('ssh', [...ssh(forwards), RUN_IN_TERMINAL], { stdio: ['ignore', 'inherit', 'inherit'] });
+  // Async, not spawnSync: the emulator relay (lib/tcp-over-ssh.mjs) lives in this process's event loop and
+  // must keep serving adb for the whole run.
+  const r = await new Promise((resolve) => {
+    const c = spawn('ssh', [...ssh(forwards), RUN_IN_TERMINAL], { stdio: ['ignore', 'inherit', 'inherit'] });
+    c.on('close', (status) => resolve({ status }));
+    c.on('error', () => resolve({ status: 1 }));
+  });
 
   mkdirSync(outDir, { recursive: true });
   const back = await pipe(

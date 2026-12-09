@@ -2149,6 +2149,20 @@ async function main() {
       await convergeSince(stub, hasFor(RA.node, cS), MRB.announce, tAnn), MRB.announce);
     gate('multirelay: A learns B\'s second relay for C_S (announce)', 'ios',
       await convergeSince(ios, hasFor(RC.node, cS), MRB.announce, tAnn), MRB.announce);
+    // The secure contract (sec wave 2): an announce teaches a relay's NODE (the iroh path) but never a
+    // cleartext / loopback / LAN http address — only https is taken from one. This fleet's relays are plain
+    // http on loopback/LAN, so B learned R_A's node above and holds NO http door for it yet.
+    {
+      const cleartext = (j, hex) => (statsRow(j, hex)?.urls || []).filter((u) => /^http:\/\//i.test(u));
+      const sj = await freshDump(stub), ij = await freshDump(ios);
+      score('multirelay: an announce teaches no cleartext http door (B holds R_A / A holds R_B by node only)',
+        cleartext(sj, RA.node).length === 0 && cleartext(ij, RB.node).length === 0,
+        `B on R_A: ${JSON.stringify(cleartext(sj, RA.node))}; A on R_B: ${JSON.stringify(cleartext(ij, RB.node))}`);
+    }
+    // What a person on this network does next: connect the relay directly (Storage → Connect a relay).
+    // A direct add is the one way plain http to a LAN / loopback relay is accepted.
+    await op(stub, { op: 'add_relay', relay: ifaceJson(RA), circle_ids: [cS, cR] }, 3000);
+    await op(ios, { op: 'add_relay', relay: JSON.stringify({ node: RB.node, urls: [`http://127.0.0.1:${RB.port}`], token: RB.token }), circle_ids: [cS] }, 3000);
     gate('multirelay: B enrolled on R_A for C_S (B\'s own signed LIST answers 200)', 'stub', await (async () => {
       const t = Date.now();
       while (Date.now() - t < budgetFor(stub, MRB.enroll)) {
@@ -2622,6 +2636,11 @@ async function main() {
     const iface2 = await mrWaitInterface(RA.dir, plan.ra2.pub, t0);
     score('multirelay: R_A restarted on a new port with the same identity', iface2?.node === RA.node && iface2?.token === RA.token,
       JSON.stringify(iface2?.urls || []));
+    // The relay is plain http on loopback/LAN, so a re-announce / self-published interface can no longer
+    // carry its new door (only https is learned that way); the people on this network re-connect it.
+    for (const n of ['ios', 'stub']) {
+      await op(devices[n], { op: 'add_relay', relay: JSON.stringify({ node: iface2.node, urls: iface2.urls, token: iface2.token }), circle_ids: [cS] }, 3000);
+    }
     const learn = await Promise.all(['ios', 'stub'].map(async (n) => {
       const ms = await convergeSince(devices[n], (j) => knowsUrlPort(j, RA.node, plan.ra2.pub), MRB.reannounce, t0);
       gate(`multirelay: learns R_A's new port [${n}]`, n, ms, MRB.reannounce);
@@ -2655,6 +2674,9 @@ async function main() {
     mrStartRelay('rc', { ...RC, internal: plan.rc.internal, pub: plan.rc.pub });
     const ifaceC2 = await mrWaitInterface(RC.dir, plan.rc.pub, t0);
     score('multirelay: R_C restarted with a rotated token', ifaceC2?.token === newTok);
+    for (const n of ['ios', 'stub']) {
+      await op(devices[n], { op: 'add_relay', relay: JSON.stringify({ node: ifaceC2.node, urls: ifaceC2.urls, token: ifaceC2.token }), circle_ids: [cS] }, 3000);
+    }
     for (const n of ['ios', 'stub']) {
       gate(`multirelay: recovers R_C's rotated token [${n}]`, n, await convergeSince(devices[n],
         (j) => statsRow(j, RC.node)?.tokenFp === tokenFingerprint(newTok), MRB.token, t0), MRB.token);

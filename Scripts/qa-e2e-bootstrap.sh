@@ -647,6 +647,11 @@ elif command -v adb >/dev/null 2>&1; then
     fi
     fi
   else
+    if [[ "${E2E_REQUIRE_ANDROID:-0}" == "1" ]]; then
+      log "FATAL: android leg missing — no emulator named ${HAVEN_AVD:-haven_phone} online in 'adb devices' (a relayed device must show as emulator-<port>)"
+      command adb devices 2>&1 | sed 's/^/[e2e-boot]   /' || true
+      exit 1
+    fi
     log "WARN: no android emulator — android leg will be skipped"
   fi
 fi

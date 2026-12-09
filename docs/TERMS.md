@@ -1,69 +1,165 @@
 # Haven Terms of Use
 
-_Version 1 — July 2026. Agreeing to these terms in the app is required to use Haven._
+_Version 2 — December 2026. Agreeing to these terms in the app is required to use Haven. They replace
+Version 1._
+
+**Who these terms are between.** "Haven" is the app, and "the developer" (also "we" and "us") is
+Blaine Miller, the individual who publishes it. "You" is the person using Haven. The
+[Privacy Policy](https://wemiller.com/privacy/) explains how information is handled and is part of
+what you agree to by using Haven.
 
 Haven is a private, end-to-end encrypted space for small circles of people who know each other.
-There are no public feeds, no strangers, and no company reading your content — nobody *can* read
-it, including the developer. That privacy comes with a responsibility that belongs to you and
-your circle, and these terms exist to make that responsibility explicit.
+There are no public feeds, no strangers, and no company reading your content: the developer holds
+no decryption keys and cannot read what you share. That privacy comes with a responsibility that
+belongs to you and your circle, and these terms exist to make that responsibility plain.
 
-## 1. Zero tolerance
+## 1. Who can use Haven
 
-**There is no tolerance for objectionable content or abusive users on Haven.** By using Haven
-you agree not to create, share, or solicit:
+You must be at least 13 years old, or at least 16 where the law where you live sets that as the
+minimum age to use a service like this. If you are younger than that, please do not use Haven.
+Parents and guardians decide whether a child under 18 may use Haven, are responsible for what a
+child does with it, and are the right people to manage a family circle: only add a child to a
+circle whose members you trust. Haven has no accounts and does not know anyone's age.
+
+## 2. Zero tolerance
+
+**There is no tolerance for objectionable content or abusive users on Haven.** By using Haven you
+agree not to create, share, or solicit:
 
 - Harassment, bullying, or intimidation of any person
-- Sexual content involving minors, in any form — reported entries of this category may be
-  referred to law enforcement
+- Sexual content involving minors, in any form
 - Non-consensual intimate imagery
 - Threats, incitement of violence, or graphic violence shared to shock or harass
 - Hate or discrimination targeting people for who they are
 - Spam, scams, phishing, or impersonation
+- Content that infringes someone else's rights
 - Anything that is illegal where you live or where the people in your circles live
 
-## 2. How enforcement works
+You also agree not to use Haven to harm other people's devices or accounts, to interfere with the
+services the developer operates (see section 4), or to get around the limits and protections built
+into Haven.
+
+## 3. How enforcement works
 
 Haven has no central server and the developer holds no decryption keys, so moderation power sits
-with the people who actually see the content — the members of each circle:
+with the people who actually see the content: the members of each circle. **There is no central
+moderator or appeals authority, and Haven cannot read, review, or remove content inside a circle.**
 
-- **Report** — any member can report a post. The report is shared with the whole circle
-  (category and reporter visible) so everyone can act on it.
-- **Filter** — media flagged as sensitive (automatically on-device, or by any circle member) is
+- **Report**: any member can report a post. The report is shared with the whole circle (category
+  and reporter visible to its members) so everyone can act on it.
+- **Filter**: media flagged as sensitive (automatically on-device, or by any circle member) is
   blurred for the whole circle.
-- **Remove** — any member can remove a person from their circle; removal is immediate and the
+- **Remove**: any member can remove a person from their circle; removal is immediate and the
   removed person cannot rejoin through them.
-- **Block** — blocking drops a person's posts, messages, calls, and connection attempts
-  instantly and removes their existing content from your view.
+- **Block**: blocking drops a person's posts, messages, calls, and connection attempts instantly
+  and removes their existing content from your view.
 
-## 3. The moderation ledger
+## 4. The moderation ledger and the services the developer operates
 
-**Blocking is private.** Blocking someone happens entirely on your device and is never reported to
-the developer or to anyone else.
+**Blocking is private.** Blocking someone happens entirely on your device. It is never sent to the
+developer or to anyone else.
 
 When you **report** someone, a **content-free** record is added to a moderation ledger operated by
-the developer: the reported identity key, the action, and the offense category. Never the content and
-never any personal information. Your report is **signed by your identity key** so that nobody can file
-one in your name and a captured report cannot be re-aimed at someone else. Verifying that signature
-means your key is transmitted to the developer's server at the moment you report — but it is **not
-stored**: the saved record holds only the reported identity, the action, and the category, and its
-storage key is derived from a one-way hash of the signature, not from your identity. So the stored
-ledger carries **no record of who reported whom**, even though the server briefly sees your key to
-confirm the report is genuine. Records are deleted after 90 days.
+the developer: the reported identity key, the action, the offense category, and the time. Never the
+content, never a name, and never who filed the report. Your report is **signed by your identity
+key** so that nobody can file one in your name and a captured report cannot be re-aimed at someone
+else. Checking that signature means your key reaches the developer's server at the moment you
+report, but it is **checked and discarded, not stored**: the saved row has no field for who acted,
+and its storage key comes from a one-way hash of the signature, not from your identity. The ledger
+is used only to audit and investigate abuse, and **rows are kept for up to 90 days** and then
+deleted automatically.
 
 Identities that accumulate abuse reports may be refused the services the developer does operate
 (such as push notification relaying). Because identity keys are free to create, this is a limited
-deterrent, not an identification system. Ledger records may be disclosed where legally required,
-but they contain only a pseudonymous key, an action, a category, and a time — the developer cannot
-link an identity key to a person, produce any content, or say who filed a report.
+deterrent, not an identification system.
 
-## 4. Your content and responsibility
+## 5. Your content, your circle, and your responsibility
 
-You own what you share. Because Haven is end-to-end encrypted, only the members of your circles
-receive it — and you are solely responsible for it. The developer cannot access, recover, or
-delete your content for you.
+You keep ownership of what you share. Because Haven is end-to-end encrypted, only the members of
+your circles receive it. You are solely responsible for your content, for the people you add to
+your circles, and for what they do with what you share: a member can copy, screenshot, or forward
+anything they can see, and Haven cannot stop that. The developer cannot access, recover, or delete
+your content for you, and does not review content or the conduct of circle members.
 
-## 5. Acceptance
+## 6. Calls and media
 
-You must agree to these terms before using Haven, and again if they materially change. Using
-Haven to violate them is grounds for the enforcement above, at your circle members' discretion
+Other people in a call or a shared video can record it using their own device, and Haven cannot
+detect or prevent that. Only say and show what you are comfortable with others keeping, and do not
+record anyone without the consent the law requires where you and they are. **Haven does not record
+calls.**
+
+**Haven is not for emergencies.** It cannot place calls to emergency services and does not share
+your location with them. Use your phone's emergency number.
+
+## 7. Provided as is
+
+Haven and the services the developer operates are provided **"as is" and "as available", without
+warranties of any kind**, whether express or implied, including merchantability, fitness for a
+particular purpose, and non-infringement, to the extent the law allows. The developer does not
+promise that Haven will be uninterrupted, error-free, or secure against every threat, or that any
+message, post, call, or notification will be delivered, delivered on time, or kept. Back up
+anything you cannot afford to lose: lost devices, lost recovery phrases, and removed relays can
+mean lost content that the developer cannot restore. Haven is free and may change, pause, or stop
+at any time.
+
+## 8. Limits on liability
+
+To the extent the law allows, the developer is not liable for indirect, incidental, special,
+consequential, or punitive damages, or for lost data, lost profits, or lost opportunities, or for
+anything another person does or shares, arising from or related to Haven. The developer's total
+liability for all claims related to Haven is limited to the greater of (a) the amount you paid for
+Haven in the 12 months before the claim arose, or (b) US$100. Some places do not allow these
+limits, so they apply only as far as the law where you live permits. Nothing in these terms limits
+liability that cannot be limited by law.
+
+## 9. Lawful requests
+
+The developer holds almost nothing about you: no content, no names, no account. What exists is a
+random identity key and the minimal operational data described in the Privacy Policy (for example
+a push notification address for services you turn on, and ledger rows as described in section 4).
+The developer may respond to valid legal requests, and may report abuse as the law requires, using
+only that anonymous information. Because the developer cannot read content, it cannot produce any.
+
+## 10. Suspension and termination
+
+You may stop using Haven at any time by deleting the app and your data. The developer may refuse,
+suspend, or end your access to the services it operates (such as push relaying) if you break these
+terms, if abuse reports accumulate against your identity, or to protect other people or the
+service. Members of a circle may also remove you from it, as described in section 3. Sections
+that by their nature should continue after you stop using Haven (including 5, 7, 8, 11, and 12)
+do.
+
+## 11. Your promise to cover your own misuse
+
+If you break these terms or the law, and that leads to a claim, loss, or cost for the developer
+(including reasonable legal fees), you agree to cover it, to the extent the law allows. This
+applies only to your own misuse, not to ordinary use of Haven.
+
+## 12. Governing law and disputes
+
+These terms are governed by the laws of the State of California, without regard to its conflict
+of laws rules. Any dispute that is not resolved informally will be heard in the state or federal
+courts located in [COUNTY] County, California, and you and the developer consent to those courts.
+Nothing here limits rights you have under consumer protection laws that cannot be waived, or your
+ability to bring a claim in small claims court. Please write to us first so we can try to fix a
+problem informally.
+
+## 13. Changes to these terms
+
+These terms are versioned (this is Version 2). If they change in a way that matters, the version
+number goes up and Haven asks you to read and agree again before you can continue; until you do,
+you cannot use Haven. Smaller corrections that do not change your rights may be made without
+re-asking. The current version is always the one in the Haven repository.
+
+## 14. Acceptance
+
+You must agree to these terms before using Haven, and again whenever the version changes. Using
+Haven in violation of them is grounds for the enforcement above, at your circle members' discretion
 and the developer's, without notice.
+
+## 15. Contact
+
+Questions about these terms, reports of illegal content or abuse, and legal requests:
+<apps@wemiller.com>. Security problems should be reported privately as described in
+[SECURITY.md](../SECURITY.md). Open-source licence notices for the software Haven includes are in
+[THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) and in the app under Settings, About.

@@ -1,30 +1,59 @@
 import Foundation
 
-/// Whether Haven's sensitive local files ride the device backup (iCloud / Finder / Quick Start).
+/// Whether Haven's local files ride a device backup (iCloud / Finder / Quick Start), by what is in them.
 ///
-/// The files: the engine state (`haven-feed.json` + shelves, sealed at rest, see `StateAtRest`), the
-/// side files (scheduled / held / activity), the media-and-reference maps and the decrypted media
-/// store (`haven-media`). They never ride a backup, whatever the identity escrow is set to:
-///   * the files are excluded from every device backup (iCloud, Finder, Quick Start);
-///   * the state-sealing key is `ThisDeviceOnly`, so a backup could not open them anyway;
-///   * the identity itself still comes back through the escrow (`AccountStore`, a setting the user
-///     controls: "Include in device backups"), and a restore onto a new phone then starts from the
-///     account seed with an empty feed, which refills from the user's other devices and relays
-///     (`HistoryHandoff`, the mailbox) with one calm "Restoring your history" notice.
-/// `excludeEvenWithEscrow` is the one switch for this rule. Turning it off again would put the
-/// files (sealed, with a key that migrates under the escrow's own rules) back into backups.
+/// Two kinds of file, two rules:
+///   * SEALED state (`haven-feed*.json` and the sealed side files, see `StateAtRest`) may ride a backup
+///     only while the identity escrow is ON. The sealing key is then a non-`ThisDeviceOnly` keychain item
+///     (`AfterFirstUnlock`, never synced), and keychain items only ever appear in ENCRYPTED local backups
+///     and iCloud: an unencrypted Finder backup carries the sealed files without the key, so they are
+///     useless there, and a restore from an encrypted backup or iCloud opens them again. With the escrow
+///     OFF the files are excluded and the key is `ThisDeviceOnly`.
+///   * PLAINTEXT at rest is never backed up, whatever the escrow says: the decrypted media store
+///     (`haven-media`), the prefs directory (`haven-prefs`), a set-aside copy of an unreadable file, the
+///     per-device key mirror, the push replay and membership files, and any state file that is still
+///     plaintext (a pre-sealing install that has not been rewritten yet). The check is made on the file's
+///     own bytes, not its name.
+/// A restore that comes back without history (key lost, or a plaintext-only store) starts from the account
+/// seed and refills from the user's other devices and relays (`HistoryHandoff`), with one calm
+/// "Restoring your history" notice.
 enum BackupPolicy {
-    static let excludeEvenWithEscrow = true
+    /// One switch: true would keep even sealed state out of every backup.
+    static let excludeEvenWithEscrow = false
 
+    enum Content { case sealed, plaintext }
+
+    /// Should a file of this kind carry `isExcludedFromBackup`?
+    static func excludes(_ content: Content, escrowEnabled: Bool) -> Bool {
+        content == .plaintext || excludeSensitiveFiles(escrowEnabled: escrowEnabled)
+    }
+
+    /// The rule for SEALED state only (see `excludes` for the content-aware one).
     static func excludeSensitiveFiles(escrowEnabled: Bool) -> Bool { excludeEvenWithEscrow || !escrowEnabled }
 
-    /// First launch after a restore onto a new device whose backup carried no state file (it never
-    /// does now): say once, calmly, that the history is coming back from the other devices and relays.
+    /// The full exclusion plan for the Application Support directory: a state file name is paired with the
+    /// decision. `isSealed` answers for the file's own bytes. Pure over its inputs, so tests pin the matrix.
+    static func exclusionPlan(fileNames: [String], escrowEnabled: Bool, isSealed: (String) -> Bool) -> [String: Bool] {
+        var plan: [String: Bool] = [:]
+        for name in fileNames {
+            if StateAtRest.isSetAsideFileName(name) {
+                plan[name] = true
+            } else if StateAtRest.isStateFileName(name) || StateAtRest.isSidecarFileName(name) {
+                plan[name] = excludes(isSealed(name) ? .sealed : .plaintext, escrowEnabled: escrowEnabled)
+            }
+        }
+        // Directories that hold plaintext: always out.
+        plan["haven-media"] = true
+        plan["haven-prefs"] = true
+        return plan
+    }
+
+    /// First launch after a restore onto a new device whose backup carried no readable state: say once, calmly, that the history is coming back from the other devices and relays.
     static func shouldExplainEmptyRestore(stateAbsent: Bool, restoredToNewDevice: Bool, alreadyExplained: Bool) -> Bool {
         stateAbsent && restoredToNewDevice && !alreadyExplained
     }
 
-    /// The state-sealing key may leave this device (inside a backup) only when the state does.
+    /// The state-sealing key may leave this device (inside an ENCRYPTED backup) only when the sealed state may too.
     static func stateKeyMigrates(escrowEnabled: Bool) -> Bool { !excludeSensitiveFiles(escrowEnabled: escrowEnabled) }
 
     /// Set (or clear) `isExcludedFromBackup` on a file or directory. A directory's flag covers its

@@ -145,14 +145,37 @@ final class StateAtRestTests: XCTestCase {
         XCTAssertFalse(StateAtRest.isStateFileName("haven-feed.unreadable-1-x-haven-feed.json"))
     }
 
-    func testBackupPolicyExcludesTheStateWhateverTheEscrowSays() throws {
-        // Message state, media and the sealing key stay out of every device backup. The identity
-        // escrow only decides whether the ACCOUNT comes back after a restore, never the history.
-        XCTAssertTrue(BackupPolicy.excludeEvenWithEscrow)
-        XCTAssertTrue(BackupPolicy.excludeSensitiveFiles(escrowEnabled: true))
-        XCTAssertTrue(BackupPolicy.excludeSensitiveFiles(escrowEnabled: false))
-        XCTAssertFalse(BackupPolicy.stateKeyMigrates(escrowEnabled: true))
-        XCTAssertFalse(BackupPolicy.stateKeyMigrates(escrowEnabled: false))
+    func testBackupMatrixSealedStateFollowsTheEscrowAndPlaintextNeverRides() throws {
+        XCTAssertFalse(BackupPolicy.excludeEvenWithEscrow)
+        // Sealed state: rides only with the escrow ON (its key then migrates in encrypted backups / iCloud).
+        XCTAssertFalse(BackupPolicy.excludes(.sealed, escrowEnabled: true))
+        XCTAssertTrue(BackupPolicy.excludes(.sealed, escrowEnabled: false))
+        XCTAssertTrue(BackupPolicy.stateKeyMigrates(escrowEnabled: true))
+        XCTAssertFalse(BackupPolicy.stateKeyMigrates(escrowEnabled: false), "no escrow: the key is ThisDeviceOnly")
+        // Plaintext at rest: never, whatever the escrow says.
+        XCTAssertTrue(BackupPolicy.excludes(.plaintext, escrowEnabled: true))
+        XCTAssertTrue(BackupPolicy.excludes(.plaintext, escrowEnabled: false))
+    }
+
+    func testExclusionPlanListsEveryFileByWhatIsInIt() {
+        let names = ["haven-feed.json", "haven-feed.prev.json", "haven-feed.id-ab12.json",
+                     "haven-feed.unreadable-1-x-haven-feed.json", "unrelated.txt"]
+        let sealedAll = BackupPolicy.exclusionPlan(fileNames: names, escrowEnabled: true, isSealed: { _ in true })
+        XCTAssertEqual(sealedAll["haven-feed.json"], false)
+        XCTAssertEqual(sealedAll["haven-feed.prev.json"], false)
+        XCTAssertEqual(sealedAll["haven-feed.id-ab12.json"], false)
+        XCTAssertEqual(sealedAll["haven-feed.unreadable-1-x-haven-feed.json"], true, "a set-aside copy may be plaintext")
+        XCTAssertNil(sealedAll["unrelated.txt"], "files Haven does not own are left alone")
+        XCTAssertEqual(sealedAll["haven-media"], true)
+        XCTAssertEqual(sealedAll["haven-prefs"], true)
+        let noEscrow = BackupPolicy.exclusionPlan(fileNames: names, escrowEnabled: false, isSealed: { _ in true })
+        XCTAssertEqual(noEscrow["haven-feed.json"], true)
+        let plain = BackupPolicy.exclusionPlan(fileNames: names, escrowEnabled: true, isSealed: { $0 != "haven-feed.prev.json" })
+        XCTAssertEqual(plain["haven-feed.prev.json"], true, "a still-plaintext state file never rides")
+        XCTAssertEqual(plain["haven-feed.json"], false)
+    }
+
+    func testSetExcludedRoundTrips() throws {
         try legacy.write(to: live)
         XCTAssertTrue(BackupPolicy.setExcluded(live, true))
         XCTAssertTrue(BackupPolicy.isExcluded(live))

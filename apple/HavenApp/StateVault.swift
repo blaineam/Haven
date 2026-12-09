@@ -143,24 +143,31 @@ enum StateVault {
             keys: StateKeyKeychain())
         vault.generations = StateGenerationKeychain()
         vault.afterWrite = { url in
-            BackupPolicy.setExcluded(url, BackupPolicy.excludeSensitiveFiles(escrowEnabled: AccountStore.backupEscrowEnabled))
+            // Sealed by this very write, so the sealed-state rule applies (a plaintext file is re-checked on launch).
+            BackupPolicy.setExcluded(url, BackupPolicy.excludes(.sealed, escrowEnabled: AccountStore.backupEscrowEnabled))
         }
         return vault
     }()
+
+    /// Does this file start like sealed state? Reads only the header, never the whole (possibly large) file.
+    static func fileIsSealed(_ url: URL) -> Bool {
+        guard let h = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? h.close() }
+        guard let head = try? h.read(upToCount: 64), !head.isEmpty else { return false }
+        return stateIsSealed(bytes: head)
+    }
 
     /// Launch (and escrow toggle): (re)apply the backup policy to the state files and the media
     /// store, and re-class the sealing key to match. Existing installs get it on first launch.
     static func applyBackupPolicy() {
         let escrow = AccountStore.backupEscrowEnabled
-        let exclude = BackupPolicy.excludeSensitiveFiles(escrowEnabled: escrow)
         let fm = FileManager.default
         guard let dir = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return }
-        for name in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? []
-        where StateAtRest.isStateFileName(name) || StateAtRest.isSetAsideFileName(name) || StateAtRest.isSidecarFileName(name) {
-            BackupPolicy.setExcluded(dir.appendingPathComponent(name), exclude)
-        }
-        BackupPolicy.setExcluded(MediaStore.storageDir, exclude)
-        BackupPolicy.setExcluded(dir.appendingPathComponent("haven-prefs", isDirectory: true), exclude)
+        let plan = BackupPolicy.exclusionPlan(fileNames: (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [],
+                                              escrowEnabled: escrow,
+                                              isSealed: { Self.fileIsSealed(dir.appendingPathComponent($0)) })
+        for (name, exclude) in plan { BackupPolicy.setExcluded(dir.appendingPathComponent(name), exclude) }
+        BackupPolicy.setExcluded(MediaStore.storageDir, true)
         StateKeyKeychain.updateAccessibility(escrowEnabled: escrow)
         StateGenerationKeychain.updateAccessibility(escrowEnabled: escrow)
     }

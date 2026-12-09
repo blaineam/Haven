@@ -346,8 +346,8 @@ final class MediaStore: ObservableObject {
         #else
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         #endif
-        // Decrypted media: out of device backups unless the identity escrow rides them (BackupPolicy).
-        BackupPolicy.setExcluded(d, BackupPolicy.excludeSensitiveFiles(escrowEnabled: AccountStore.backupEscrowEnabled))
+        // Decrypted media is plaintext at rest: never in a device backup (BackupPolicy).
+        BackupPolicy.setExcluded(d, BackupPolicy.excludes(.plaintext, escrowEnabled: AccountStore.backupEscrowEnabled))
         return d
     }()
     private var dir: URL { Self.storageDir }

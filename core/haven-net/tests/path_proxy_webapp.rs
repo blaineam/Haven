@@ -16,6 +16,7 @@ async fn router(web_app: Option<Arc<WebBundle>>) -> PathRouter {
         derp_backend: String::new(),
         http_token: String::new(),
         web_app,
+        members: haven_net::members::Gate::Open,
     })
     .await
     .unwrap()

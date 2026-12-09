@@ -78,6 +78,10 @@ pub struct Config {
     /// Embed open-source iroh-relay (DERP) so the circle can use this box as the transport
     /// fabric instead of n0. Default ON for local-disk always-on relays.
     pub derp_enabled: bool,
+    /// Operator opt-out of the members-only DERP / call hairpin (default false: only circle
+    /// members and their devices may use them). `--derp-open` / `HAVEN_RELAY_DERP_OPEN=1` /
+    /// `"derp_open": true`.
+    pub derp_open: bool,
     /// Local bind for iroh-relay HTTP (TLS off — front door terminates). Default 127.0.0.1:3340.
     pub derp_bind: String,
     /// Public HTTPS URL for DERP (defaults to the media `http_url` / tunnel URL when empty).
@@ -200,6 +204,8 @@ struct FileConfig {
     /// Embed iroh-relay DERP (default true for local storage).
     #[serde(default)]
     derp: Option<bool>,
+    #[serde(default)]
+    derp_open: Option<bool>,
     #[serde(default)]
     derp_bind: Option<String>,
     #[serde(default)]
@@ -342,6 +348,7 @@ impl Config {
         } else {
             matches!(backend, StoreBackend::Local)
         };
+        let derp_open = derp_open_from(args.iter().any(|a| a == "--derp-open"), process_env("HAVEN_RELAY_DERP_OPEN"));
         let derp_bind =
             arg_value(args, "--derp-bind").unwrap_or_else(|| "127.0.0.1:3340".to_string());
         let derp_url = arg_value(args, "--derp-url");
@@ -392,7 +399,7 @@ impl Config {
         Ok(Self {
             link, data_dir, seed, backend, s3_port, rclone_bin, rclone_config, peers,
             http_bind, http_url, auto_tunnel, tunnel_token, http_token, retention,
-            derp_enabled, derp_bind, derp_url, proxy_bind, web_app_dir, web_origins,
+            derp_enabled, derp_open, derp_bind, derp_url, proxy_bind, web_app_dir, web_origins,
             turn_enabled, turn_bind, turn_public_ip, turn_urls, turn_token, maintenance,
         })
     }
@@ -434,6 +441,7 @@ impl Config {
             fc.media_max_bytes.as_deref(),
         )?;
         let derp_enabled = fc.derp.unwrap_or(matches!(&backend, StoreBackend::Local));
+        let derp_open = derp_open_from(fc.derp_open.unwrap_or(false), process_env("HAVEN_RELAY_DERP_OPEN"));
         let derp_bind = fc.derp_bind.unwrap_or_else(|| "127.0.0.1:3340".to_string());
         let derp_url = fc.derp_url.filter(|u| !u.trim().is_empty());
         let proxy_bind = match fc.proxy_bind.as_deref() {
@@ -485,6 +493,7 @@ impl Config {
             http_token,
             retention,
             derp_enabled,
+            derp_open,
             derp_bind,
             derp_url,
             proxy_bind,
@@ -769,6 +778,11 @@ fn hex32(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
+/// The members-only opt-out: off unless the flag, the config file or `HAVEN_RELAY_DERP_OPEN` says so.
+fn derp_open_from(flag: bool, env: Option<String>) -> bool {
+    flag || env.is_some_and(|v| matches!(v.trim(), "1" | "true" | "yes"))
+}
+
 fn decode_hex32(s: &str) -> Result<[u8; 32]> {
     let s = s.trim();
     if s.len() != 64 {
@@ -784,6 +798,16 @@ fn decode_hex32(s: &str) -> Result<[u8; 32]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn derp_is_members_only_unless_the_operator_opts_out() {
+        assert!(!derp_open_from(false, None));
+        assert!(!derp_open_from(false, Some("0".into())));
+        assert!(!derp_open_from(false, Some("".into())));
+        assert!(derp_open_from(true, None));
+        assert!(derp_open_from(false, Some("1".into())));
+        assert!(derp_open_from(false, Some(" true ".into())));
+    }
 
     #[test]
     fn parse_size_accepts_human_forms() {

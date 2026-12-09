@@ -20,6 +20,7 @@ async fn main() -> anyhow::Result<()> {
         derp_backend: String::new(),
         http_token: String::new(),
         web_app: None,
+        members: haven_net::members::Gate::Open,
     })
     .await?
     .expect("bind path proxy");

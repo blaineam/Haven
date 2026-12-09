@@ -166,6 +166,7 @@ async fn path_proxy_status_lists_hairpin() -> Result<()> {
         derp_backend: String::new(),
         http_token: String::new(),
         web_app: None,
+        members: haven_net::members::Gate::Open,
     })
     .await?
     .expect("router");
@@ -187,6 +188,7 @@ async fn hairpin_pairs_and_forwards_binary() -> Result<()> {
         derp_backend: String::new(),
         http_token: String::new(),
         web_app: None,
+        members: haven_net::members::Gate::Open,
     })
     .await?
     .expect("router");
@@ -261,3 +263,98 @@ fn fabric_policy_haven_first() {
     // Restore n0 for other tests in the process.
     haven_net::apply_derp_urls(vec![]);
 }
+
+// ── members-only hairpin ─────────────────────────────────────────────────────────────────────────
+
+fn node(seed: u8) -> ([u8; 32], String) {
+    let sk = ed25519_dalek::SigningKey::from_bytes(&[seed; 32]);
+    ([seed; 32], data_encoding::HEXLOWER.encode(sk.verifying_key().as_bytes()))
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()
+}
+
+fn signed_join(secret: &[u8; 32], session: &str, peer: &str, remote: &str, ts: u64) -> String {
+    let sig = haven_net::ws_hairpin::join_signature(secret, session, peer, remote, ts);
+    format!(r#"{{"v":1,"session":"{session}","peer":"{peer}","remote":"{remote}","ts":{ts},"sig":"{sig}"}}"#)
+}
+
+async fn members_router(allowed: Vec<String>) -> PathRouter {
+    PathRouter::spawn(&PathRouterConfig {
+        bind: "127.0.0.1:0".into(),
+        media_backend: String::new(),
+        derp_backend: String::new(),
+        http_token: String::new(),
+        web_app: None,
+        members: haven_net::members::Gate::Fixed(std::sync::Arc::new(move |p: &str| allowed.iter().any(|a| a == p))),
+    })
+    .await
+    .unwrap()
+    .expect("router")
+}
+
+async fn join_reply(addr: &str, join: &str) -> Result<String> {
+    let mut c = timeout(Duration::from_secs(5), ws_client(addr, "/webrtc/hairpin")).await??;
+    ws_send_text(&mut c, join).await?;
+    Ok(timeout(Duration::from_secs(5), ws_read_text(&mut c)).await??)
+}
+
+#[tokio::test]
+async fn members_only_hairpin_pairs_signed_members_and_refuses_everyone_else() -> Result<()> {
+    let (sa, pa) = node(1);
+    let (sb, pb) = node(2);
+    let (sx, px) = node(3); // a valid key, but not a member
+    let router = members_router(vec![pa.clone(), pb.clone()]).await;
+    let addr = format!("127.0.0.1:{}", router.local_port());
+    let ts = unix_now();
+
+    // both members, correctly signed: they pair and media flows
+    let mut a = timeout(Duration::from_secs(5), ws_client(&addr, "/webrtc/hairpin")).await??;
+    let mut b = timeout(Duration::from_secs(5), ws_client(&addr, "/webrtc/hairpin")).await??;
+    ws_send_text(&mut a, &signed_join(&sa, "s1", &pa, &pb, ts)).await?;
+    assert!(ws_read_text(&mut a).await?.contains("waiting"));
+    ws_send_text(&mut b, &signed_join(&sb, "s1", &pb, &pa, ts)).await?;
+    assert!(ws_read_text(&mut a).await?.contains("paired"));
+    assert!(ws_read_text(&mut b).await?.contains("paired"));
+    ws_send_binary(&mut a, b"frame").await?;
+    let (op, got) = timeout(Duration::from_secs(5), ws_read_message(&mut b)).await??;
+    assert_eq!((op, got.as_slice()), (0x2, b"frame".as_slice()));
+
+    // unsigned join (what an old client sends): refused
+    let unsigned = format!(r#"{{"v":1,"session":"s2","peer":"{pa}","remote":"{pb}"}}"#);
+    assert!(join_reply(&addr, &unsigned).await?.contains("members only"));
+    // a stranger with a perfectly good signature: refused
+    assert!(join_reply(&addr, &signed_join(&sx, "s3", &px, &pa, ts)).await?.contains("members only"));
+    // a member's id signed by someone else: refused
+    assert!(join_reply(&addr, &signed_join(&sx, "s4", &pa, &pb, ts)).await?.contains("members only"));
+    // a signature re-aimed at another session / remote: refused
+    let good = signed_join(&sa, "s5", &pa, &pb, ts);
+    let aimed = good.replace(r#""session":"s5""#, r#""session":"s6""#);
+    assert!(join_reply(&addr, &aimed).await?.contains("members only"));
+    // stale and far-future timestamps: refused
+    assert!(join_reply(&addr, &signed_join(&sa, "s7", &pa, &pb, ts - 3600)).await?.contains("members only"));
+    assert!(join_reply(&addr, &signed_join(&sa, "s8", &pa, &pb, ts + 3600)).await?.contains("members only"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn one_member_cannot_hold_more_than_a_few_hairpins() -> Result<()> {
+    let (sa, pa) = node(1);
+    let (_, pb) = node(2);
+    let router = members_router(vec![pa.clone(), pb.clone()]).await;
+    let addr = format!("127.0.0.1:{}", router.local_port());
+    let ts = unix_now();
+    let mut held = Vec::new();
+    for i in 0..4 {
+        let mut c = timeout(Duration::from_secs(5), ws_client(&addr, "/webrtc/hairpin")).await??;
+        ws_send_text(&mut c, &signed_join(&sa, &format!("p{i}"), &pa, &pb, ts)).await?;
+        assert!(ws_read_text(&mut c).await?.contains("waiting"));
+        held.push(c);
+    }
+    let fifth = join_reply(&addr, &signed_join(&sa, "p4", &pa, &pb, ts)).await?;
+    assert!(fifth.contains("busy"), "{fifth}");
+    drop(held);
+    Ok(())
+}
+

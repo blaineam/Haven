@@ -9,6 +9,9 @@ name: dependency-audit
 #     workflow declares a least-privilege top-level `permissions:` block (no write-all), none uses
 #     pull_request_target / workflow_run / issue_comment, and no `run:` interpolates text others
 #     can choose (Scripts/check-actions-pinned.sh).
+#   • also in actions-pinned: Scripts/check-floating-installs.rb fails on unpinned tool installs
+#     (cargo/npm/pip/gem/go/brew, curl|sh), Docker images without a digest, a moving Rust
+#     toolchain, missing lockfiles, and missing/relaxed Gradle dependency verification.
 # The weekly run catches advisories published after a dependency was last touched.
 
 on:
@@ -20,6 +23,11 @@ on:
       - ".github/workflows/**"
       - ".github/actions/**"
       - "Scripts/check-actions-pinned.*"
+      - "Scripts/check-floating-installs.*"
+      - "android/gradle/**"
+      - "android/**/*.gradle.kts"
+      - "tools/ci-node/**"
+      - "relay/docker/**"
       - "relay/install.*"
   pull_request:
     paths:
@@ -28,6 +36,11 @@ on:
       - ".github/workflows/**"
       - ".github/actions/**"
       - "Scripts/check-actions-pinned.*"
+      - "Scripts/check-floating-installs.*"
+      - "android/gradle/**"
+      - "android/**/*.gradle.kts"
+      - "tools/ci-node/**"
+      - "relay/docker/**"
       - "relay/install.*"
   schedule:
     - cron: "17 6 * * 1"   # Mondays 06:17 UTC
@@ -61,7 +74,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          toolchain: stable
+          toolchain: 1.100.1
       - name: Install cargo-deny
         uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
@@ -88,5 +101,25 @@ jobs:
         run: Scripts/check-actions-pinned.sh
       - name: The guard itself still catches what it exists to catch
         run: node --test Scripts/check-actions-pinned.test.mjs
+      - name: Nothing floats - tool installs, base images, Rust toolchain, lockfiles, Gradle verification
+        run: ruby Scripts/check-floating-installs.rb
+      - name: The floating-install guard still catches what it exists to catch
+        run: node --test Scripts/check-floating-installs.test.mjs
       - name: The relay installer's download check
         run: node --test relay/install.test.mjs
+
+  npm-audit:
+    name: npm-audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Known advisories in the committed npm lockfiles (high and above fail)
+        run: |
+          set -euo pipefail
+          for d in tools/screenshots tools/ci-node/playwright tools/ci-node/wrangler; do
+            echo "== $d"
+            npm audit --package-lock-only --audit-level=high --prefix "$d"
+          done

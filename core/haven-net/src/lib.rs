@@ -34,6 +34,7 @@ pub mod path_router;
 pub mod relay;
 pub mod s3tunnel;
 pub mod statuspage;
+pub mod members;
 pub mod turn;
 pub mod webbundle;
 pub mod webbundle_dir;
@@ -51,7 +52,8 @@ pub use path_router::{
 pub use webbundle::WebBundle;
 pub use ws_hairpin::HairpinHub;
 pub use turn::{
-    host_from_http_url, parse_turn_urls, suggest_turn_urls, turn_url, TurnConfig, TurnServer,
+    credential_expiry, credentials_usable, host_from_http_url, mint_credentials, parse_turn_urls, suggest_turn_urls,
+    turn_url, TurnConfig, TurnServer, CREDENTIAL_REFRESH, CREDENTIAL_TTL,
     DEFAULT_TURN_BIND, DEFAULT_TURN_REALM, DEFAULT_TURN_USER,
 };
 
@@ -374,6 +376,19 @@ impl Node {
                 retention,
                 gc_token: gc_token.clone(),
             });
+            // The packet relay (DERP) and the call hairpin serve the same people the mailbox does.
+            if let Some(cfg) = g.as_ref() {
+                let auth = cfg.auth.clone();
+                let me = self.node_id_hex();
+                members::set_global(Some(Arc::new(move |peer: &str| {
+                    let peer = peer.to_lowercase();
+                    if peer == me {
+                        return true;
+                    }
+                    let a = lock(&auth);
+                    a.is_known(&peer) || a.is_sibling(&peer)
+                })));
+            }
             // Replay the circles paired members taught this relay BEFORE any link grant is applied,
             // so a relay whose link grants nothing (or whose operator never re-pastes) still serves
             // everything it learned last run. `relay_authorize` re-merges after each link grant.

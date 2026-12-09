@@ -16,15 +16,14 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        // JitPack builds artifacts from GitHub on demand, so it is consulted ONLY for the two libraries
-        // that live there (Mp4Composer-android, avif-coder). Without this filter any dependency missing
+        // JitPack builds artifacts from GitHub on demand, so it is consulted ONLY for the one library
+        // that lives there (Mp4Composer-android). Without this filter any dependency missing
         // from Google/Maven Central — or a typo in a coordinate — could be served by whoever owns the
         // matching GitHub name.
         maven {
             url = uri("https://jitpack.io")
             content {
                 includeGroup("com.github.MasayukiSuda")   // Mp4Composer-android (video filter transcode)
-                includeGroup("com.github.awxkee")         // avif-coder (AVIF previews)
             }
         }
     }

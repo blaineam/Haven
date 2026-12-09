@@ -171,6 +171,7 @@ async fn dropping_the_path_router_stops_it() {
         derp_backend: String::new(),
         http_token: String::new(),
         web_app: None,
+        members: haven_net::members::Gate::Open,
     })
     .await
     .unwrap()

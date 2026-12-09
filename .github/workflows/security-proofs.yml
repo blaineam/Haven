@@ -46,9 +46,19 @@ jobs:
           # Homebrew refuses formulae from a tap until it is trusted; maude comes from the same tap.
           brew tap tamarin-prover/tap
           brew trust tamarin-prover/tap
+          # The formulas (tamarin-prover 1.12.0 + maude, with their bottle checksums) are read from this
+          # exact tap commit, so a later change to the tap cannot change what the proofs run on.
+          # To bump: pick a new commit of tamarin-prover/homebrew-tap and update TAP_COMMIT and WANT_VERSION.
+          TAP_COMMIT=7f44528a0059bf86c4c2744c30a122ccc4deb86b
+          WANT_VERSION=1.12.0
+          git -C "$(brew --repository tamarin-prover/tap)" fetch --quiet origin "$TAP_COMMIT" || true
+          git -C "$(brew --repository tamarin-prover/tap)" checkout --quiet --detach "$TAP_COMMIT"
+          [ "$(git -C "$(brew --repository tamarin-prover/tap)" rev-parse HEAD)" = "$TAP_COMMIT" ]
+          # floating-ok: formula read from the pinned tap commit above (bottle checksums are in it)
           brew install tamarin-prover/tap/tamarin-prover
           echo "/home/linuxbrew/.linuxbrew/bin" >> "$GITHUB_PATH"
           tamarin-prover --version
+          tamarin-prover --version 2>&1 | grep -q "$WANT_VERSION" || { echo "::error::expected tamarin-prover $WANT_VERSION"; exit 1; }
       - name: Prove every lemma and compare with EXPECTED.txt
         env:
           TAMARIN_RTS: "-N4 -M13G"

@@ -46,6 +46,12 @@ pub async fn run(cfg: Config, probation: bool) -> Result<bool> {
         seen.into_iter().collect()
     };
 
+    // DERP and the call hairpin serve circle members and their devices only, unless the operator
+    // explicitly opted out.
+    haven_net::members::set_open(cfg.derp_open);
+    if cfg.derp_open {
+        println!("⚠ --derp-open: DERP and the call hairpin accept ANY node id (not just circle members).");
+    }
     println!("▸ Haven relay starting (no logs are written).");
     // No circle ids or member counts: stdout of a service is a journal somewhere, and which
     // circles a relay serves (and how big they are) is exactly what it promises not to record.
@@ -75,8 +81,10 @@ pub async fn run(cfg: Config, probation: bool) -> Result<bool> {
     let mut _turn_guard: Option<haven_net::TurnServer> = None;
     let mut derp_public: Option<String> = cfg.derp_url.clone();
     let mut turn_public: Vec<String> = cfg.turn_urls.clone();
-    let mut turn_user = haven_net::DEFAULT_TURN_USER.to_string();
-    let mut turn_pass = cfg.turn_token.clone();
+    // Time-limited credentials (HMAC of expiry + label under the relay's secret); the secret itself is
+    // never published. See `haven_net::turn`.
+    let (mut turn_user, mut turn_pass) =
+        haven_net::mint_credentials(&cfg.turn_token, haven_net::DEFAULT_TURN_USER, haven_net::CREDENTIAL_TTL);
     // What the self health check probes (filled in as each piece comes up).
     let mut health_http: Option<SocketAddr> = None;
     let mut health_store: Option<std::path::PathBuf> = None;
@@ -292,6 +300,7 @@ pub async fn run(cfg: Config, probation: bool) -> Result<bool> {
                         derp_backend,
                         http_token: cfg.http_token.clone(),
                         web_app,
+                        members: haven_net::members::Gate::Global,
                     };
                     match haven_net::PathRouter::spawn(&rcfg).await {
                         Ok(Some(router)) => {
@@ -630,6 +639,7 @@ pub async fn run(cfg: Config, probation: bool) -> Result<bool> {
                 if let Ok(bytes) = serde_json::to_vec_pretty(&interface) {
                     write_private(&path, &bytes);
                 }
+                let turn_refresh_base = interface.clone();
                 // The interface carries the HTTP token and the TURN password, so it is written to
                 // the (private) data dir only — never printed, since stdout of a service ends up in
                 // a journal or a container log.
@@ -653,6 +663,40 @@ pub async fn run(cfg: Config, probation: bool) -> Result<bool> {
                     if node.relay_local_put(haven_net::blobstore::RELAY_INTERFACE_KEY, &bytes) {
                         println!("  interface  : published to fleet/members over the relay channel");
                     }
+                }
+                // TURN credentials are time-limited: re-mint and re-publish well before they lapse,
+                // so members who fetch the interface always get a usable pair.
+                if !turn_public.is_empty() {
+                    let node = node.clone();
+                    let mut base = turn_refresh_base;
+                    let secret = cfg.turn_token.clone();
+                    let path = path.clone();
+                    tokio::spawn(async move {
+                        loop {
+                            tokio::time::sleep(haven_net::CREDENTIAL_REFRESH).await;
+                            let (u, p) = haven_net::mint_credentials(
+                                &secret,
+                                haven_net::DEFAULT_TURN_USER,
+                                haven_net::CREDENTIAL_TTL,
+                            );
+                            base["turnUser"] = serde_json::json!(u);
+                            base["turnPass"] = serde_json::json!(p);
+                            if let Ok(bytes) = serde_json::to_vec_pretty(&base) {
+                                write_private(&path, &bytes);
+                            }
+                            let mut published = base.clone();
+                            published["v"] = serde_json::json!(1);
+                            published["gen"] = serde_json::json!(
+                                std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .map(|d| d.as_millis() as u64)
+                                    .unwrap_or(0)
+                            );
+                            if let Ok(bytes) = serde_json::to_vec(&published) {
+                                node.relay_local_put(haven_net::blobstore::RELAY_INTERFACE_KEY, &bytes);
+                            }
+                        }
+                    });
                 }
             }
         }
@@ -870,6 +914,12 @@ fn start_rclone(cfg: &Config, addr: SocketAddr) -> Result<RcloneChild> {
         }
     };
 
+    // The source is handed to rclone as a positional argument: anything that reads as a flag, or
+    // carries control characters, is refused rather than interpreted.
+    if !rclone_source_ok(&source) {
+        return Err(anyhow!("refusing an rclone remote that starts with '-' or contains control characters"));
+    }
+
     // Stable per-relay S3 creds (the tunnel is the real auth; these just satisfy rclone). Derived
     // one-way from the seed under their own label — never a slice of the seed itself — and handed
     // over in the environment, not on the command line every local user can read.
@@ -893,6 +943,11 @@ fn start_rclone(cfg: &Config, addr: SocketAddr) -> Result<RcloneChild> {
 
     let child = cmd.spawn().map_err(|e| anyhow!("spawn rclone ({bin}): {e}"))?;
     Ok(RcloneChild(child))
+}
+
+/// May `source` be passed to rclone as its positional path/remote argument?
+fn rclone_source_ok(source: &str) -> bool {
+    !source.is_empty() && !source.starts_with('-') && !source.chars().any(|c| c.is_control())
 }
 
 /// rclone's S3 access key and secret for this relay: a keyed derivation of the seed with a domain
@@ -1119,5 +1174,30 @@ mod mesh_tests {
         h.abort();
         assert_eq!(c.get("b").copied(), Some(1), "taught sibling pulled on the kick: {c:?}");
         assert_eq!(c.get("a").copied(), Some(2), "the kick also wakes existing siblings: {c:?}");
+    }
+}
+
+#[cfg(test)]
+mod rclone_args_tests {
+    use super::*;
+
+    #[test]
+    fn rclone_source_cannot_be_read_as_a_flag() {
+        assert!(rclone_source_ok("mydrive:haven"));
+        assert!(rclone_source_ok("/home/me/.haven-relay/store"));
+        assert!(!rclone_source_ok("--config=/etc/shadow"));
+        assert!(!rclone_source_ok("-v"));
+        assert!(!rclone_source_ok(""));
+        assert!(!rclone_source_ok("remote:a\nb"));
+    }
+
+    #[test]
+    fn the_s3_listener_is_loopback_and_the_credentials_never_leave_the_environment() {
+        let src = include_str!("runner.rs");
+        let body = &src[src.find("fn start_rclone").unwrap()..src.find("fn rclone_source_ok").unwrap()];
+        assert!(body.contains(".env(\"RCLONE_AUTH_KEY\""), "credentials go in the environment");
+        assert!(!body.contains("--auth-key"), "never on the command line");
+        let call = &src[src.find("start_rclone(&cfg").unwrap()..];
+        assert!(call.contains("[127, 0, 0, 1]") || src.contains("SocketAddr::from(([127, 0, 0, 1], cfg.s3_port))"));
     }
 }

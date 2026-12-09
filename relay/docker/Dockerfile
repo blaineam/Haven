@@ -31,7 +31,9 @@
 # Be warned this is a REAL Rust build (the relay pulls in iroh and the whole net stack): minutes on
 # a fast machine, considerably longer on a NAS CPU, and it wants a couple of GB of RAM. The default
 # download path is untouched and still needs no toolchain at all.
-FROM rust:1-alpine AS build
+# Base images are pinned by digest (multi-arch index): a moved tag cannot change what we build on.
+# Refresh with: Scripts/docker-digest.sh rust:1-alpine alpine:3.24   (Dependabot's docker ecosystem also bumps these)
+FROM rust:1-alpine@sha256:18f976945a72e7862f00f6aa3b3c96e4abb0db4316dbb098498b0eb1b936c915 AS build
 ARG HAVEN_RELAY_SOURCE=0
 ARG HAVEN_RELAY_REF=main
 ARG HAVEN_RELAY_REPO=blaineam/haven
@@ -44,7 +46,7 @@ RUN set -eux; \
     cargo build --release -p haven-relay --manifest-path core/Cargo.toml; \
     cp core/target/release/haven-relay /haven-relay
 
-FROM alpine:3.24
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 # Keep in sync with core/haven-net/src/cfquicktunnel.rs CLOUDFLARED_VERSION.
 ARG CLOUDFLARED_VERSION=2026.10.4
 ARG HAVEN_RELAY_VERSION=v2.3.0

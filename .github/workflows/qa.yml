@@ -62,11 +62,12 @@ jobs:
           token: ${{ secrets.SHARED_REPO_TOKEN || github.token }}
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          toolchain: stable
+          toolchain: 1.100.1
       - name: Generate the Xcode project (XcodeGen)
         working-directory: Haven/apple
         run: |
-          brew install xcodegen >/dev/null 2>&1 || true
+          # Pinned, checksum-verified XcodeGen (never `brew install`).
+          XG="$(../Scripts/install-xcodegen.sh | tail -1)" && export PATH="$XG:$PATH" || echo "::warning::pinned xcodegen install failed"
           xcodegen generate || echo "::warning::xcodegen generate failed — the ios/macos suites will report skipped"
       - name: Soren — apple suites
         working-directory: Haven
@@ -96,7 +97,7 @@ jobs:
           token: ${{ secrets.SHARED_REPO_TOKEN || github.token }}
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          toolchain: stable
+          toolchain: 1.100.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { workspaces: Haven/core }
       - name: Soren — core suite (incl. migration harness)
@@ -127,7 +128,7 @@ jobs:
           token: ${{ secrets.SHARED_REPO_TOKEN || github.token }}
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          toolchain: stable
+          toolchain: 1.100.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { workspaces: Haven/desktop/src-tauri }
       - name: Linux (Tauri) build deps
@@ -173,7 +174,7 @@ jobs:
           echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.1.12297006" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          toolchain: stable
+          toolchain: 1.100.1
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { workspaces: Haven/core }

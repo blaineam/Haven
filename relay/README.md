@@ -10,8 +10,8 @@ Because the mailbox speaks the S3 API, "hosting a bridge" just means **running (
 renting) an S3-compatible bucket** and pointing Haven at it. No custom server, no
 account on anyone's platform, no plaintext anywhere.
 
-> **Two ways to run a bridge.** The classic way (below) is a public-ish S3 bucket you
-> point Haven at. The new **`haven-relay`** binary is the *easiest* way: one command, no
+> **Two ways to run a bridge.** Rent an S3-compatible bucket (see below) and point Haven at
+> it, or run the **`haven-relay`** binary, the *easiest* way: one command, no
 > bucket, no ports, no domain — it links to your circle and serves **both** relay roles
 > (live forwarding **and** the media mailbox) entirely over Haven Net. Jump to
 > **[The easiest way: `haven-relay`](#the-easiest-way-haven-relay-link-to-your-circle-in-one-command)**.
@@ -376,44 +376,29 @@ up a free always-free relay from one command; until it lands, the install-script
 
 ---
 
-## The classic way: one command (self-hosted bucket)
+## An S3-style store, the safe way: `haven-relay --s3`
 
-Runs `rclone serve s3` (rclone is **MIT-licensed**, a single cross-platform binary) on
-your machine — a Pi, a NAS, an old laptop, or a cheap VPS — serving a plain folder over
-the S3 API, and prints the exact settings to paste into Haven.
-
-```sh
-curl -fsSL https://wemiller.com/apps/haven/relay/install.sh | sh --bucket
-# or, from this folder:
-sh install.sh --bucket            # Docker (any OS)
-sh install.sh --bucket --native   # native rclone binary (Linux / macOS, no Docker)
-```
-
-> The same `install.sh` defaults to the easy `haven-relay` binary; pass `--bucket` for
-> this classic self-hosted-S3 path.
-
-Or with Docker Compose:
+Prefer an S3-style store over the default local-disk mailbox, or want your sealed blobs on
+any of rclone's 70+ backends? Use the same `haven-relay` binary (rclone is **MIT-licensed**;
+install it separately and `haven-relay` finds it on your PATH):
 
 ```sh
-HAVEN_BRIDGE_KEY=you HAVEN_BRIDGE_SECRET='a-strong-password' docker compose up -d
-mkdir -p data/haven    # the folder named 'haven' is the bucket
+haven-relay run --link <code> --s3 --s3-port 8333             # rclone serve s3 of the relay's store dir
+haven-relay run --link <code> --rclone-remote myremote:path   # any other rclone backend
 ```
 
-**Why rclone?** It's MIT, ubiquitous, and `serve s3` can expose *any* of rclone's 70+
-backends — a local folder, your own cloud drive, another S3, SFTP — so your bridge
-storage is whatever you already trust:
+`rclone serve s3` listens on **127.0.0.1 only**, with a generated key pair derived from the
+relay's seed (handed to rclone in its environment, never on the command line), and is reached
+by your circle over Haven Net (`haven/s3/1`), which only circle members can open. No port is
+exposed to the network and nothing is configured in the app beyond the link.
 
-```sh
-rclone serve s3 myremote:path --addr :8333 --auth-key "KEY,SECRET"
-```
-
-Then in the app: **You → Advanced → Storage → Custom S3 bucket**, paste the endpoint /
-bucket / keys, and turn on **“Volunteer as tribute.”** That's it — your bucket is now
-the circle's mailbox.
-
-> To let people reach it from outside your home network, expose the port via a router
-> port-forward, [Tailscale](https://tailscale.com), or a small VPS. The traffic is
-> already sealed, so a plain HTTP endpoint is fine, but HTTPS (a reverse proxy) is nicer.
+> **Moving from the old Docker Compose "bridge".** The standalone compose file and
+> `install.sh --bucket` are gone: they published a plain-HTTP S3 port. Your old `./data`
+> folder is the same rclone layout (`haven/` is the bucket folder), so you can stop the old
+> container and move its contents into the relay's `store` directory (default
+> `~/.haven-relay/store/`) before starting `haven-relay run --link <code> --s3`.
+> Members now reach it through the relay link instead of an endpoint and keys pasted into
+> "Custom S3 bucket".
 
 ## The zero-maintenance way: a managed bucket
 

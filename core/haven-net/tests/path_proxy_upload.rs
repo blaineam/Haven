@@ -51,6 +51,7 @@ async fn a_binary_upload_sent_in_one_segment_reaches_the_media_backend_intact() 
         derp_backend: String::new(),
         http_token: String::new(),
         web_app: None,
+        members: haven_net::members::Gate::Open,
     })
     .await
     .unwrap()
@@ -84,6 +85,7 @@ async fn an_unparseable_request_is_a_400_not_the_status_page() {
         derp_backend: String::new(),
         http_token: String::new(),
         web_app: None,
+        members: haven_net::members::Gate::Open,
     })
     .await
     .unwrap()

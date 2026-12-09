@@ -22,7 +22,7 @@ fn hex(b: &[u8]) -> String {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let bind = std::env::args().nth(1).unwrap_or_else(|| "127.0.0.1:3340".into());
-    let derp = DerpServer::spawn(&DerpConfig { enabled: true, bind: bind.clone(), public_url: format!("http://{bind}") })
+    let derp = DerpServer::spawn_gated(&DerpConfig { enabled: true, bind: bind.clone(), public_url: format!("http://{bind}") }, haven_net::members::Gate::Open)
         .await?
         .expect("derp enabled");
     let url = format!("http://{}", derp.local_addr);

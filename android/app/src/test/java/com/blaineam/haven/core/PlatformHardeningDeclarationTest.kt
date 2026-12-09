@@ -83,11 +83,12 @@ class PlatformHardeningDeclarationTest {
         for (d in listOf("wemiller.com", "apple.com", "mzstatic.com", "workers.dev")) assertTrue(d, d in domains)
     }
 
-    @Test fun jitpackServesOnlyTheTwoLibrariesThatLiveThere() {
+    @Test fun jitpackServesOnlyTheOneLibraryThatLivesThere() {
         val s = File(repoRoot(), "android/settings.gradle.kts").readText()
         val jp = s.substringAfter("https://jitpack.io").substringBefore("\n        }")
         assertTrue(jp.contains("includeGroup(\"com.github.MasayukiSuda\")"))
-        assertTrue(jp.contains("includeGroup(\"com.github.awxkee\")"))
+        assertFalse("avif-coder comes from Maven Central", jp.contains("awxkee"))
+        assertEquals(1, Regex("includeGroup").findAll(jp).count())
         assertFalse("no regex wildcard for jitpack", jp.contains("includeGroupByRegex"))
     }
 }

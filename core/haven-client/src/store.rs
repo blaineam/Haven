@@ -185,12 +185,16 @@ pub struct RelayEntry {
     /// arrived in a frame signed by their own account. False when only a circle announcement
     /// introduced it. Only an owner-added relay may be reached at a private / tailnet address or
     /// describe itself at one; an announced relay is judged by the public-https predicate every
-    /// time, so being "already held" never promotes it. Entries saved before this field existed
-    /// keep what they had (true): they predate the predicate being applied to remote documents.
+    /// time, so being "already held" never promotes it. An entry saved before this field existed
+    /// loads as true and is settled ONCE by [`Prefs::migrate_relay_owner_provenance`]: it keeps
+    /// owner trust only when an address it stores fails the public-https rule (so an announcement
+    /// could not have taught it); every other one becomes an announced relay.
     #[serde(default = "owner_added_legacy")]
     pub owner_added: bool,
 }
 
+/// The value of an entry saved before the field existed. Only the one-time provenance migration
+/// ever sees it: it rewrites every entry, and every later save writes the field explicitly.
 fn owner_added_legacy() -> bool {
     true
 }
@@ -425,6 +429,10 @@ pub struct Prefs {
     /// the default (on for an install that existed before 2027-03-01, off for one created after).
     #[serde(default)]
     pub hosted_relay_legacy_auth: Option<bool>,
+    /// Set once [`Prefs::migrate_relay_owner_provenance`] has settled which saved relays are the
+    /// owner's. Never cleared.
+    #[serde(default)]
+    pub relay_owner_migrated: bool,
     /// Local notification preview detail: "full" | "private" | "minimal" (Apple/Android parity).
     #[serde(default)]
     pub notification_detail: Option<String>,
@@ -794,6 +802,9 @@ impl Prefs {
         // erase model). Pre-existing relays become active=true with last_seen=now so their stale-clock
         // starts now. Idempotent: only fills gaps. Mirrors iOS `migrateEntries`.
         prefs.migrate_relay_entries();
+        if prefs.migrate_relay_owner_provenance() {
+            let _ = prefs.save(paths);
+        }
         // MIGRATION: relays deleted BEFORE the deletion-timestamp existed are in `suppressed_relays` but
         // have no `forgot_at_relays` entry. Without a deletion time the LWW gate can't tell a real re-add
         // from a mere reopen, so those old deletions leaked back. Stamp them "deleted now" so a re-announce
@@ -968,6 +979,33 @@ impl Prefs {
                 );
             }
         }
+    }
+
+    /// One-time: settle which relays saved before provenance was recorded are the owner's. They all
+    /// load as owner-added (`owner_added_legacy`), which would promote every relay a circle ever
+    /// announced. An entry keeps owner trust only when an address it stores fails the public-https
+    /// rule, because only the owner could have typed, scanned or hosted such an address (a relay
+    /// this device hosts is marked again each time hosting starts). A public-https relay needs no
+    /// owner trust, so becoming "announced" costs it nothing. Returns true when it ran.
+    pub fn migrate_relay_owner_provenance(&mut self) -> bool {
+        if self.relay_owner_migrated {
+            return false;
+        }
+        let settle = |e: &mut RelayEntry| {
+            if e.owner_added
+                && !haven_p2p::relayurl::legacy_entry_keeps_owner_trust(&e.http_urls, &e.derp_url, &e.turn_urls)
+            {
+                e.owner_added = false;
+            }
+        };
+        for e in self.relay_entries.values_mut() {
+            settle(e);
+        }
+        for er in self.erased_relays.values_mut() {
+            settle(&mut er.entry);
+        }
+        self.relay_owner_migrated = true;
+        true
     }
 
     /// True when this relay has no entry (freshly announced) OR has an active entry. An unknown hex is

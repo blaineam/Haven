@@ -458,3 +458,66 @@ fn qa_seed_file_override_accepts_prefixed_and_bare_base64() {
     std::env::remove_var("HAVEN_QA_SEED_FILE");
     assert_eq!(qa_seed_override().unwrap(), None);
 }
+
+// ── relay provenance migration (entries saved before `owner_added` existed) ─────────────────────
+
+fn legacy_relay_entry(hex: &str, urls: &[&str]) -> serde_json::Value {
+    // No `owner_added` key at all: the shape a 2.3.1 prefs file has.
+    serde_json::json!({ "hex": hex, "name": "r", "active": true, "http_urls": urls, "http_token": "t" })
+}
+
+#[test]
+fn legacy_relay_entries_migrate_to_owner_added_only_when_an_announcement_could_not_have_taught_them() {
+    let paths = tmp_paths();
+    let r3 = "c".repeat(64);
+    let r4 = "d".repeat(64);
+    let doc = serde_json::json!({
+        "relay_entries": {
+            R1: legacy_relay_entry(R1, &["https://announced.example:8443"]),   // public https: an announce could have taught it
+            R2: legacy_relay_entry(R2, &["http://192.168.1.20:8674"]),         // typed LAN relay
+            r3: legacy_relay_entry(&r3, &["https://100.101.102.103:8443"]),    // typed tailnet relay
+            r4: legacy_relay_entry(&r4, &["https://ok.example:8443", "http://nas.local:8674"]), // mixed
+        },
+        "relays": { "default": [R1, R2, r3, r4] },
+        "dm_read_seeded_at": 5
+    });
+    std::fs::write(paths.prefs_file(), serde_json::to_vec(&doc).unwrap()).unwrap();
+
+    let p = Prefs::load(&paths);
+    assert!(p.relay_owner_migrated);
+    assert!(!p.relay_owner_added(R1), "a previously announced public relay becomes announced");
+    assert!(p.relay_owner_added(R2), "a typed LAN relay keeps working");
+    assert!(p.relay_owner_added(&r3), "a typed tailnet relay keeps working");
+    assert!(p.relay_owner_added(&r4));
+    assert!(p.owner_relay_hosts().contains("192.168.1.20"));
+    assert!(!p.owner_relay_hosts().contains("announced.example"));
+    assert!(p.owner_held_http_urls(R1).is_empty(), "an announced relay's URLs are never 'already held'");
+
+    // Settled once: the result is written back, and a reload changes nothing.
+    let q = Prefs::load(&paths);
+    assert!(!q.relay_owner_added(R1) && q.relay_owner_added(R2) && q.relay_owner_added(&r3));
+
+    // A relay the owner adds after the migration is owner-added, and a later load keeps it, even
+    // with a public https address.
+    let mut q = q;
+    q.set_relay_http(&"e".repeat(64), vec!["https://mine.example:8443".into()], "t".into());
+    q.mark_relay_owner_added(&"e".repeat(64));
+    q.save(&paths).unwrap();
+    assert!(Prefs::load(&paths).relay_owner_added(&"e".repeat(64)));
+}
+
+#[test]
+fn a_deleted_legacy_relay_is_settled_the_same_way_before_it_is_restored() {
+    let paths = tmp_paths();
+    let doc = serde_json::json!({
+        "erased_relays": {
+            R1: { "entry": legacy_relay_entry(R1, &["https://announced.example:8443"]), "circles": [] },
+            R2: { "entry": legacy_relay_entry(R2, &["http://192.168.1.20:8674"]), "circles": [] },
+        },
+        "dm_read_seeded_at": 5
+    });
+    std::fs::write(paths.prefs_file(), serde_json::to_vec(&doc).unwrap()).unwrap();
+    let p = Prefs::load(&paths);
+    assert!(!p.erased_relays[R1].entry.owner_added);
+    assert!(p.erased_relays[R2].entry.owner_added);
+}

@@ -1316,10 +1316,12 @@ struct RelayEntry: Codable, Identifiable, Equatable {
     /// when only a circle announcement introduced it. Only an owner-added relay may be reached at, or
     /// describe itself at, a private / tailnet address: an announced relay is judged by the
     /// public-https rule every time, so being "already held" never promotes it. nil = an entry saved
-    /// before this field existed, which keeps what it had (counts as owner-added).
+    /// before this field existed: `RelayMailboxStore.settleLegacyProvenance` decides it once, at load,
+    /// by what the entry stores (an address a circle announcement could not have taught keeps owner
+    /// trust; everything else becomes an announced relay). Until then nil counts as NOT owner-added.
     var ownerAdded: Bool?
     var id: String { hex }
-    var isOwnerAdded: Bool { ownerAdded ?? true }
+    var isOwnerAdded: Bool { ownerAdded ?? false }
 }
 
 @MainActor
@@ -1484,6 +1486,17 @@ final class RelayMailboxStore: ObservableObject {
            let decoded = try? JSONDecoder().decode([String: RelayEntry].self, from: data) {
             entries = decoded
         }
+        // MIGRATION: relays saved before provenance was recorded (see `settleLegacyProvenance`).
+        let (settledEntries, entriesChanged) = Self.settleLegacyProvenance(entries)
+        entries = settledEntries
+        var erasedChanged = false
+        for (hex, var er) in erased where er.entry.ownerAdded == nil {
+            er.entry = Self.settleLegacyProvenance([hex: er.entry]).0[hex] ?? er.entry
+            erased[hex] = er
+            erasedChanged = true
+        }
+        if erasedChanged, let data = try? JSONEncoder().encode(erased) { d.set(data, forKey: erasedKey) }
+        if entriesChanged, let data = try? JSONEncoder().encode(entries) { d.set(data, forKey: entriesKey) }
         migrateEntries()
         // Do NOT call refreshHavenFabric() here. That path reads `RelayMailboxStore.shared`,
         // which is still inside this dispatch_once init → recursive lock → SIGTRAP on launch
@@ -1494,6 +1507,24 @@ final class RelayMailboxStore: ObservableObject {
             Self.refreshHavenFabric()
             self?.mirrorRelayDirectory()
         }
+    }
+
+    /// One-time: settle which relays saved before provenance was recorded (`ownerAdded == nil`) are the
+    /// owner's. They used to count as owner-added, which promoted every relay a circle ever announced.
+    /// An entry keeps owner trust only when an address it stores fails the public-https rule, because
+    /// only the owner could have typed, scanned or hosted such an address (a relay this device hosts
+    /// is marked again each time hosting starts). A public-https relay needs no owner trust, so
+    /// becoming "announced" costs it nothing. The result is written back, so this runs once per entry.
+    nonisolated static func settleLegacyProvenance(_ entries: [String: RelayEntry]) -> ([String: RelayEntry], Bool) {
+        var out = entries
+        var changed = false
+        for (hex, var e) in entries where e.ownerAdded == nil {
+            e.ownerAdded = RelayAnnounceTrust.announcePolicy.legacyKeepsOwnerTrust(
+                httpUrls: e.httpUrls ?? [], derpUrl: e.derpUrl ?? "", turnUrls: e.turnUrls ?? [])
+            out[hex] = e
+            changed = true
+        }
+        return (out, changed)
     }
 
     /// Ensure every relay referenced by relaysByCircle / the default has a RelayEntry record.

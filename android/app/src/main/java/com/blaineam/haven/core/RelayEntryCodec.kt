@@ -25,27 +25,37 @@ internal object RelayEntryCodec {
         if (e.turnUrls.isNotEmpty()) put("turnUrls", JSONArray(e.turnUrls))
         if (e.turnUser.isNotEmpty()) put("turnUser", e.turnUser)
         if (e.turnPass.isNotEmpty()) put("turnPass", e.turnPass)
-        put("ownerAdded", e.ownerAdded)   // always written: an absent key reads as true (entries from before this field)
+        put("ownerAdded", e.ownerAdded)   // always written: an absent key marks an entry from before this field, settled once on decode
     }
 
     /** Throws when `hex` is missing (the caller skips the whole table on a corrupt record). Absent
      *  fields take their defaults; [nowMs] stands in for a missing last-seen stamp. */
     fun decode(o: JSONObject, nowMs: Long): HavenNet.RelayEntry {
         val hex = o.getString("hex")
+        val httpUrls = strings(o.optJSONArray("httpUrls")) { it.isNotEmpty() }
+        val derpUrl = o.optString("derpUrl", "").trim().trimEnd('/')
+        val turnUrls = strings(o.optJSONArray("turnUrls")) { it.startsWith("turn:") || it.startsWith("turns:") }
+        // An entry saved before provenance was recorded may have come from a circle announcement. It
+        // keeps owner trust only when an address it stores could NOT have been taught by one (a LAN,
+        // tailnet, plain-http or bare-name address: only the owner typed, scanned or hosted those).
+        // Every other legacy entry is an announced relay; a public https relay loses nothing by that.
+        // The next save writes the explicit flag, so this runs once per entry.
+        val ownerAdded = if (o.has("ownerAdded")) o.optBoolean("ownerAdded", false)
+        else RelayUrls.announcePolicy.legacyKeepsOwnerTrust(httpUrls, derpUrl, turnUrls)
         return HavenNet.RelayEntry(
             hex = hex,
             name = o.optString("name", shortName(hex)),
             active = o.optBoolean("active", true),
             lastSeenMs = o.optLong("lastSeenMs", nowMs),
             isS3 = o.optBoolean("isS3", hex.startsWith("s3:")),
-            httpUrls = strings(o.optJSONArray("httpUrls")) { it.isNotEmpty() },
+            httpUrls = httpUrls,
             httpToken = o.optString("httpToken", ""),
             addedAtMs = o.optLong("addedAtMs", 0L),
-            derpUrl = o.optString("derpUrl", "").trim().trimEnd('/'),
-            turnUrls = strings(o.optJSONArray("turnUrls")) { it.startsWith("turn:") || it.startsWith("turns:") },
+            derpUrl = derpUrl,
+            turnUrls = turnUrls,
             turnUser = o.optString("turnUser", ""),
             turnPass = o.optString("turnPass", ""),
-            ownerAdded = o.optBoolean("ownerAdded", true),
+            ownerAdded = ownerAdded,
         )
     }
 

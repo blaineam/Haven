@@ -31,6 +31,8 @@ object TestAnnouncePolicy : RelayUrls.AnnouncePolicy {
         if (h == "localhost" || h.startsWith("127.") || h.startsWith("169.254.")) return false
         return ownerAdded || !bad(h)
     }
+    override fun legacyKeepsOwnerTrust(httpUrls: List<String>, derpUrl: String, turnUrls: List<String>): Boolean =
+        httpUrls.any { !urlOk(it, emptyList()) } || (derpUrl.isNotBlank() && !derpOk(derpUrl)) || turnUrls.any { !turnOk(it) }
     override fun dnsAnswerOk(name: String, ip: String, ownerTrusted: Boolean): Boolean {
         if (ip.startsWith("127.") || ip == "::1") return ownerTrusted || name == "localhost"
         if (ip.startsWith("169.254.") || ip.startsWith("0.") || ip.startsWith("fe80")) return false

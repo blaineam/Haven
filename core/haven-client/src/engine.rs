@@ -8836,19 +8836,18 @@ impl Engine {
         self.teach_my_devices_relay_interfaces();
     }
 
-    fn teach_my_devices_relay_interfaces(self: &Arc<Self>) {
-        if self.seed.is_none() {
-            return;
-        }
-        let others = self.my_other_device_hexes();
-        if others.is_empty() {
-            return;
-        }
+    /// What a frame-37 body carries: one object per relay the OWNER added (see [`RelayEntry::owner_added`]),
+    /// each with the circles it serves and an explicit `ownerAdded` flag. Relays only a circle
+    /// announcement introduced are never sent.
+    fn relay_interface_bodies(self: &Arc<Self>) -> Vec<serde_json::Value> {
         let hexes: Vec<String> = {
             let p = self.prefs.lock();
             p.relay_entries
                 .values()
-                .filter(|e| e.active && !e.is_s3 && e.hex.len() == 64 && !e.http_urls.is_empty())
+                // ONLY relays the owner added. A relay a circle announcement introduced is not the
+                // owner's to vouch for: sending it here would have my other devices treat it as
+                // theirs and trust its LAN / tailnet addresses.
+                .filter(|e| e.active && e.owner_added && !e.is_s3 && e.hex.len() == 64 && !e.http_urls.is_empty())
                 .map(|e| e.hex.clone())
                 .collect()
         };
@@ -8864,10 +8863,26 @@ impl Engine {
                 let mut v = serde_json::from_slice::<serde_json::Value>(&self.relay_announce_body(h)).ok()?;
                 let circles: Vec<&str> =
                     by_circle.iter().filter(|(_, l)| l.contains(h)).map(|(c, _)| c.as_str()).collect();
-                v.as_object_mut()?.insert("circles".into(), serde_json::json!(circles));
+                let o = v.as_object_mut()?;
+                o.insert("circles".into(), serde_json::json!(circles));
+                // Explicit, signed with the rest of the body: the receiver trusts a relay as the
+                // owner's only on this flag, never because it already holds or was told the relay.
+                o.insert("ownerAdded".into(), serde_json::json!(true));
                 Some(v)
             })
             .collect();
+        relays
+    }
+
+    fn teach_my_devices_relay_interfaces(self: &Arc<Self>) {
+        if self.seed.is_none() {
+            return;
+        }
+        let others = self.my_other_device_hexes();
+        if others.is_empty() {
+            return;
+        }
+        let relays = self.relay_interface_bodies();
         if relays.is_empty() {
             return;
         }
@@ -8908,16 +8923,25 @@ impl Engine {
                 if p.suppressed_relays.contains(&node) || p.relay_forgotten_at_ms(&node) > 0 {
                     continue;
                 }
-                // Signed by my own account, so the owner's relays: LAN and tailnet addresses are fine,
-                // loopback / metadata / malformed ones are not.
-                let (urls, derp37, _turn) = vet_interface_document(v, true);
+                // The frame is signed by my own account key (checked above), so it comes from one of my
+                // devices. That makes a relay the SENDER ADDED the owner's relay here too: LAN and
+                // tailnet addresses are fine, loopback / metadata / malformed ones are not. Only the
+                // sender's explicit `ownerAdded` flag says so. A body without it (an older build sent
+                // every relay it knew, announced ones included) is judged like an announcement and
+                // never marks anything owner-added.
+                let owner = v["ownerAdded"].as_bool() == Some(true);
+                let (urls, derp37, _turn) = vet_interface_document(v, owner);
                 let token = v["token"].as_str().unwrap_or_default().to_string();
                 if !urls.is_empty() {
-                    p.mark_relay_owner_added(&node);
+                    if owner {
+                        p.mark_relay_owner_added(&node);
+                    }
                     changed |= p.set_relay_http(&node, urls, token);
                 }
                 if let Some(d) = derp37.as_deref() {
-                    p.mark_relay_owner_added(&node);
+                    if owner {
+                        p.mark_relay_owner_added(&node);
+                    }
                     changed |= p.set_relay_derp(&node, d);
                 }
                 // Only the circles the sender says this relay serves, and only ones held here. A

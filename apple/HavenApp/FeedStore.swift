@@ -6350,14 +6350,18 @@ final class FeedStore: ObservableObject {
         guard !targets.isEmpty else { return }
         let store = RelayMailboxStore.shared
         let served = circles.reduce(into: [String: [String]]()) { $0[$1.id] = store.relays(forCircle: $1.id) }
-        let relays: [[String: Any]] = store.entries.keys.sorted().compactMap { hex in
-            guard hex.count == 64, !hex.hasPrefix("s3:"), store.isActive(hex),
+        // Only relays the OWNER added, each flagged: a relay a circle announcement introduced here is
+        // never vouched for to my other devices (a receiver trusts private / tailnet addresses on
+        // that flag alone). Mirrors core `relay_interface_bodies`.
+        let relays: [[String: Any]] = Self.interfaceRelayHexes(entries: store.entries).compactMap { hex in
+            guard store.isActive(hex),
                   let http = store.httpInterface(hex), !http.urls.isEmpty else { return nil }
             guard var obj = (try? JSONSerialization.jsonObject(with: relayAnnounceData(hex))) as? [String: Any] else { return nil }
             // WHICH circles this relay serves here: the receiver assigns it to exactly those. It
             // used to assign every relay to every circle it had, which carried a private circle
             // onto a friend's relay (e2e `multirelay: no private circle's media on a friend's relay`).
             obj["circles"] = Self.circlesServed(by: hex, relaysByCircle: served)
+            obj["ownerAdded"] = true
             return obj
         }
         guard !relays.isEmpty,
@@ -6365,6 +6369,11 @@ final class FeedStore: ObservableObject {
         var body = Data(myNodeHex.lowercased().utf8)
         body.append(json)
         for dev in targets { sendCallFrame(37, body, to: dev) }
+    }
+
+    /// The relays (sorted) a frame 37 body may carry: those the owner added, and only those.
+    nonisolated static func interfaceRelayHexes(entries: [String: RelayEntry]) -> [String] {
+        entries.filter { $0.key.count == 64 && !$0.key.hasPrefix("s3:") && $0.value.isOwnerAdded }.keys.sorted()
     }
 
     /// The circles (sorted) whose relay list holds `hex` — frame 37's `circles` for that relay.

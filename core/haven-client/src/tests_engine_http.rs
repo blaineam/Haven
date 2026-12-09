@@ -1220,6 +1220,68 @@ async fn a_relay_interface_is_learned_only_from_the_accounts_own_key() {
 }
 
 
+const OWNER_LAN_RELAY: &str = "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5";
+const ANNOUNCED_RELAY: &str = "f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6";
+
+/// Frame 37 never launders an announced relay: the sender puts ONLY relays the owner added in the
+/// body, each with an explicit `ownerAdded` flag.
+#[tokio::test]
+async fn a_relay_interface_frame_carries_only_owner_added_relays() {
+    let (p, _) = new_engine(245);
+    {
+        let mut prefs = p.prefs.lock();
+        prefs.set_relay_http(OWNER_LAN_RELAY, vec!["http://192.168.1.50:8674".into()], "t1".into());
+        prefs.mark_relay_owner_added(OWNER_LAN_RELAY);
+        // Introduced by a circle announcement: public https URL, never marked.
+        prefs.set_relay_http(ANNOUNCED_RELAY, vec!["https://friend.example".into()], "t2".into());
+        assert!(!prefs.relay_owner_added(ANNOUNCED_RELAY));
+    }
+    let bodies = p.relay_interface_bodies();
+    let nodes: Vec<&str> = bodies.iter().filter_map(|v| v["node"].as_str()).collect();
+    assert_eq!(nodes, vec![OWNER_LAN_RELAY], "an announced relay is not sent to my other devices");
+    assert_eq!(bodies[0]["ownerAdded"], serde_json::json!(true));
+}
+
+/// The receiving side: a relay becomes owner-added only through the explicit flag in a frame signed
+/// by my own account key. A body without the flag (an older build that sent every relay) never does,
+/// and an announced relay never gains a private-address privilege through it.
+#[tokio::test]
+async fn a_relay_interface_marks_owner_added_only_on_the_signed_flag() {
+    let (p, _) = new_engine(246);
+    let s = linked_seedless(&p).await;
+    let me = p.node_id_hex();
+    let dev_hex = s.social.my_device_node_hex();
+    let relays = serde_json::json!([
+        { "node": OWNER_LAN_RELAY, "urls": ["http://192.168.1.50:8674", "https://nas.example"], "token": "t1", "ownerAdded": true },
+        { "node": ANNOUNCED_RELAY, "urls": ["https://friend.example", "http://192.168.1.60:8674"], "token": "t2" },
+    ]);
+    let frame = wire::relay_interface_frame(&me, &serde_json::to_vec(&relays).unwrap());
+    let sealed = p.social.seal_call_frame(dev_hex.clone(), wire::RELAY_INTERFACE, frame).expect("seals");
+    s.handle_relay_interface(&sealed).await;
+    {
+        let prefs = s.prefs.lock();
+        assert!(prefs.relay_owner_added(OWNER_LAN_RELAY), "the sender added it: owner-added here too");
+        assert_eq!(prefs.relay_http(OWNER_LAN_RELAY).unwrap().0, vec!["http://192.168.1.50:8674".to_string(), "https://nas.example".to_string()]);
+        assert!(!prefs.relay_owner_added(ANNOUNCED_RELAY), "no flag, no owner trust");
+        assert_eq!(prefs.relay_http(ANNOUNCED_RELAY).unwrap().0, vec!["https://friend.example".to_string()], "a LAN address is dropped for an unflagged relay");
+        assert!(prefs.owner_relay_hosts().contains("192.168.1.50"));
+        assert!(!prefs.owner_relay_hosts().contains("friend.example"));
+        assert!(prefs.owner_held_http_urls(ANNOUNCED_RELAY).is_empty());
+    }
+    // A flag the frame's signer did not sign for (a frame from a stranger) is worth nothing.
+    let (stranger, _) = new_engine(247);
+    stranger.social.add_contact_bundle(DEFAULT_CIRCLE.into(), s.social.my_device_bundle()).ok();
+    {
+        s.prefs.lock().relay_entries.remove(OWNER_LAN_RELAY);
+    }
+    let body = wire::relay_interface_frame(&me, &serde_json::to_vec(&relays).unwrap());
+    if let Ok(forged) = stranger.social.seal_call_frame(dev_hex, wire::RELAY_INTERFACE, body) {
+        s.handle_relay_interface(&forged).await;
+    }
+    assert!(!s.prefs.lock().relay_owner_added(OWNER_LAN_RELAY));
+}
+
+
 /// A call frame is LEFT on the relay's live lane as well as sent: that is where a phone in a call
 /// looks. Sent only, everything after a call's opening frames — the camera coming on, a shared
 /// screen starting, hanging up — never reached a phone that had stopped listening on its node.

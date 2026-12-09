@@ -117,6 +117,10 @@ object RelayUrls {
         fun interfaceUrlOk(url: String, ownerAdded: Boolean): Boolean
         fun interfaceDerpOk(url: String, ownerAdded: Boolean): Boolean
         fun interfaceTurnOk(url: String, ownerAdded: Boolean): Boolean
+        /** One-time upgrade rule for a relay saved before entries recorded who added them: keep owner
+         *  trust only when a stored address fails the public-https rule (an announcement could not have
+         *  taught it). */
+        fun legacyKeepsOwnerTrust(httpUrls: List<String>, derpUrl: String, turnUrls: List<String>): Boolean
         /** May a connection made for the NAME [name] go to the resolved address [ip]? */
         fun dnsAnswerOk(name: String, ip: String, ownerTrusted: Boolean): Boolean
     }
@@ -128,6 +132,8 @@ object RelayUrls {
         override fun interfaceUrlOk(url: String, ownerAdded: Boolean) = uniffi.haven_ffi.relayInterfaceUrlOk(url, ownerAdded)
         override fun interfaceDerpOk(url: String, ownerAdded: Boolean) = uniffi.haven_ffi.relayInterfaceDerpOk(url, ownerAdded)
         override fun interfaceTurnOk(url: String, ownerAdded: Boolean) = uniffi.haven_ffi.relayInterfaceTurnOk(url, ownerAdded)
+        override fun legacyKeepsOwnerTrust(httpUrls: List<String>, derpUrl: String, turnUrls: List<String>) =
+            uniffi.haven_ffi.relayLegacyEntryKeepsOwnerTrust(httpUrls, derpUrl, turnUrls)
         override fun dnsAnswerOk(name: String, ip: String, ownerTrusted: Boolean) = uniffi.haven_ffi.relayDnsAnswerOk(name, ip, ownerTrusted)
     }
 

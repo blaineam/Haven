@@ -1,5 +1,6 @@
 package com.blaineam.haven.core
 
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -54,9 +55,22 @@ class RelayEntryCodecTest {
     @Test(expected = org.json.JSONException::class)
     fun a_record_without_an_id_is_corrupt() { RelayEntryCodec.decode(JSONObject().put("name", "x"), 1) }
 
-    @Test fun provenance_round_trips_and_a_record_from_before_it_existed_counts_as_owner_added() {
+    @Test fun provenance_round_trips_and_a_record_from_before_it_existed_is_settled_by_its_addresses() {
+        TestAnnouncePolicy.install()
         assertFalse(RelayEntryCodec.decode(RelayEntryCodec.encode(full.copy(ownerAdded = false)), nowMs = 1).ownerAdded)
         assertTrue(RelayEntryCodec.decode(RelayEntryCodec.encode(full.copy(ownerAdded = true)), nowMs = 1).ownerAdded)
-        assertTrue("an entry saved before the field existed keeps what it had", RelayEntryCodec.decode(JSONObject().put("hex", hex), nowMs = 1).ownerAdded)
+        fun legacy(vararg urls: String) = JSONObject().put("hex", hex).put("httpUrls", JSONArray(urls.toList()))
+        // No key at all, no address: nothing to trust.
+        assertFalse(RelayEntryCodec.decode(JSONObject().put("hex", hex), nowMs = 1).ownerAdded)
+        // A public https address could have been taught by an announcement: not owner-added.
+        assertFalse(RelayEntryCodec.decode(legacy("https://relay.example.org:8443"), nowMs = 1).ownerAdded)
+        // A typed LAN / tailnet / plain-http relay keeps working.
+        assertTrue(RelayEntryCodec.decode(legacy("http://192.168.1.20:8674"), nowMs = 1).ownerAdded)
+        assertTrue(RelayEntryCodec.decode(legacy("https://100.101.102.103:8443"), nowMs = 1).ownerAdded)
+        assertTrue(RelayEntryCodec.decode(legacy("https://relay.example.org:8443", "http://10.0.0.2:8674"), nowMs = 1).ownerAdded)
+        // Once saved the choice is explicit, and a reload never re-derives it.
+        val settled = RelayEntryCodec.encode(RelayEntryCodec.decode(legacy("https://relay.example.org:8443"), nowMs = 1))
+        assertFalse(settled.getBoolean("ownerAdded"))
+        assertFalse(RelayEntryCodec.decode(settled, nowMs = 1).ownerAdded)
     }
 }

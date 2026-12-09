@@ -65,6 +65,10 @@ enum RelayAnnounceTrust {
         func interfaceUrlOk(_ url: String, ownerAdded: Bool) -> Bool
         func interfaceDerpOk(_ url: String, ownerAdded: Bool) -> Bool
         func interfaceTurnOk(_ url: String, ownerAdded: Bool) -> Bool
+        /// One-time upgrade rule for a relay saved before entries recorded who added them: keep owner
+        /// trust only when a stored address fails the public-https rule (an announcement could not
+        /// have taught it).
+        func legacyKeepsOwnerTrust(httpUrls: [String], derpUrl: String, turnUrls: [String]) -> Bool
         /// May a connection made for the NAME `name` go to the resolved address `ip`?
         func dnsAnswerOk(name: String, ip: String, ownerTrusted: Bool) -> Bool
     }
@@ -76,6 +80,7 @@ enum RelayAnnounceTrust {
         func interfaceUrlOk(_ url: String, ownerAdded: Bool) -> Bool { false }
         func interfaceDerpOk(_ url: String, ownerAdded: Bool) -> Bool { false }
         func interfaceTurnOk(_ url: String, ownerAdded: Bool) -> Bool { false }
+        func legacyKeepsOwnerTrust(httpUrls: [String], derpUrl: String, turnUrls: [String]) -> Bool { false }
         func dnsAnswerOk(name: String, ip: String, ownerTrusted: Bool) -> Bool { false }
         #else
         func urlOk(_ url: String, alreadyHeld: [String]) -> Bool { relayAnnounceUrlOk(url: url, alreadyHeld: alreadyHeld) }
@@ -84,6 +89,9 @@ enum RelayAnnounceTrust {
         func interfaceUrlOk(_ url: String, ownerAdded: Bool) -> Bool { relayInterfaceUrlOk(url: url, ownerAdded: ownerAdded) }
         func interfaceDerpOk(_ url: String, ownerAdded: Bool) -> Bool { relayInterfaceDerpOk(url: url, ownerAdded: ownerAdded) }
         func interfaceTurnOk(_ url: String, ownerAdded: Bool) -> Bool { relayInterfaceTurnOk(url: url, ownerAdded: ownerAdded) }
+        func legacyKeepsOwnerTrust(httpUrls: [String], derpUrl: String, turnUrls: [String]) -> Bool {
+            relayLegacyEntryKeepsOwnerTrust(httpUrls: httpUrls, derpUrl: derpUrl, turnUrls: turnUrls)
+        }
         func dnsAnswerOk(name: String, ip: String, ownerTrusted: Bool) -> Bool { relayDnsAnswerOk(name: name, ip: ip, ownerTrusted: ownerTrusted) }
         #endif
     }

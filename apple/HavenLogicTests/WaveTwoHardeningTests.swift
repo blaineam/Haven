@@ -276,6 +276,9 @@ struct StandInAnnouncePolicy: RelayAnnounceTrust.AnnouncePolicy {
               let h = host("turn://" + url.drop(while: { $0 != ":" }).dropFirst().split(separator: "?")[0]), !neverTaught(h) else { return false }
         return ownerAdded || isPublic(h)
     }
+    func legacyKeepsOwnerTrust(httpUrls: [String], derpUrl: String, turnUrls: [String]) -> Bool {
+        httpUrls.contains { !urlOk($0, alreadyHeld: []) } || (!derpUrl.isEmpty && !derpOk(derpUrl)) || turnUrls.contains { !turnOk($0) }
+    }
     func dnsAnswerOk(name: String, ip: String, ownerTrusted: Bool) -> Bool {
         if ip.hasPrefix("127.") || ip == "::1" { return ownerTrusted || name == "localhost" }
         if ip.hasPrefix("169.254.") || ip.hasPrefix("0.") || ip.hasPrefix("fe80") { return false }
@@ -514,5 +517,55 @@ final class StateGenerationTests: XCTestCase {
         XCTAssertEqual(g.rec, .notFound)
         XCTAssertTrue(try Data(contentsOf: side).starts(with: Data("H1".utf8)))
         XCTAssertEqual(v.readPlaintext(side), plain)
+    }
+}
+
+/// Relay provenance: frame 37 sends only relays the owner added, and a relay saved before provenance
+/// was recorded keeps owner trust only when an announcement could not have taught its addresses.
+@MainActor
+final class RelayProvenanceTests: XCTestCase {
+    override func setUp() { RelayAnnounceTrust.announcePolicy = StandInAnnouncePolicy() }
+
+    private func entry(_ hex: String, urls: [String], owner: Bool?) -> RelayEntry {
+        var e = RelayEntry(hex: hex, name: "r", active: true, lastSeenMs: 1, isS3: false)
+        e.httpUrls = urls
+        e.ownerAdded = owner
+        return e
+    }
+
+    func testFrame37CarriesOnlyOwnerAddedRelays() {
+        let a = String(repeating: "a", count: 64), b = String(repeating: "b", count: 64), c = String(repeating: "c", count: 64)
+        let entries = [
+            a: entry(a, urls: ["http://192.168.1.5:8674"], owner: true),
+            b: entry(b, urls: ["https://relay.example.org:8443"], owner: false),   // announced
+            c: entry(c, urls: ["https://relay.example.org:8443"], owner: nil),     // not yet settled counts as not owner-added
+            "s3:bucket": entry("s3:bucket", urls: [], owner: true),
+        ]
+        XCTAssertEqual(FeedStore.interfaceRelayHexes(entries: entries), [a])
+    }
+
+    func testLegacyEntriesAreSettledByTheirAddresses() {
+        let pub = String(repeating: "1", count: 64), lan = String(repeating: "2", count: 64), tail = String(repeating: "3", count: 64)
+        let none = String(repeating: "4", count: 64), explicit = String(repeating: "5", count: 64)
+        let (out, changed) = RelayMailboxStore.settleLegacyProvenance([
+            pub: entry(pub, urls: ["https://relay.example.org:8443"], owner: nil),
+            lan: entry(lan, urls: ["http://192.168.1.20:8674"], owner: nil),
+            tail: entry(tail, urls: ["https://100.101.102.103:8443"], owner: nil),
+            none: entry(none, urls: [], owner: nil),
+            explicit: entry(explicit, urls: ["https://relay.example.org:8443"], owner: true),
+        ])
+        XCTAssertTrue(changed)
+        XCTAssertEqual(out[pub]?.ownerAdded, false, "a public https relay could have been announced: not owner-added")
+        XCTAssertEqual(out[lan]?.ownerAdded, true, "a typed LAN relay keeps working")
+        XCTAssertEqual(out[tail]?.ownerAdded, true, "a typed tailnet relay keeps working")
+        XCTAssertEqual(out[none]?.ownerAdded, false)
+        XCTAssertEqual(out[explicit]?.ownerAdded, true, "an explicit choice is never re-derived")
+        XCTAssertFalse(RelayMailboxStore.settleLegacyProvenance(out).1, "settled once")
+    }
+
+    func testAnAnnouncedRelayNeverGainsPrivateAddressPrivileges() {
+        // Judged as announced: a LAN address in its document is dropped.
+        let urls = RelayAnnounceTrust.interfaceUrls(["https://relay.example.org:8443", "http://192.168.1.5:8674"], ownerAdded: entry("a", urls: [], owner: nil).isOwnerAdded)
+        XCTAssertEqual(urls, ["https://relay.example.org:8443"])
     }
 }

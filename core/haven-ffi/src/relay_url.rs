@@ -55,6 +55,15 @@ pub fn relay_interface_turn_ok(url: String, owner_added: bool) -> bool {
     relayurl::interface_turn_ok(&url, owner_added)
 }
 
+/// The one-time upgrade rule for a relay saved before relay entries recorded who added them: keep
+/// owner trust only when a stored address could not have come from a circle announcement (it fails
+/// the public-https rule). Everything else becomes an announced relay. See
+/// `haven_p2p::relayurl::legacy_entry_keeps_owner_trust`.
+#[uniffi::export]
+pub fn relay_legacy_entry_keeps_owner_trust(http_urls: Vec<String>, derp_url: String, turn_urls: Vec<String>) -> bool {
+    relayurl::legacy_entry_keeps_owner_trust(&http_urls, &derp_url, &turn_urls)
+}
+
 /// The connect-time rule for a DNS NAME: may a connection made for `name` go to the resolved `ip`
 /// (a textual IPv4 / IPv6 address)? Loopback, link-local, unspecified, multicast and reserved answers
 /// are refused for every name; a private or CGNAT answer only for a name of a relay the owner added.

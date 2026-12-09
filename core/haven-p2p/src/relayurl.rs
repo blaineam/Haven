@@ -338,6 +338,18 @@ pub fn interface_url_ok(url: &str, owner_added: bool) -> bool {
     if owner_added { owner_interface_url_ok(url) } else { announced_relay_url_ok(url) }
 }
 
+/// The one-time upgrade rule for a relay saved BEFORE a relay entry recorded who added it. Such an
+/// entry may have come from a circle announcement, so it keeps owner trust only when something it
+/// stores could NOT have been taught by an announcement: an address that fails the public-https rule
+/// (a LAN or tailnet address, plain http, a bare name) can only have been typed, scanned or hosted by
+/// the owner. An entry whose every address is a public https one loses nothing by being treated as
+/// announced, because a public https relay needs no owner trust. An entry with no address keeps none.
+pub fn legacy_entry_keeps_owner_trust(http_urls: &[String], derp_url: &str, turn_urls: &[String]) -> bool {
+    http_urls.iter().any(|u| !announced_relay_url_ok(u))
+        || (!derp_url.trim().is_empty() && !announced_derp_url_ok(derp_url))
+        || turn_urls.iter().any(|u| !announced_turn_url_ok(u))
+}
+
 /// DERP endpoint from an interface document.
 pub fn interface_derp_ok(url: &str, owner_added: bool) -> bool {
     interface_url_ok(url, owner_added)
@@ -376,6 +388,21 @@ pub fn dns_answer_ok(name: &str, ip: std::net::IpAddr, owner_trusted: bool) -> b
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn legacy_entry_trust_follows_the_public_predicate() {
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        // Only public https addresses: an announcement could have taught them, so no owner trust.
+        assert!(!legacy_entry_keeps_owner_trust(&v(&["https://relay.example.org:8443"]), "https://derp.example.org", &v(&["turn:turn.example.org:3478"])));
+        assert!(!legacy_entry_keeps_owner_trust(&[], "", &[]));
+        // A LAN, tailnet, plain-http or bare-name address could only have been typed or hosted.
+        assert!(legacy_entry_keeps_owner_trust(&v(&["http://192.168.1.5:8674"]), "", &[]));
+        assert!(legacy_entry_keeps_owner_trust(&v(&["https://nas.local:8443"]), "", &[]));
+        assert!(legacy_entry_keeps_owner_trust(&v(&["https://100.100.1.2:8443"]), "", &[]));
+        assert!(legacy_entry_keeps_owner_trust(&v(&["https://relay.example.org:8443", "http://10.0.0.2:8674"]), "", &[]));
+        assert!(legacy_entry_keeps_owner_trust(&[], "http://192.168.1.5:3340", &[]));
+        assert!(legacy_entry_keeps_owner_trust(&[], "", &v(&["turn:192.168.1.5:3478"])));
+    }
     use super::*;
 
     #[test]

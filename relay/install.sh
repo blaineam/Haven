@@ -267,10 +267,15 @@ start_bucket() {
   if [ "$BUCKET_MODE" = docker ]; then
     command -v docker >/dev/null 2>&1 || { echo "✗ Docker not found. Re-run with --native."; exit 1; }
     docker rm -f haven-bridge >/dev/null 2>&1 || true
+    # Loopback only unless HAVEN_BRIDGE_BIND names a tailnet/LAN address; fixed image release
+    # (override with HAVEN_RCLONE_IMAGE, ideally a digest); non-root, read-only, no capabilities.
     RCLONE_AUTH_KEY="$AKEY,$SKEY" docker run -d --name haven-bridge --restart unless-stopped \
-      --log-driver none -e RCLONE_AUTH_KEY \
-      -p "$PORT:8333" -v "$DATADIR/data:/data" \
-      rclone/rclone serve s3 /data --addr :8333 >/dev/null
+      --log-driver none -e RCLONE_AUTH_KEY -e HOME=/tmp \
+      --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp:size=32m,mode=1777 \
+      --cap-drop ALL --security-opt no-new-privileges:true \
+      --memory 512m --cpus 1 --pids-limit 128 \
+      -p "${HAVEN_BRIDGE_BIND:-127.0.0.1}:$PORT:8333" -v "$DATADIR/data:/data" \
+      "${HAVEN_RCLONE_IMAGE:-rclone/rclone:1.69.1}" serve s3 /data --addr :8333 >/dev/null
     echo "✓ rclone serve s3 running in Docker (container: haven-bridge, auto-restarts)."
   else
     BIN="$DATADIR/rclone"

@@ -13,23 +13,46 @@
 # ./data (that folder IS the bucket), then paste the endpoint, bucket, and these
 # credentials into Haven → Advanced → Storage → Custom S3 bucket, and turn on
 # "Volunteer as tribute".
+#
+# Hardening (defaults; change only if you know why):
+#   * The S3 port listens on 127.0.0.1 only. To reach it from other devices over your tailnet,
+#     set HAVEN_BRIDGE_BIND to this host's tailnet address (e.g. 100.x.y.z). Do not bind 0.0.0.0:
+#     the endpoint is plain HTTP.
+#   * The image is a fixed release. Pin it by digest once you have checked it:
+#         docker buildx imagetools inspect rclone/rclone:1.69.1   # copy the "Digest: sha256:..." line
+#     then set HAVEN_RCLONE_IMAGE=rclone/rclone@sha256:<that digest> in .env.
+#   * Runs as a non-root user (HAVEN_BRIDGE_UID/GID, default 1000:1000, must own ./data),
+#     read-only root filesystem, no capabilities, no new privileges, bounded memory/CPU/pids.
 services:
   haven-bridge:
-    image: rclone/rclone
+    image: ${HAVEN_RCLONE_IMAGE:-rclone/rclone:1.69.1}
     container_name: haven-bridge
     restart: unless-stopped
+    user: "${HAVEN_BRIDGE_UID:-1000}:${HAVEN_BRIDGE_GID:-1000}"
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    cap_drop:
+      - ALL
     # No logs kept on the host.
     logging:
       driver: none
     security_opt:
       - no-new-privileges:true
+    mem_limit: 512m
+    cpus: 1.0
+    pids_limit: 128
     # Credentials go in the environment (rclone reads RCLONE_AUTH_KEY), not on the command line.
     environment:
       RCLONE_AUTH_KEY: "${HAVEN_BRIDGE_KEY:?set HAVEN_BRIDGE_KEY in .env},${HAVEN_BRIDGE_SECRET:?set HAVEN_BRIDGE_SECRET in .env}"
+      # rclone writes its (unused) config/cache under HOME; keep that on the tmpfs.
+      HOME: /tmp
     command: >
       serve s3 /data
       --addr :8333
     ports:
-      - "8333:8333"   # S3 API — point Haven here
+      # S3 API - point Haven here. Loopback by default; set HAVEN_BRIDGE_BIND to a tailnet address
+      # to reach it from your other devices.
+      - "${HAVEN_BRIDGE_BIND:-127.0.0.1}:8333:8333"
     volumes:
       - ./data:/data   # ./data/haven/ is the 'haven' bucket

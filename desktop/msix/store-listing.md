@@ -12,23 +12,23 @@ Haven
 Haven
 
 ## description
-Haven is a private social network for the people who actually matter. No ads. No tracking. No algorithm deciding what you see. No company server holding your memories.
+Haven is a private social network for the people who actually matter. No ads. No tracking. No algorithm deciding what you see. No server of ours holding your memories.
 
 Everything you share is end-to-end encrypted with hybrid post-quantum cryptography and travels directly between your devices — over the internet, or over your local network when you're together. Even we can't read it.
 
 • Private circles — share with family and close friends in separate, invite-only circles
 • Posts, photos, videos & stories — with an easy composer and a song
-• Direct messages & group voice/video calls — peer-to-peer, with no call server in the middle
+• Direct messages & group voice/video calls — peer-to-peer and end-to-end encrypted, with no call server of ours in the middle
 • Screen sharing in calls
 • Disappearing posts — you decide how long things stick around
 • Bring your own storage, or run a relay — no recurring cost
 • No account, no phone number, no email — your identity lives only on your device
 
-Haven is a stronghold for the people you love. It's built so that no one — not advertisers, not data brokers, not even the people who made it — can get between you and your circle.
+Haven is a stronghold for the people you love. Everything is end-to-end encrypted between your devices, so advertisers, data brokers and even the people who made it have no way into your circle's content.
 
 ## features
 - End-to-end encrypted, post-quantum
-- No account, no tracking, no servers
+- No account, no tracking, no Haven-run server
 - Private invite-only circles
 - Peer-to-peer voice & video calls with screen share
 - Stories and disappearing posts
@@ -51,7 +51,7 @@ https://wemiller.com/privacy/
 https://wemiller.com/
 
 ## notes_for_certification
-Haven is a serverless, peer-to-peer, end-to-end encrypted social app. There is no account or login —
+Haven is a peer-to-peer, end-to-end encrypted social app. There is no account or login —
 the app generates a local identity on first launch. To exercise it, two installs add each other via an
 invite link/QR (Connect), then posts, messages, and calls travel directly device-to-device. No data is
 collected or sent to the developer. All user content is end-to-end encrypted between members of private

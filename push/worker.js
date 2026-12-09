@@ -237,7 +237,7 @@ export default {
         // flag inside the freshness window rewrites the identical row instead of inflating the count.
         const key = `ledger:${new Date(Number(ts) * 1000).toISOString()}:${await sigTag(sig)}`;
         await env.TOKENS.put(key, JSON.stringify({ subject, action, reason: category }),
-                             { expirationTtl: 90 * 24 * 3600 });
+                             { expirationTtl: LEDGER_TTL_SECONDS });
         return json({ ok: true });
       }
 
@@ -356,6 +356,9 @@ export default {
   // the mailbox alive without the user thinking about it. Best-effort (iOS throttles silent
   // pushes); the app also re-mints on launch and schedules a local fallback reminder.
   async scheduled(event, env, ctx) {
+    // The report ledger expires on its own (KV expirationTtl); this sweep is the belt to that brace:
+    // it removes any row that predates the TTL or somehow outlived it. Independent of APNs.
+    ctx.waitUntil(purgeLedger(env).catch((e) => console.error(`ledger purge failed: ${String(e).slice(0, 200)}`)));
     ctx.waitUntil((async () => {
       const jwt = await providerToken(env);
       let cursor;
@@ -382,6 +385,26 @@ export default {
     })());
   },
 };
+
+/// The moderation ledger keeps a row for 90 days, then it is gone.
+const LEDGER_TTL_SECONDS = 90 * 24 * 3600;
+
+/// Delete every `ledger:` row older than the TTL, judged by the time in its own key
+/// (`ledger:<ISO time>:<tag>`), or whose key does not carry a readable time. Adds no data: it only
+/// reads key names, and deletes. Returns how many rows it removed.
+export async function purgeLedger(env, nowMs = Date.now()) {
+  const cutoff = nowMs - LEDGER_TTL_SECONDS * 1000;
+  let cursor, removed = 0;
+  do {
+    const page = await env.TOKENS.list({ prefix: "ledger:", cursor });
+    cursor = page.list_complete ? undefined : page.cursor;
+    for (const k of page.keys) {
+      const at = Date.parse(k.name.slice(7, 31))   // the 24-character ISO time after "ledger:";
+      if (Number.isNaN(at) || at < cutoff) { await env.TOKENS.delete(k.name); removed++; }
+    }
+  } while (cursor);
+  return removed;
+}
 
 /// A node id is the identity's Ed25519 public key: exactly 64 lowercase hex digits.
 const isNodeId = (s) => typeof s === "string" && /^[0-9a-f]{64}$/.test(s);

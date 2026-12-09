@@ -1,7 +1,7 @@
 # The Haven agent
 
 A small program that runs as **one of your own Haven devices** and posts to your circles when another program tells it to.
-Haven has no server to post to: every post is sealed on a device of yours. The agent is such a device, with no screen. It is how
+There is no Haven-run server to post to: every post is sealed on a device of yours. The agent is such a device, with no screen. It is how
 Shoutfetti (or any tool you write) schedules posts to your circles. It lives in `core/haven-agent`.
 
 - **A linked, seedless device.** It never holds your account's master seed. It is added with Haven's normal device link, appears in

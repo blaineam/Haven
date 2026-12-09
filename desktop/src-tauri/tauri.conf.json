@@ -93,7 +93,7 @@
     },
     "category": "SocialNetworking",
     "shortDescription": "Private post-quantum P2P social.",
-    "longDescription": "Haven is a serverless, end-to-end encrypted, post-quantum peer-to-peer social network. No accounts, no servers you don't own. This desktop client also runs as your circle's relay/mailbox so posts reach friends even when you're both offline."
+    "longDescription": "Haven is a end-to-end encrypted, post-quantum peer-to-peer social network. No accounts, and no Haven-operated server you have to trust. This desktop client also runs as your circle's relay/mailbox so posts reach friends even when you're both offline."
   },
   "plugins": {
     "deep-link": {

@@ -294,9 +294,7 @@ claim it. What we *do* guarantee, enforced by the deploy tool's default config:
   and can't carry iroh's QUIC/UDP data plane or WebRTC calls, and the only constructible
   variant is relay-only with no direct P2P and no calling (see `TOR.md`).
 
-Summary of the honest promise: **never logged, never sold, never readable.** Not "never
-seen" — a relay necessarily learns `IP ↔ node id` for as long as it is moving your bytes,
-and nothing persists it.
+Summary of the honest promise: the Haven relay software is built **not to log or persist, and to carry only ciphertext it cannot read**; Haven never sells data. Not "never seen" — a relay necessarily learns `IP ↔ node id` for as long as it is moving your bytes, and the software keeps none of it. A relay run by someone else is theirs to configure, so run your own if that matters.
 
 ## Self-updating relays — signed releases (implemented)
 

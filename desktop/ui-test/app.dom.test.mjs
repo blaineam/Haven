@@ -2289,6 +2289,31 @@ test('calls: hairpin frames are byte-compatible with the phones (7-byte header, 
   assert.equal(app.ev('unpackHairpin(new Uint8Array([9, 0, 0, 0, 0, 0, 0, 1]).buffer)'), null, 'unknown frame type');
 });
 
+test('calls: relayed media is sealed between the peers (same vector as Apple and Android)', async () => {
+  const { app } = await boot();
+  const r = await app.ev(`(async () => {
+    const a = "a".repeat(64), b = "b".repeat(64);
+    const ha = new Uint8Array(32).fill(1), hb = new Uint8Array(32).fill(2);
+    const keyAB = await hairpinKey(a, b, "session-1", b, hb, a, ha);
+    const hex = "01000100000000" + "0000000000000001" + "52beaff7f8b60ca339a0f08af6a3f3088431077658";
+    const wire = Uint8Array.from(hex.match(/../g).map((x) => parseInt(x, 16))).buffer;
+    const opened = await hairpinOpen(keyAB, { highest: 0 }, wire);
+    const replay = { highest: 0 };
+    const first = await hairpinOpen(keyAB, replay, wire), again = await hairpinOpen(keyAB, replay, wire);
+    const sealerState = { counter: 0 };
+    const sealed = await hairpinSeal(keyAB, sealerState, packHairpin(1, 1, 0, new TextEncoder().encode("voice")));
+    const tampered = new Uint8Array(sealed.slice(0)); tampered[9] ^= 1;
+    return { text: new TextDecoder().decode(new Uint8Array(opened).subarray(7)), again,
+             roundTrip: !!(await hairpinOpen(keyAB, { highest: 0 }, sealed)), tampered: await hairpinOpen(keyAB, { highest: 0 }, tampered.buffer),
+             sameAsVector: [...new Uint8Array(sealed)].map((x) => x.toString(16).padStart(2, "0")).join("") === hex, first: !!first };
+  })()`);
+  assert.equal(r.text, 'voice');
+  assert.equal(r.again, null, 'a replayed frame is dropped');
+  assert.equal(r.roundTrip, true);
+  assert.equal(r.tampered, null);
+  assert.equal(r.sameAsVector, true, 'sealing "voice" at counter 1 gives the shared vector');
+});
+
 test('calls: the hairpin URL is derived from the fabric origin and only for https', async () => {
   const { app } = await boot();
   assert.equal(app.ev('hairpinWsUrl()'), '');

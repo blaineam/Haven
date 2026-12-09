@@ -5,6 +5,8 @@ name: dependency-audit
 #     banned crates, and crate sources (crates.io only, no unknown git or registries). Licenses
 #     are checked where the workspace's deny.toml declares a license policy (core/ today).
 #     Policy lives in core/deny.toml and desktop/src-tauri/deny.toml.
+#   • claims-guard: public copy (site, README, docs, store text) is checked against the absolutes in
+#     Scripts/claims-rules.json, and the dated audit claim must match web/data/claims.json.
 #   • actions-pinned: on the parsed workflows, every `uses:` and container image is pinned, every
 #     workflow declares a least-privilege top-level `permissions:` block (no write-all), none uses
 #     pull_request_target / workflow_run / issue_comment, and no `run:` interpolates text others
@@ -32,6 +34,16 @@ on:
       - "tools/ci-node/**"
       - "relay/docker/**"
       - "relay/install.*"
+      - "Scripts/check-claims.*"
+      - "Scripts/claims-rules.json"
+      - "Scripts/stamp-audit-date.sh"
+      - "web/**"
+      - "README.md"
+      - "SECURITY.md"
+      - "docs/**"
+      - "appstore-metadata*.md"
+      - "android/fastlane/metadata/**"
+      - "desktop/msix/store-listing.md"
   pull_request:
     paths:
       - "core/**"
@@ -48,6 +60,16 @@ on:
       - "tools/ci-node/**"
       - "relay/docker/**"
       - "relay/install.*"
+      - "Scripts/check-claims.*"
+      - "Scripts/claims-rules.json"
+      - "Scripts/stamp-audit-date.sh"
+      - "web/**"
+      - "README.md"
+      - "SECURITY.md"
+      - "docs/**"
+      - "appstore-metadata*.md"
+      - "android/fastlane/metadata/**"
+      - "desktop/msix/store-listing.md"
   schedule:
     - cron: "17 6 * * 1"   # Mondays 06:17 UTC
   workflow_dispatch:
@@ -131,3 +153,19 @@ jobs:
             echo "== $d"
             npm audit --package-lock-only --audit-level=high --prefix "$d"
           done
+
+  claims-guard:
+    name: claims-guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: No absolutes in public copy; the audit date matches its one source
+        run: node Scripts/check-claims.mjs
+      - name: The guard itself still catches what it exists to catch
+        run: node --test Scripts/check-claims.test.mjs

@@ -25,7 +25,7 @@
   <link rel="alternate" hreflang="ko" href="https://wemiller.com/apps/haven/docs/?lang=ko">
   <link rel="alternate" hreflang="pt-BR" href="https://wemiller.com/apps/haven/docs/?lang=pt-BR">
   <link rel="alternate" hreflang="it" href="https://wemiller.com/apps/haven/docs/?lang=it">
-  <script src="../i18n/i18n.js?v=9b769779" defer data-page="docs" data-langs="en,ja,de,es,ko,pt-BR,it,fr,zh-Hans" data-pos="bottom-left"></script>
+  <script src="../i18n/i18n.js?v=334eeb76" defer data-page="docs" data-langs="en,ja,de,es,ko,pt-BR,it,fr,zh-Hans" data-pos="bottom-left"></script>
 </head>
 <body>
 <a class="skip" href="#main" data-i18n="skip-to-content.0a4470">Skip to content</a>
@@ -67,8 +67,7 @@
         <p class="drop-cap" style="font-size:clamp(18px,2.7vw,23px);font-weight:640;line-height:1.5;margin:0;letter-spacing:-.012em" data-i18n-html="haven-is-a-tiny.84631b">
           Haven is a tiny, private social app for the handful of people you actually love. Everything you
           post, say, and share is <span class="h-grad">locked on your own phone</span> before it leaves, and
-          only your people hold the key to open it. There's no company server in the middle holding your
-          life — <b>not even us</b>. That one fact is the whole story; the rest of this page is just the
+          only your people hold the key to open it. No Haven-run server ever holds your posts, photos or messages — <b>not even us</b>. That one fact is the whole story; the rest of this page is just the
           "how."
         </p>
       </div>
@@ -211,9 +210,7 @@
               thing.</p>
             <p data-i18n-html="the-honest-limit-your.5d189d"><b>The honest limit — your IP address.</b> To move your bytes, a relay briefly handles your
               IP, and it authenticates each peer by its node id (which is your public key) to enforce that
-              membership check — so it does see <b>IP ↔ node id</b> in memory while it works. Haven's
-              hardened defaults mean this is <b>never logged and never persisted</b>, and there's no
-              account, name, or email in the system to tie it to. But it isn't invisible: a peer or a relay
+              membership check — so it does see <b>IP ↔ node id</b> in memory while it works. The Haven relay software is <b>built not to log or persist it</b>, and there's no account, name, or email in the system to tie it to; a relay run by someone else is theirs to configure. But it isn't invisible: a peer or a relay
               operator can see your IP. If that matters to you, run Haven behind a VPN or host your own
               relay. A built-in Tor/onion mode was evaluated and declined — Tor can't carry the UDP traffic
               Haven's calls and direct connections need.</p>
@@ -271,7 +268,7 @@
 
       <!-- 6 · Calls -->
       <div class="card reveal" id="calls" style="padding:30px 26px">
-        <span class="eyebrow" data-i18n="calls-no-one-can.e4a9d2">Calls no one can tap</span>
+        <span class="eyebrow" data-i18n="calls-no-one-can.e4a9d2">Calls are end-to-end encrypted</span>
         <h2 style="font-size:clamp(22px,4vw,30px)" data-i18n="voice-video-and-screen.d090a9">Voice, video and screen share — sealed the whole way.</h2>
         <p class="muted" style="margin-top:12px;max-width:74ch" data-i18n="when-you-call-your.961312">
           When you call your circle, the audio and video are locked between you and them, even if a relay is
@@ -324,7 +321,7 @@
       <!-- Honest-limits callout -->
       <div class="callout reveal" data-i18n-html="the-honest-limits-in.8744d6">
         <b>The honest limits, in one place:</b> a relay or a peer can see your <b>IP address</b> while it
-        moves your bytes (never logged, but use a VPN if that matters). Historically, revoking a device
+        moves your bytes (the Haven relay is built not to log it, but use a VPN if that matters). Historically, revoking a device
         defeated a <b>lost or stolen</b> phone but only deterred a fully <b>compromised</b> one; the
         seed-drop re-key that closes that gap is <b>enabled in 1.0.7</b> and stages per circle as
         everyone updates. Per-message forward secrecy and post-compromise security come from Haven's MLS-style
@@ -438,7 +435,7 @@
 
         <a class="card flat doclink" href="https://github.com/blaineam/haven/blob/main/docs/NOTIFICATIONS.md" rel="noopener">
           <h4 data-i18n-html="notifications.915e67">🔔 Notifications <span class="arrow">↗</span></h4>
-          <p data-i18n-html="why-reliable-push-needs.358f1f">Why reliable push needs <em>some</em> server, and how Haven keeps it zero-knowledge: a blind
+          <p data-i18n-html="why-reliable-push-needs.358f1f">Why reliable push needs <em>some</em> server, and how Haven keeps it content-blind: a blind
             relay that forwards an encrypted blob your device decrypts on its own.</p>
         </a>
 

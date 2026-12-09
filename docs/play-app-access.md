@@ -12,7 +12,7 @@ First run — no account, no sign-in required
 
 **Instructions**
 ```
-Haven has no accounts, no sign-in, and no servers holding user data. No credentials exist to
+Haven has no accounts, no sign-in, and no Haven-operated server holding user data. No credentials exist to
 give you, so none are needed to review the app.
 
 On first launch the app shows three choices. Tap the FIRST one:

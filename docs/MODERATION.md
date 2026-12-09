@@ -1,6 +1,6 @@
 # Moderation — decentralized reporting, blocking, and the ledger
 
-Haven has no server, no owner accounts, and the developer holds no keys — so there is no central
+Haven has no Haven-operated server that holds content, no owner accounts, and the developer holds no keys — so there is no central
 moderator and can't be one (see [THREAT-MODEL.md](THREAT-MODEL.md)). Moderation power lives where
 it always actually was: with the members of a circle. This document describes the mechanisms and
 what the developer can and cannot see. Context: Apple App Review guideline 1.2 (user-generated
@@ -42,8 +42,12 @@ KV prefix `ledger:`):
 subject (node hex) × action (report) × reason (category)     — keyed by timestamp, TTL 90d
 ```
 
-Node ids are opaque public keys — no names, no text, no media, no PII. The free-text comment never
-reaches the ledger. This is the paper trail App Review 1.2 asks for, and it supports the only
+A row therefore holds three things: the claimed abuse category, when it happened (the time in the
+key), and the anonymous id of the reported identity. No IP addresses, emails, usernames or content,
+and no new identifier is ever added to it. A node id is an opaque public key: the row is useful only to
+someone who already holds the matching identifier (for example, authorities who supply it). The
+free-text comment never reaches the ledger. The goal is community moderation at the level of each
+circle, with no central authority; the ledger is a coarse signal, not a profile of anyone. This is the paper trail App Review 1.2 asks for, and it supports the only
 enforcement the developer has: refusing the services he actually operates (e.g. push relay) to a
 heavily-reported identity.
 
@@ -59,7 +63,11 @@ Three properties are deliberate, and the reasoning matters more than the row sha
   the Worker can compute is one the operator can invert; hashing would be theatre. Not storing it
   is the only way the developer genuinely does not hold a "who acted against whom" graph, which is
   what the standing mandate forbids.
-- **Not permanent.** Entries expire after 90 days.
+- **Not permanent.** Entries are deleted after 90 days, two ways. Every row is written with a
+  90-day key-value expiry (`expirationTtl`). And the Worker's twice-daily cron runs `purgeLedger`,
+  which lists the `ledger:` keys and deletes any whose own timestamp is older than 90 days or
+  unreadable, so rows written before the expiry existed are removed too (`push/worker.test.mjs`
+  covers both). The sweep reads key names only and adds nothing.
 
 The honest limit: because identities are free to mint, a determined attacker can still sign N
 reports from N throwaway keys. So a row means *"a holder of a valid Haven identity reported this

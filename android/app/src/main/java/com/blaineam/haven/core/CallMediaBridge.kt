@@ -71,6 +71,18 @@ object CallMediaBridge {
     private var audioSeq: Int = 0
     private var videoSeq: Int = 0
 
+    /** Per-peer sealing state for relayed frames. See [HairpinSeal]. */
+    private val sealers = java.util.concurrent.ConcurrentHashMap<String, HairpinSeal.Sealer>()
+    private val openers = java.util.concurrent.ConcurrentHashMap<String, HairpinSeal.Opener>()
+
+    /** Seal a plain frame (header + payload) for [remote] and put it on the relay. No key, no send. */
+    internal fun relaySend(remote: String, plain: ByteArray) {
+        val sealer = sealers[remote] ?: return
+        if (plain.size < HairpinFrame.HEADER_BYTES) return
+        CallHairpin.send(remote, sealer.seal(plain.copyOfRange(0, HairpinFrame.HEADER_BYTES),
+            plain.copyOfRange(HairpinFrame.HEADER_BYTES, plain.size)))
+    }
+
     // Audio
     /** @Volatile: the mic thread reads this to tell whether IT is still the live recorder. */
     @Volatile private var recorder: AudioRecord? = null
@@ -156,8 +168,25 @@ object CallMediaBridge {
         localVideoTrack: VideoTrack?,
         eglBase: EglBase,
         factory: PeerConnectionFactory,
+        myHalf: ByteArray?,
+        peerHalf: ByteArray?,
     ) {
-        CallHairpin.onBinary = { r, d -> ingest(r, d) }
+        // Media over the relay is sealed between the two peers (HairpinSeal). With no key half from the
+        // peer (an older build) there is no safe way to relay, so this call does not use it.
+        val mine = HairpinSeal.validHalf(myHalf)
+        val theirs = HairpinSeal.validHalf(peerHalf)
+        if (mine == null || theirs == null) {
+            Log.w(TAG, "hairpin media: no key from ${remote.take(8)} — not relaying unencrypted")
+            return
+        }
+        // Kept for the whole call: the far side's counter check carries on across a relay/direct switch.
+        if (!sealers.containsKey(remote)) {
+            sealers[remote] = HairpinSeal.Sealer(HairpinSeal.key(me, remote, sessionId, me, mine, remote, theirs))
+            openers[remote] = HairpinSeal.Opener(HairpinSeal.key(remote, me, sessionId, me, mine, remote, theirs))
+        }
+        CallHairpin.onBinary = { r, d ->
+            openers[r]?.open(d)?.let { (header, payload) -> ingest(r, header + payload) }   // forged or replayed: dropped
+        }
         CallHairpin.open(appContext, sessionId, me, remote)
         if (!activePeers.add(remote)) return
         Log.i(TAG, "hairpin media: activating relay for ${remote.take(8)}")
@@ -200,6 +229,7 @@ object CallMediaBridge {
     fun stopAll() {
         val wasActive = activePeers.isNotEmpty()
         activePeers.clear()
+        sealers.clear(); openers.clear()
         lastInboundAt.clear()
         stopAllInternal()
         if (wasActive) CallManager.setNativeAudioSuspendedForHairpin(false)
@@ -308,7 +338,7 @@ object CallMediaBridge {
                             val frame = micFrame(next, payload, CallManager.micOn.value)
                             if (frame != null) {
                                 audioSeq = next
-                                activePeers.forEach { CallHairpin.send(it, frame) }
+                                activePeers.forEach { relaySend(it, frame) }
                             }
                         }
                     }
@@ -486,7 +516,7 @@ object CallMediaBridge {
                                     val frame = pack(
                                         if (isKey) TYPE_VIDEO_KEY else TYPE_VIDEO_DELTA,
                                         videoSeq, 0, payload)
-                                    activePeers.forEach { CallHairpin.send(it, frame) }
+                                    activePeers.forEach { relaySend(it, frame) }
                                 }
                             }
                         }

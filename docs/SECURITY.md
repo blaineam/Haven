@@ -63,7 +63,7 @@ This document records what Haven protects, how, and the limits — including the
   every member's devices have updated and joined, and circles that predate 1.0.7 have no owner to
   anchor it (one can't be added after the fact in a way other members could trust), so they keep the
   epoch scheme described above — which still cuts off anyone you remove. Two honest qualifiers: its
-  audit to date is an **internal** AI-driven adversarial review (0 critical, 0 high), **not** a formal
+  audit to date is an **internal** AI-driven adversarial review (no critical or high findings in our latest security audit, <!-- claim:auditDate -->date set at release<!-- /claim -->), **not** a formal
   external one, and no paid external audit is planned (see [Security review](#security-review)) — and
   it is MLS-*shaped*, TreeKEM mechanisms over Haven's own post-quantum primitives, **not** RFC-9420
   wire-interoperable.
@@ -201,12 +201,15 @@ a title — and it cannot happen at all without an explicit tap on that specific
 - **iroh / number0 (n0)** public discovery + relay infrastructure for P2P NAT traversal (metadata only;
   no content).
 - **The user's own** relay binary and/or S3-compatible bucket (their infrastructure, blind storage).
-- **WebRTC** (DTLS-SRTP) for calls; STUN for connectivity. No analytics, telemetry, crash reporters,
+- **WebRTC** (DTLS-SRTP) for calls; STUN for connectivity. Call setup is sealed and signed to each recipient, so a
+  relay cannot rewrite the DTLS fingerprint. If a call falls back to the relay's WebSocket path, its media is sealed
+  between the two peers (AES-256-GCM, key halves exchanged inside the sealed offer and answer). Relays and TURN
+  servers still see an address and timing while they move bytes. No analytics, telemetry, crash reporters,
   or ad SDKs — verified by audit.
 
 ## Security review
 
-Haven's audit to date is an **internal adversarial review** (0 critical, 0 high). There is **no paid
+Haven's audit to date is an **internal adversarial review**: no critical or high findings in our latest security audit (<!-- claim:auditDate -->date set at release<!-- /claim -->). There is **no paid
 external audit and none is planned** — Haven is free, unfunded, and a paid engagement is not something
 this project can carry.
 

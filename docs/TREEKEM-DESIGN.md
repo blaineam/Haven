@@ -17,7 +17,7 @@
 >   member is affirmatively MLS-capable and joined. The gate lives in core
 >   (`device::circle_fully_mls_capable`), not in any client — see `docs/SWITCH-FLIP-1.0.7.md`.
 > - **There has been no external audit, and none is planned.** The audit to date is an **internal,
->   AI-driven adversarial review** (0 critical, 0 high) — a strong first pass, not a formal external
+>   AI-driven adversarial review** (no critical or high findings in our latest security audit, <!-- claim:auditDate -->date set at release<!-- /claim -->) — a strong first pass, not a formal external
 >   one. §9's M7 originally gated a paid third-party review on flipping the master switch to
 >   default-ON; the switch went first, and the paid engagement is now **explicitly not happening** —
 >   Haven is free and unfunded. It is replaced by **open review**: anyone may audit this layer and

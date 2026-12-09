@@ -19,9 +19,9 @@ protect **content confidentiality, content integrity, and user anonymity** again
 
 A relay or storage node **transiently handles your IP** — that is physically how it
 moves bytes to you. So "no node ever sees your IP" is false and we don't claim it.
-What we guarantee instead, enforced by default config (see `RELAY-AND-DEPLOY.md`):
+What the Haven relay software does instead, by default config (see `RELAY-AND-DEPLOY.md`):
 
-- **Never logged / never persisted** — RAM-only, no access logs, provider logging off.
+- **Built not to log or persist** — RAM-only, no access logs, provider logging off. This describes the Haven relay software; a relay run by someone else, or a proxy in front of one, is theirs to configure.
 - **Seen with your node id, by design** — a relay authenticates the connecting peer by its
   iroh node id, which *is* your Haven public key (`core/haven-net/src/blobstore.rs:537`).
   It has to: membership authorization — the check that stops a stranger who learns the
@@ -42,9 +42,7 @@ TCP-only, so iroh's QUIC/UDP data plane and WebRTC calls can never traverse it; 
 constructible variant is relay-only and would delete direct P2P and calling. We are not
 planning it, and we won't imply otherwise.
 
-Promise: **never logged, never sold, never readable.** Not "never seen" — a relay
-necessarily learns `IP ↔ node id` for as long as it is moving your bytes, and nothing
-persists it.
+Promise: the Haven relay software is built **not to log or persist, and to carry only ciphertext it cannot read**; Haven never sells data. Not "never seen" — a relay necessarily learns `IP ↔ node id` for as long as it is moving your bytes, and the software keeps none of it. A relay run by someone else is theirs to configure, so run your own if that matters.
 
 ## Explicit non-goals (for honesty)
 

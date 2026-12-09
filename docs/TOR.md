@@ -293,7 +293,7 @@ Reasoning, in order of decisiveness:
    *"Optionally fully hidden (planned, not yet shipped) — an opt-in onion/proxy (Tor)
    mode."* On this evidence that is **not a plan we intend to keep**, and leaving it
    implies a roadmap item that won't land. Rewrite it to promise what we can deliver:
-   *never logged, never linked, and **run Haven behind a VPN or your own relay** if you
+   *built not to log, never linked, and **run Haven behind a VPN or your own relay** if you
    need your IP hidden from a node.* An honest downgrade beats a stale promise — this is
    the same "honest IP guarantees" discipline as D14.
 2. **Promote VPN + self-hosted relay** as the supported IP-privacy story, in-product where

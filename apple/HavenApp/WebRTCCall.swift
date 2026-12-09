@@ -615,9 +615,19 @@ extension WebRTCCall: RTCPeerConnectionDelegate {
 
 enum CallSignal {
     /// Encode an SDP as JSON `{ "t": "offer"|"answer", "sdp": "..." }`.
-    static func encodeSDP(_ sdp: RTCSessionDescription) -> Data {
+    /// `hairpinHalf` is this side's 32 random bytes for sealing relayed call media (HairpinMediaCrypto);
+    /// it travels only inside the sealed, signed signalling frame, as base64 under `hk`.
+    static func encodeSDP(_ sdp: RTCSessionDescription, hairpinHalf: Data? = nil) -> Data {
         let type = sdp.type == .offer ? "offer" : "answer"
-        return (try? JSONSerialization.data(withJSONObject: ["t": type, "sdp": sdp.sdp])) ?? Data()
+        var o = ["t": type, "sdp": sdp.sdp]
+        if let hairpinHalf { o["hk"] = hairpinHalf.base64EncodedString() }
+        return (try? JSONSerialization.data(withJSONObject: o)) ?? Data()
+    }
+    /// The peer's hairpin key half from an offer or answer, if it sent a well-formed one.
+    static func hairpinHalf(_ data: Data) -> Data? {
+        guard let o = try? JSONSerialization.jsonObject(with: data) as? [String: String],
+              let b64 = o["hk"], let d = Data(base64Encoded: b64) else { return nil }
+        return HairpinMediaCrypto.validHalf(d)
     }
     static func decodeSDP(_ data: Data) -> RTCSessionDescription? {
         guard let o = try? JSONSerialization.jsonObject(with: data) as? [String: String],

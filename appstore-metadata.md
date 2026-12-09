@@ -9,14 +9,14 @@ Haven Private Circles
 Private, encrypted circles
 
 ## description
-Haven is a private social network for the people who actually matter. No ads. No tracking. No algorithm deciding what you see. No company server holding your memories.
+Haven is a private social network for the people who actually matter. No ads. No tracking. No algorithm deciding what you see. No server of ours holding your memories.
 
 Everything you share is end-to-end encrypted with hybrid post-quantum cryptography and travels between your devices over the internet — directly, or through a relay that can't read it — or over Bluetooth and Wi‑Fi when you're together offline. Even we can't read it.
 
 • Private circles — share with family and close friends in separate, invite‑only circles, and always see exactly who a post will reach
 • Posts, photos, videos & stories — with a modern camera, easy captions, and a song
 • Direct & group messages — with sender names, timestamps, and delivery checks, plus scheduled and screenshot‑protected secret messages
-• Group voice & video calls — 1:1 and group, with screen sharing, peer‑to‑peer, no call server in the middle
+• Group voice & video calls — 1:1 and group, with screen sharing, peer‑to‑peer and end‑to‑end encrypted, with no call server of ours in the middle
 • All your devices in sync — start on iPhone, pick up on iPad or Mac; your posts and messages follow you
 • Disappearing posts — you decide how long things stick around
 • Nearby sharing — works with no internet at all, phone to phone
@@ -24,7 +24,7 @@ Everything you share is end-to-end encrypted with hybrid post-quantum cryptograp
 • Stays out of your way — big transfers wait while you're on a call, or when your device is hot or in Low Power Mode
 • No account, no phone number, no email — your identity lives only on your device
 
-Haven is a stronghold for the people you love. It's built so that no one — not advertisers, not data brokers, not even the people who made it — can get between you and your circle.
+Haven is a stronghold for the people you love. Everything is end-to-end encrypted between your devices, so advertisers, data brokers and even the people who made it have no way into your circle's content.
 
 ## keywords
 private,encrypted,family,friends,circle,secure,messaging,offline,stories,calls,no ads,quantum
@@ -74,13 +74,13 @@ SECURITY RELEASE (2.3.2): this update hardens Haven after our own security revie
 
 Earlier in 2.3.x: the reaction picker offers every Unicode emoji; members can add custom emoji and paste GIFs (user content inside private circles, covered by the existing Report, hide, remove-member and block controls described below). Haven contacts no GIF or emoji service: images come only from the system keyboard, the photo library or other members, end-to-end encrypted.
 
-Haven is a serverless, peer-to-peer, end-to-end encrypted social app for small private circles. There is no central server and no login.
+Haven is a peer-to-peer, end-to-end encrypted social app for small private circles. There is no central server and no login.
 
 HOW TO EXERCISE IT
 First launch creates a local identity (no account, phone or email). Content is shared only between devices that added each other, so use two devices: on device A tap Connect → "Invite a friend" to show a QR/invite link; on device B choose Connect → scan the QR (or open the link). Posts, photos, stories, direct messages and voice calls then travel device-to-device, over the internet or over Bluetooth/Wi-Fi when nearby and offline. One device can still browse the UI.
 
 USER-GENERATED CONTENT & SAFETY (Guideline 1.2)
-All content is end-to-end encrypted between members of a private, invite-only circle, on-device, before it leaves. The developer operates no server that can see content and logs nothing, so server-side content scanning is not possible. The app ships user REPORTING: a member can report another member, which files a circle-scoped report visible to that circle and sends the developer a content-free, signed notice carrying only the reported identity key, the action and an offense category. A user approves every person who joins (nothing arrives from strangers) and can BLOCK a member and REMOVE them from a circle at any time. Removal is cryptographically enforced: a removed member is excluded from the circle's new encryption epoch and cannot decrypt anything posted afterward.
+All content is end-to-end encrypted between members of a private, invite-only circle, on-device, before it leaves. The developer operates no server that can see content, so server-side content scanning is not possible. The app ships user REPORTING: a member can report another member, which files a circle-scoped report visible to that circle and sends the developer a content-free, signed notice carrying only the reported identity key, the action and an offense category. A user approves every person who joins (nothing arrives from strangers) and can BLOCK a member and REMOVE them from a circle at any time. Removal is cryptographically enforced: a removed member is excluded from the circle's new encryption epoch and cannot decrypt anything posted afterward.
 
 ENCRYPTION / EXPORT COMPLIANCE
 Haven uses only standard, published cryptographic algorithms (X25519 + ML-KEM-768 key exchange, Ed25519 + ML-DSA signatures, AES-256-GCM, HKDF-SHA256), no proprietary cryptography. Info.plist sets ITSAppUsesNonExemptEncryption = NO; the app qualifies for the standard exemption and no French declaration applies.

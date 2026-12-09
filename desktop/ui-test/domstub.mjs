@@ -405,7 +405,7 @@ export async function loadApp({ backend = {}, lang = 'en-US', ua = 'Mozilla/5.0 
   sandbox.alert = (m) => { dialogs.push(['alert', m]); };
   sandbox.prompt = (m) => { dialogs.push(['prompt', m]); return sandbox.__prompt ?? null; };
   sandbox.open = () => null; sandbox.scrollTo = () => {}; sandbox.getSelection = () => ({ removeAllRanges() {}, toString: () => '' });
-  sandbox.crypto = { getRandomValues: (a) => { for (let i = 0; i < a.length; i++) a[i] = (i * 31 + 7) & 255; return a; }, randomUUID: () => '00000000-0000-4000-8000-000000000000', subtle: {} };
+  sandbox.crypto = { getRandomValues: (a) => { for (let i = 0; i < a.length; i++) a[i] = (i * 31 + 7) & 255; return a; }, randomUUID: () => '00000000-0000-4000-8000-000000000000', subtle: globalThis.crypto.subtle };
   const ctx = vm.createContext(sandbox);
   sandbox.window = ctx; sandbox.self = ctx; sandbox.globalThis = ctx; sandbox.parent = ctx;
 

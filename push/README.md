@@ -108,3 +108,36 @@ next time its owner opens Haven with the switch on.
 1. In the worker: a coarse token bucket for the whole endpoint (burst 20, then one per two minutes) and one per reported subject (burst 3, then one per hour). Over the limit the answer is the same `{ok:true}` as success, nothing is written.
 2. In the worker, in memory only: a per-isolate source cap (6 per minute) that is discarded with the isolate.
 3. At the Cloudflare edge: `cloudflare-flag-ratelimit.json` is a ready-made rate-limiting ruleset (POST `/flag`, 3 per 10 s per source). The owner applies it in the dashboard (Security, WAF, Rate limiting rules) or through the Rulesets API; this repository never calls Cloudflare. Optionally also bind `FLAG_LIMITER` (see `wrangler.toml`).
+
+## What the worker stores, and for how long
+
+The worker is a serverless function with one key-value store. It holds nothing else.
+
+| Record | Contents | Lifetime |
+|---|---|---|
+| `<node id>` | the account's push tokens (APNs, FCM, Web Push endpoint), platform, sandbox flag, up to 10 per account; for browsers, the ids of revoked browsers (up to 64) | until the push service reports the token dead (APNs 410, FCM unregistered, Web Push 404/410), or the app unregisters it. Browser registrations also lapse after 30 days unless the browser renews them. Not given an age limit otherwise, see below. |
+| `voip:<node id>` | PushKit tokens, up to 5 per account | until APNs reports them dead |
+| `owner:<node id>` | one APNs token, for the twice-daily "re-mint your mailbox links" nudge | until APNs reports it dead |
+| `ledger:<time>:<tag>` | one report: the reported node id, the word "report", a category of at most 64 characters | **90 days**, then it is deleted |
+
+Node ids are public keys. Nothing here carries an address, an email, a name or message content, and no
+source address is stored on any route. Tokens and node ids go to one place only: Apple's push service
+or Google's, as needed to deliver the doorbell to that device. The worker is not told what a
+notification is about; the sealed payload it forwards is unreadable to it.
+
+### Report ledger expiry (90 days)
+
+- Every row is written with a 90-day `expirationTtl`, so the store drops it by itself.
+- The twice-daily cron also runs `purgeLedger`: it deletes any `ledger:` row whose own timestamp is
+  older than 90 days or unreadable. That removes rows written before the TTL existed. It reads key
+  names only and runs even when push credentials are not configured.
+- The row holds no reporter, no address and no content. It is useful to an authority only if they
+  already hold the matching node id.
+
+### Token registry hygiene
+
+The registry has no blanket age limit on purpose. The worker writes a registration only when it
+changes (the free tier allows 1,000 writes a day, and every launch re-registers), so a store-level
+expiry would silently drop devices that are in daily use. Stale tokens leave through the push
+services' own dead-token answers, the 10-per-account cap and, for browsers, the account's revoke notice. A future
+change that wants an age limit must first make clients' renewals refresh the stored record.

@@ -285,6 +285,10 @@ final class CallManager: NSObject, ObservableObject {
         let call: WebRTCCall
         var remoteDescriptionSet = false
         var pendingCandidates: [RTCIceCandidate] = []
+        /// Our random half of this pair's hairpin media key, and the peer's once its offer or answer
+        /// arrives. The first one received is kept: a later frame cannot swap the key mid-call.
+        let hairpinHalf = HairpinMediaCrypto.randomHalf()
+        var peerHairpinHalf: Data?
         init(hex: String, call: WebRTCCall) { self.hex = hex; self.call = call }
     }
 
@@ -1100,11 +1104,13 @@ final class CallManager: NSObject, ObservableObject {
         if sessionId.hasPrefix("push:"), !sid.isEmpty { sessionId = sid }
         if !mediaStarted { startMesh() }
         guard let peer = peerConn(for: from), let sdp = CallSignal.decodeSDP(json) else { return }
+        if peer.peerHairpinHalf == nil { peer.peerHairpinHalf = CallSignal.hairpinHalf(json) }
         peer.call.setRemoteOfferAndAnswer(sdp)   // flushes candidates via onRemoteReady
     }
     func handleAnswer(_ payload: Data) {
         guard let (from, sid, json) = parseSignal(payload), validSession(sid), roster.contains(from),
               let peer = peers[from], let sdp = CallSignal.decodeSDP(json) else { return }
+        if peer.peerHairpinHalf == nil { peer.peerHairpinHalf = CallSignal.hairpinHalf(json) }
         peer.call.setRemoteAnswer(sdp)
     }
     func handleIce(_ payload: Data) {
@@ -1288,13 +1294,14 @@ final class CallManager: NSObject, ObservableObject {
         let conn = PeerConn(hex: peer, call: c)
         // Sync the new connection to the current call state (mic/video).
         if muted { c.setMicEnabled(false) }
+        let hairpinHalf = conn.hairpinHalf
         c.onLocalSDP = { [weak self] sdp in
             Task { @MainActor in
                 guard let self else { return }
                 let type: UInt8 = sdp.type == .offer ? 16 : 17
                 var f = Data(self.myHex.utf8)
                 CallManager.lpAppend(&f, Data(self.sessionId.utf8))
-                f.append(CallSignal.encodeSDP(sdp))
+                f.append(CallSignal.encodeSDP(sdp, hairpinHalf: hairpinHalf))
                 FeedStore.shared.sendCallFrame(type, f, to: peer)
             }
         }
@@ -1475,8 +1482,11 @@ final class CallManager: NSObject, ObservableObject {
         // re-fires this through its own failure arm if the relay is really needed.
         guard !ringing else { return }
         guard !hairpinPeers.contains(peer) else { return }
+        guard let conn = peers[peer] else { return }
         CallMediaBridge.shared.activate(remote: peer, sessionId: sessionId,
-                                        me: myHex, localVideoTrack: localVideoTrack)
+                                        me: myHex, localVideoTrack: localVideoTrack,
+                                        keyHalves: (conn.hairpinHalf, conn.peerHairpinHalf))
+        guard CallMediaBridge.shared.activePeers.contains(peer) else { return }   // no key from the peer: no relay
         hairpinPeers.insert(peer)
         connecting = false; inCall = true
         CallTones.shared.stop()

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="web/assets/og-image.jpg" alt="Haven — a private home for your people. End-to-end encrypted, no servers, no ads. On iPhone, iPad, Mac, Android, Windows, and Linux." width="900" />
+  <img src="web/assets/og-image.jpg" alt="Haven — a private home for your people. End-to-end encrypted, no ads, no Haven-operated server holding your content. On iPhone, iPad, Mac, Android, Windows, and Linux." width="900" />
 </p>
 
 # Haven
@@ -17,22 +17,24 @@ friends and family. **No central server holds your content. No phone number or
 email. No tracking. No ads. No doomscroll.**
 
 Think iMessage + Apple Photos + Apple Music as a private social network — without the
-ads, the surveillance, or the infinite feed. The maker runs no servers and pays
-nothing monthly; your media rides on a Haven relay you (or a friend) run, your own
+ads, the surveillance, or the infinite feed. There is no Haven-operated server you have to trust, and it costs the maker almost nothing to run (a static site and a small push function, described below); your media rides on a Haven relay you (or a friend) run, your own
 S3-compatible bucket, or a direct peer-to-peer link.
 
 ## What makes it different
 
-- **No surveillance, zero operator cost.** There is no server that ever sees your
-  plaintext or any personal data — and nothing the maker has to pay for monthly.
+- **No surveillance, near-zero operator cost.** No server of ours ever sees your plaintext.
+  The only thing we run is a small serverless function that delivers push notifications; it
+  stores anonymous identifiers (a node id mapped to a device push token), never content, and
+  shares them with no one except Apple's and Google's push services, which are needed to ring
+  your device. The rest is relays run by people in your circle, or you, which are built not to keep logs.
   Media rides on a Haven relay you run (any official app, or the tiny `haven-relay` on a
   Pi/server) or your own S3-compatible bucket (S3/R2/B2) — nothing else, nothing of ours.
   Peer connections use free, swappable, community/public relays only as a last-resort
   encrypted pipe. The app is **free** — no ads, no tracking, no subscription, no in-app
   purchases — so bring your friends and build your circles. It stays free of ads because
-  there are no servers to pay for, and because the people who find it valuable
+  there is almost nothing to pay for, and because the people who find it valuable
   [fund development directly](https://wemiller.com/support/).
-- **Quantum-safe by default.** Every content key is derived from a *hybrid* of
+- **Post-quantum hybrid by default.** Every content key is derived from a *hybrid* of
   classical (X25519) and post-quantum (ML-KEM-768) key exchange, and every signature
   is hybrid Ed25519 + ML-DSA-65 — so stored ciphertext is protected against
   "harvest-now, decrypt-later" attacks.
@@ -42,7 +44,7 @@ S3-compatible bucket, or a direct peer-to-peer link.
   *and* your account-state channel — not just advisorily. The seed concentrates on one
   primary device plus your encrypted iCloud-Keychain escrow. This rolls out **per-circle,
   automatically, as everyone updates** (see [Status](#status)).
-- **No PII.** An account is just a keypair generated on-device. You're reachable
+- **No phone number, no email.** An account is just a keypair generated on-device. You're reachable
   by a permanent link or QR — no phone, no email, ever.
 - **Local-first transport.** Traffic prefers Bluetooth, then local/peer-to-peer
   WiFi, and only falls back to a relay when there's no closer path.
@@ -123,7 +125,7 @@ nearby Bluetooth/Wi-Fi mesh daily. Done so far:
   that falls behind reverts its circles to that legacy path within one sync — no one is ever
   stranded, and it only ever changes *which key* seals content, never *whether* content is
   encrypted. Its audit to date is
-  an **internal**, AI-driven adversarial code review — 0 critical / 0 high — a
+  an **internal**, AI-driven adversarial code review — no critical or high findings in our latest security audit (<!-- claim:auditDate -->date set at release<!-- /claim -->) — a
   strong first pass, **not** a formal external audit. There is **no paid external audit, and none is
   planned** — Haven is free and unfunded. Independent review is welcome from anyone: report findings
   privately to <apps@wemiller.com> and they will be fixed before disclosure, with credit by name to

@@ -682,6 +682,8 @@ targets:
       - path: HavenApp/DeviceKeyMirror.swift
       - path: HavenApp/SpotlightPolicy.swift
       - path: HavenApp/TurnCredentialPolicy.swift
+      # Sealing of relayed call media between the two peers. CryptoKit only.
+      - path: HavenApp/HairpinMediaCrypto.swift
       - path: HavenLogicTests
     settings:
       base:

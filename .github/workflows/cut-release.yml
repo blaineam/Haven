@@ -35,6 +35,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }
+      - name: Claims guard (the audit date must be current)
+        if: ${{ inputs.rc == '' }}
+        run: node Scripts/check-claims.mjs --release
       - name: Validate + stamp + tag
         id: cut
         env:

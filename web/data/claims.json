@@ -1,0 +1,5 @@
+{
+  "_about": "The one source for claims that carry a date. Scripts/stamp-audit-date.sh <YYYY-MM-DD> rewrites auditDate here and the baked-in English copies; the release gate (node Scripts/check-claims.mjs --release) refuses an empty or stale date.",
+  "auditDate": "",
+  "auditReportUrl": "https://github.com/blaineam/Haven/blob/main/docs/SECURITY.md#security-review"
+}

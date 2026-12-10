@@ -167,6 +167,7 @@ function stage() {
   const items = [
     [join(ROOT, 'Scripts'), 'repo/Scripts'],
     [join(ROOT, 'android/app/src/main/AndroidManifest.xml'), 'repo/android/app/src/main/AndroidManifest.xml'],
+    [join(ROOT, 'android/app/src/main/java/com/blaineam/haven/core/TermsPolicy.kt'), 'repo/android/app/src/main/java/com/blaineam/haven/core/TermsPolicy.kt'],   // the terms step reads the current version
     [DESK, 'repo/desktop/src-tauri/target/qa/haven-desktop'],
     [RELAY, 'repo/core/target/debug/haven-relay'],
     [IOS_APP, 'ios/Haven.app'],

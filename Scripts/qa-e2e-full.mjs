@@ -53,7 +53,7 @@ const RUN_NONCE = Date.now();   // per-run fixture salt — see the satellite la
 const REPORT = [];
 const PERF = [];
 const HISTORY = join(ROOT, 'build', 'e2e-history.jsonl');
-const STEPS = (process.env.E2E_STEPS || 'newfriend,profile,circle,post,story,file,music,dm,relayfirst,progress,audience,call,screenshare,callgate,react,comment,emoji,media,satellite,launch,responsive,invite_offline,relayhistory,multirelay').split(',');
+const STEPS = (process.env.E2E_STEPS || 'newfriend,profile,circle,post,story,file,music,dm,relayfirst,progress,audience,call,screenshare,callgate,react,comment,emoji,media,satellite,launch,responsive,invite_offline,relayhistory,multirelay,terms').split(',');
 
 // Convergence budgets (ms). Generous but bounded; tune via env.
 // One active-cadence mailbox poll is ~30-45s; a budget must cover a full poll plus
@@ -1714,6 +1714,94 @@ async function main() {
   }
 
   // ── launch: cold start → first feed, and catch-up after being dead ─────────────────────────────
+  // ── terms (Android): the gate as a user meets it, then the licenses screen ──────────────────────
+  //
+  // The fleet device is pre-agreed (QaDriver) so its node runs; this step undoes that on purpose and
+  // walks the real path: a first run shows the gate and the node does not start behind it; the back
+  // key does not get past it; agreeing opens the app and starts the node and stores the current
+  // version; an older stored version brings the gate back; and About ▸ Open source licenses opens.
+  // Everything is driven through uiautomator and the app's own prefs file (run-as), never an app hook.
+  async function stepTerms() {
+    if (!devices.android) { score('terms: android leg present', false, 'no android device'); return; }
+    const PREFS = 'shared_prefs/haven.terms.xml';
+    const current = Number((readFileSync(join(ROOT, 'android/app/src/main/java/com/blaineam/haven/core/TermsPolicy.kt'), 'utf8')
+      .match(/CURRENT_VERSION\s*=\s*(\d+)/) || [])[1]);
+    if (!current) { score('terms: current version readable from TermsPolicy.kt', false); return; }
+    const runAsSh = (cmd) => shOk('adb', ['shell', `run-as ${AND_PKG} sh -c '${cmd}'`]);
+    const storedVersion = () => {
+      const x = String(shOk('adb', ['exec-out', `run-as ${AND_PKG} cat ${PREFS} 2>/dev/null`]) || '');
+      const m = x.match(/name="accepted_version"\s+value="(\d+)"/);
+      return m ? Number(m[1]) : 0;
+    };
+    const putVersion = (v) => {
+      const f = join(OUT, 'terms-prefs.xml');
+      writeFileSync(f, `<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n    <int name="accepted_version" value="${v}" />\n</map>\n`);
+      shOk('adb', ['push', f, '/data/local/tmp/haven-terms.xml']);
+      runAsSh(`mkdir -p shared_prefs && cat /data/local/tmp/haven-terms.xml > ${PREFS}`);
+    };
+    let mark = 0;
+    const launch = () => {
+      shOk('adb', ['shell', 'am', 'force-stop', AND_PKG]);
+      shOk('adb', ['shell', 'log', '-t', 'QATERMS', `mark-${++mark}`]);
+      shOk('adb', ['shell', 'am', 'start', '-n', `${AND_PKG}/.MainActivity`]);
+    };
+    const nodeStartedSinceMark = () => {
+      const t = String(shOk('adb', ['logcat', '-d', '-v', 'brief', '-s', 'QATERMS:I', 'HavenNet:I']) || '');
+      const i = t.lastIndexOf(`mark-${mark}`);
+      return i >= 0 && t.slice(i).includes('node started');
+    };
+    const gateNodes = async (want, ms = 30_000) => {
+      const t0 = Date.now();
+      while (Date.now() - t0 < ms) {
+        const n = uiNodes();
+        if (!!findNode(n, /^I agree$/) === want) return n;
+        await sleep(1000);
+      }
+      return null;
+    };
+    const agree = async () => { const n = await gateNodes(true); const b = n && findNode(n, /^I agree$/); if (b) tap(b); return !!b; };
+
+    // 1. first run: no stored agreement
+    runAsSh(`rm -f ${PREFS}`);
+    launch();
+    const first = await gateNodes(true);
+    score('terms [android]: a first run shows the gate', !!first, first ? '' : 'no "I agree" button after 30s');
+    await sleep(8000);
+    score('terms [android]: the node does not start behind the gate', !nodeStartedSinceMark(), 'node started while the gate was up');
+    // 2. the back key does not get past it
+    shOk('adb', ['shell', 'input', 'keyevent', 'KEYCODE_BACK']);
+    await sleep(1500);
+    launch();
+    score('terms [android]: back then relaunch still shows the gate', !!(await gateNodes(true)), storedVersion() === 0 ? '' : `stored=${storedVersion()}`);
+    score('terms [android]: nothing was stored without agreeing', storedVersion() === 0, `stored=${storedVersion()}`);
+    // 3. agree
+    score('terms [android]: "I agree" is tappable', await agree());
+    score('terms [android]: agreeing opens the app', !!(await gateNodes(false, 30_000)));
+    let started = false;
+    for (let i = 0; i < 60 && !(started = nodeStartedSinceMark()); i++) await sleep(1000);
+    score('terms [android]: agreeing starts the node', started);
+    score(`terms [android]: the current version (${current}) is stored`, storedVersion() === current, `stored=${storedVersion()}`);
+    // 4. an older stored version asks again
+    putVersion(current - 1);
+    launch();
+    score('terms [android]: after a version bump the gate returns', !!(await gateNodes(true)), `stored=${storedVersion()}`);
+    score('terms [android]: the bump keeps the node off until agreed', !nodeStartedSinceMark() || false, 'node started behind the re-shown gate');
+    score('terms [android]: agreeing again stores the new version', (await agree()) && !!(await gateNodes(false)) && storedVersion() === current, `stored=${storedVersion()}`);
+    // 5. About ▸ Open source licenses
+    let nodes = uiNodes();
+    const you = findNode(nodes, /^You$/);
+    if (you) { tap(you); await sleep(1500); nodes = uiNodes(); }
+    const gear = findNode(nodes, /^Settings$/);
+    if (gear) { tap(gear); await sleep(1500); nodes = uiNodes(); }
+    const about = findNode(nodes, /^About$/);
+    if (about) { tap(about); await sleep(1500); nodes = uiNodes(); }
+    const lic = nodes.some((n) => /open-source software|Open source licenses/i.test(`${n.text} ${n.desc}`));
+    score('terms [android]: About ▸ Open source licenses opens', !!(you && gear && about && lic),
+      `you=${!!you} settings=${!!gear} about=${!!about} licenses=${lic}`);
+    shOk('adb', ['shell', 'input', 'keyevent', 'KEYCODE_BACK']);
+    shOk('adb', ['shell', 'input', 'keyevent', 'KEYCODE_BACK']);
+  }
+
   async function stepLaunch() {
     const shared = await ensureSharedCircle();
     const ios = devices.ios, stub = devices.stub;
@@ -3413,6 +3501,11 @@ async function main() {
     try { await stepMultiRelay(); }
     catch (e) { score('multirelay: step ran to completion', false, String(e?.stack || e).split('\n').slice(0, 3).join(' | ')); }
     finally { for (const name of [...MR.procs.keys()]) await mrStopRelay(name); mrKillAll(); }
+  }
+
+  if (STEPS.includes('terms')) {
+    try { await stepTerms(); }
+    catch (e) { score('terms: step ran to completion', false, String(e?.stack || e).split('\n').slice(0, 3).join(' | ')); }
   }
 
   finish();

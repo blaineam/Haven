@@ -52,7 +52,14 @@ test('the Android fleet device agrees the terms gate and the harness insists the
   const qa = readFileSync(join(ROOT, 'android/app/src/main/java/com/blaineam/haven/core/QaDriver.kt'), 'utf8');
   const adopt = qa.slice(qa.indexOf('fun adoptSeedIfPresent'), qa.indexOf('fun start(context'));
   assert.match(adopt, /TermsGateState\.get\(context\)\.accept\(\)/, 'a seed-adopted fleet device has agreed');
-  assert.match(adopt, /BuildConfig\.DEBUG/, 'debug builds only');
+  const guard = adopt.indexOf('if (!BuildConfig.DEBUG) return');
+  assert.ok(guard >= 0, 'debug builds only');
+  assert.ok(guard < adopt.indexOf('TermsGateState.get(context).accept()'), 'the debug return comes before the accept');
+  // Nothing else may accept the gate on the user's behalf outside the user's own tap: the only callers of
+  // accept() in main sources are the gate's button and this QA path.
+  const { stdout } = spawnSync('grep', ['-rn', '--include=*.kt', '\\.accept()', join(ROOT, 'android/app/src/main/java')], { encoding: 'utf8' });
+  const callers = stdout.split('\n').filter((l) => l.includes('TermsGateState') || /state\.accept\(\)/.test(l));
+  assert.deepEqual(callers.map((l) => l.split(':')[0].split('/').pop()).sort(), ['QaDriver.kt', 'TermsGate.kt'], stdout);
   const boot = readFileSync(join(ROOT, 'Scripts/qa-e2e-bootstrap.sh'), 'utf8');
   assert.match(boot, /node started/, 'bootstrap waits for the android node');
   assert.match(boot, /FATAL: android never started its node/, 'and fails loudly when it does not');

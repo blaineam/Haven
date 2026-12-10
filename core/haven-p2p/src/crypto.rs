@@ -132,11 +132,11 @@ fn kem_transcript(eph_x_pub: &[u8], pq_ct: &[u8], recip_kem_x: &[u8], recip_kem_
 /// AES-256-GCM seal. A random 12-byte nonce is generated and prepended to the
 /// ciphertext: output = nonce(12) ‖ ciphertext ‖ tag(16).
 pub fn seal(key: &[u8; 32], plaintext: &[u8]) -> Vec<u8> {
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key));
+    let cipher = Aes256Gcm::new(&Key::<Aes256Gcm>::from(*key));
     let mut nonce = [0u8; 12];
     OsRng.fill_bytes(&mut nonce);
     let ct = cipher
-        .encrypt(Nonce::from_slice(&nonce), plaintext)
+        .encrypt(&Nonce::from(nonce), plaintext)
         .expect("AES-GCM encryption is infallible for valid keys");
     let mut out = Vec::with_capacity(12 + ct.len());
     out.extend_from_slice(&nonce);
@@ -159,9 +159,9 @@ pub fn seal_reproducible(key: &[u8; 32], plaintext: &[u8]) -> Vec<u8> {
     h.update(b"haven-derived-nonce-v1");
     h.update(key);
     let nonce: [u8; 12] = h.finalize().as_bytes()[..12].try_into().expect("12 bytes");
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key));
+    let cipher = Aes256Gcm::new(&Key::<Aes256Gcm>::from(*key));
     let ct = cipher
-        .encrypt(Nonce::from_slice(&nonce), plaintext)
+        .encrypt(&Nonce::from(nonce), plaintext)
         .expect("AES-GCM encryption is infallible for valid keys");
     let mut out = Vec::with_capacity(12 + ct.len());
     out.extend_from_slice(&nonce);
@@ -175,8 +175,8 @@ pub fn open(key: &[u8; 32], sealed: &[u8]) -> Result<Vec<u8>> {
         return Err(CoreError::Crypto("sealed payload too short"));
     }
     let (nonce, ct) = sealed.split_at(12);
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key));
+    let cipher = Aes256Gcm::new(&Key::<Aes256Gcm>::from(*key));
     cipher
-        .decrypt(Nonce::from_slice(nonce), ct)
+        .decrypt(&Nonce::try_from(nonce).expect("12-byte nonce"), ct)
         .map_err(|_| CoreError::Crypto("AEAD open failed (tampered or wrong key)"))
 }

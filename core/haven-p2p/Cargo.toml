@@ -8,7 +8,7 @@ license = "AGPL-3.0-or-later"
 [dependencies]
 # Classical primitives
 ed25519-dalek = { version = "3", features = ["rand_core"] }
-x25519-dalek = { version = "2", features = ["static_secrets"] }
+x25519-dalek = { version = "3", features = ["static_secrets"] }
 
 # Post-quantum primitives (RustCrypto, FIPS 203/204)
 ml-kem = "0.2"

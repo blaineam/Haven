@@ -243,6 +243,16 @@ for i in $(seq 1 30); do kill -0 $ap 2>/dev/null || break; sleep 1; done
 kill $ap 2>/dev/null
 ${ANDROID ? 'adb start-server >/dev/null 2>&1; for i in $(seq 1 30); do adb devices | grep -q "^$ANDROID_SERIAL[[:space:]]*device" && break; sleep 1; done' : ''}
 # Reinstalling the app is not a clean start here: old relays came back from state that outlived it.
+# The fleet's own simulator. The generic "iPhone 17 Pro" is shared with every other lane that uses this
+# guest by name: on 2026-12-10 another lane's xcodebuild shut it down mid-sweep, the iOS leg exited and
+# the audience, call and ring steps read as product failures. A device only Haven uses cannot be taken.
+dev="Haven E2E iPhone 17 Pro"
+udid="$(xcrun simctl list devices available | grep -F "$dev (" | grep -oE '[A-F0-9-]{36}' | head -1)"
+if [ -z "$udid" ]; then
+  rt="$(xcrun simctl list runtimes available | grep -oE 'com.apple.CoreSimulator.SimRuntime.iOS-[0-9-]+' | tail -1)"
+  udid="$(xcrun simctl create "$dev" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro "$rt")"
+fi
+[ -n "$udid" ] && export HAVEN_E2E_SIM_UDID="$udid"
 source Scripts/lib/haven-sim.sh
 sim="$(haven_sim_udid)" && [ -n "$sim" ] && { xcrun simctl shutdown "$sim" 2>/dev/null; xcrun simctl erase "$sim"; }
 # Calls need a microphone. macOS asks Terminal for it once, on the guest's screen.

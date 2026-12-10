@@ -5256,13 +5256,21 @@ impl Engine {
             let p = self.prefs.lock();
             p.relay_entries.iter().filter(|(_, e)| !e.http_urls.is_empty() && !e.http_token.is_empty()).map(|(h, _)| h.clone()).collect()
         };
+        log::info!("relay emoji refresh: force={force} relays={}", relays.len());
         for relay in relays {
             // A relay that cannot be reached says nothing about its packs: change nothing.
-            let Some(index) = self.http_get_from_relay(&relay, "haven/emoji/index").await else { continue };
+            let Some(index) = self.http_get_from_relay(&relay, "haven/emoji/index").await else {
+                log::info!("relay emoji refresh: {} gave no index (unreachable, parked, refused or empty)", &relay[..relay.len().min(8)]);
+                continue;
+            };
             let ids = crate::relayemoji::parse_index(&index);
+            log::info!("relay emoji refresh: {} lists {} pack(s)", &relay[..relay.len().min(8)], ids.len());
             crate::emojitext::with_relay_cache(&root, |s| s.cache.index_seen(&relay, &ids));
             for id in ids {
-                let Some(bytes) = self.http_get_from_relay(&relay, &format!("haven/emoji/{id}")).await else { continue };
+                let Some(bytes) = self.http_get_from_relay(&relay, &format!("haven/emoji/{id}")).await else {
+                    log::info!("relay emoji refresh: {} manifest {id} not fetched", &relay[..relay.len().min(8)]);
+                    continue;
+                };
                 let r = {
                     let mut p = self.prefs.lock();
                     let r = crate::emojitext::with_relay_cache(&root, |s| s.cache.offer(&relay, &id, &bytes, &mut p.relay_emoji_pins));

@@ -2379,6 +2379,16 @@ async function main() {
         cli(['rm', nRX]); cli(['rm', nRA]);
         await refresh();
         await convergeAll(devs, (j) => entryGone(j, packId, nRA, RA.node) && entryGone(j, packId, nRX, RA.node) && !entryGone(j, packId, nR, RA.node), BUDGET.mediaEvent, 'relay emoji: operator removal reaches every client');
+        // DIAGNOSTIC ONLY (the scores above stand): for a client that missed it, what it holds and whether a
+        // SECOND refresh brings it — a transient (url backoff) versus a stuck pack.
+        for (const n of devs) {
+          const j0 = await freshDump(devices[n]);
+          if (entryGone(j0, packId, nRA, RA.node) && entryGone(j0, packId, nRX, RA.node)) continue;
+          log(`relay emoji DIAG [${n}] holds ${JSON.stringify(relayPackOf(j0, packId, RA.node))?.slice(0, 400)}`);
+          await op(devices[n], { op: 'relay_emoji_refresh' }, 1500);
+          const ms2 = await converge(devices[n], (j) => entryGone(j, packId, nRA, RA.node) && entryGone(j, packId, nRX, RA.node), 45_000);
+          log(`relay emoji DIAG [${n}] after a second refresh: ${ms2 < 0 ? 'STILL holds them' : 'gone in ' + ms2 + 'ms'}`);
+        }
         // An operator's pack stays on the operator's relay: give the mesh a full pass, then look at the
         // siblings' stores (a copy there would freeze at one revision and outlive the operator's removals).
         await sleep(20_000);
@@ -2512,10 +2522,11 @@ async function main() {
     }
     score('multirelay: nothing the stranger PUT reached any store',
       ![...storeKeys.ra(), ...storeKeys.rc(), ...storeKeys.rb()].some((k) => k.includes('qa-stranger-')));
+    let lastProbeErr = '';
     const devProbe = async (dev, relay, method, key, body = '') => {
       await op(dev, { op: 'relay_probe', relay, method, key, body }, 1000);
       let st = 0;
-      await converge(dev, (j) => j.relay_probe?.key === key && j.relay_probe?.method === method && !j.relay_probe?.pending && (st = j.relay_probe.status) !== 0, 30_000);
+      await converge(dev, (j) => { const rp = j.relay_probe; if (rp?.key === key && rp?.method === method && !rp?.pending) lastProbeErr = rp.error || ''; return rp?.key === key && rp?.method === method && !rp?.pending && (st = rp.status) !== 0; }, 30_000);
       return st;
     };
     const ownKey = `haven/self/${A}/qa/probe-${RUN_NONCE}`;
@@ -2531,7 +2542,7 @@ async function main() {
     let pre = 0;
     const tE = Date.now();
     while (Date.now() - tE < MRB.enroll && (pre = await revokeProbe()) !== 200) await sleep(3000);
-    score('multirelay: B was enrolled on R_A for C_R before the removal', pre === 200, `LIST → ${pre}`);
+    score('multirelay: B was enrolled on R_A for C_R before the removal', pre === 200, `LIST → ${pre}${lastProbeErr ? ' (' + lastProbeErr + ')' : ''}`);
     if (pre === 200) {
       await op(ios, { op: 'remove_member', circle_id: cR, dm_to: B }, 2000);
       const tRm = Date.now();

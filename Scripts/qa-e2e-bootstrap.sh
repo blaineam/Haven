@@ -617,6 +617,16 @@ elif command -v adb >/dev/null 2>&1; then
     and_qa_put "$SEED_FILE" qa-seed.txt || log "WARN: run-as seed stage failed — android may run unseeded"
     adb shell am start -n "$AND_PKG/.MainActivity" >/dev/null 2>&1 || true
     sleep 8
+    # The leg must get past the terms gate and start its node, or it only hears the relay when the
+    # periodic worker runs (minutes apart) and every receive step reads as a product failure.
+    for _ in $(seq 1 60); do
+      adb logcat -d -s HavenNet:I 2>/dev/null | grep -q "node started" && break
+      sleep 1
+    done
+    if ! adb logcat -d -s HavenNet:I 2>/dev/null | grep -q "node started"; then
+      log "FATAL: android never started its node within 60s — is it stuck on the terms gate or onboarding?"
+      exit 1
+    fi
     # Wire the stub relay through the qa driver (authoritative; prefs-file surgery
     # raced the app's own rewrites and left the leg silently relay-less).
     # 10.0.2.2 is the machine running the EMULATOR. When the fleet runs in a VM that is not the

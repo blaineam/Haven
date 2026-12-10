@@ -47,3 +47,13 @@ test('the guest runner creates and exports the fleet simulator before the first 
   assert.ok(make > 0 && exportPin > make, 'the device is created, then exported');
   assert.ok(firstPick > exportPin, 'the pin is exported before haven-sim.sh is used');
 });
+
+test('the Android fleet device agrees the terms gate and the harness insists the node starts', () => {
+  const qa = readFileSync(join(ROOT, 'android/app/src/main/java/com/blaineam/haven/core/QaDriver.kt'), 'utf8');
+  const adopt = qa.slice(qa.indexOf('fun adoptSeedIfPresent'), qa.indexOf('fun start(context'));
+  assert.match(adopt, /TermsGateState\.get\(context\)\.accept\(\)/, 'a seed-adopted fleet device has agreed');
+  assert.match(adopt, /BuildConfig\.DEBUG/, 'debug builds only');
+  const boot = readFileSync(join(ROOT, 'Scripts/qa-e2e-bootstrap.sh'), 'utf8');
+  assert.match(boot, /node started/, 'bootstrap waits for the android node');
+  assert.match(boot, /FATAL: android never started its node/, 'and fails loudly when it does not');
+});

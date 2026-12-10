@@ -99,6 +99,12 @@ object QaDriver {
         // restart the QA boot never does, which is why the emulator ran under a stray account).
         if (HavenCore.qaPreseed(context, text.removePrefix("haven-seed:"))) {
             profile.markOnboarded()   // profile name/emoji arrive via device sync, like the UI path
+            // The fleet device stands in for an installed, signed-in user, so the terms gate has been
+            // agreed too (desktop's qa_fleet does the same). Left shut, RootScreen never shows the app
+            // and never calls HavenNet.start(): no node, no mailbox heartbeat, and the leg only hears
+            // the relay when the periodic worker runs, minutes apart. DEBUG only, and only when a seed
+            // is adopted; the gate itself is exercised by its own tests.
+            TermsGateState.get(context).accept()
             Log.i(TAG, "qa-seed pre-seeded — joining the fleet account")
         } else {
             Log.w(TAG, "qa-seed present but not adopted (identity already exists or invalid)")

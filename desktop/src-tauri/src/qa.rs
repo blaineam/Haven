@@ -243,6 +243,21 @@ fn apply(engine: &Arc<Engine>, cmd: &Value) {
                 e.relay_emoji_refresh(true).await;
             });
         }
+        // Adopt a relay the way Settings ▸ Relays ▸ paste does (the owner typed it: their relay, their
+        // network), so an owner-added loopback/LAN relay gets its http door. Mirrors Android's
+        // `add_relay`; without it the e2e `relay emoji` step could never give the desktop R_A.
+        "add_relay" => {
+            let raw = match cmd.get("relay") {
+                Some(v) if v.is_object() => v.to_string(),
+                _ => field(cmd, "relay"),
+            };
+            if raw.trim().is_empty() {
+                log::warn!("qa-cmd add_relay: no relay");
+            } else {
+                let e = engine.clone();
+                haven_client::rt::block_on(async move { e.adopt_relay(raw).await });
+            }
+        }
         "story" => {
             // UI stories live in the default circle; an explicit circle_id overrides (spec).
             let circle = content_circle(engine, cmd);

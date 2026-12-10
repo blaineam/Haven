@@ -1788,16 +1788,31 @@ async function main() {
     score('terms [android]: the bump keeps the node off until agreed', !nodeStartedSinceMark() || false, 'node started behind the re-shown gate');
     score('terms [android]: agreeing again stores the new version', (await agree()) && !!(await gateNodes(false)) && storedVersion() === current, `stored=${storedVersion()}`);
     // 5. About ▸ Open source licenses
-    let nodes = uiNodes();
-    const you = findNode(nodes, /^You$/);
-    if (you) { tap(you); await sleep(1500); nodes = uiNodes(); }
-    const gear = findNode(nodes, /^Settings$/);
-    if (gear) { tap(gear); await sleep(1500); nodes = uiNodes(); }
-    const about = findNode(nodes, /^About$/);
-    if (about) { tap(about); await sleep(1500); nodes = uiNodes(); }
-    const lic = nodes.some((n) => /open-source software|Open source licenses/i.test(`${n.text} ${n.desc}`));
+    // The You tab is the bottom-most node called "You" (a feed row can say it too); each hop is polled,
+    // and the About row may sit below the fold, so it is scrolled for.
+    const waitNode = async (re, { scroll = false, ms = 12_000, pick = null } = {}) => {
+      const t0 = Date.now();
+      let n = [];
+      while (Date.now() - t0 < ms) {
+        n = uiNodes();
+        const hits = n.filter((x) => x.bounds && (re.test(x.text) || re.test(x.desc)));
+        const hit = pick ? pick(hits) : hits[0];
+        if (hit) return { hit, nodes: n };
+        if (scroll) shOk('adb', ['shell', 'input', 'swipe', '540', '1700', '540', '700', '300']);
+        await sleep(1000);
+      }
+      return { hit: null, nodes: n };
+    };
+    const lowest = (hits) => hits.sort((p, q) => q.bounds[1] - p.bounds[1])[0];
+    const you = (await waitNode(/^You$/, { pick: lowest })).hit;
+    if (you) tap(you);
+    const gear = (await waitNode(/^Settings$/)).hit;
+    if (gear) tap(gear);
+    const about = (await waitNode(/^About$/, { scroll: true })).hit;
+    if (about) tap(about);
+    const lic = (await waitNode(/open-source software|Open source licenses/i)).hit;
     score('terms [android]: About ▸ Open source licenses opens', !!(you && gear && about && lic),
-      `you=${!!you} settings=${!!gear} about=${!!about} licenses=${lic}`);
+      `you=${!!you} settings=${!!gear} about=${!!about} licenses=${!!lic}`);
     shOk('adb', ['shell', 'input', 'keyevent', 'KEYCODE_BACK']);
     shOk('adb', ['shell', 'input', 'keyevent', 'KEYCODE_BACK']);
   }

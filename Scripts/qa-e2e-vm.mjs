@@ -38,9 +38,9 @@ function remoteEmulatorHost() {
   try { return JSON.parse(readFileSync(join(homedir(), '.soren/vm.json'), 'utf8')).emulatorDocker || ''; } catch { return ''; }
 }
 const EMU_DOCKER = process.env.E2E_ANDROID === '0' ? '' : remoteEmulatorHost();
-// Console port N, adb N+1. Remote: 5600, clear of what a server runs (5580 was taken on the NAS and adb
+// Console port N, adb N+1. Remote: 5584 (adb only scans 5555-5585; 5580 was taken on the NAS and adb
 // then reports "offline"). Local: 5580, clear of other sessions' emulators.
-const EMU_PORT = Number(process.env.E2E_EMU_PORT) || (EMU_DOCKER ? 5600 : 5580);
+const EMU_PORT = Number(process.env.E2E_EMU_PORT) || (EMU_DOCKER ? 5584 : 5580);
 const EMU_SCRIPT = join(SHARED, 'hank/docker/android-emulator/emulator.sh');
 const SERIAL = `emulator-${EMU_PORT}`;
 const ANDROID_HOME = process.env.ANDROID_HOME || '/opt/homebrew/share/android-commandlinetools';

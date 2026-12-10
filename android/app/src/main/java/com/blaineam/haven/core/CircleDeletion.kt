@@ -28,6 +28,10 @@ object CircleDeletion {
 
     @Synchronized private fun load() {
         if (loaded) return
+        // Read before init() — the first composition can reach isDeleted (via HavenNet.feedCircles) before the
+        // background engine boot has run init (Play crash 86a666fb). Not initialised ⇒ nothing is known to be
+        // deleted yet; leave `loaded` false so the real load happens once init() supplies a context.
+        if (!::appContext.isInitialized) return
         readMap(KEY_DELETED_AT, deletedAt)
         readMap(KEY_RECREATED_AT, recreatedAt)
         loaded = true

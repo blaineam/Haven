@@ -202,6 +202,12 @@ impl EpochEnvelope {
     pub fn sender_hex(&self) -> String {
         hex(&self.sender)
     }
+    /// True when the sender's hybrid signature over the envelope verifies. Checked BEFORE a ratchet
+    /// receiver consumes a message key: otherwise anyone able to write to the mailbox could claim a
+    /// member as sender and burn that member's keys (delete-on-use) with unsigned forgeries.
+    pub fn signature_verifies(&self, sender_pub: &HavenId) -> bool {
+        sender_pub.verify(&self.transcript(), &self.signature).is_ok()
+    }
     /// The M6 ratchet index this DM was sealed under, if any (§6.5). `None` ⇒ open under the raw
     /// epoch key (legacy / feed / re-seal backstop).
     pub fn ratchet_index(&self) -> Option<u32> {

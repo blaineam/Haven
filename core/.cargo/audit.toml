@@ -1,0 +1,5 @@
+[advisories]
+# RUSTSEC-2026-0620 (curve25519-dalek AVX-512 backend): that backend needs nightly or an explicit
+# cfg; Haven builds on stable without it, so the bug is not reachable. Revisit when a fixed
+# dalek release lands.
+ignore = ["RUSTSEC-2026-0620"]

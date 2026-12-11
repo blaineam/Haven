@@ -5075,6 +5075,24 @@ mod tests {
         assert!(blob_forbidden(&auth, &member, VERB_ENROLL, "haven/mailbox/fam/x"));
     }
 
+    /// A sibling relay is enrolled on any one member's word, so it may pull (read) the non-circle
+    /// namespaces for the mesh but must never WRITE them: overwriting the relay's own interface
+    /// document would redirect every member's media, DERP and TURN to a host the attacker picks.
+    #[test]
+    fn sibling_may_read_but_not_write_the_relay_interface() {
+        let auth: Arc<Mutex<RelayAuth>> = Arc::new(Mutex::new(RelayAuth::default()));
+        let sibling = "ab".repeat(32);
+        auth.lock().unwrap().add_sibling(&sibling, "fam");
+        // The relay's own interface document is never replicated (it is each relay's own address
+        // book), so a sibling cannot even pull it; broad listings still work for the mesh.
+        assert!(blob_forbidden(&auth, &sibling, VERB_GET, RELAY_INTERFACE_KEY), "the interface is never replicated");
+        assert!(!blob_forbidden(&auth, &sibling, VERB_LIST, "haven"), "mesh listing still works");
+        assert!(blob_forbidden(&auth, &sibling, VERB_PUT, RELAY_INTERFACE_KEY), "no remote write of the interface");
+        assert!(blob_forbidden(&auth, &sibling, VERB_PUT, "haven/emoji/index"));
+        assert!(!blob_forbidden(&auth, &sibling, VERB_GET, "haven/mailbox/fam/x"), "it pulls its own circle's mailbox");
+        assert!(blob_forbidden(&auth, &sibling, VERB_PUT, "haven/mailbox/fam/x"), "but a pure sibling writes nothing");
+    }
+
     /// The self-sync lane: `haven/self/<acct>/**` serves the account's OWN fleet — the account id
     /// itself, or a device its stored account-signed devroster names — and nobody else. This is
     /// the gate whose absence killed self-sync on every platform: the clients key `haven/self/…`,

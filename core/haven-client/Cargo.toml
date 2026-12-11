@@ -56,7 +56,7 @@ ravif = { version = "0.11", default-features = false, features = ["threading"] }
 tokio = { version = "1", features = ["full"] }
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
-dirs = "5"
+dirs = "7"
 
 # Browser: fetch-backed HTTP, and tokio's runtime-free primitives only.
 [target.'cfg(target_arch = "wasm32")'.dependencies]

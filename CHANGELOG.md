@@ -188,6 +188,24 @@ changes how circles, posts or calls work day to day.
   media storage on relays, replay protection for notification frames, and serving the web client from
   its own origin. None of them exposes message content.
 
+### Security
+- **A circle member can no longer make your device touch files outside its media folder.** A media
+  reference is now reduced to one safe file name on every platform; anything naming a path maps to a
+  name no content can match (Android, desktop and shared core; tests on each).
+- **Relays never print circle ids, tokens or TURN passwords to a log.** The access interface is shown
+  only on an interactive terminal; service output goes to nowhere; cloudflared's request log is off
+  unless an operator turns it on. The Docker supervisor keeps only the tunnel hostname, in memory.
+- **A sibling relay can read for replication but not write the relay's own interface document**, so one
+  member's word can no longer redirect everyone's media, DERP and TURN.
+- **A relay announce can no longer carry a forged owner**: a sender is reported only after its signature verifies.
+- **Replaying a signed relay request with the node id in capitals no longer slips past the nonce cache.**
+- **Injected direct-message envelopes can no longer burn a contact's message keys**: the signature is checked before the ratchet advances.
+- **Apple: turning a circle's Face ID lock off asks for Face ID; the Watch no longer mirrors locked circles.**
+- **Desktop: a `haven://` link from the system asks before it connects.**
+- **Android: a spoofed referrer no longer triggers an Assistant call; shares of file:// or Haven's own files are refused; device-to-device transfer is blocked; release builds drop debug logging.**
+- Dependencies: `serde_json` 1.0.157 (stack overflow on hostile JSON), `serde`, `pin-project-lite`; `heapless` dropped. Third-party GitHub Actions are pinned to commit SHAs, a cargo-audit workflow and CODEOWNERS were added, and the sample S3 compose file no longer has default credentials.
+- `docs/SECURITY.md` now states plainly that engine state is not separately encrypted at rest.
+
 ## 2.3.1 (2026-12-07)
 
 ### Changed

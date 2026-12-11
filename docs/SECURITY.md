@@ -71,8 +71,13 @@ This document records what Haven protects, how, and the limits — including the
   epoch; push notifications are signed (the receiver verifies the sender); push registration is signed
   (the worker verifies the device belongs to the identity). Signatures are domain-separated; there is
   no general signing oracle.
-- **At rest**: the master seed is wrapped by the Secure Enclave; the decrypted social state, media, and
-  scheduled queue use file-protection so they're unreadable on a locked/forensic device.
+- **At rest**: the master seed is wrapped by the Secure Enclave (Apple) or the Android Keystore. The
+  decrypted social state (which holds circle keys and history), media and scheduled queue are **not**
+  separately encrypted by Haven: they rely on the operating system (iOS/macOS file protection and
+  FileVault, Android file-based encryption, desktop disk encryption). On Apple platforms they can be
+  included in device backups; Android blocks cloud backup and device-to-device transfer. Sealing the
+  state under a hardware-backed key is planned work, so a stolen unlocked device or a backup holds
+  readable history today.
 
 ## What a relay / server can and cannot do
 

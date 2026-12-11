@@ -34,7 +34,10 @@ fi
 # No logs, cloudflared's included: its output is never written to disk. For the free quick tunnel
 # the output runs through a pipe that is read only for the public hostname (kept in memory-backed
 # /tmp, nothing else), then drained and discarded for as long as cloudflared runs.
-CF_URL_FILE="${TMPDIR:-/tmp}/haven-cf-url"
+# RAM-backed scratch (tmpfs) when there is one, so even the hostname never touches a disk layer.
+CF_TMP="${TMPDIR:-/tmp}"
+if [ -d /dev/shm ] && [ -w /dev/shm ]; then CF_TMP=/dev/shm; fi
+CF_URL_FILE="$CF_TMP/haven-cf-url"
 rm -f "$CF_URL_FILE"
 
 # ── Public media URL / cloudflared front door ────────────────────────────────
@@ -93,7 +96,7 @@ if [ -z "${HAVEN_RELAY_HTTP_URL:-}" ] \
   # 8674 published media and NOTHING else, so every client saw /webrtc/hairpin 404 and had no
   # reachable fabric — the call fallback path could never work on any platform, and it looked like a
   # client bug on whichever platform happened to be under test.
-  CF_FIFO="${TMPDIR:-/tmp}/haven-cf-pipe"
+  CF_FIFO="$CF_TMP/haven-cf-pipe"
   rm -f "$CF_FIFO"
   mkfifo "$CF_FIFO"
   # Reader: remember the first trycloudflare hostname, discard everything else. It keeps reading

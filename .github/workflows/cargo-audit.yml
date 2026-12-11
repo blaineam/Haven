@@ -1,0 +1,30 @@
+name: Cargo audit
+
+# A known vulnerability in a Rust dependency fails the build (unmaintained/yanked notices only warn). Runs on dependency changes and weekly, since
+# new advisories land against old lockfiles.
+on:
+  push:
+    branches: [main]
+    paths: ["core/Cargo.lock", "desktop/src-tauri/Cargo.lock", "**/Cargo.toml", ".github/workflows/cargo-audit.yml"]
+  pull_request:
+    paths: ["core/Cargo.lock", "desktop/src-tauri/Cargo.lock", "**/Cargo.toml"]
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+      - name: Audit core
+        working-directory: core
+        run: cargo audit
+      - name: Audit desktop
+        working-directory: desktop/src-tauri
+        run: cargo audit

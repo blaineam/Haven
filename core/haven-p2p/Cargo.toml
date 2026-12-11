@@ -17,7 +17,7 @@ ml-kem = "0.2"
 # KDF / AEAD / hashing
 sha2 = "0.11"
 hkdf = "0.13"
-aes-gcm = "0.10"
+aes-gcm = "0.11"
 blake3 = "1"
 
 # Encoding / RNG / errors
@@ -31,7 +31,7 @@ serde_json = { version = "1.0.150", features = ["raw_value"] }
 # Compact binary envelope container. serde_json renders `Vec<u8>` as a JSON array of decimal
 # numbers — ~3.6 bytes of text per byte of ciphertext, which turned a 48 MB video into a 167 MB
 # blob that no mid-range phone can parse. postcard is length-prefixed binary: 1:1 plus a few bytes.
-postcard = { version = "1", features = ["alloc"] }
+postcard = { version = "1", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
 hex = "0.4"

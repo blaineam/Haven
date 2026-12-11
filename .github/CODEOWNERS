@@ -1,5 +1,6 @@
 # Review owners for the security-sensitive parts of the tree.
 # A pull request touching any of these paths requests review from the owner.
+# Changes to CI, the crypto core and the relay need the owner's review.
 
 /.github/            @blaineam
 /core/               @blaineam

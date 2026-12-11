@@ -1091,7 +1091,7 @@ const DeepLink = {
 
 /** Route a link from the OS or the Connect paste box. Post/story links are discriminated FIRST, so
  *  one can never be mistaken for an invite. Returns "post"|"story"|"invite"|…|null. */
-async function routeDeepLink(raw) {
+async function routeDeepLink(raw, opts = {}) {
   const p = DeepLink.post(raw);
   if (p) { await openPostLink(p.circleId, p.postId); return "post"; }
   const s = DeepLink.story(raw);
@@ -10778,7 +10778,7 @@ async function boot() {
   // listener — so we drain once at boot too, or a cold-start link is silently dropped.
   const drainDeepLinks = async () => {
     for (const url of await invoke("take_deep_links").catch(() => [])) {
-      const kind = await routeDeepLink(url);
+      const kind = await routeDeepLink(url, { confirmInvite: true });
       if (kind === "invite") toast(t("invite_sent"));
       else if (!kind) toast(t("not_haven_link"));
     }

@@ -68,7 +68,7 @@ final class WatchSessionManager: NSObject, WCSessionDelegate {
                                                   latest: latest.map(messagingMessage), locked: isLocked(c.id),
                                                   unread: unread, detail: detail))
         }
-        for c in store.feedCircles {
+        for c in store.feedCircles where !CircleSettingsStore.shared.biometricRequired(c.id) {
             let latest = store.messages(in: c.id).first
             threads.append(WatchPrivacy.threadRow(id: c.id, title: CircleSettingsStore.shared.displayName(c.id, real: c.name),
                                                   isDM: false, latest: latest.map(messagingMessage),
@@ -94,6 +94,9 @@ final class WatchSessionManager: NSObject, WCSessionDelegate {
     @MainActor static func buildThread(_ threadId: String) -> WatchThreadDetail {
         let store = FeedStore.shared
         let isDM = threadId.hasPrefix("dm:")
+        if CircleSettingsStore.shared.biometricRequired(threadId) {
+            return WatchThreadDetail(threadId: threadId, title: "", isDM: isDM, messages: [])
+        }
         let title = isDM ? store.dmPartnerName(threadId)
                          : (store.circles.first { $0.id == threadId }.map {
                                CircleSettingsStore.shared.displayName($0.id, real: $0.name) } ?? "Circle")

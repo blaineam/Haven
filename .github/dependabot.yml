@@ -34,6 +34,16 @@ updates:
       - "/desktop/src-tauri"
     schedule:
       interval: "weekly"
+    # libc 0.2.190 and later dropped `sockaddr_ctl` on some Apple targets, which webrtc-util's nix 0.26 still uses, and
+    # parking_lot 0.13 needs that libc: both stay put until webrtc-util moves to a newer nix. jni 0.22 rewrites the
+    # Android entry point (NativeBridge) and needs an on-device check first.
+    ignore:
+      - dependency-name: "libc"
+        versions: [">=0.2.190"]
+      - dependency-name: "parking_lot"
+        versions: [">=0.13"]
+      - dependency-name: "jni"
+        versions: [">=0.22"]
     groups:
       minor-and-patch:
         patterns:

@@ -1739,7 +1739,9 @@ async function main() {
     if (devices.desktop) {
       await op(devices.desktop, { op: 'ui', action: 'click', dm_to: '.tab[data-view="circle"]' }, 3000);
       await sleep(2500);
-      await op(devices.ios, { op: 'post', body: postBody }, 2000);
+      // Post into the circle the desktop feed has open (an earlier step may have switched it).
+      const open = (await rendered(postBody)).circle;
+      await op(devices.ios, { op: 'post', body: postBody, ...(open && open !== 'default' ? { circle_id: open } : {}) }, 2000);
       const r = await renderedWithin(postBody, BUDGET.text * 2);
       score('viewrefresh: post appears in the open circle view with no navigation [desktop]', !!r.has, `view=${r.view || '?'}`);
     }

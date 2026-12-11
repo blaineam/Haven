@@ -63,7 +63,7 @@ test('QA view_has reports whether the active view renders a needle, without navi
   await app.emit('haven:qa-ui', { action: 'view_has', to: 'zz-not-on-screen-zz' });
   await app.settle();
   const trails = app.calls.filter((c) => c.cmd === 'qa_set_call_state').map((c) => c.args.trail);
-  assert.match(trails.at(-2), /^view:\{"view":"view-circle","has":true\}$/);
+  assert.match(trails.at(-2), /^view:\{"view":"view-circle","has":true,"circle":"default"\}$/);
   assert.match(trails.at(-1), /"has":false/);
 });
 

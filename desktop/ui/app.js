@@ -10920,7 +10920,7 @@ async function boot() {
       // post/DM shows up with NO navigation (the engine dump alone proves ingest, not the view).
       const v = document.querySelector('[id^="view-"].active');
       invoke("qa_set_call_state", { ringing: !!call.ringing, inCall: !!call.inCall, session: call.session || "",
-        trail: "view:" + JSON.stringify({ view: v ? v.id : null, has: !!v && v.textContent.includes(String(a.to)) }) }).catch(() => {});
+        trail: "view:" + JSON.stringify({ view: v ? v.id : null, has: !!v && v.textContent.includes(String(a.to)), circle: state.activeCircle }) }).catch(() => {});
     }
     else if (a.action === "probe") {
       // Structural snapshot of the call UI, reported through the trail channel — lets a test (or a

@@ -1173,14 +1173,14 @@ async fn a_relay_interface_is_merged_into_the_held_one_and_trust_is_unchanged() 
         p.social.seal_call_frame(dev_hex.clone(), wire::RELAY_INTERFACE, frame).expect("seals")
     };
 
-    // Not flagged owner-added, no token: the url is added, the token and the working url stay, and the
-    // relay is NOT promoted to owner-added.
+    // Not flagged owner-added, no token: a NEW host is not taken (the held token must not be aimed at
+    // a host the frame chose), the token and the working url stay, and the relay is NOT promoted.
     let sealed = learn(serde_json::json!([{ "node": RELAY, "urls": ["https://sibling.example"], "token": "", "circles": [] }]));
     s.handle_relay_interface(&sealed).await;
     {
         let prefs = s.prefs.lock();
         let (urls, token) = prefs.relay_http(RELAY).expect("the relay keeps its http door");
-        assert_eq!(urls, vec!["https://works.example".to_string(), "https://sibling.example".to_string()]);
+        assert_eq!(urls, vec!["https://works.example".to_string()], "a tokenless frame adds no new host");
         assert_eq!(token, "held-token", "a frame without a token must not erase the held one");
         assert!(!prefs.relay_owner_added(RELAY), "a sibling's frame never makes a relay owner-added by itself");
     }
@@ -1954,4 +1954,12 @@ fn legacy_link_mac_cross_platform_vector() {
     let mac = crate::engine::legacy_link_mac_for_test(&seed, 1_800_000_000, &bundle, b"Laptop", hex.as_bytes());
     let got: String = mac.iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(got, "b5e04ddb1bc2eb1e0f996144efefb03dc7756c28fe0acbaedc5f47bb6ceb6388");
+}
+
+#[test]
+fn an_interface_document_teaches_at_most_eight_addresses_per_relay() {
+    let urls: Vec<String> = (0..20).map(|i| format!("https://relay{i}.example")).collect();
+    let (got, _, _) = crate::engine::vet_interface_document(&serde_json::json!({ "urls": urls }), false);
+    assert_eq!(got.len(), crate::store::Prefs::MAX_RELAY_HTTP_URLS);
+    assert_eq!(got[0], "https://relay0.example");
 }

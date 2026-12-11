@@ -1349,15 +1349,34 @@ impl Prefs {
     /// answered, or no token at all, and `relay_http` then returned None for the rest of the session —
     /// every HTTP lane (emoji packs, media, mailbox) silently skipped the relay. e2e `relay emoji`: a
     /// tampered manifest was never fetched and an operator removal never landed on the desktop.
-    pub fn merge_relay_http(&mut self, hex: &str, urls: Vec<String>, token: String) -> bool {
+    pub fn merge_relay_http(&mut self, hex: &str, urls: Vec<String>, token: String, frame_owner_added: bool) -> bool {
         self.ensure_relay_entry(hex, None, hex.starts_with("s3:"), true);
         let Some(e) = self.relay_entries.get_mut(hex) else { return false };
+        // A relay the owner added on THIS device keeps the addresses the owner gave it: a frame that
+        // does not carry the signed `ownerAdded` flag may not put another name on it (those names
+        // feed the owner-trust DNS set, `owner_relay_hosts`).
+        if e.owner_added && !frame_owner_added {
+            return false;
+        }
+        let held_hosts: Vec<(String, u16)> = e.http_urls.iter().filter_map(|u| url_host_port(u)).collect();
+        // The held token must never ride to a host the frame chose. With no token of its own, a frame
+        // may only repeat an address (host:port) this device already holds; a NEW host is taken only
+        // together with its own token, which then replaces the held one.
+        let guard_token = token.is_empty() && !e.http_token.is_empty();
         let mut merged = e.http_urls.clone();
         for u in urls {
-            let t = u.trim_end_matches('/');
-            if !merged.iter().any(|m| m.trim_end_matches('/') == t) {
-                merged.push(u);
+            let k = url_key(&u);
+            if merged.iter().any(|m| url_key(m) == k) {
+                continue;
             }
+            if guard_token && !url_host_port(&u).is_some_and(|hp| held_hosts.contains(&hp)) {
+                continue;
+            }
+            merged.push(u);
+        }
+        // Bounded: the first address (the one this device was given) stays; the oldest learned go.
+        while merged.len() > Self::MAX_RELAY_HTTP_URLS && merged.len() > 1 {
+            merged.remove(1);
         }
         let token = if token.is_empty() { e.http_token.clone() } else { token };
         if merged == e.http_urls && token == e.http_token {
@@ -1367,6 +1386,9 @@ impl Prefs {
         e.http_token = token;
         true
     }
+
+    /// Most HTTP addresses one relay may hold (and one frame may teach).
+    pub const MAX_RELAY_HTTP_URLS: usize = 8;
 
     /// Record a relay's public iroh-relay (DERP) fabric URL. Empty clears it.
     pub fn set_relay_derp(&mut self, hex: &str, derp_url: &str) -> bool {
@@ -1465,10 +1487,10 @@ impl Prefs {
     /// URL; a 401 there must be pinned on the relay whose interface (token) went stale. Lowest hex
     /// wins on the (misconfigured) chance two relays share a URL, so the answer is deterministic.
     pub fn relay_hex_for_http_url(&self, base: &str) -> Option<String> {
-        let base = base.trim_end_matches('/');
+        let base = url_key(base);
         self.relay_entries
             .values()
-            .filter(|e| e.http_urls.iter().any(|u| u.trim_end_matches('/') == base))
+            .filter(|e| e.http_urls.iter().any(|u| url_key(u) == base))
             .map(|e| e.hex.clone())
             .min()
     }
@@ -2912,6 +2934,26 @@ pub(crate) fn https_form(url: &str) -> Option<String> {
     Some(format!("https://{auth}{path}"))
 }
 
+/// One address, normalized for comparison: scheme, lower-case host, default port removed, no trailing
+/// slash. Two spellings of the same door compare equal; anything unparseable falls back to the
+/// trimmed text so it still compares to itself.
+pub(crate) fn url_key(u: &str) -> String {
+    let Some(p) = haven_p2p::relayurl::parse_url(u) else { return u.trim().trim_end_matches('/').to_string() };
+    let rest = u.split_once("://").map(|(_, r)| r).unwrap_or("");
+    let path = rest.find(['/', '?', '#']).map(|i| &rest[i..]).unwrap_or("").trim_end_matches('/');
+    let default = if p.scheme == "https" { Some(443) } else if p.scheme == "http" { Some(80) } else { None };
+    let port = match p.port { Some(n) if Some(n) != default => format!(":{n}"), _ => String::new() };
+    let host = if p.host.contains(':') { format!("[{}]", p.host) } else { p.host.clone() };
+    format!("{}://{}{}{}", p.scheme, host, port, path)
+}
+
+/// The host and effective port of an address (default port filled in), for "is this a door I already hold".
+pub(crate) fn url_host_port(u: &str) -> Option<(String, u16)> {
+    let p = haven_p2p::relayurl::parse_url(u)?;
+    let port = p.port.or(match p.scheme.as_str() { "https" => Some(443), "http" => Some(80), _ => None })?;
+    Some((p.host, port))
+}
+
 #[cfg(test)]
 mod merge_relay_http_tests {
     use super::*;
@@ -2922,21 +2964,21 @@ mod merge_relay_http_tests {
     fn learning_keeps_the_urls_that_work_and_adds_the_new_ones() {
         let mut p = Prefs::default();
         p.set_relay_http(R, vec!["http://127.0.0.1:8684".into()], "tok".into());
-        assert!(p.merge_relay_http(R, vec!["http://192.168.64.11:18684/".into()], "tok".into()));
+        assert!(p.merge_relay_http(R, vec!["http://192.168.64.11:18684/".into()], "tok".into(), false));
         let (urls, token) = p.relay_http(R).unwrap();
         assert_eq!(urls, vec!["http://127.0.0.1:8684".to_string(), "http://192.168.64.11:18684/".to_string()]);
         assert_eq!(token, "tok");
         // The same urls again (trailing slash included) change nothing.
-        assert!(!p.merge_relay_http(R, vec!["http://127.0.0.1:8684/".into(), "http://192.168.64.11:18684".into()], "tok".into()));
+        assert!(!p.merge_relay_http(R, vec!["http://127.0.0.1:8684/".into(), "http://192.168.64.11:18684".into()], "tok".into(), false));
     }
 
     #[test]
     fn an_empty_learned_token_never_erases_the_held_one_and_a_real_one_replaces_it() {
         let mut p = Prefs::default();
         p.set_relay_http(R, vec!["http://127.0.0.1:8684".into()], "old".into());
-        assert!(!p.merge_relay_http(R, vec!["http://127.0.0.1:8684".into()], String::new()));
+        assert!(!p.merge_relay_http(R, vec!["http://127.0.0.1:8684".into()], String::new(), false));
         assert_eq!(p.relay_http(R).unwrap().1, "old", "an empty token must not wipe the held one");
-        assert!(p.merge_relay_http(R, vec![], "rotated".into()));
+        assert!(p.merge_relay_http(R, vec![], "rotated".into(), false));
         assert_eq!(p.relay_http(R).unwrap().1, "rotated");
         assert!(p.relay_http(R).is_some(), "the relay still has its http door");
     }
@@ -2944,7 +2986,66 @@ mod merge_relay_http_tests {
     #[test]
     fn merging_never_makes_a_relay_owner_added() {
         let mut p = Prefs::default();
-        p.merge_relay_http(R, vec!["http://192.168.1.50:8674".into()], "t".into());
+        p.merge_relay_http(R, vec!["http://192.168.1.50:8674".into()], "t".into(), false);
         assert!(!p.relay_owner_added(R), "learning an interface is not the owner vouching for the relay");
+    }
+
+    #[test]
+    fn a_frame_with_no_token_cannot_aim_the_held_token_at_a_new_host() {
+        let mut p = Prefs::default();
+        p.set_relay_http(R, vec!["https://works.example".into()], "tok".into());
+        p.merge_relay_http(R, vec!["https://evil.example".into(), "https://works.example:443/".into(), "https://works.example:8443".into()], String::new(), false);
+        let (urls, token) = p.relay_http(R).unwrap();
+        assert_eq!(urls, vec!["https://works.example".to_string()], "no new host, and no new port, rides the held token");
+        assert_eq!(token, "tok");
+        // The same door with its own token is a real teach: new host taken, token replaced.
+        assert!(p.merge_relay_http(R, vec!["https://other.example".into()], "tok2".into(), false));
+        let (urls, token) = p.relay_http(R).unwrap();
+        assert!(urls.contains(&"https://other.example".to_string()));
+        assert_eq!(token, "tok2");
+    }
+
+    #[test]
+    fn with_no_held_token_there_is_nothing_to_leak_so_a_new_address_is_taken() {
+        let mut p = Prefs::default();
+        p.set_relay_http(R, vec!["https://a.example".into()], String::new());
+        assert!(p.merge_relay_http(R, vec!["https://b.example".into()], String::new(), false));
+    }
+
+    #[test]
+    fn a_relay_holds_at_most_eight_addresses_and_keeps_its_first() {
+        let mut p = Prefs::default();
+        p.set_relay_http(R, vec!["https://first.example".into()], "t".into());
+        for i in 0..20 {
+            p.merge_relay_http(R, vec![format!("https://n{i}.example")], "t".into(), false);
+        }
+        let (urls, _) = p.relay_http(R).unwrap();
+        assert_eq!(urls.len(), Prefs::MAX_RELAY_HTTP_URLS);
+        assert_eq!(urls[0], "https://first.example", "the address this device was given stays");
+        assert_eq!(urls.last().unwrap(), "https://n19.example", "the newest learned is kept");
+    }
+
+    #[test]
+    fn an_owner_added_relay_takes_no_new_name_from_a_frame_without_the_signed_flag() {
+        let mut p = Prefs::default();
+        p.set_relay_http(R, vec!["http://192.168.1.5:8674".into()], "tok".into());
+        p.mark_relay_owner_added(R);
+        assert!(!p.merge_relay_http(R, vec!["https://public.example".into()], "tok2".into(), false));
+        assert_eq!(p.relay_http(R).unwrap().0, vec!["http://192.168.1.5:8674".to_string()]);
+        assert!(!p.owner_relay_hosts().contains("public.example"), "no outside name in the owner-trust DNS set");
+        // The sender vouching (signed ownerAdded) may still teach it.
+        assert!(p.merge_relay_http(R, vec!["http://192.168.1.6:8674".into()], "tok2".into(), true));
+        assert!(p.relay_owner_added(R));
+    }
+
+    #[test]
+    fn addresses_compare_by_scheme_host_and_port_not_spelling() {
+        let mut p = Prefs::default();
+        p.set_relay_http(R, vec!["https://Relay.Example:443/".into()], "t".into());
+        assert!(!p.merge_relay_http(R, vec!["https://relay.example".into(), "HTTPS://RELAY.EXAMPLE/".into()], "t".into(), false), "same door, three spellings");
+        assert_eq!(p.relay_http(R).unwrap().0.len(), 1);
+        assert_eq!(p.relay_hex_for_http_url("https://RELAY.example"), Some(R.to_string()));
+        assert_eq!(p.relay_hex_for_http_url("https://relay.example:443/"), Some(R.to_string()));
+        assert_eq!(p.relay_hex_for_http_url("https://relay.example:8443"), None);
     }
 }

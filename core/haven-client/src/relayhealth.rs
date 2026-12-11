@@ -84,7 +84,12 @@ pub struct HttpUrlHealth {
     pub last_fail_ms: u64,
     /// Earliest time (epoch ms) this URL is worth trying again; 0 = now.
     pub next_retry_ms: u64,
+    /// Epoch ms of the last time a parked URL was probed anyway (see `urls_to_try`); 0 = never.
+    pub last_probe_ms: u64,
 }
+
+/// A relay whose every address is parked is probed at most this often, however many callers ask.
+pub const PARKED_PROBE_FLOOR_MS: u64 = 5_000;
 
 impl HttpUrlHealth {
     /// Is this URL worth trying right now (not inside a back-off window)?
@@ -116,17 +121,23 @@ impl HttpUrlHealth {
 /// Which of a relay's urls to try now. The ones outside a back-off window; and when EVERY url is
 /// parked, the one whose window ends soonest, so a relay with only parked addresses is probed again
 /// rather than skipped (a refused connect must cost a window, never the lane).
-pub fn urls_to_try<'a>(bases: &'a [String], health: &std::collections::HashMap<String, HttpUrlHealth>, now_ms: u64) -> Vec<&'a str> {
+pub fn urls_to_try<'a>(bases: &'a [String], health: &mut std::collections::HashMap<String, HttpUrlHealth>, now_ms: u64) -> Vec<&'a str> {
     let open: Vec<&str> = bases.iter().map(String::as_str).filter(|b| health.get(*b).map_or(true, |h| h.available(now_ms))).collect();
     if !open.is_empty() {
         return open;
     }
-    bases
-        .iter()
-        .map(String::as_str)
-        .min_by_key(|b| health.get(*b).map_or(0, |h| h.next_retry_ms))
-        .into_iter()
-        .collect()
+    // Every address is parked: probe the one whose window ends soonest, but only once per
+    // PARKED_PROBE_FLOOR_MS. Without the floor each of N mailbox keys opened its own connect
+    // inside the back-off window, so the window bounded nothing.
+    let Some(pick) = bases.iter().map(String::as_str).min_by_key(|b| health.get(*b).map_or(0, |h| h.next_retry_ms)) else {
+        return Vec::new();
+    };
+    let h = health.entry(pick.to_string()).or_default();
+    if now_ms.saturating_sub(h.last_probe_ms) < PARKED_PROBE_FLOOR_MS && h.last_probe_ms != 0 {
+        return Vec::new();
+    }
+    h.last_probe_ms = now_ms;
+    vec![pick]
 }
 
 #[cfg(test)]
@@ -260,21 +271,32 @@ mod urls_to_try_tests {
     use super::*;
     use std::collections::HashMap;
 
-    fn parked(until: u64) -> HttpUrlHealth { HttpUrlHealth { fails: 3, last_fail_ms: 1, next_retry_ms: until } }
+    fn parked(until: u64) -> HttpUrlHealth { HttpUrlHealth { fails: 3, last_fail_ms: 1, next_retry_ms: until, last_probe_ms: 0 } }
 
     #[test]
     fn open_urls_are_tried_and_parked_ones_skipped() {
         let bases = vec!["http://a".to_string(), "http://b".to_string()];
-        let h = HashMap::from([("http://a".to_string(), parked(5_000))]);
-        assert_eq!(urls_to_try(&bases, &h, 1_000), vec!["http://b"]);
+        let mut h = HashMap::from([("http://a".to_string(), parked(5_000))]);
+        assert_eq!(urls_to_try(&bases, &mut h, 1_000), vec!["http://b"]);
     }
 
     #[test]
     fn when_every_url_is_parked_the_soonest_is_retried_and_expiry_brings_them_all_back() {
         let bases = vec!["http://a".to_string(), "http://b".to_string()];
-        let h = HashMap::from([("http://a".to_string(), parked(9_000)), ("http://b".to_string(), parked(4_000))]);
-        assert_eq!(urls_to_try(&bases, &h, 1_000), vec!["http://b"], "never an empty set for a relay that has urls");
-        assert_eq!(urls_to_try(&bases, &h, 10_000), vec!["http://a", "http://b"], "after the windows, both are open");
-        assert!(urls_to_try(&[], &h, 0).is_empty());
+        let mut h = HashMap::from([("http://a".to_string(), parked(9_000)), ("http://b".to_string(), parked(4_000))]);
+        assert_eq!(urls_to_try(&bases, &mut h, 1_000), vec!["http://b"], "a relay with urls is probed, not skipped");
+        assert_eq!(urls_to_try(&bases, &mut h, 10_000), vec!["http://a", "http://b"], "after the windows, both are open");
+        assert!(urls_to_try(&[], &mut h, 0).is_empty());
+    }
+
+    #[test]
+    fn back_to_back_calls_with_everything_parked_probe_only_once() {
+        let bases = vec!["http://a".to_string()];
+        let mut h = HashMap::from([("http://a".to_string(), parked(60_000))]);
+        assert_eq!(urls_to_try(&bases, &mut h, 1_000), vec!["http://a"], "the first caller probes");
+        for t in [1_000, 1_001, 3_000, 5_999] {
+            assert!(urls_to_try(&bases, &mut h, t).is_empty(), "N mailbox keys must not make N connects (t={t})");
+        }
+        assert_eq!(urls_to_try(&bases, &mut h, 6_000), vec!["http://a"], "one probe per floor interval");
     }
 }

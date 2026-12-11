@@ -834,6 +834,9 @@ fn http_put_timeout(len: usize) -> std::time::Duration {
     std::time::Duration::from_secs(30 + (len as u64) / (128 * 1024))
 }
 
+/// Most media addresses one relay entry of an interface document may teach.
+const MAX_INTERFACE_URLS: usize = crate::store::Prefs::MAX_RELAY_HTTP_URLS;
+
 /// The addresses a relay's interface document may teach, each judged by the shared predicate
 /// (`haven_p2p::relayurl`): media `urls`, the `derp` endpoint and the `turn` URLs.
 /// `owner_added` decides how much of a private network is trusted.
@@ -846,6 +849,7 @@ pub(crate) fn vet_interface_document(v: &serde_json::Value, owner_added: bool) -
                 .map(str::trim)
                 .filter(|u| haven_p2p::relayurl::interface_url_ok(u, owner_added))
                 .map(str::to_string)
+                .take(MAX_INTERFACE_URLS)
                 .collect()
         })
         .unwrap_or_default();
@@ -8989,7 +8993,7 @@ impl Engine {
                     }
                     // MERGE, never replace (see `Prefs::merge_relay_http`): the sibling's list is what ITS
                     // network reaches, and replacing it left this device with only dead urls / no token.
-                    changed |= p.merge_relay_http(&node, urls, token);
+                    changed |= p.merge_relay_http(&node, urls, token, owner);
                 }
                 if let Some(d) = derp37.as_deref() {
                     if owner {
@@ -10681,8 +10685,8 @@ impl Engine {
     async fn http_get_from_relay(self: &Arc<Self>, node_hex: &str, key: &str) -> Option<Vec<u8>> {
         let (bases, token) = self.relay_http_reachable(node_hex)?;
         let tries: Vec<String> = {
-            let health = self.http_url_bad.lock();
-            crate::relayhealth::urls_to_try(&bases, &health, now_ms()).into_iter().map(String::from).collect()
+            let mut health = self.http_url_bad.lock();
+            crate::relayhealth::urls_to_try(&bases, &mut health, now_ms()).into_iter().map(String::from).collect()
         };
         for base in &tries {
             match self.http_get(base, &token, key).await {

@@ -6869,6 +6869,12 @@ object HavenNet : InboundListener {
             }
         }
         if (landed) markMailboxSeen(key)
+        // One outcome line per authored upload: which relays now hold the event and which do not.
+        // A relay-only reader (the matrix stub) only ever sees what landed on ITS relay, so a silent
+        // miss there reads as "the post never arrived" with nothing in the log to say why.
+        val heldNow = relayHexes.filter { seenMailbox.contains("put:$it|$key") }
+        Log.i(TAG, "uploadEvent result landed=$landed on=[${heldNow.joinToString { it.take(8) }}] " +
+            "missing=[${relayHexes.filterNot { it in heldNow }.joinToString { it.take(8) }}] key=${key.take(8)}")
         return landed
     }
 

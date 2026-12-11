@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "name": "Haven Plus",
+  "products": {
+    "monthly":  { "id": "haven.plus.monthly",  "kind": "subscription", "proposedUsd": "0.99" },
+    "yearly":   { "id": "haven.plus.yearly",   "kind": "subscription", "proposedUsd": "5.99" },
+    "lifetime": { "id": "haven.plus.lifetime", "kind": "lifetime",     "proposedUsd": "14.99" }
+  },
+  "limits": {
+    "freeVideoSeconds": 180,
+    "paidVideoSeconds": 900,
+    "freeVoiceSeconds": 180,
+    "paidVoiceSeconds": 900
+  },
+  "freeEmojiGroups": ["Smileys & Emotion", "People & Body"],
+  "freePalettes": ["sunset", "neutral"],
+  "paidPalettes": ["ocean", "forest", "rose", "ember", "sky", "grape"],
+  "grandfather": {
+    "firstPaidTierMarketingVersion": "2.4.0",
+    "rule": "An install that existed before the first paid-tier release keeps everything it has today."
+  },
+  "alwaysFree": ["messaging", "receiving everything", "calls", "circles", "file sharing", "default emoji", "default media length", "default theme"]
+}

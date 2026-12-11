@@ -8987,8 +8987,11 @@ impl Engine {
                 let owner = v["ownerAdded"].as_bool() == Some(true);
                 let (urls, derp37, _turn) = vet_interface_document(v, owner);
                 let token = v["token"].as_str().unwrap_or_default().to_string();
-                if !urls.is_empty() {
-                    if owner {
+                // Judged BEFORE this frame can promote the relay: an unflagged frame must not teach an
+                // owner-added relay any new address, DERP included (its host joins the owner-trust DNS set).
+                let held_owner_added = p.relay_owner_added(&node);
+                if !urls.is_empty() || !token.is_empty() {
+                    if owner && !urls.is_empty() {
                         p.mark_relay_owner_added(&node);
                     }
                     // MERGE, never replace (see `Prefs::merge_relay_http`): the sibling's list is what ITS
@@ -8999,7 +9002,9 @@ impl Engine {
                     if owner {
                         p.mark_relay_owner_added(&node);
                     }
-                    changed |= p.set_relay_derp(&node, d);
+                    if owner || !held_owner_added {
+                        changed |= p.set_relay_derp(&node, d);
+                    }
                 }
                 // Only the circles the sender says this relay serves, and only ones held here. A
                 // frame that names none teaches how to REACH the relay and assigns it nowhere: the

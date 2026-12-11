@@ -1354,30 +1354,29 @@ impl Prefs {
         let Some(e) = self.relay_entries.get_mut(hex) else { return false };
         // A relay the owner added on THIS device keeps the addresses the owner gave it: a frame that
         // does not carry the signed `ownerAdded` flag may not put another name on it (those names
-        // feed the owner-trust DNS set, `owner_relay_hosts`).
-        if e.owner_added && !frame_owner_added {
-            return false;
-        }
-        let held_hosts: Vec<(String, u16)> = e.http_urls.iter().filter_map(|u| url_host_port(u)).collect();
-        // The held token must never ride to a host the frame chose. With no token of its own, a frame
-        // may only repeat an address (host:port) this device already holds; a NEW host is taken only
-        // together with its own token, which then replaces the held one.
+        // feed the owner-trust DNS set, `owner_relay_hosts`). A rotated TOKEN is still taken: it gives
+        // no new destination, the held addresses are all it can reach.
+        let may_add_urls = !(e.owner_added && !frame_owner_added);
+        // The held token must never ride to an address the frame chose. A frame with no token of its
+        // own therefore adds NO address while a token is held (a path or port variant of a held host
+        // is a new address too); addresses are taken only together with their own token, which then
+        // replaces the held one.
         let guard_token = token.is_empty() && !e.http_token.is_empty();
         let mut merged = e.http_urls.clone();
-        for u in urls {
-            let k = url_key(&u);
-            if merged.iter().any(|m| url_key(m) == k) {
-                continue;
+        if may_add_urls && !guard_token {
+            for u in urls {
+                // Held addresses are never evicted to make room: a full list takes nothing more.
+                if merged.len() >= Self::MAX_RELAY_HTTP_URLS {
+                    break;
+                }
+                let k = url_key(&u);
+                if !merged.iter().any(|m| url_key(m) == k) {
+                    merged.push(u);
+                }
             }
-            if guard_token && !url_host_port(&u).is_some_and(|hp| held_hosts.contains(&hp)) {
-                continue;
-            }
-            merged.push(u);
         }
-        // Bounded: the first address (the one this device was given) stays; the oldest learned go.
-        while merged.len() > Self::MAX_RELAY_HTTP_URLS && merged.len() > 1 {
-            merged.remove(1);
-        }
+        // Only a legacy list already past the cap is cut, from the end.
+        merged.truncate(Self::MAX_RELAY_HTTP_URLS);
         let token = if token.is_empty() { e.http_token.clone() } else { token };
         if merged == e.http_urls && token == e.http_token {
             return false;
@@ -2947,12 +2946,6 @@ pub(crate) fn url_key(u: &str) -> String {
     format!("{}://{}{}{}", p.scheme, host, port, path)
 }
 
-/// The host and effective port of an address (default port filled in), for "is this a door I already hold".
-pub(crate) fn url_host_port(u: &str) -> Option<(String, u16)> {
-    let p = haven_p2p::relayurl::parse_url(u)?;
-    let port = p.port.or(match p.scheme.as_str() { "https" => Some(443), "http" => Some(80), _ => None })?;
-    Some((p.host, port))
-}
 
 #[cfg(test)]
 mod merge_relay_http_tests {
@@ -3013,16 +3006,54 @@ mod merge_relay_http_tests {
     }
 
     #[test]
-    fn a_relay_holds_at_most_eight_addresses_and_keeps_its_first() {
+    fn a_relay_holds_at_most_eight_addresses_and_a_full_list_evicts_nothing() {
         let mut p = Prefs::default();
-        p.set_relay_http(R, vec!["https://first.example".into()], "t".into());
+        p.set_relay_http(R, vec!["https://first.example".into(), "https://second.example".into(), "https://third.example".into()], "t".into());
         for i in 0..20 {
             p.merge_relay_http(R, vec![format!("https://n{i}.example")], "t".into(), false);
         }
         let (urls, _) = p.relay_http(R).unwrap();
         assert_eq!(urls.len(), Prefs::MAX_RELAY_HTTP_URLS);
-        assert_eq!(urls[0], "https://first.example", "the address this device was given stays");
-        assert_eq!(urls.last().unwrap(), "https://n19.example", "the newest learned is kept");
+        for held in ["https://first.example", "https://second.example", "https://third.example"] {
+            assert!(urls.contains(&held.to_string()), "a held address is never evicted: {held}");
+        }
+        assert!(!urls.contains(&"https://n19.example".to_string()), "a full list takes nothing more");
+    }
+
+    #[test]
+    fn a_legacy_list_already_past_the_cap_is_cut_from_the_end() {
+        let mut p = Prefs::default();
+        let many: Vec<String> = (0..12).map(|i| format!("https://h{i}.example")).collect();
+        p.set_relay_http(R, many, "t".into());
+        p.merge_relay_http(R, vec![], "t2".into(), false);
+        let (urls, _) = p.relay_http(R).unwrap();
+        assert_eq!(urls.len(), Prefs::MAX_RELAY_HTTP_URLS);
+        assert_eq!(urls[0], "https://h0.example");
+    }
+
+    #[test]
+    fn a_tokenless_frame_adds_no_address_at_all_whatever_its_spelling() {
+        let mut p = Prefs::default();
+        p.set_relay_http(R, vec!["https://works.example".into(), "https://also.example".into()], "tok".into());
+        let variants: Vec<String> = ["https://works.example/a", "https://works.example/b", "https://works.example/c",
+            "http://works.example:443", "http://works.example", "https://works.example:8443", "https://evil.example"]
+            .iter().map(|u| u.to_string()).collect();
+        assert!(!p.merge_relay_http(R, variants, String::new(), false));
+        let (urls, token) = p.relay_http(R).unwrap();
+        assert_eq!(urls, vec!["https://works.example".to_string(), "https://also.example".to_string()]);
+        assert_eq!(token, "tok", "and the held token never rides to a path, port or cleartext variant");
+    }
+
+    #[test]
+    fn an_owner_added_relay_still_takes_a_rotated_token_from_an_unflagged_frame() {
+        let mut p = Prefs::default();
+        p.set_relay_http(R, vec!["http://192.168.1.5:8674".into()], "old".into());
+        p.mark_relay_owner_added(R);
+        assert!(p.merge_relay_http(R, vec!["https://public.example".into()], "rotated".into(), false));
+        let (urls, token) = p.relay_http(R).unwrap();
+        assert_eq!(token, "rotated", "a token gives no new destination");
+        assert_eq!(urls, vec!["http://192.168.1.5:8674".to_string()], "but no address was added");
+        assert!(p.relay_owner_added(R));
     }
 
     #[test]
@@ -3030,7 +3061,7 @@ mod merge_relay_http_tests {
         let mut p = Prefs::default();
         p.set_relay_http(R, vec!["http://192.168.1.5:8674".into()], "tok".into());
         p.mark_relay_owner_added(R);
-        assert!(!p.merge_relay_http(R, vec!["https://public.example".into()], "tok2".into(), false));
+        p.merge_relay_http(R, vec!["https://public.example".into()], "tok2".into(), false);
         assert_eq!(p.relay_http(R).unwrap().0, vec!["http://192.168.1.5:8674".to_string()]);
         assert!(!p.owner_relay_hosts().contains("public.example"), "no outside name in the owner-trust DNS set");
         // The sender vouching (signed ownerAdded) may still teach it.

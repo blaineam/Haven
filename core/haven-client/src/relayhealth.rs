@@ -133,7 +133,8 @@ pub fn urls_to_try<'a>(bases: &'a [String], health: &mut std::collections::HashM
         return Vec::new();
     };
     let h = health.entry(pick.to_string()).or_default();
-    if now_ms.saturating_sub(h.last_probe_ms) < PARKED_PROBE_FLOOR_MS && h.last_probe_ms != 0 {
+    // A clock that stepped BACK counts as the floor having passed, or the relay is never probed again.
+    if h.last_probe_ms != 0 && now_ms >= h.last_probe_ms && now_ms - h.last_probe_ms < PARKED_PROBE_FLOOR_MS {
         return Vec::new();
     }
     h.last_probe_ms = now_ms;
@@ -298,5 +299,13 @@ mod urls_to_try_tests {
             assert!(urls_to_try(&bases, &mut h, t).is_empty(), "N mailbox keys must not make N connects (t={t})");
         }
         assert_eq!(urls_to_try(&bases, &mut h, 6_000), vec!["http://a"], "one probe per floor interval");
+    }
+
+    #[test]
+    fn a_clock_that_steps_back_does_not_stop_the_probing() {
+        let bases = vec!["http://a".to_string()];
+        let mut h = HashMap::from([("http://a".to_string(), parked(900_000))]);
+        assert_eq!(urls_to_try(&bases, &mut h, 500_000), vec!["http://a"]);
+        assert_eq!(urls_to_try(&bases, &mut h, 100_000), vec!["http://a"], "now < last probe: probe again, never stall");
     }
 }

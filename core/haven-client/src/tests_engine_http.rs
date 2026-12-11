@@ -1963,3 +1963,29 @@ fn an_interface_document_teaches_at_most_eight_addresses_per_relay() {
     assert_eq!(got.len(), crate::store::Prefs::MAX_RELAY_HTTP_URLS);
     assert_eq!(got[0], "https://relay0.example");
 }
+
+#[tokio::test]
+async fn an_unflagged_frame_cannot_put_a_derp_name_on_an_owner_added_relay() {
+    const RELAY: &str = "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5";
+    let (p, _) = new_engine(251);
+    let s = linked_seedless(&p).await;
+    let me = p.node_id_hex();
+    let dev_hex = s.social.my_device_node_hex();
+    {
+        let mut prefs = s.prefs.lock();
+        prefs.set_relay_http(RELAY, vec!["https://owner.example".into()], "tok".into());
+        prefs.mark_relay_owner_added(RELAY);
+        prefs.set_relay_derp(RELAY, "https://derp.owner.example");
+    }
+    let learn = |relays: serde_json::Value| {
+        let frame = wire::relay_interface_frame(&me, &serde_json::to_vec(&relays).unwrap());
+        p.social.seal_call_frame(dev_hex.clone(), wire::RELAY_INTERFACE, frame).expect("seals")
+    };
+    let sealed = learn(serde_json::json!([{ "node": RELAY, "urls": ["https://owner.example"], "token": "tok2", "derp": "https://derp.evil.example" }]));
+    s.handle_relay_interface(&sealed).await;
+    let prefs = s.prefs.lock();
+    let e = prefs.relay_entries.get(RELAY).unwrap();
+    assert_eq!(e.derp_url, "https://derp.owner.example", "an unflagged frame must not replace the owner's DERP name");
+    assert!(!prefs.owner_relay_hosts().contains("derp.evil.example"));
+    assert_eq!(e.http_token, "tok2", "a rotated token is still taken");
+}

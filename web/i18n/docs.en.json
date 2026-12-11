@@ -119,7 +119,7 @@
   "when-you-share-something.f76fed": "When you share something, Haven tries to hand it over the closest, most direct way it can. Are your people <b>right next to you</b>? It'll pass it phone-to-phone over Bluetooth or Wi-Fi — no internet needed at all. Otherwise it connects your devices <b>directly</b>. Only if neither works does it leave a sealed copy in a <b>relay mailbox</b> to wait for them. You never think about any of this; it just happens.",
   "where-it-runs-today.252881": "Where it runs today",
   "who-haven-protects-against.db621e": "Who Haven protects, against whom, and the honest non-goals — the real story on IP addresses, post-quantum encryption, abuse resistance, and lost- vs. compromised-device protection.",
-  "why-haven-is-free.adc784": "Why Haven is free with no subscription and <b>no monthly operator cost, ever</b> — and the honest trade-offs that make that possible.",
+  "why-haven-is-free.adc784": "Why the free app stays free with <b>no monthly operator cost, ever</b> — and the honest trade-offs that make that possible.",
   "why-reliable-push-needs.358f1f": "Why reliable push needs <em>some</em> server, and how Haven keeps it content-blind: a blind relay that forwards an encrypted blob your device decrypts on its own.",
   "why-your-public-key.bbe46b": "Why your public key is your permanent address, how a reach-me link works with no backend, and why every connection is approved, never automatic.",
   "windows-a-real-installer.5c8c38": "<b>Windows</b> — a real installer (x64 &amp; Arm64), now <b>live on the <a class=\"inline\" href=\"https://apps.microsoft.com/store/detail/9NKTFH1MF4LM\" rel=\"noopener\">Microsoft&nbsp;Store</a></b>. It is no longer downloaded from GitHub.",

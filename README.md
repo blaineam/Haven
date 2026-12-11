@@ -30,8 +30,9 @@ S3-compatible bucket, or a direct peer-to-peer link.
   Media rides on a Haven relay you run (any official app, or the tiny `haven-relay` on a
   Pi/server) or your own S3-compatible bucket (S3/R2/B2) — nothing else, nothing of ours.
   Peer connections use free, swappable, community/public relays only as a last-resort
-  encrypted pipe. The app is **free** — no ads, no tracking, no subscription, no in-app
-  purchases — so bring your friends and build your circles. It stays free of ads because
+  encrypted pipe. The app is **free** — no ads, no tracking, and everything receivable is free —
+  so bring your friends and build your circles. An optional **Haven Plus** (subscription or
+  one-time purchase) adds the full emoji set, longer videos and voice messages, and more themes. It stays free of ads because
   there is almost nothing to pay for, and because the people who find it valuable
   [fund development directly](https://wemiller.com/support/).
 - **Post-quantum hybrid by default.** Every content key is derived from a *hybrid* of
@@ -216,8 +217,8 @@ One Rust core (`haven-p2p`) powers every client, so new platforms are mostly UI:
 
 ## Support future development
 
-Haven is free — no ads, no tracking, no subscription, no in-app purchases — and it is
-built by one person. If it earns a place in your circle, you can help fund what comes next:
+Haven is free — no ads, no tracking — and it is built by one person. An optional Haven Plus
+(see [docs/PAID-TIER.md](docs/PAID-TIER.md)) funds it directly. If it earns a place in your circle, you can help fund what comes next:
 
 - **Sponsor on GitHub** — <https://github.com/sponsors/blaineam>
 - **Buy me a coffee on Ko-fi** — <https://ko-fi.com/wemiller>

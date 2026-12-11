@@ -119,7 +119,7 @@
   "when-you-share-something.f76fed": "当你分享东西时，Haven 会尽量用最近、最直接的方式把它送出去。你的人<b>就在你旁边</b>？那它就通过蓝牙或 Wi-Fi 手机传手机——完全不需要联网。否则它会让你们的设备<b>直接</b>连上。只有这两种方式都行不通时，它才会把一份密封的副本留在 <b>relay 信箱</b>里等他们取。这些你完全不用去想，它自己就发生了。",
   "where-it-runs-today.252881": "目前可以在哪些平台上运行",
   "who-haven-protects-against.db621e": "Haven 保护谁、防的是谁，以及我们诚实列出的非目标——关于 IP 地址、后量子加密、防滥用，还有设备丢失与设备被入侵这两种情况下的保护，真实情况是怎样的。",
-  "why-haven-is-free.adc784": "为什么 Haven 免费、没有订阅，而且<b>永远没有每月的运营成本</b>——以及让这一切成为可能的、诚实的取舍。",
+  "why-haven-is-free.adc784": "为什么免费应用能一直免费，而且<b>永远没有每月的运营成本</b>——以及让这一切成为可能的、诚实的取舍。",
   "why-reliable-push-needs.358f1f": "为什么可靠的推送需要<em>某种</em>服务器，以及 Haven 如何让它对内容保持盲视：一个盲传的 relay，只负责转发一团加密数据，由你的设备自己解密。",
   "why-your-public-key.bbe46b": "为什么你的公钥就是你永久的地址、无需后端的“联系我”链接是怎么工作的，以及为什么每一次连接都要经过批准，从不自动建立。",
   "windows-a-real-installer.5c8c38": "<b>Windows</b>——真正的安装程序（x64 &amp; Arm64），现已<b>上架 <a class=\"inline\" href=\"https://apps.microsoft.com/store/detail/9NKTFH1MF4LM\" rel=\"noopener\">Microsoft&nbsp;Store</a></b>。不再从 GitHub 下载。",

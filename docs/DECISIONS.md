@@ -757,3 +757,21 @@ be reached directly. Now:
 - A batch still looking after 45 seconds sends what it has.
 - A job whose request is still open is no longer dropped, and started over, after three days.
 
+## D28 — Haven stays free; an optional Haven Plus funds development (2026-12-11)
+
+**Decision:** Messaging, calls, circles and receiving everything stay free on every platform. An
+optional **Haven Plus** (monthly, yearly or lifetime, per store) unlocks the full emoji set, longer
+videos and voice messages, and more themes. This amends D20 ("no in-app purchases"): the app is still
+free and ad-free, but it now offers an in-app purchase. Spec and prices: `docs/PAID-TIER.md`,
+`docs/paid-tier.json`.
+
+**Why:** the maker maintains more than 24 apps alone and none of them covers their costs; a paid tier
+that never touches receiving, circles or calls funds OS and device fixes without making anyone a
+customer of a server. Entitlement is per store and on the device (StoreKit 2, Play Billing, the
+Microsoft Store, or an offline signed license key on desktop); the relay and the Rust core never see it
+(`Scripts/check-paid-tier.mjs` fails CI if they do).
+
+**Consequences:** D20's EU reasoning no longer holds for builds with Plus: the trader declaration
+applies (see `docs/EXPORT-COMPLIANCE.md`). Existing users are grandfathered where the platform can prove
+it (Apple, from the original-install record); Android and desktop use a local marker, so a reinstall
+falls back to the free tier (an open owner decision).

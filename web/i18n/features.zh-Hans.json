@@ -5,7 +5,7 @@
   "a-dm-is-modeled.daa2e4": "私信被建模为一个极小的圈子（一个确定性的 <code>dm:</code> 群组）；群聊私信是同样的结构，只是成员更多——因此两者复用与群组帖子完全相同的封装、签名和投递路径，是一条久经考验的代码路径，而不是特例。每条消息都带有作者的签名身份、时间戳和送达回执。定时消息会提前封装，到发送时间才释放；私密消息在受截屏保护的视图中显示（iOS 上是安全输入字段，Android 上是 <code>FLAG_SECURE</code>）。",
   "a-guided-tour.66b8c2": "带你逛一圈",
   "a-multi-identity-switcher.522c9c": "多身份切换器、通过转移码 / QR 码（<code>haven-seed:…</code>）迁移到新设备、身份历史的 iCloud 钥匙串备份/恢复（当前使用的种子只保存在设备本地），以及多令牌推送，让每台已关联的设备都能收到通知。用户自己的多台设备会自动同步各自的圈子、帖子和个人资料，最终收敛到相同的状态——同步路径严格只做增量添加，因此刚恢复的或空白的设备绝不会把别处已存在的内容标记为删除。",
-  "a-note-on-honesty.1e4d0e": "<b>关于坦诚：</b>Haven 迭代很快。上面提到的一切今天都已实现并在运行；<span class=\"badge ok\">绿色标签</span>表示已经上线。如果某项功能只完成了一部分，我们会用<span class=\"badge soon\">琥珀色标签</span>如实说明，而不是过度承诺。Haven 在所有平台上都免费——iPhone、iPad 和 Mac 在 App&nbsp;Store，Android 在 Google&nbsp;Play，Windows 在 Microsoft&nbsp;Store，Linux 可直接下载——无广告、不追踪、不订阅、无内购。请参阅<a class=\"inline\" href=\"../docs/#roadmap\">路线图</a>。",
+  "a-note-on-honesty.1e4d0e": "<b>关于坦诚：</b>Haven 迭代很快。上面提到的一切今天都已实现并在运行；<span class=\"badge ok\">绿色标签</span>表示已经上线。如果某项功能只完成了一部分，我们会用<span class=\"badge soon\">琥珀色标签</span>如实说明，而不是过度承诺。Haven 在所有平台上都免费——iPhone、iPad 和 Mac 在 App&nbsp;Store，Android 在 Google&nbsp;Play，Windows 在 Microsoft&nbsp;Store，Linux 可直接下载——无广告、不追踪，另有可选的 Haven Plus（完整表情集、更长的视频和语音消息、更多主题）。请参阅<a class=\"inline\" href=\"../docs/#roadmap\">路线图</a>。",
   "a-private-peer-to.754370": "一款为你最亲近的圈子打造的私密、点对点、端到端加密社交应用。没有中心服务器，没有广告，不做追踪。",
   "an-audiocoordinator-owns-both.c20ff6": "<code>AudioCoordinator</code> 同时管理音乐播放器和视频播放器，并在约 300–500 毫秒内渐变音量以完成交叉淡化；同一时刻只播放一个帖子的音频。信息流中的胶囊标签、动画、交叉淡化以及 Apple Music 实时播放均已上线（App ID 已获得 MusicKit 权限）。",
   "android.1928f9": "Android",

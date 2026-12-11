@@ -32,7 +32,7 @@ it.
 |---|---|---|
 | **France** | **no** | French law (ANSSI) wants its own declaration for apps shipping encryption, and Apple asks "available in France?" on the non-exempt path. Out, so the question is moot. |
 | **China (mainland)** | **no** | Any app needs an ICP filing number to be sold there; Apple flags the listing `MISSING_GRN` without one. |
-| **EU (27)** | **yes** | Haven is **free with no in-app purchases**, so it stays in the EU under the Digital Services Act without a trader declaration. (The paid apps in the portfolio are out of the EU for exactly that reason — see `_shared/rocket/docs/compliance.md`.) |
+| **EU (27)** | **yes** | Haven is free, but **Haven Plus is an in-app purchase**, so the Digital Services Act trader declaration applies to the EU storefronts once Plus ships there (decision D28; owner to confirm trader status before any EU release with Plus). (The paid apps in the portfolio take the same path — see `_shared/rocket/docs/compliance.md`.) |
 | everything else (173 storefronts) | yes | |
 
 The policy lives in `appstore-metadata.md`:

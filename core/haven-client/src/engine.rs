@@ -8971,7 +8971,9 @@ impl Engine {
                     if owner {
                         p.mark_relay_owner_added(&node);
                     }
-                    changed |= p.set_relay_http(&node, urls, token);
+                    // MERGE, never replace (see `Prefs::merge_relay_http`): the sibling's list is what ITS
+                    // network reaches, and replacing it left this device with only dead urls / no token.
+                    changed |= p.merge_relay_http(&node, urls, token);
                 }
                 if let Some(d) = derp37.as_deref() {
                     if owner {
@@ -10662,10 +10664,11 @@ impl Engine {
     /// a dead address is marked so the next key does not wait on it again).
     async fn http_get_from_relay(self: &Arc<Self>, node_hex: &str, key: &str) -> Option<Vec<u8>> {
         let (bases, token) = self.relay_http_reachable(node_hex)?;
-        for base in &bases {
-            if self.http_url_bad(base) {
-                continue;
-            }
+        let tries: Vec<String> = {
+            let health = self.http_url_bad.lock();
+            crate::relayhealth::urls_to_try(&bases, &health, now_ms()).into_iter().map(String::from).collect()
+        };
+        for base in &tries {
             match self.http_get(base, &token, key).await {
                 Ok(Some(bytes)) => return Some(bytes),
                 Ok(None) => {}

@@ -113,6 +113,22 @@ impl HttpUrlHealth {
     }
 }
 
+/// Which of a relay's urls to try now. The ones outside a back-off window; and when EVERY url is
+/// parked, the one whose window ends soonest, so a relay with only parked addresses is probed again
+/// rather than skipped (a refused connect must cost a window, never the lane).
+pub fn urls_to_try<'a>(bases: &'a [String], health: &std::collections::HashMap<String, HttpUrlHealth>, now_ms: u64) -> Vec<&'a str> {
+    let open: Vec<&str> = bases.iter().map(String::as_str).filter(|b| health.get(*b).map_or(true, |h| h.available(now_ms))).collect();
+    if !open.is_empty() {
+        return open;
+    }
+    bases
+        .iter()
+        .map(String::as_str)
+        .min_by_key(|b| health.get(*b).map_or(0, |h| h.next_retry_ms))
+        .into_iter()
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -236,5 +252,29 @@ mod tests {
         h.record_success();
         assert_eq!(h.fails, 0);
         assert!(h.available(1_000));
+    }
+}
+
+#[cfg(test)]
+mod urls_to_try_tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    fn parked(until: u64) -> HttpUrlHealth { HttpUrlHealth { fails: 3, last_fail_ms: 1, next_retry_ms: until } }
+
+    #[test]
+    fn open_urls_are_tried_and_parked_ones_skipped() {
+        let bases = vec!["http://a".to_string(), "http://b".to_string()];
+        let h = HashMap::from([("http://a".to_string(), parked(5_000))]);
+        assert_eq!(urls_to_try(&bases, &h, 1_000), vec!["http://b"]);
+    }
+
+    #[test]
+    fn when_every_url_is_parked_the_soonest_is_retried_and_expiry_brings_them_all_back() {
+        let bases = vec!["http://a".to_string(), "http://b".to_string()];
+        let h = HashMap::from([("http://a".to_string(), parked(9_000)), ("http://b".to_string(), parked(4_000))]);
+        assert_eq!(urls_to_try(&bases, &h, 1_000), vec!["http://b"], "never an empty set for a relay that has urls");
+        assert_eq!(urls_to_try(&bases, &h, 10_000), vec!["http://a", "http://b"], "after the windows, both are open");
+        assert!(urls_to_try(&[], &h, 0).is_empty());
     }
 }

@@ -1157,6 +1157,55 @@ async fn a_relay_interface_assigns_a_relay_only_to_the_circles_it_serves() {
     }
 }
 
+/// A sibling's frame 37 teaches a relay's interface; it must ADD to what this device already reaches the
+/// relay by (and keep the token when the frame has none), not replace it — a replace left the desktop with
+/// only a refused address, and every HTTP lane skipped the relay. The trust rules ride along unchanged.
+#[tokio::test]
+async fn a_relay_interface_is_merged_into_the_held_one_and_trust_is_unchanged() {
+    const RELAY: &str = "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4";
+    let (p, _) = new_engine(247);
+    let s = linked_seedless(&p).await;
+    let me = p.node_id_hex();
+    let dev_hex = s.social.my_device_node_hex();
+    s.prefs.lock().set_relay_http(RELAY, vec!["https://works.example".into()], "held-token".into());
+    let learn = |relays: serde_json::Value| {
+        let frame = wire::relay_interface_frame(&me, &serde_json::to_vec(&relays).unwrap());
+        p.social.seal_call_frame(dev_hex.clone(), wire::RELAY_INTERFACE, frame).expect("seals")
+    };
+
+    // Not flagged owner-added, no token: the url is added, the token and the working url stay, and the
+    // relay is NOT promoted to owner-added.
+    let sealed = learn(serde_json::json!([{ "node": RELAY, "urls": ["https://sibling.example"], "token": "", "circles": [] }]));
+    s.handle_relay_interface(&sealed).await;
+    {
+        let prefs = s.prefs.lock();
+        let (urls, token) = prefs.relay_http(RELAY).expect("the relay keeps its http door");
+        assert_eq!(urls, vec!["https://works.example".to_string(), "https://sibling.example".to_string()]);
+        assert_eq!(token, "held-token", "a frame without a token must not erase the held one");
+        assert!(!prefs.relay_owner_added(RELAY), "a sibling's frame never makes a relay owner-added by itself");
+    }
+
+    // A private address from a frame that does NOT say ownerAdded earns nothing (announced trust only).
+    let sealed = learn(serde_json::json!([{ "node": RELAY, "urls": ["http://192.168.1.50:8674"], "token": "t2" }]));
+    s.handle_relay_interface(&sealed).await;
+    {
+        let prefs = s.prefs.lock();
+        let (urls, _) = prefs.relay_http(RELAY).unwrap();
+        assert!(!urls.iter().any(|u| u.contains("192.168.1.50")), "a LAN address is not trusted without the signed ownerAdded flag: {urls:?}");
+        assert!(urls.contains(&"https://works.example".to_string()));
+        assert!(!prefs.relay_owner_added(RELAY));
+    }
+
+    // The signed ownerAdded flag still works: the LAN address is accepted AND merged beside the old ones.
+    let sealed = learn(serde_json::json!([{ "node": RELAY, "urls": ["http://192.168.1.50:8674"], "token": "t3", "ownerAdded": true }]));
+    s.handle_relay_interface(&sealed).await;
+    let prefs = s.prefs.lock();
+    let (urls, token) = prefs.relay_http(RELAY).unwrap();
+    assert!(urls.contains(&"http://192.168.1.50:8674".to_string()) && urls.contains(&"https://works.example".to_string()), "{urls:?}");
+    assert_eq!(token, "t3");
+    assert!(prefs.relay_owner_added(RELAY));
+}
+
 #[tokio::test]
 async fn a_relay_interface_is_learned_only_from_the_accounts_own_key() {
     const RELAY: &str = "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1";

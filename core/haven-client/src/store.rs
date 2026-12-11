@@ -1340,6 +1340,34 @@ impl Prefs {
         false
     }
 
+    /// Teach a relay's HTTP interface WITHOUT forgetting what already works: the learned urls are added
+    /// to the held ones (deduped, held first), and an empty learned token never erases a held one.
+    ///
+    /// A sibling device's frame 37 used to go through [`Self::set_relay_http`], which REPLACES. The
+    /// sibling's list is what ITS network can reach (a raw bind address that is refused from here, or a
+    /// loopback proxy that only exists there); replacing left this device with only urls that never
+    /// answered, or no token at all, and `relay_http` then returned None for the rest of the session —
+    /// every HTTP lane (emoji packs, media, mailbox) silently skipped the relay. e2e `relay emoji`: a
+    /// tampered manifest was never fetched and an operator removal never landed on the desktop.
+    pub fn merge_relay_http(&mut self, hex: &str, urls: Vec<String>, token: String) -> bool {
+        self.ensure_relay_entry(hex, None, hex.starts_with("s3:"), true);
+        let Some(e) = self.relay_entries.get_mut(hex) else { return false };
+        let mut merged = e.http_urls.clone();
+        for u in urls {
+            let t = u.trim_end_matches('/');
+            if !merged.iter().any(|m| m.trim_end_matches('/') == t) {
+                merged.push(u);
+            }
+        }
+        let token = if token.is_empty() { e.http_token.clone() } else { token };
+        if merged == e.http_urls && token == e.http_token {
+            return false;
+        }
+        e.http_urls = merged;
+        e.http_token = token;
+        true
+    }
+
     /// Record a relay's public iroh-relay (DERP) fabric URL. Empty clears it.
     pub fn set_relay_derp(&mut self, hex: &str, derp_url: &str) -> bool {
         self.ensure_relay_entry(hex, None, hex.starts_with("s3:"), true);
@@ -2882,4 +2910,41 @@ pub(crate) fn https_form(url: &str) -> Option<String> {
     };
     let auth = auth.strip_suffix(":80").unwrap_or(auth);
     Some(format!("https://{auth}{path}"))
+}
+
+#[cfg(test)]
+mod merge_relay_http_tests {
+    use super::*;
+
+    const R: &str = "ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12";
+
+    #[test]
+    fn learning_keeps_the_urls_that_work_and_adds_the_new_ones() {
+        let mut p = Prefs::default();
+        p.set_relay_http(R, vec!["http://127.0.0.1:8684".into()], "tok".into());
+        assert!(p.merge_relay_http(R, vec!["http://192.168.64.11:18684/".into()], "tok".into()));
+        let (urls, token) = p.relay_http(R).unwrap();
+        assert_eq!(urls, vec!["http://127.0.0.1:8684".to_string(), "http://192.168.64.11:18684/".to_string()]);
+        assert_eq!(token, "tok");
+        // The same urls again (trailing slash included) change nothing.
+        assert!(!p.merge_relay_http(R, vec!["http://127.0.0.1:8684/".into(), "http://192.168.64.11:18684".into()], "tok".into()));
+    }
+
+    #[test]
+    fn an_empty_learned_token_never_erases_the_held_one_and_a_real_one_replaces_it() {
+        let mut p = Prefs::default();
+        p.set_relay_http(R, vec!["http://127.0.0.1:8684".into()], "old".into());
+        assert!(!p.merge_relay_http(R, vec!["http://127.0.0.1:8684".into()], String::new()));
+        assert_eq!(p.relay_http(R).unwrap().1, "old", "an empty token must not wipe the held one");
+        assert!(p.merge_relay_http(R, vec![], "rotated".into()));
+        assert_eq!(p.relay_http(R).unwrap().1, "rotated");
+        assert!(p.relay_http(R).is_some(), "the relay still has its http door");
+    }
+
+    #[test]
+    fn merging_never_makes_a_relay_owner_added() {
+        let mut p = Prefs::default();
+        p.merge_relay_http(R, vec!["http://192.168.1.50:8674".into()], "t".into());
+        assert!(!p.relay_owner_added(R), "learning an interface is not the owner vouching for the relay");
+    }
 }

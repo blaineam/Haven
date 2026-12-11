@@ -7,6 +7,21 @@ by dated waves (a batch of work committed together and rolled into the next buil
 
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased
+
+### Added
+- **Haven Plus, an optional paid tier (not yet released).** Core Haven stays free: messaging, receiving
+  everything, calls, circles, file sharing, the default emoji, default media length and default theme.
+  Plus unlocks, for what you *send or create* only: every Unicode emoji group (the Smileys & Emotion and
+  People & Body groups, custom emoji and relay packs stay free), videos and voice notes up to 15 minutes
+  (free: 3 minutes), and the six extra colour palettes (Sunset and Neutral stay free). Receiving is never
+  gated: a free user sees a 15-minute video, every emoji and every palette their friends use. Monthly,
+  yearly and lifetime. Entitlement is decided on the device from the store (StoreKit 2, Play Billing, or a
+  signed offline license on direct desktop builds), is never sent anywhere and never reaches a relay,
+  push call, profile or backup. People who installed before Plus keep everything they have today
+  (Apple: verified against the original install; Android and desktop: a local marker). Every paywall
+  says plainly that Plus is optional. See `docs/PAID-TIER.md`. New CI guard `Scripts/check-paid-tier.mjs`.
+
 ## 2.3.2 (2026-12-07)
 
 A security hardening release, from our own review of every app, the core and the relay. Nothing here

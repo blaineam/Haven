@@ -315,6 +315,17 @@ export default {
       description: 'Website /open link detection (node --test)',
     },
 
+    // ── Haven Plus (optional paid tier): the guard that keeps entitlement out of wire/relay/push/extension
+    //    code, the shared limits table (docs/paid-tier.json) and the nine-locale support note. The
+    //    per-platform gate tests (Apple PlusTierTests via apple-logic, Android PlusPolicyTest, desktop
+    //    ui.test.mjs via desktop-ui-test) read the same table.
+    'paid-tier': {
+      type: 'cmd',
+      cmd: 'node',
+      args: ['--test', 'Scripts/check-paid-tier.test.mjs'],
+      description: 'Haven Plus guard: no entitlement on the wire, table + locale checks (node --test)',
+    },
+
     // ── Blind push relay (Cloudflare Worker, push/worker.js): its security contract run offline —
     //    signed registration, no existence oracle, report-only moderation ledger with no reporter,
     //    rate limit, APNs payload shapes — against an in-memory KV and a recording fetch stub. It also

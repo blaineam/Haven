@@ -19,7 +19,21 @@ final class PlusStore: ObservableObject {
 
     private var updates: Task<Void, Never>?
 
+    #if DEBUG
+    /// UI-test pin (compiled out of Release). Under `-UITestMode` StoreKit has no sandbox account, so the tier is
+    /// set by `HAVEN_PLUS=free|plus|legacy`; unset means `plus`, because the older screen tests assume every
+    /// emoji group and palette is open. The Plus UI suite (`PlusUITests`) launches with `HAVEN_PLUS=free`.
+    private static let pinned: String? = UITestMode.isOn
+        ? (ProcessInfo.processInfo.environment["HAVEN_PLUS"] ?? "plus") : nil
+    #endif
+
     private init() {
+        #if DEBUG
+        if let tier = Self.pinned {
+            isPlus = tier == "plus"; legacy = tier == "legacy"
+            return
+        }
+        #endif
         updates = Task { [weak self] in
             for await _ in Transaction.updates { await self?.refresh() }
         }
@@ -45,6 +59,9 @@ final class PlusStore: ObservableObject {
     // MARK: entitlement
 
     func refresh() async {
+        #if DEBUG
+        if Self.pinned != nil { return }
+        #endif
         var found = false
         var failed = false
         for await result in Transaction.currentEntitlements {
@@ -76,6 +93,9 @@ final class PlusStore: ObservableObject {
     }
 
     func loadProducts() async {
+        #if DEBUG
+        if Self.pinned != nil { return }
+        #endif
         guard let list = try? await Product.products(for: PlusProduct.allCases.map(\.rawValue)) else { return }
         let order = PlusProduct.allCases.map(\.rawValue)
         products = list.sorted { (order.firstIndex(of: $0.id) ?? 9) < (order.firstIndex(of: $1.id) ?? 9) }
@@ -98,6 +118,9 @@ final class PlusStore: ObservableObject {
     func restore() async {
         busy = true; message = nil
         defer { busy = false }
+        #if DEBUG
+        if Self.pinned != nil { if !entitled { message = "Nothing to restore on this Apple Account." }; return }
+        #endif
         do { try await AppStore.sync() } catch { message = error.localizedDescription }
         await refresh()
         if !entitled { message = "Nothing to restore on this Apple Account." }

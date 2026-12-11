@@ -52,7 +52,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png"]
 haven-net = { path = "../haven-net" }
 # The 512px AVIF preview tier (docs/PREVIEW-TIER-DESIGN.md). asm OFF (pure-Rust rav1e) on every
 # target: the assembly cannot assemble under the MSVC arm64 cross toolchain.
-ravif = { version = "0.11", default-features = false, features = ["threading"] }
+ravif = { version = "0.13", default-features = false, features = ["threading"] }
 tokio = { version = "1", features = ["full"] }
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }

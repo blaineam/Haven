@@ -6,7 +6,7 @@ release needs. One person maintains it.
 ## What is gated (composing/sending only)
 | Feature | Free | Plus |
 |---|---|---|
-| Emoji picker | "Smileys & Emotion" and "People & Body" groups, quick reactions, search within those | every group, relay emoji packs and custom emoji in the picker |
+| Emoji picker | "Smileys & Emotion" and "People & Body" groups, quick reactions, search within those | every Unicode group (relay packs and custom emoji stay free) |
 | Video / voice-note length you attach or record | 3 minutes | 15 minutes (today's cap) |
 | Colour palettes | Sunset (default) and Neutral | the other six |
 
@@ -17,7 +17,7 @@ default theme. Typing or pasting any emoji with the system keyboard is never gat
 Entitlement is read in exactly one place per client: the composer/picker/theme-chooser UI. Receive, decode,
 display, relay and wire code never read it. A free user sees a 15-minute video, a themed post and every emoji
 or signed pack. Receive-side duration/size/dimension caps are independent of tier and are above the paid sender
-limit. Emoji packs stay signed and verified; "Plus" only unlocks picking them.
+limit. Emoji packs and custom emoji are never gated and stay signed and verified; "Plus" only unlocks the Unicode groups.
 
 ## Entitlement (on device, per store, no Haven server)
 - Apple/Mac: StoreKit 2 `Transaction.currentEntitlements` for the three product ids, plus Restore Purchases

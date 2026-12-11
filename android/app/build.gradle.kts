@@ -231,7 +231,7 @@ dependencies {
     // Optional FCM wake-up: messaging ONLY (no analytics / no google-services plugin). The app initialises
     // Firebase itself from BuildConfig values and only when the user opts in AND Play services exist; the
     // payload is a content-free wake, the real message is pulled from the relay. See FcmPush.
-    implementation("com.google.firebase:firebase-messaging:24.1.0")
+    implementation("com.google.firebase:firebase-messaging:26.0.2")
 
     // WebRTC (maintained libwebrtc fork, prebuilt .so) for mesh group calls — Android side of
     // the same DTLS-SRTP media + SDP/ICE-over-sealed-channel design as iOS.

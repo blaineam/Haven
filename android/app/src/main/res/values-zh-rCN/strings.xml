@@ -982,4 +982,23 @@
     <string name="relay_unsure_text">我们无法确定此中继是如何添加的。轻点即可在您的家庭网络中继续使用。</string>
     <string name="relay_unsure_keep">继续使用</string>
     <string name="relay_unsure_leave">保持现状</string>
+    <string name="plus_settings_row">Haven Plus(可选)</string>
+    <string name="plus_support_note">Haven Plus 完全是可选的。Haven 是一个人在业余时间维护的 24 多款应用之一,这些应用的收入不足以维持生计。你的支持将用于开发新功能,以及每款新设备和每次软件更新所需的修复。如果你觉得 Haven 有用,我们会非常感激,而免费版无论如何都会一直免费。</string>
+    <string name="plus_badge">Plus</string>
+    <string name="plus_locked_cd">%1$s(Haven Plus,付费)</string>
+    <string name="plus_learn_more">了解 Haven Plus</string>
+    <string name="plus_video_limit">你附加的视频最长可达 %1$d 分钟。更长的视频是 Haven Plus 功能(付费,可选)。</string>
+    <string name="plus_voice_limit">语音留言限制为 %1$d 分钟。更长的语音留言是 Haven Plus 功能(付费,可选)。</string>
+    <string name="plus_status_active">此设备上已启用 Haven Plus。</string>
+    <string name="plus_status_grandfathered">此设备已包含 Haven Plus。感谢你在 Plus 出现之前就在使用 Haven。</string>
+    <string name="plus_paid_features_heading">付费功能</string>
+    <string name="plus_feature_emoji">表情与人物之外的更多表情符号分组(付费)</string>
+    <string name="plus_feature_media">最长 15 分钟的视频和语音留言;免费为 3 分钟(付费)</string>
+    <string name="plus_feature_palettes">另外六种配色方案(付费)</string>
+    <string name="plus_monthly">按月</string>
+    <string name="plus_yearly">按年</string>
+    <string name="plus_lifetime">终身(一次性)</string>
+    <string name="plus_price_unavailable">不可用</string>
+    <string name="plus_restore">恢复购买</string>
+    <string name="plus_title">Haven Plus</string>
 </resources>

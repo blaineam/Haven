@@ -982,4 +982,23 @@
     <string name="relay_unsure_text">このリレーがどのように追加されたか確認できませんでした。タップすると、自宅のネットワークで引き続き使えます。</string>
     <string name="relay_unsure_keep">引き続き使う</string>
     <string name="relay_unsure_leave">そのままにする</string>
+    <string name="plus_settings_row">Haven Plus(任意)</string>
+    <string name="plus_support_note">Haven Plus はまったく任意です。Haven は、1人が空き時間に保守している24以上のアプリのひとつで、生活できるほどの収益はありません。いただく支援は、新機能や、新しい端末やソフトウェアアップデートごとに必要になる修正の費用になります。Haven がお役に立てたなら、それはとてもありがたいことです。無料版はこれからも無料のままです。</string>
+    <string name="plus_badge">Plus</string>
+    <string name="plus_locked_cd">%1$s(Haven Plus、有料)</string>
+    <string name="plus_learn_more">Haven Plus について</string>
+    <string name="plus_video_limit">添付できる動画は最長%1$d分です。それより長い動画は Haven Plus の機能です(有料・任意)。</string>
+    <string name="plus_voice_limit">ボイスメモは%1$d分までです。それより長いものは Haven Plus の機能です(有料・任意)。</string>
+    <string name="plus_status_active">この端末では Haven Plus が有効です。</string>
+    <string name="plus_status_grandfathered">この端末には Haven Plus が含まれています。Plus ができる前から Haven をご利用いただきありがとうございます。</string>
+    <string name="plus_paid_features_heading">有料機能</string>
+    <string name="plus_feature_emoji">スマイリーと人以外の絵文字グループ(有料)</string>
+    <string name="plus_feature_media">最長15分の動画とボイスメモ(無料は3分)(有料)</string>
+    <string name="plus_feature_palettes">さらに6つのカラーパレット(有料)</string>
+    <string name="plus_monthly">月額</string>
+    <string name="plus_yearly">年額</string>
+    <string name="plus_lifetime">買い切り(1回のみ)</string>
+    <string name="plus_price_unavailable">利用できません</string>
+    <string name="plus_restore">購入を復元</string>
+    <string name="plus_title">Haven Plus</string>
 </resources>

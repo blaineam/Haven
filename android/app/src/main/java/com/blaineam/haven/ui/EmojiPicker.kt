@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.OutlinedTextField
@@ -100,6 +101,11 @@ object EmojiCatalog {
 @Composable
 fun UnicodeEmojiPanel(quick: List<String>, onPick: (String) -> Unit, modifier: Modifier = Modifier) {
     var query by remember { mutableStateOf("") }
+    // Haven Plus gates PICKING only: groups beyond the free two show locked (tap opens the paywall).
+    // Typing or pasting any emoji, and everything received, is never gated.
+    val tier = com.blaineam.haven.core.Entitlement.tier
+    var showPlus by remember { mutableStateOf(false) }
+    if (showPlus) PlusSheet(onDismiss = { showPlus = false })
     Column(modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             quick.forEach { e ->
@@ -117,7 +123,9 @@ fun UnicodeEmojiPanel(quick: List<String>, onPick: (String) -> Unit, modifier: M
                 focusedBorderColor = HavenTheme.pink, cursorColor = HavenTheme.pink),
         )
         val searching = query.isNotBlank()
-        val hits = remember(query) { EmojiCatalog.search(query) }
+        val hits = remember(query, tier) {
+            EmojiCatalog.search(query, EmojiCatalog.groups.filter { com.blaineam.haven.core.PlusPolicy.canUseEmojiGroup(it.first, tier) })
+        }
         // A glyph typed or pasted into the box that is not in the catalog (a future emoji, a
         // keyboard sticker) is still offered as-is — the old free-text behaviour.
         val literal = query.trim().takeIf { searching && hits.isEmpty() && it.any { c -> !c.isLetterOrDigit() } }
@@ -128,6 +136,18 @@ fun UnicodeEmojiPanel(quick: List<String>, onPick: (String) -> Unit, modifier: M
         ) {
             if (!searching) {
                 EmojiCatalog.groups.forEach { (name, items) ->
+                    if (!com.blaineam.haven.core.PlusPolicy.canUseEmojiGroup(name, tier)) {
+                        item(span = { GridItemSpan(maxLineSpan) }, key = "h:$name") {
+                            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { showPlus = true }
+                                .padding(top = 8.dp, bottom = 2.dp, start = 2.dp, end = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.Lock, null,
+                                    tint = HavenTheme.textSecondary, modifier = Modifier.size(14.dp))
+                                Text("  $name · " + stringResource(R.string.plus_badge), fontSize = 12.sp, color = HavenTheme.textSecondary)
+                            }
+                        }
+                        return@forEach
+                    }
                     item(span = { GridItemSpan(maxLineSpan) }, key = "h:$name") {
                         Text(name, fontSize = 12.sp, color = HavenTheme.textSecondary,
                             modifier = Modifier.padding(top = 8.dp, bottom = 2.dp))

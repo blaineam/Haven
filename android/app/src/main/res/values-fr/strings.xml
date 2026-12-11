@@ -983,4 +983,23 @@ Tout ce que vous publiez est chiffré de bout en bout pour votre cercle.</string
     <string name="relay_unsure_text">Nous n’avons pas pu savoir comment ce relais a été ajouté. Touchez pour continuer à l’utiliser sur votre réseau domestique.</string>
     <string name="relay_unsure_keep">Continuer à l’utiliser</string>
     <string name="relay_unsure_leave">Le laisser tel quel</string>
+    <string name="plus_settings_row">Haven Plus (facultatif)</string>
+    <string name="plus_support_note">Haven Plus est entièrement facultatif. Haven fait partie de plus de 24 apps entretenues par une seule personne sur son temps libre, et elles ne rapportent pas de quoi vivre. Votre soutien finance de nouvelles fonctions et les correctifs qu\'exigent chaque nouvel appareil et chaque mise à jour logicielle. Si Haven vous est utile, c\'est apprécié, et l\'app gratuite reste gratuite dans tous les cas.</string>
+    <string name="plus_badge">Plus</string>
+    <string name="plus_locked_cd">%1$s (Haven Plus, payant)</string>
+    <string name="plus_learn_more">En savoir plus sur Haven Plus</string>
+    <string name="plus_video_limit">Les vidéos que vous joignez peuvent durer jusqu\'à %1$d minutes. Les vidéos plus longues sont une fonction de Haven Plus (payante, facultative).</string>
+    <string name="plus_voice_limit">Les messages vocaux sont limités à %1$d minutes. Les plus longs sont une fonction de Haven Plus (payante, facultative).</string>
+    <string name="plus_status_active">Haven Plus est actif sur cet appareil.</string>
+    <string name="plus_status_grandfathered">Haven Plus est inclus sur cet appareil. Merci d\'utiliser Haven depuis avant l\'existence de Plus.</string>
+    <string name="plus_paid_features_heading">Fonctions payantes</string>
+    <string name="plus_feature_emoji">Groupes d\'émojis au-delà de Smileys et Personnes (payant)</string>
+    <string name="plus_feature_media">Vidéos et messages vocaux jusqu\'à 15 minutes ; la version gratuite offre 3 minutes (payant)</string>
+    <string name="plus_feature_palettes">Six palettes de couleurs de plus (payant)</string>
+    <string name="plus_monthly">Mensuel</string>
+    <string name="plus_yearly">Annuel</string>
+    <string name="plus_lifetime">À vie (paiement unique)</string>
+    <string name="plus_price_unavailable">Indisponible</string>
+    <string name="plus_restore">Restaurer les achats</string>
+    <string name="plus_title">Haven Plus</string>
 </resources>

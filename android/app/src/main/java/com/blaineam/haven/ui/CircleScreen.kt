@@ -250,6 +250,7 @@ fun CircleScreen(onAddFriend: () -> Unit) {
                     if (com.blaineam.haven.core.isVideoUri(context, uri)) {
                         // Full poster + optional original companions (iOS prepareVideo parity).
                         LocalMedia.prepareVideo(context, uri, cid,
+                            maxSeconds = com.blaineam.haven.core.PlusPolicy.videoLimitSeconds(com.blaineam.haven.core.Entitlement.tier),
                             onProgress = com.blaineam.haven.core.MediaProcessing::report).mediaRefs
                     } else {
                         loadAndDownscale(context, uri)?.let { listOf(LocalMedia.store(cid, it)) }
@@ -2401,6 +2402,7 @@ fun PostCard(
                 val refs = com.blaineam.haven.core.MediaProcessing.processing {
                     if (com.blaineam.haven.core.isVideoUri(context, uri)) {
                         LocalMedia.prepareVideo(context, uri, circleId,
+                            maxSeconds = com.blaineam.haven.core.PlusPolicy.videoLimitSeconds(com.blaineam.haven.core.Entitlement.tier),
                             onProgress = com.blaineam.haven.core.MediaProcessing::report).mediaRefs
                     } else {
                         loadAndDownscale(context, uri)?.let { listOf(LocalMedia.store(circleId, it)) }

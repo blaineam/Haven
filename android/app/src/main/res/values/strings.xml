@@ -1023,4 +1023,23 @@
     <string name="relay_unsure_text">We could not tell how this relay was added. Tap to keep using it on your home network.</string>
     <string name="relay_unsure_keep">Keep using it</string>
     <string name="relay_unsure_leave">Leave it as it is</string>
+    <string name="plus_settings_row">Haven Plus (optional)</string>
+    <string name="plus_support_note">Haven Plus is completely optional. Haven is one of more than 24 apps maintained by one person in his spare time, and they don\'t earn enough to live on. Your support funds new features and the fixes each new device and software update requires. If you find Haven useful, it is appreciated, and the free app stays free either way.</string>
+    <string name="plus_badge">Plus</string>
+    <string name="plus_locked_cd">%1$s (Haven Plus, paid)</string>
+    <string name="plus_learn_more">Learn about Haven Plus</string>
+    <string name="plus_video_limit">Videos you attach can be up to %1$d minutes. Longer videos are a Haven Plus feature (paid, optional).</string>
+    <string name="plus_voice_limit">Voice notes are limited to %1$d minutes. Longer ones are a Haven Plus feature (paid, optional).</string>
+    <string name="plus_status_active">Haven Plus is active on this device.</string>
+    <string name="plus_status_grandfathered">Haven Plus is included on this device. Thank you for using Haven since before Plus existed.</string>
+    <string name="plus_paid_features_heading">Paid features</string>
+    <string name="plus_feature_emoji">Emoji groups beyond Smileys &amp; People (paid)</string>
+    <string name="plus_feature_media">Videos and voice notes up to 15 minutes; free is 3 minutes (paid)</string>
+    <string name="plus_feature_palettes">Six more color palettes (paid)</string>
+    <string name="plus_monthly">Monthly</string>
+    <string name="plus_yearly">Yearly</string>
+    <string name="plus_lifetime">Lifetime (one time)</string>
+    <string name="plus_price_unavailable">Unavailable</string>
+    <string name="plus_restore">Restore purchases</string>
+    <string name="plus_title">Haven Plus</string>
 </resources>

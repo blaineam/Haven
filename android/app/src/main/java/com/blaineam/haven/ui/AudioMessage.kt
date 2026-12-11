@@ -126,27 +126,42 @@ fun VoiceRecorderDialog(circleId: String, onDone: (String) -> Unit, onDismiss: (
     val recorder = remember { AudioRecorder(context) }
     var recording by remember { mutableStateOf(false) }
     var elapsed by remember { mutableStateOf(0) }
+    // Send-side ceiling by tier (free 3 min, Plus 15). Hitting it stops the recording and offers Plus.
+    val limit = com.blaineam.haven.core.PlusPolicy.voiceLimitSeconds(com.blaineam.haven.core.Entitlement.tier)
+    var cappedFile by remember { mutableStateOf<java.io.File?>(null) }
+    var showPlus by remember { mutableStateOf(false) }
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) { recorder.start(); recording = true }
     }
-    LaunchedEffect(recording) { while (recording) { delay(1000); elapsed += 1 } }
+    LaunchedEffect(recording) {
+        while (recording) {
+            delay(1000); elapsed += 1
+            if (elapsed >= limit) { cappedFile = recorder.stop(); recording = false }
+        }
+    }
+    if (showPlus) PlusSheet(onDismiss = { showPlus = false })
     AlertDialog(
         onDismissRequest = { recorder.cancel(); onDismiss() },
         confirmButton = {
-            TextButton(enabled = recording, onClick = {
-                val f = recorder.stop(); recording = false
+            TextButton(enabled = recording || cappedFile != null, onClick = {
+                val f = cappedFile ?: recorder.stop(); recording = false
                 if (f != null) onDone(LocalMedia.storeAudio(circleId, f.readBytes())) else onDismiss()
             }) { Text(stringResource(R.string.common_send), color = HavenTheme.pink) }
         },
         dismissButton = { TextButton(onClick = { recorder.cancel(); onDismiss() }) { Text(stringResource(R.string.common_cancel)) } },
         title = { Text(if (recording) stringResource(R.string.audio_recording, elapsed) else stringResource(R.string.audio_voice_message)) },
         text = {
-            Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
+            androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth().padding(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                if (cappedFile != null && limit < com.blaineam.haven.core.PlusPolicy.PAID_VOICE_SECONDS) {
+                    Text(stringResource(R.string.plus_voice_limit, limit / 60), color = HavenTheme.textSecondary, fontSize = 12.sp)
+                    TextButton(onClick = { showPlus = true }) { Text(stringResource(R.string.plus_learn_more), color = HavenTheme.pink) }
+                }
                 Icon(
                     if (recording) Icons.Filled.Stop else Icons.Filled.Mic, stringResource(R.string.audio_record),
                     tint = HavenTheme.pink,
                     modifier = Modifier.size(64.dp).clickable {
-                        if (!recording) {
+                        if (!recording && cappedFile == null) {
                             if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                                 recorder.start(); recording = true
                             } else permLauncher.launch(Manifest.permission.RECORD_AUDIO)

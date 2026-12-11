@@ -1,0 +1,100 @@
+package com.blaineam.haven.core
+
+import com.blaineam.haven.ui.EmojiData
+import com.blaineam.haven.ui.Palettes
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/** Haven Plus gate logic, and the spec table pinned to docs/paid-tier.json (same file every client tests). */
+class PlusPolicyTest {
+    private fun spec(): JSONObject {
+        var d = File(System.getProperty("user.dir")!!)
+        while (!File(d, "docs/paid-tier.json").isFile) d = d.parentFile ?: error("cannot locate docs/paid-tier.json")
+        return JSONObject(File(d, "docs/paid-tier.json").readText())
+    }
+
+    private fun strings(a: org.json.JSONArray) = (0 until a.length()).map { a.getString(it) }
+
+    @Test fun specTableMatchesJson() {
+        val j = spec()
+        val p = j.getJSONObject("products")
+        assertEquals(PlusPolicy.PRODUCT_MONTHLY, p.getJSONObject("monthly").getString("id"))
+        assertEquals(PlusPolicy.PRODUCT_YEARLY, p.getJSONObject("yearly").getString("id"))
+        assertEquals(PlusPolicy.PRODUCT_LIFETIME, p.getJSONObject("lifetime").getString("id"))
+        val l = j.getJSONObject("limits")
+        assertEquals(l.getInt("freeVideoSeconds"), PlusPolicy.FREE_VIDEO_SECONDS)
+        assertEquals(l.getInt("paidVideoSeconds"), PlusPolicy.PAID_VIDEO_SECONDS)
+        assertEquals(l.getInt("freeVoiceSeconds"), PlusPolicy.FREE_VOICE_SECONDS)
+        assertEquals(l.getInt("paidVoiceSeconds"), PlusPolicy.PAID_VOICE_SECONDS)
+        assertEquals(strings(j.getJSONArray("freeEmojiGroups")).toSet(), PlusPolicy.freeEmojiGroups)
+        assertEquals(strings(j.getJSONArray("freePalettes")).toSet(), PlusPolicy.freePalettes)
+        assertEquals(strings(j.getJSONArray("paidPalettes")), PlusPolicy.paidPalettes)
+    }
+
+    @Test fun paidCapEqualsTodaysReceiveCap() {
+        assertEquals(MediaTargets.MAX_VIDEO_SECONDS, PlusPolicy.PAID_VIDEO_SECONDS)
+    }
+
+    @Test fun everyPaletteIsFreeOrPaidExactlyOnce() {
+        val all = Palettes.all.map { it.id }.toSet()
+        assertEquals(all, PlusPolicy.freePalettes + PlusPolicy.paidPalettes)
+        assertTrue((PlusPolicy.freePalettes intersect PlusPolicy.paidPalettes.toSet()).isEmpty())
+        assertTrue(PlusPolicy.isPaletteFree(Palettes.DEFAULT_ID))
+    }
+
+    @Test fun freeEmojiGroupsExistInTheCatalog() {
+        val names = EmojiData.groups.map { it.first }.toSet()
+        assertTrue(names.containsAll(PlusPolicy.freeEmojiGroups))
+    }
+
+    @Test fun emojiGate() {
+        assertTrue(PlusPolicy.canUseEmojiGroup("Smileys & Emotion", Tier.FREE))
+        assertTrue(PlusPolicy.canUseEmojiGroup("People & Body", Tier.FREE))
+        assertFalse(PlusPolicy.canUseEmojiGroup("Animals & Nature", Tier.FREE))
+        assertTrue(PlusPolicy.canUseEmojiGroup("Animals & Nature", Tier.PLUS))
+    }
+
+    @Test fun paletteGate() {
+        assertTrue(PlusPolicy.canUsePalette("sunset", Tier.FREE))
+        assertTrue(PlusPolicy.canUsePalette("neutral", Tier.FREE))
+        assertFalse(PlusPolicy.canUsePalette("ocean", Tier.FREE))
+        assertTrue(PlusPolicy.canUsePalette("ocean", Tier.PLUS))
+        // Chooser fallback only; plus keeps a saved paid palette.
+        assertEquals("sunset", PlusPolicy.chooserPaletteId("grape", Tier.FREE))
+        assertEquals("grape", PlusPolicy.chooserPaletteId("grape", Tier.PLUS))
+        assertEquals("neutral", PlusPolicy.chooserPaletteId("neutral", Tier.FREE))
+    }
+
+    @Test fun mediaLimits() {
+        assertEquals(180, PlusPolicy.videoLimitSeconds(Tier.FREE))
+        assertEquals(900, PlusPolicy.videoLimitSeconds(Tier.PLUS))
+        assertEquals(180, PlusPolicy.voiceLimitSeconds(Tier.FREE))
+        assertEquals(900, PlusPolicy.voiceLimitSeconds(Tier.PLUS))
+        assertTrue(PlusPolicy.videoAllowed(180.0, Tier.FREE))
+        assertFalse(PlusPolicy.videoAllowed(180.5, Tier.FREE))
+        assertTrue(PlusPolicy.videoAllowed(900.0, Tier.PLUS))
+        assertTrue(PlusPolicy.voiceAllowed(180, Tier.FREE))
+        assertFalse(PlusPolicy.voiceAllowed(181, Tier.FREE))
+    }
+
+    @Test fun grandfatherDecision() {
+        // Existing install: any haven.* prefs besides the install record.
+        assertTrue(PlusPolicy.grandfatherDecision(null, listOf("haven.install.xml", "haven.appearance.xml")))
+        // Fresh install: only the record just written.
+        assertFalse(PlusPolicy.grandfatherDecision(null, listOf("haven.install.xml")))
+        assertFalse(PlusPolicy.grandfatherDecision(null, emptyList()))
+        // A decision, once made, never changes (a later install gaining state is not grandfathered).
+        assertFalse(PlusPolicy.grandfatherDecision(false, listOf("haven.install.xml", "haven.appearance.xml")))
+        assertTrue(PlusPolicy.grandfatherDecision(true, emptyList()))
+    }
+
+    @Test fun tierCombinesPurchaseAndGrandfather() {
+        assertEquals(Tier.FREE, PlusPolicy.tier(false, false))
+        assertEquals(Tier.PLUS, PlusPolicy.tier(true, false))
+        assertEquals(Tier.PLUS, PlusPolicy.tier(false, true))
+    }
+}

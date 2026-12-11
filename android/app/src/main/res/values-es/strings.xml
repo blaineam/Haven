@@ -988,4 +988,23 @@ Se configura para arrancar en cada reinicio y luego muestra un id de nodo. Añá
     <string name="relay_unsure_text">No pudimos saber cómo se añadió este relay. Toca para seguir usándolo en tu red doméstica.</string>
     <string name="relay_unsure_keep">Seguir usándolo</string>
     <string name="relay_unsure_leave">Dejarlo como está</string>
+    <string name="plus_settings_row">Haven Plus (opcional)</string>
+    <string name="plus_support_note">Haven Plus es totalmente opcional. Haven es una de más de 24 apps que mantiene una sola persona en su tiempo libre, y no generan lo suficiente para vivir de ellas. Tu apoyo financia nuevas funciones y los arreglos que exige cada dispositivo y cada actualización de software. Si Haven te resulta útil, se agradece, y la app gratuita seguirá siendo gratuita de todos modos.</string>
+    <string name="plus_badge">Plus</string>
+    <string name="plus_locked_cd">%1$s (Haven Plus, de pago)</string>
+    <string name="plus_learn_more">Conoce Haven Plus</string>
+    <string name="plus_video_limit">Los vídeos que adjuntes pueden durar hasta %1$d minutos. Los vídeos más largos son una función de Haven Plus (de pago, opcional).</string>
+    <string name="plus_voice_limit">Las notas de voz están limitadas a %1$d minutos. Las más largas son una función de Haven Plus (de pago, opcional).</string>
+    <string name="plus_status_active">Haven Plus está activo en este dispositivo.</string>
+    <string name="plus_status_grandfathered">Haven Plus está incluido en este dispositivo. Gracias por usar Haven desde antes de que existiera Plus.</string>
+    <string name="plus_paid_features_heading">Funciones de pago</string>
+    <string name="plus_feature_emoji">Grupos de emojis más allá de Caras y Personas (de pago)</string>
+    <string name="plus_feature_media">Vídeos y notas de voz de hasta 15 minutos; en la versión gratuita son 3 minutos (de pago)</string>
+    <string name="plus_feature_palettes">Seis paletas de color más (de pago)</string>
+    <string name="plus_monthly">Mensual</string>
+    <string name="plus_yearly">Anual</string>
+    <string name="plus_lifetime">De por vida (pago único)</string>
+    <string name="plus_price_unavailable">No disponible</string>
+    <string name="plus_restore">Restaurar compras</string>
+    <string name="plus_title">Haven Plus</string>
 </resources>

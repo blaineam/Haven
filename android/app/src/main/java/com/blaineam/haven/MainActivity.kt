@@ -513,7 +513,7 @@ class MainActivity : FragmentActivity() {
     /** One shared URI → media refs. Photos downscale, videos transcode, and anything else becomes a
      *  `file_` attachment so a PDF or a spreadsheet arrives intact. */
     private fun stage(uri: Uri, circleId: String): List<String> = runCatching {
-        if (isVideoUri(this, uri)) return@runCatching LocalMedia.prepareVideo(this, uri, circleId).mediaRefs
+        if (isVideoUri(this, uri)) return@runCatching LocalMedia.prepareVideo(this, uri, circleId, maxSeconds = com.blaineam.haven.core.PlusPolicy.videoLimitSeconds(com.blaineam.haven.core.Entitlement.tier)).mediaRefs
         val mime = contentResolver.getType(uri).orEmpty()
         if (mime.startsWith("image/")) {
             loadAndDownscale(this, uri)?.let { return@runCatching listOf(LocalMedia.store(circleId, it)) }

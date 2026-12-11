@@ -4,6 +4,7 @@ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -1686,7 +1687,11 @@ private fun paletteNameRes(id: String): Int = when (id) {
  *  and switches the launcher icon alias. Per-device. */
 @Composable
 private fun AppearanceSection() {
-    val selected = HavenTheme.paletteId
+    val plusTier = com.blaineam.haven.core.Entitlement.tier
+    // A saved paid palette without Plus shows as Sunset in this chooser only; posts display unchanged.
+    val selected = com.blaineam.haven.core.PlusPolicy.chooserPaletteId(HavenTheme.paletteId, plusTier)
+    var showPlus by remember { mutableStateOf(false) }
+    if (showPlus) PlusSheet(onDismiss = { showPlus = false })
     Column(Modifier.fillMaxWidth().havenCard().padding(16.dp)) {
         Text(stringResource(R.string.appearance_palette_title), color = HavenTheme.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
         Spacer(Modifier.height(4.dp))
@@ -1697,10 +1702,12 @@ private fun AppearanceSection() {
                 rowItems.forEach { p ->
                     val name = stringResource(paletteNameRes(p.id))
                     val isSel = p.id == selected
-                    val cd = if (isSel) stringResource(R.string.appearance_palette_selected_cd, name) else name
+                    val locked = !com.blaineam.haven.core.PlusPolicy.canUsePalette(p.id, plusTier)
+                    val cd = if (isSel) stringResource(R.string.appearance_palette_selected_cd, name)
+                        else if (locked) stringResource(R.string.plus_locked_cd, name) else name
                     Column(
                         Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
-                            .clickable { com.blaineam.haven.core.AppearancePrefs.setPalette(p.id) }
+                            .clickable { if (locked) showPlus = true else com.blaineam.haven.core.AppearancePrefs.setPalette(p.id) }
                             .padding(vertical = 4.dp)
                             .semantics { contentDescription = cd }
                             .testTag("palette:${p.id}"),
@@ -1715,6 +1722,8 @@ private fun AppearanceSection() {
                             contentAlignment = Alignment.Center) {
                             if (isSel) Icon(Icons.Filled.Check, null, tint = androidx.compose.ui.graphics.Color.White,
                                 modifier = Modifier.size(22.dp))
+                            else if (locked) Icon(Icons.Filled.Lock, null, tint = androidx.compose.ui.graphics.Color.White,
+                                modifier = Modifier.size(18.dp))
                         }
                         Spacer(Modifier.height(4.dp))
                         Text(name, color = if (isSel) HavenTheme.textPrimary else HavenTheme.textSecondary,
@@ -1727,5 +1736,9 @@ private fun AppearanceSection() {
         }
         Spacer(Modifier.height(8.dp))
         Text(stringResource(R.string.appearance_icon_note), color = HavenTheme.textSecondary, fontSize = 12.sp)
+        Spacer(Modifier.height(8.dp))
+        Text(stringResource(R.string.plus_settings_row), color = HavenTheme.pink, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { showPlus = true }.padding(vertical = 8.dp)
+                .testTag("plus:open"))
     }
 }

@@ -211,6 +211,8 @@ dependencies {
 
     // Play In-App Review (support kit's RatingManager) — gated, earned review prompts.
     implementation("com.google.android.play:review-ktx:2.0.2")
+    // Haven Plus (optional paid tier): Play Billing, INAPP lifetime + SUBS monthly/yearly. Callback API only.
+    implementation("com.android.billingclient:billing-ktx:7.1.1")
 
     // Biometric (per-circle Face/fingerprint lock) — needs a FragmentActivity host.
     implementation("androidx.biometric:biometric:1.4.0")

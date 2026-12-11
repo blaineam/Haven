@@ -452,6 +452,7 @@ fun DmThread(circleId: String, partner: Contact, onBack: () -> Unit) {
                 val refs = com.blaineam.haven.core.MediaProcessing.processing {
                     if (com.blaineam.haven.core.isVideoUri(context, uri)) {
                         com.blaineam.haven.core.LocalMedia.prepareVideo(context, uri, circleId,
+                            maxSeconds = com.blaineam.haven.core.PlusPolicy.videoLimitSeconds(com.blaineam.haven.core.Entitlement.tier),
                             onProgress = com.blaineam.haven.core.MediaProcessing::report).mediaRefs
                     } else {
                         com.blaineam.haven.core.loadAndDownscale(context, uri)

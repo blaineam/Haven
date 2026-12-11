@@ -982,4 +982,23 @@
     <string name="relay_unsure_text">Wir konnten nicht feststellen, wie dieses Relay hinzugefügt wurde. Tippe, um es weiter in deinem Heimnetz zu verwenden.</string>
     <string name="relay_unsure_keep">Weiter verwenden</string>
     <string name="relay_unsure_leave">So lassen</string>
+    <string name="plus_settings_row">Haven Plus (optional)</string>
+    <string name="plus_support_note">Haven Plus ist völlig freiwillig. Haven ist eine von mehr als 24 Apps, die eine einzelne Person in ihrer Freizeit pflegt, und sie werfen nicht genug ab, um davon zu leben. Deine Unterstützung finanziert neue Funktionen und die Anpassungen, die jedes neue Gerät und jedes Software-Update erfordern. Wenn Haven dir nützt, freue ich mich darüber, und die kostenlose App bleibt in jedem Fall kostenlos.</string>
+    <string name="plus_badge">Plus</string>
+    <string name="plus_locked_cd">%1$s (Haven Plus, kostenpflichtig)</string>
+    <string name="plus_learn_more">Mehr über Haven Plus</string>
+    <string name="plus_video_limit">Angehängte Videos können bis zu %1$d Minuten lang sein. Längere Videos sind eine Funktion von Haven Plus (kostenpflichtig, optional).</string>
+    <string name="plus_voice_limit">Sprachnachrichten sind auf %1$d Minuten begrenzt. Längere sind eine Funktion von Haven Plus (kostenpflichtig, optional).</string>
+    <string name="plus_status_active">Haven Plus ist auf diesem Gerät aktiv.</string>
+    <string name="plus_status_grandfathered">Haven Plus ist auf diesem Gerät enthalten. Danke, dass du Haven schon vor Plus genutzt hast.</string>
+    <string name="plus_paid_features_heading">Kostenpflichtige Funktionen</string>
+    <string name="plus_feature_emoji">Emoji-Gruppen über Smileys &amp; Personen hinaus (kostenpflichtig)</string>
+    <string name="plus_feature_media">Videos und Sprachnachrichten bis zu 15 Minuten; kostenlos sind 3 Minuten (kostenpflichtig)</string>
+    <string name="plus_feature_palettes">Sechs weitere Farbpaletten (kostenpflichtig)</string>
+    <string name="plus_monthly">Monatlich</string>
+    <string name="plus_yearly">Jährlich</string>
+    <string name="plus_lifetime">Lebenslang (einmalig)</string>
+    <string name="plus_price_unavailable">Nicht verfügbar</string>
+    <string name="plus_restore">Käufe wiederherstellen</string>
+    <string name="plus_title">Haven Plus</string>
 </resources>

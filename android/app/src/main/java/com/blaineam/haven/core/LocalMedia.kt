@@ -1204,12 +1204,13 @@ object LocalMedia {
         circleId: String,
         forceOptimize: Boolean = false,
         alsoOriginal: Boolean? = null,
+        maxSeconds: Int = MediaTargets.MAX_VIDEO_SECONDS,
         onProgress: (VideoProgress?) -> Unit = {},
     ): PreparedVideo {
         val empty = PreparedVideo("", null, null, emptyList())
         val optimize = forceOptimize ||
             runCatching { CircleSettings.optimize(circleId) }.getOrDefault(true)
-        val optimized = readVideoBytes(context, uri, forceOptimize = forceOptimize, onProgress = onProgress)
+        val optimized = readVideoBytes(context, uri, forceOptimize = forceOptimize, maxSeconds = maxSeconds, onProgress = onProgress)
             ?: return empty
         val videoRef = store(circleId, optimized, isVideo = true)
 
@@ -1433,6 +1434,8 @@ fun readVideoBytes(
     // through THIS function rather than a parallel encoder precisely so that when the targets change
     // again, old media follows automatically. Apple's `addVideo(forceOptimize:)` is the same lever.
     forceOptimize: Boolean = false,
+    // Send-side ceiling in seconds (Haven Plus: free 180, paid 900). Never below receive-side behavior.
+    maxSeconds: Int = MediaTargets.MAX_VIDEO_SECONDS,
     // Encode progress; a final null says this video's encoding is over (or never started).
     onProgress: (VideoProgress?) -> Unit = {},
 ): ByteArray? {
@@ -1450,9 +1453,10 @@ fun readVideoBytes(
                 ?.toLongOrNull()?.let { it / 1000.0 }
         }
     }.getOrNull()
-    if (seconds != null && seconds > MediaTargets.MAX_VIDEO_SECONDS) {
+    if (seconds != null && seconds > maxSeconds) {
         android.util.Log.w("LocalMedia",
-            "video REJECTED — ${seconds.toInt()}s exceeds the ${MediaTargets.MAX_VIDEO_SECONDS}s limit")
+            "video REJECTED — ${seconds.toInt()}s exceeds the ${maxSeconds}s limit")
+        if (maxSeconds < MediaTargets.MAX_VIDEO_SECONDS) PlusToast.videoLimit(context, maxSeconds)
         return null
     }
     // Optimize per the active circle's override (falls back to the app-wide default), same as photos

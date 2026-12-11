@@ -1017,4 +1017,23 @@ O que já tentei:
     <string name="relay_unsure_text">Não conseguimos saber como este relay foi adicionado. Toque para continuar usando-o na sua rede doméstica.</string>
     <string name="relay_unsure_keep">Continuar usando</string>
     <string name="relay_unsure_leave">Deixar como está</string>
+    <string name="plus_settings_row">Haven Plus (opcional)</string>
+    <string name="plus_support_note">O Haven Plus é totalmente opcional. O Haven é um de mais de 24 apps mantidos por uma só pessoa no tempo livre, e eles não rendem o bastante para viver. Seu apoio financia novos recursos e as correções que cada novo aparelho e atualização de software exigem. Se o Haven for útil para você, isso é apreciado, e o app gratuito continua gratuito de qualquer forma.</string>
+    <string name="plus_badge">Plus</string>
+    <string name="plus_locked_cd">%1$s (Haven Plus, pago)</string>
+    <string name="plus_learn_more">Conheça o Haven Plus</string>
+    <string name="plus_video_limit">Os vídeos que você anexa podem ter até %1$d minutos. Vídeos mais longos são um recurso do Haven Plus (pago, opcional).</string>
+    <string name="plus_voice_limit">As mensagens de voz são limitadas a %1$d minutos. As mais longas são um recurso do Haven Plus (pago, opcional).</string>
+    <string name="plus_status_active">O Haven Plus está ativo neste aparelho.</string>
+    <string name="plus_status_grandfathered">O Haven Plus está incluído neste aparelho. Obrigado por usar o Haven desde antes de o Plus existir.</string>
+    <string name="plus_paid_features_heading">Recursos pagos</string>
+    <string name="plus_feature_emoji">Grupos de emojis além de Carinhas e Pessoas (pago)</string>
+    <string name="plus_feature_media">Vídeos e mensagens de voz de até 15 minutos; no gratuito são 3 minutos (pago)</string>
+    <string name="plus_feature_palettes">Mais seis paletas de cores (pago)</string>
+    <string name="plus_monthly">Mensal</string>
+    <string name="plus_yearly">Anual</string>
+    <string name="plus_lifetime">Vitalício (pagamento único)</string>
+    <string name="plus_price_unavailable">Indisponível</string>
+    <string name="plus_restore">Restaurar compras</string>
+    <string name="plus_title">Haven Plus</string>
 </resources>

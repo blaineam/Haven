@@ -14,6 +14,8 @@ class HavenApplication : Application() {
         // Record the install date BEFORE anything writes Haven state, so a new install is stamped with the
         // day it first ran (the dated default of the hosted relay's older request signature).
         runCatching { com.blaineam.haven.core.InstallRecord.ensure(this) }
+        // Haven Plus grandfather marker: must run before any other store writes its own `haven.*` prefs.
+        runCatching { com.blaineam.haven.core.Entitlement.init(this) }
         com.blaineam.haven.core.QaStats.mark("app_create")   // DEBUG launch timeline
         com.blaineam.haven.core.AnswerToken.init(this)  // per-install, so an earlier process's Answer tap still works
         Notifications.ensureChannel(this)

@@ -2121,6 +2121,13 @@ function buildComposer(onPost, placeholder = t("share_something"), opts = {}) {
         await addAttachment(r.ref, false, false);
       } catch (err) { toast(String(err && err.message || err)); }
     }) },
+    KlipyGif.canSearch() ? { label: t("klipy_picker_button"), icon: "play.rectangle", on: () => KlipyGif.picker(async (text) => {
+      // The GIF is the whole post text; whatever was typed stays in the box for afterwards.
+      const draft = ta.value;
+      ta.value = text;
+      await send();
+      if (draft && !ta.value) { ta.value = draft; autoGrow(); }
+    }) } : null,
     { label: t("camera"), icon: "camera.fill", on: async () => { const r = await cameraDialog(circleId); if (r) addAttachment(r.ref, r.isVideo, false); } },
     { label: t("voice"), icon: "mic", on: async () => { const r = await recordVoice(circleId); if (r) addAttachment(r, false, true); } },
     // The caption is read WHEN THE PICKER OPENS, not when this menu was built — the user usually
@@ -4267,6 +4274,9 @@ function postCard(it, circleId, reports = []) {
         drawReplyChips();
       } catch (err) { toast(String(err && err.message || err)); }
     }) },
+    KlipyGif.canSearch() ? { label: t("klipy_picker_button"), icon: "play.rectangle", on: () => KlipyGif.picker(async (text) => {
+      try { await invoke("comment", { circleId, target: it.id, body: text }); } catch (err) { toast(String(err && err.message || err)); }
+    }) } : null,
   ]) }, icon("paperclip"));
   comments.append(replyChips, replyFile, el("div", { class: "reply-row" },
     attachBtn,
@@ -4520,6 +4530,13 @@ function richNodes(text) {
 
 /** `<div class=cls>` holding a rich body; "jumbo" when it is only a few emoji. */
 function richBlock(cls, text, extraProps) {
+  // A body that is exactly one Klipy link is a tap-to-load card, never auto-loaded (KlipyGif below).
+  const klipy = HavenKlipy.parseLink(text);
+  if (klipy) {
+    const box = el("div", Object.assign({ class: cls + " klipy-block" }, extraProps || {}));
+    KlipyGif.placeholder(box, klipy);
+    return box;
+  }
   const jumbo = jumboTokenCount(text) > 0;
   return el("div", Object.assign({ class: cls + (jumbo ? " jumbo" : "") }, extraProps || {}), ...richNodes(text));
 }
@@ -4907,6 +4924,143 @@ const Anim = {
   },
 };
 document.addEventListener("visibilitychange", () => Anim.evaluate());
+
+// ---- Klipy GIFs: tap to load, mutual opt-in (docs/KLIPY-GIFS.md) ----------------------------------------
+// Link rules, API URLs and response parsing live in klipy.js (`HavenKlipy`); this section is the UI.
+// A message whose whole text is one valid Klipy link renders as a placeholder card. Nothing is
+// requested from Klipy until the person taps it, every time, and only after a one-time consent.
+// The consent / on-off switch is device-local (`personal`: never synced, never exported, never sent
+// to a relay). No customer id, no locale, no share-trigger call, no cache: the <img> just points at
+// the link, and the search is a plain client-side fetch from the webview (CSP: connect-src allows
+// only https://api.klipy.com, img-src only the three static hosts).
+const KlipyGif = {
+  KEY: "haven-klipy-gifs",          // "on" once accepted; "off" once switched off; unset = never asked
+  appKeyValue: "",                  // from the build (HAVEN_KLIPY_APP_KEY); empty hides the search
+  live: new Set(),                  // blocks currently showing a loaded GIF, to reset them on "off"
+  enabled() { return personal.getItem(this.KEY) === "on"; },
+  canSearch() { return !!this.appKeyValue; },
+  async loadKey() {
+    let k = "";
+    try { k = await invoke("klipy_app_key"); } catch (_) {}
+    this.appKeyValue = HavenKlipy.keyOk(k) ? k : "";
+  },
+  set(on) {
+    personal.setItem(this.KEY, on ? "on" : "off");
+    if (!on) for (const box of [...this.live]) { this.live.delete(box); if (box._klipy) this.placeholder(box, box._klipy); }
+  },
+  /** Resolves true when loading from Klipy is allowed: already accepted, or accepted just now. */
+  consent() {
+    if (this.enabled()) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = (ok) => { if (done) return; done = true; if (ok) this.set(true); $("#modal-root").replaceChildren(); resolve(ok); };
+      const node = el("div", { class: "col klipy-consent", style: "gap:12px;padding:20px", role: "dialog", "aria-modal": "true" },
+        el("h2", {}, t("klipy_consent_title")),
+        el("p", { class: "muted" }, t("klipy_consent_body")),
+        el("div", { class: "row", style: "gap:8px;justify-content:flex-end" },
+          el("button", { class: "pill-btn glass", onclick: () => finish(false) }, t("klipy_consent_decline")),
+          el("button", { class: "pill-btn primary", onclick: () => finish(true) }, t("klipy_consent_accept"))));
+      modal(node, { onClose: () => finish(false) });
+    });
+  },
+  /** The card a received link renders as. Loads nothing. */
+  placeholder(box, link) {
+    this.live.delete(box);
+    box._klipy = link;
+    box.replaceChildren(el("button", { class: "klipy-card", type: "button", style: "aspect-ratio:" + HavenKlipy.aspect(link),
+      "aria-label": t("klipy_card_label") + " — " + t("klipy_card_tap"), onclick: () => this.tap(box, link) },
+      el("span", { class: "klipy-label" }, t("klipy_card_label")),
+      el("span", { class: "klipy-tap" }, t("klipy_card_tap"))));
+  },
+  async tap(box, link) {
+    if (!(await this.consent())) return;
+    this.play(box, link);
+  },
+  /** Load the GIF from Klipy. Finite play like every other GIF here (Settings ▸ Motion): it moves for a
+   *  few seconds, then rests on the frame it reached (drawn to a canvas: a cross-origin image can be
+   *  shown but not read, which is all this needs); tap it to play again. "Never" shows one still. */
+  play(box, link) {
+    const src = HavenKlipy.imageSrc(link.src);       // re-check at the last moment before any request
+    if (!src) return;
+    const mode = Anim.effective();
+    const img = el("img", { class: "klipy-img", alt: "GIF", decoding: "async", referrerpolicy: "no-referrer", style: "aspect-ratio:" + HavenKlipy.aspect(link) });
+    let timer = 0;
+    const rest = () => {
+      clearTimeout(timer);
+      let still = null;
+      try {
+        still = document.createElement("canvas");
+        still.width = img.naturalWidth || link.w || 1; still.height = img.naturalHeight || link.h || 1;
+        still.getContext("2d").drawImage(img, 0, 0);
+      } catch (_) { still = null; }
+      if (!still) return;                              // cannot freeze: leave it as the browser plays it
+      still.className = "klipy-img still";
+      still.setAttribute("role", "img"); still.setAttribute("aria-label", "GIF");
+      still.style.aspectRatio = HavenKlipy.aspect(link);
+      if (mode !== "never") still.addEventListener("click", () => this.play(box, link));
+      box.replaceChildren(still);
+    };
+    img.addEventListener("load", () => { if (mode === "never") rest(); else timer = setTimeout(rest, animRunMs(0)); });
+    img.addEventListener("error", () => {
+      clearTimeout(timer);
+      this.live.delete(box);
+      box.replaceChildren(el("button", { class: "klipy-card failed", type: "button", style: "aspect-ratio:" + HavenKlipy.aspect(link), onclick: () => this.tap(box, link) },
+        el("span", { class: "klipy-label" }, t("klipy_load_failed")),
+        el("span", { class: "klipy-tap" }, t("retry"))));
+    });
+    box._klipy = link;
+    this.live.add(box);
+    box.replaceChildren(img);
+    img.src = src;
+  },
+  /** The search panel. `onPick(text)` gets the whole message text (link + #w=&h=). */
+  async picker(onPick) {
+    if (!this.canSearch() || !(await this.consent())) return;
+    const key = this.appKeyValue;
+    const input = el("input", { type: "search", class: "klipy-search", placeholder: HavenKlipy.LITERALS.searchPlaceholder, "aria-label": HavenKlipy.LITERALS.searchPlaceholder, autocomplete: "off", spellcheck: "false", maxlength: "200" });
+    const grid = el("div", { class: "klipy-grid" });
+    const status = el("div", { class: "muted small", style: "text-align:center" });
+    let q = "", page = 0, seq = 0, timer = 0, hasNext = false, busy = false;
+    const close = () => $("#modal-root").replaceChildren();
+    const cell = (it) => {
+      const img = el("img", { class: "klipy-cell-img", alt: "GIF", loading: "lazy", referrerpolicy: "no-referrer", src: it.preview });
+      return el("button", { class: "klipy-cell", type: "button", title: "GIF", "aria-label": "GIF", onclick: () => { close(); onPick(it.text); } }, img);
+    };
+    const run = async (fresh) => {
+      const mine = ++seq;
+      if (fresh) { page = 0; hasNext = false; grid.replaceChildren(); }
+      busy = true;
+      const next = page + 1;
+      const url = q ? HavenKlipy.searchUrl(key, q, next) : HavenKlipy.trendingUrl(key, next);
+      status.textContent = "";
+      try {
+        const r = await fetch(url, { credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store" });
+        if (!r.ok) throw new Error("http " + r.status);
+        const parsed = HavenKlipy.parseResponse(await r.text());
+        if (mine !== seq) return;
+        if (!parsed) throw new Error("shape");
+        page = next;
+        grid.append(...parsed.items.map(cell));
+        hasNext = parsed.hasNext;
+      } catch (_) {
+        if (mine === seq) { hasNext = false; status.textContent = t("klipy_load_failed"); }
+      } finally { if (mine === seq) busy = false; }
+    };
+    // Paging: the next 24 load when the results are scrolled near their end (while has_next is true).
+    grid.addEventListener("scroll", () => {
+      if (hasNext && !busy && grid.scrollTop + grid.clientHeight >= grid.scrollHeight - 80) run(false);
+    });
+    input.addEventListener("input", () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => { q = input.value.trim(); run(true); }, 400);
+    });
+    modal(el("div", { class: "col klipy-panel", style: "gap:10px;padding:16px" },
+      input, grid, status,
+      el("div", { class: "klipy-powered muted small" }, HavenKlipy.LITERALS.poweredBy)), { onClose: close });
+    run(true);
+    setTimeout(() => { try { input.focus(); } catch (_) {} }, 0);
+  },
+};
 
 // ---- My GIFs: a per-device library of saved animated images -----------------------------------
 
@@ -6820,6 +6974,9 @@ async function renderThread(root, dm) {
         input.value = ""; autoGrow();
       } catch (err) { toast(String(err && err.message || err)); }
     }) },
+    KlipyGif.canSearch() ? { label: t("klipy_picker_button"), icon: "play.rectangle", on: () => KlipyGif.picker(async (text) => {
+      try { await invoke("send_dm", { circleId: dm.id, body: text, media: [], music: null, retentionSecs: dmRetentionSecs }); } catch (err) { toast(String(err && err.message || err)); }
+    }) } : null,
     { label: t("voice_message_menu"), icon: "mic", on: async () => { const r = await recordVoice(dm.id); if (r) await invoke("send_dm", { circleId: dm.id, body: "", media: [r], music: null, retentionSecs: dmRetentionSecs }); } },
     // Attaches to the NEXT send rather than firing immediately — a song usually accompanies a
     // message, and the composer shows it as a removable chip until you hit send (same as the feed).
@@ -7723,6 +7880,19 @@ function paletteGroup() {
     wrap);
 }
 
+/** Settings ▸ Klipy GIFs switch. Turning it on shows the consent first; off puts every card back. */
+function klipyToggleRow() {
+  const chk = el("input", { type: "checkbox", style: "width:auto", "aria-label": t("klipy_settings_toggle") });
+  chk.checked = KlipyGif.enabled();
+  chk.onchange = async () => {
+    if (chk.checked) { await KlipyGif.consent(); settingsSheet(); }   // the consent dialog replaced this sheet: bring it back
+    else KlipyGif.set(false);
+  };
+  return el("label", { class: "set-row", style: "cursor:pointer" },
+    el("span", { class: "ri" }, icon("play.rectangle")),
+    el("span", { style: "flex:1" }, t("klipy_settings_toggle")), chk);
+}
+
 async function settingsSheet() {
   const row = (label, iconName, on, opts = {}) => el("button", { class: "set-row", onclick: on },
     el("span", { class: "ri" }, icon(iconName)),
@@ -7766,6 +7936,10 @@ async function settingsSheet() {
 
     group(row(t("motion_row"), "play.rectangle", () => motionSheet())),
     foot(t("motion_note")),
+
+    // Klipy GIFs: off until the one-time consent; device-local, never synced or exported.
+    group(klipyToggleRow()),
+    foot(t("klipy_settings_footer")),
 
     // Feedback & Support — the MillerKit block, one row per guided template. The translation row
     // renders only when the UI is actually displaying one of the non-English languages.
@@ -10776,6 +10950,7 @@ async function boot() {
   } catch (e) {
     toast(t("backend_not_ready", e));
   }
+  await KlipyGif.loadKey();   // after the identity gate: an engine-free host command, but nothing runs before onboarding
   await Pins.load();   // adopt pins synced from the user's other devices before Messages renders
   await refreshStatus();
   await refreshBadges();

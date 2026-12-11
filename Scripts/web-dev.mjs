@@ -17,7 +17,7 @@ const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const site = join(root, "web-client", "dist-site");
 const sources = [join(root, "desktop", "ui"), join(root, "web-client")];
 // Only these come from source; everything else (the wasm above all) is what build.sh made.
-const live = new Set(["app.js", "strings.js", "styles.css", "responsive.css", "web-host.js", "storage.js", "imgworker.js", "emoji-data.js", "third-party-notices.js"]);
+const live = new Set(["app.js", "strings.js", "klipy.js", "styles.css", "responsive.css", "web-host.js", "storage.js", "imgworker.js", "emoji-data.js", "third-party-notices.js"]);
 const types = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
   ".wasm": "application/wasm", ".json": "application/json", ".png": "image/png", ".svg": "image/svg+xml",

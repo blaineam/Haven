@@ -151,3 +151,40 @@ test('relays: an announced endpoint is https and never loopback or link-local', 
   app.ev('window.__havenFabricDerp = ["https://derp.example.org/"]');
   assert.equal(app.ev('fabricPublicBase()'), 'https://derp.example.org');
 });
+
+// ── the content-security policy: what it allows, pinned ──────────────────────────────────────────
+import { readFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const directives = (csp) => Object.fromEntries(csp.split(';').map((d) => d.trim()).filter(Boolean).map((d) => { const [k, ...v] = d.split(/\s+/); return [k, v]; }));
+const KLIPY_IMG = ['https://static.klipy.com', 'https://static1.klipy.com', 'https://static2.klipy.com'];
+
+test('CSP: the desktop policy is the old one plus exactly the Klipy hosts (img-src: 3 static hosts, connect-src: the API)', () => {
+  const conf = JSON.parse(readFileSync(join(repo, 'desktop/src-tauri/tauri.conf.json'), 'utf8'));
+  const csp = directives(conf.app.security.csp);
+  // Why these and nothing else: a Klipy GIF is an <img> pointed at the sender's link (validated to the
+  // three static hosts by ui/klipy.js) and the search is a client-side fetch to Klipy's API (docs/KLIPY-GIFS.md).
+  // Anything broader (a wildcard, https:, another host, script/frame/media) would be a loosening.
+  assert.deepEqual(csp['img-src'], ["'self'", 'asset:', 'http://asset.localhost', 'data:', 'blob:', 'https://*.mzstatic.com', ...KLIPY_IMG]);
+  assert.deepEqual(csp['connect-src'], ["'self'", 'ipc:', 'http://ipc.localhost', 'wss:', 'https://api.klipy.com']);
+  // Everything else is untouched.
+  assert.deepEqual(csp['default-src'], ["'self'"]);
+  assert.deepEqual(csp['script-src'], ["'self'"]);
+  assert.deepEqual(csp['style-src'], ["'self'", "'unsafe-inline'"]);
+  assert.deepEqual(csp['media-src'], ["'self'", 'data:', 'blob:', 'mediastream:', 'https://*.itunes.apple.com', 'https://*.mzstatic.com']);
+  for (const d of ['object-src', 'base-uri', 'form-action', 'frame-src']) assert.deepEqual(csp[d], ["'none'"], d);
+  assert.deepEqual(Object.keys(csp).sort(), ['base-uri', 'connect-src', 'default-src', 'form-action', 'frame-src', 'img-src', 'media-src', 'object-src', 'script-src', 'style-src']);
+  assert.ok(![...csp['img-src'], ...csp['connect-src']].some((s) => /klipy/.test(s) && !(KLIPY_IMG.includes(s) || s === 'https://api.klipy.com')));
+});
+
+test('CSP: the browser client allows the same three image hosts and nothing more for images', () => {
+  const csp = directives(readFileSync(join(repo, 'web-client/csp.txt'), 'utf8').trim());
+  assert.deepEqual(csp['img-src'], ["'self'", 'blob:', 'data:', 'https://*.mzstatic.com', ...KLIPY_IMG]);
+  assert.deepEqual(csp['script-src'], ["'self'", "'wasm-unsafe-eval'"]);
+});
+
+test('klipy.js is pure: no network, storage, DOM or eval', () => {
+  const src = readFileSync(join(repo, 'desktop/ui/klipy.js'), 'utf8').replace(/\/\/.*$/gm, '');
+  assert.doesNotMatch(src, /\b(fetch|XMLHttpRequest|WebSocket|localStorage|sessionStorage|document|eval|Function|innerHTML|import)\b\s*[(.\[]?/);
+});

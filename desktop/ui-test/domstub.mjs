@@ -423,6 +423,7 @@ export async function loadApp({ backend = {}, lang = 'en-US', ua = 'Mozilla/5.0 
   };
   const run = (file, src) => new vm.Script(src ?? readFileSync(join(here, file), 'utf8'), { filename: pathToFileURL(join(here, file)).href }).runInContext(ctx);
   run('strings.js');
+  run('klipy.js');
   run('vendor/qrcode.js');
   run('app.js');
   const api = {

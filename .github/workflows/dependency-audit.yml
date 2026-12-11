@@ -41,6 +41,9 @@ on:
       - "relay/docker/**"
       - "relay/install.*"
       - "Scripts/check-claims.*"
+      - "Scripts/check-paid-tier.*"
+      - "docs/paid-tier.json"
+      - "apple/HavenApp/Localizable.xcstrings"
       - "Scripts/claims-rules.json"
       - "Scripts/stamp-audit-date.sh"
       - "web/**"
@@ -73,6 +76,9 @@ on:
       - "relay/docker/**"
       - "relay/install.*"
       - "Scripts/check-claims.*"
+      - "Scripts/check-paid-tier.*"
+      - "docs/paid-tier.json"
+      - "apple/HavenApp/Localizable.xcstrings"
       - "Scripts/claims-rules.json"
       - "Scripts/stamp-audit-date.sh"
       - "web/**"
@@ -185,3 +191,7 @@ jobs:
         run: node Scripts/check-claims.mjs
       - name: The guard itself still catches what it exists to catch
         run: node --test Scripts/check-claims.test.mjs
+      - name: Paid-tier entitlement stays out of the core, relay and receive paths
+        run: node Scripts/check-paid-tier.mjs
+      - name: The paid-tier guard still catches what it exists to catch
+        run: node --test Scripts/check-paid-tier.test.mjs

@@ -15,16 +15,14 @@
   state is set aside and the app re-links or re-syncs (core/StateQuarantine.kt). Moving to a new phone
   goes through Haven's own encrypted transfer.
 
-  The Haven Plus entitlement cache (shared preferences `plus_entitlement`) is outside the allowlist and
-  is also excluded explicitly: entitlement never rides a backup (docs/PAID-TIER.md).
+  The Haven Plus entitlement cache (shared preferences `plus_entitlement`) is outside the allowlist, so it is
+  never backed up (lint rejects an explicit exclude of a path that is not included): entitlement never rides a backup (docs/PAID-TIER.md).
 -->
 <data-extraction-rules>
     <cloud-backup disableIfNoEncryptionCapabilities="true">
         <include domain="file" path="backup/" />
-        <exclude domain="sharedpref" path="plus_entitlement.xml" />
     </cloud-backup>
     <device-transfer>
         <include domain="file" path="backup/" />
-        <exclude domain="sharedpref" path="plus_entitlement.xml" />
     </device-transfer>
 </data-extraction-rules>

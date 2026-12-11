@@ -205,6 +205,9 @@ changes how circles, posts or calls work day to day.
 - **Android: a spoofed referrer no longer triggers an Assistant call; shares of file:// or Haven's own files are refused; device-to-device transfer is blocked; release builds drop debug logging.**
 - Dependencies: `serde_json` 1.0.157 (stack overflow on hostile JSON), `serde`, `pin-project-lite`; `heapless` dropped. Third-party GitHub Actions are pinned to commit SHAs, a cargo-audit workflow and CODEOWNERS were added, and the sample S3 compose file no longer has default credentials.
 - `docs/SECURITY.md` now states plainly that engine state is not separately encrypted at rest.
+- **Android dependency updates are pinned by hash.** The Compose 2026.12.00 and biometric 1.4.0 updates
+  added their androidx artifacts (Google Maven only: compose, lifecycle, fragment, biometric) to the
+  verified-dependency list; no existing hash changed, and the build rejects anything not on it.
 
 ## 2.3.1 (2026-12-07)
 

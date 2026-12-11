@@ -3331,8 +3331,13 @@ async function main() {
       }
       await op(devices[author], { op: 'link_constraint', level: 'auto' }, 3000);
       await convergeAll(audience, (j) => {
+        // The content ref comes from the preview marker when there is one, else from the post's own
+        // media list: a device that could not mint a preview (an x86_64 emulator without a working
+        // AVIF encoder) must still complete the full photo on return, and that is the product
+        // promise this step asserts. The missing preview is scored by the lines above.
         const p = find(j, SAT); const v = parsePreview(p);
-        return Boolean(v && presentRef(p, v.content));
+        const content = v?.content ?? (p?.media_refs || []).find((r) => r.startsWith('img_'));
+        return Boolean(content && presentRef(p, content));
       }, BUDGET.mediaBlob, `full photo completes on return (${author}→)${lane.label}`);
     }
     }

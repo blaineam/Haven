@@ -2479,6 +2479,7 @@ dependencies = [
  "base64 0.22.1",
  "data-encoding",
  "dirs 7.0.0",
+ "ed25519-dalek",
  "haven-client",
  "haven-net",
  "haven-p2p",

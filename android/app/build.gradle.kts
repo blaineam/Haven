@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -36,6 +38,14 @@ android {
         buildConfigField("String", "FCM_APP_ID", "\"${fcm("havenFcmAppId", "HAVEN_FCM_APP_ID")}\"")
         buildConfigField("String", "FCM_API_KEY", "\"${fcm("havenFcmApiKey", "HAVEN_FCM_API_KEY")}\"")
         buildConfigField("String", "FCM_SENDER_ID", "\"${fcm("havenFcmSenderId", "HAVEN_FCM_SENDER_ID")}\"")
+        // Klipy GIF search (docs/KLIPY-GIFS.md). The app key is NEVER committed: env KLIPY_APP_KEY or
+        // local.properties `klipy.appKey` (both gitignored/unset by default). Empty hides the search
+        // action; received Klipy cards still work. Stripped to the characters a key can hold.
+        val klipyKey = (System.getenv("KLIPY_APP_KEY")?.takeIf { it.isNotBlank() }
+            ?: Properties().also { props ->
+                rootProject.file("local.properties").takeIf { it.isFile }?.inputStream()?.use { props.load(it) }
+            }.getProperty("klipy.appKey") ?: "").replace(Regex("[^A-Za-z0-9_-]"), "")
+        buildConfigField("String", "KLIPY_APP_KEY", "\"$klipyKey\"")
         // Our own runner, so the whole instrumented-test process is hermetic before
         // `HavenApplication.onCreate` can schedule a mailbox poll. See HavenTestRunner.
         testInstrumentationRunner = "com.blaineam.haven.HavenTestRunner"

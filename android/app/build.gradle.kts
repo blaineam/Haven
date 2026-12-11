@@ -146,7 +146,7 @@ android {
 }
 
 dependencies {
-    val composeBom = platform("androidx.compose:compose-bom:2026.11.01")
+    val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
     implementation(composeBom)
 
     implementation("androidx.core:core-telecom:1.1.0")
@@ -213,7 +213,7 @@ dependencies {
     implementation("com.google.android.play:review-ktx:2.0.2")
 
     // Biometric (per-circle Face/fingerprint lock) — needs a FragmentActivity host.
-    implementation("androidx.biometric:biometric:1.1.0")
+    implementation("androidx.biometric:biometric:1.4.0")
     // Force a modern Fragment: biometric 1.1.0 drags in fragment 1.2.5, whose legacy 16-bit
     // requestCode check crashes Compose's ActivityResultRegistry permission launcher
     // ("Can only use lower 16 bits for requestCode") on every fresh Android 13+ launch.
@@ -260,7 +260,7 @@ dependencies {
     // UI-level smoke tests for the R8 build (MinifiedSmokeTest): drives the app through the
     // accessibility tree, so the test never reaches into obfuscated app internals.
     androidTestImplementation("androidx.test.uiautomator:uiautomator:2.4.1")
-    androidTestImplementation(platform("androidx.compose:compose-bom:2026.11.01"))
+    androidTestImplementation(platform("androidx.compose:compose-bom:2026.12.00"))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

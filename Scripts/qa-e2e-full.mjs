@@ -1741,7 +1741,7 @@ async function main() {
       await sleep(2500);
       // Post into the circle the desktop feed has open (an earlier step may have switched it).
       const open = (await rendered(postBody)).circle;
-      await op(devices.ios, { op: 'post', body: postBody, ...(open && open !== 'default' ? { circle_id: open } : {}) }, 2000);
+      await op(devices.ios, { op: 'post', body: postBody, circle_id: open || 'default' }, 2000);
       const r = await renderedWithin(postBody, BUDGET.text * 2);
       let diag = `view=${r.view || '?'} circle=${open || '?'}`;
       if (!r.has) {

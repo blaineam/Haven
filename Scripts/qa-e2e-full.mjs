@@ -1720,8 +1720,8 @@ async function main() {
   // initial tab select. Mobile legs have no rendered-view probe yet: they are asserted at engine
   // level here and the visual check stays with the sim/emulator screenshots.
   async function stepViewRefresh() {
-    const shared = await ensureSharedCircle();
-    if (!shared || !B) { score('viewrefresh (needs a circle shared with B)', false); return; }
+    // The default circle: it is the one the desktop feed has open, and every friend is in it.
+    if (!B) { score('viewrefresh (needs account B)', false); return; }
     const aHex = (await freshDump(devices.ios))?.account_hex || '';
     const rendered = async (needle) => {
       await op(devices.desktop, { op: 'ui', action: 'view_has', dm_to: needle }, 1500);
@@ -1739,7 +1739,7 @@ async function main() {
     if (devices.desktop) {
       await op(devices.desktop, { op: 'ui', action: 'click', dm_to: '.tab[data-view="circle"]' }, 3000);
       await sleep(2500);
-      await op(devices.ios, { op: 'post', body: postBody, circle_id: shared }, 2000);
+      await op(devices.ios, { op: 'post', body: postBody }, 2000);
       const r = await renderedWithin(postBody, BUDGET.text * 2);
       score('viewrefresh: post appears in the open circle view with no navigation [desktop]', !!r.has, `view=${r.view || '?'}`);
     }

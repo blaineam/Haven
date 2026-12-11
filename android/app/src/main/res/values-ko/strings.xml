@@ -1001,4 +1001,15 @@
     <string name="plus_price_unavailable">사용할 수 없음</string>
     <string name="plus_restore">구매 복원</string>
     <string name="plus_title">Haven Plus</string>
+    <!-- Klipy GIFs (docs/KLIPY-GIFS.md, docs/klipy-gifs.json): optional, tap to load -->
+    <string name="klipy_consent_title">Klipy에서 GIF를 불러올까요?</string>
+    <string name="klipy_consent_body">Klipy GIF는 Haven을 거치지 않고 Klipy에서 직접 불러옵니다. Klipy는 내 IP 주소와 검색하거나 본 GIF를 볼 수 있습니다. Haven은 이를 기록하지 않습니다. 설정에서 언제든 끌 수 있습니다.</string>
+    <string name="klipy_consent_accept">동의하고 계속</string>
+    <string name="klipy_consent_decline">나중에</string>
+    <string name="klipy_card_label">Klipy GIF</string>
+    <string name="klipy_card_tap">탭하여 불러오기</string>
+    <string name="klipy_load_failed">이 GIF를 불러오지 못했습니다</string>
+    <string name="klipy_picker_button">GIF 검색(Klipy)</string>
+    <string name="klipy_settings_toggle">Klipy GIF</string>
+    <string name="klipy_settings_footer">Klipy에서 GIF를 검색하고 불러옵니다. Klipy는 내 IP 주소와 검색하거나 본 내용을 볼 수 있지만 Haven은 볼 수 없습니다. GIF는 탭할 때만 불러옵니다.</string>
 </resources>

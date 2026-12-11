@@ -1001,4 +1001,15 @@
     <string name="plus_price_unavailable">利用できません</string>
     <string name="plus_restore">購入を復元</string>
     <string name="plus_title">Haven Plus</string>
+    <!-- Klipy GIFs (docs/KLIPY-GIFS.md, docs/klipy-gifs.json): optional, tap to load -->
+    <string name="klipy_consent_title">KlipyからGIFを読み込みますか？</string>
+    <string name="klipy_consent_body">KlipyのGIFはHavenを経由せず、Klipyから直接読み込まれます。Klipyには、あなたのIPアドレスと、検索したGIFや表示したGIFが見えます。Havenはこれを一切記録しません。この設定は「設定」でいつでもオフにできます。</string>
+    <string name="klipy_consent_accept">同意して続ける</string>
+    <string name="klipy_consent_decline">今はしない</string>
+    <string name="klipy_card_label">KlipyのGIF</string>
+    <string name="klipy_card_tap">タップして読み込む</string>
+    <string name="klipy_load_failed">このGIFを読み込めませんでした</string>
+    <string name="klipy_picker_button">GIF検索（Klipy）</string>
+    <string name="klipy_settings_toggle">Klipy GIF</string>
+    <string name="klipy_settings_footer">KlipyのGIFを検索して読み込みます。KlipyにはあなたのIPアドレスと検索・表示した内容が見えますが、Havenには見えません。GIFはタップしたときだけ読み込まれます。</string>
 </resources>

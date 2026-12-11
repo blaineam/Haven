@@ -121,6 +121,7 @@
 -keepnames class com.blaineam.haven.core.RelayEmojiPacks
 -keepnames class com.blaineam.haven.core.EmojiLibrary
 -keepnames class com.blaineam.haven.core.EmojiImages
+-keepnames class com.blaineam.haven.core.KlipyGifs
 
 # WorkManager stores the worker's CLASS NAME in its database. SyncWorker is enqueued as unique
 # periodic work with ExistingPeriodicWorkPolicy.KEEP, so the row written by an unobfuscated

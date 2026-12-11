@@ -1002,4 +1002,15 @@ Tout ce que vous publiez est chiffré de bout en bout pour votre cercle.</string
     <string name="plus_price_unavailable">Indisponible</string>
     <string name="plus_restore">Restaurer les achats</string>
     <string name="plus_title">Haven Plus</string>
+    <!-- Klipy GIFs (docs/KLIPY-GIFS.md, docs/klipy-gifs.json): optional, tap to load -->
+    <string name="klipy_consent_title">Charger les GIF depuis Klipy ?</string>
+    <string name="klipy_consent_body">Les GIF Klipy se chargent depuis Klipy, pas via Haven. Klipy peut voir votre adresse IP et les GIF que vous recherchez et consultez. Haven n’en garde aucune trace. Vous pouvez le désactiver à tout moment dans les Réglages.</string>
+    <string name="klipy_consent_accept">Accepter et continuer</string>
+    <string name="klipy_consent_decline">Pas maintenant</string>
+    <string name="klipy_card_label">GIF de Klipy</string>
+    <string name="klipy_card_tap">Touchez pour charger</string>
+    <string name="klipy_load_failed">Impossible de charger ce GIF</string>
+    <string name="klipy_picker_button">Recherche de GIF (Klipy)</string>
+    <string name="klipy_settings_toggle">GIF Klipy</string>
+    <string name="klipy_settings_footer">Recherchez et chargez des GIF depuis Klipy. Klipy voit votre adresse IP et ce que vous recherchez et consultez ; pas Haven. Les GIF ne se chargent que lorsque vous les touchez.</string>
 </resources>

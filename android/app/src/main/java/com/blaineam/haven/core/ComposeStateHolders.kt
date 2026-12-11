@@ -23,6 +23,8 @@ object ComposeStateHolders {
         "AssistantLaunch", "HeldPostStore", "IdentityGate", "Entitlement", "PlusToast", "PlusPolicy", "PlayBilling",
         // Custom emoji / GIFs / calm animation: each holds Compose state read by the feed.
         "AnimationHost", "MotionPrefs", "MyGifs", "RelayEmojiPacks", "EmojiLibrary", "EmojiImages",
+        // Klipy GIFs: the device-local on/off decision, read by every card and the Settings switch.
+        "KlipyGifs",
     )
 
     /** Run each holder's initializer on the calling (main) thread; already-initialized ones are free. */

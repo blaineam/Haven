@@ -45,6 +45,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.ui.platform.testTag
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.TextButton
@@ -401,6 +402,7 @@ fun DmThread(circleId: String, partner: Contact, onBack: () -> Unit) {
     var pendingMedia by remember { mutableStateOf<List<String>>(emptyList()) }
     var pendingMusic by remember { mutableStateOf<uniffi.haven_ffi.TrackRefFfi?>(null) }
     var showMusicDialog by remember { mutableStateOf(false) }
+    var showKlipy by remember { mutableStateOf(false) }
     var showVoice by remember { mutableStateOf(false) }
     // In-app camera for a DM. Posts have had this since day one (CircleScreen `openCamera(true)`);
     // a DM could only ever attach from the gallery, so capturing something to send meant leaving
@@ -605,6 +607,10 @@ fun DmThread(circleId: String, partner: Contact, onBack: () -> Unit) {
                             leadingIcon = { Icon(Icons.Filled.MusicNote, null, tint = HavenTheme.pink) },
                             text = { Text(stringResource(R.string.msg_song)) },
                             onClick = { showOptions = false; showMusicDialog = true })
+                        if (com.blaineam.haven.core.KlipyGifs.searchAvailable) DropdownMenuItem(
+                            text = { Text(stringResource(R.string.klipy_picker_button)) },
+                            onClick = { showOptions = false; showKlipy = true },
+                            modifier = Modifier.testTag("klipy:pickerButton"))
                         androidx.compose.material3.HorizontalDivider(color = HavenTheme.cardBorder)
                         DropdownMenuItem(
                             text = { Text(if (secretMode) stringResource(R.string.msg_secret_message_checked) else stringResource(R.string.msg_secret_message)) },
@@ -662,6 +668,7 @@ fun DmThread(circleId: String, partner: Contact, onBack: () -> Unit) {
                 ) { Icon(Icons.AutoMirrored.Filled.Send, stringResource(R.string.common_send), tint = Color.White) }
             }
         }
+        KlipySearchEntry(showKlipy, onPick = { HavenNet.sendDm(circleId, it, emptyList(), null, disappearSecs) }, onDismiss = { showKlipy = false })
         if (showMusicDialog) {
             MusicSearchSheet(onPick = { pendingMusic = it; showMusicDialog = false }, onDismiss = { showMusicDialog = false })
         }

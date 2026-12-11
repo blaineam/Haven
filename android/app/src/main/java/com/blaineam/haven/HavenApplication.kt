@@ -16,6 +16,7 @@ class HavenApplication : Application() {
         runCatching { com.blaineam.haven.core.InstallRecord.ensure(this) }
         // Haven Plus grandfather marker: must run before any other store writes its own `haven.*` prefs.
         runCatching { com.blaineam.haven.core.Entitlement.init(this) }
+        runCatching { com.blaineam.haven.core.KlipyGifs.init(this) }   // device-local Klipy consent (backup-excluded prefs)
         com.blaineam.haven.core.QaStats.mark("app_create")   // DEBUG launch timeline
         com.blaineam.haven.core.AnswerToken.init(this)  // per-install, so an earlier process's Answer tap still works
         Notifications.ensureChannel(this)

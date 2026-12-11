@@ -1036,4 +1036,15 @@ O que já tentei:
     <string name="plus_price_unavailable">Indisponível</string>
     <string name="plus_restore">Restaurar compras</string>
     <string name="plus_title">Haven Plus</string>
+    <!-- Klipy GIFs (docs/KLIPY-GIFS.md, docs/klipy-gifs.json): optional, tap to load -->
+    <string name="klipy_consent_title">Carregar GIFs do Klipy?</string>
+    <string name="klipy_consent_body">Os GIFs do Klipy são carregados do Klipy, não pelo Haven. O Klipy pode ver seu endereço IP e quais GIFs você busca e visualiza. O Haven não guarda nenhum registro disso. Você pode desativar isso quando quiser em Ajustes.</string>
+    <string name="klipy_consent_accept">Aceitar e continuar</string>
+    <string name="klipy_consent_decline">Agora não</string>
+    <string name="klipy_card_label">GIF do Klipy</string>
+    <string name="klipy_card_tap">Toque para carregar</string>
+    <string name="klipy_load_failed">Não foi possível carregar este GIF</string>
+    <string name="klipy_picker_button">Buscar GIF (Klipy)</string>
+    <string name="klipy_settings_toggle">GIFs do Klipy</string>
+    <string name="klipy_settings_footer">Busque e carregue GIFs do Klipy. O Klipy vê seu endereço IP e o que você busca e visualiza; o Haven não. Os GIFs só são carregados quando você toca neles.</string>
 </resources>

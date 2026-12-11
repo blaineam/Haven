@@ -219,6 +219,9 @@ fun SettingsScreen(onBack: () -> Unit) {
             }
 
             Spacer(Modifier.height(16.dp))
+            // Klipy GIFs: opt-in, device-local, tap to load (docs/KLIPY-GIFS.md).
+            Column(Modifier.fillMaxWidth().havenCard().padding(16.dp)) { KlipySettingsRow() }
+            Spacer(Modifier.height(16.dp))
             Column(Modifier.fillMaxWidth().havenCard().padding(16.dp)) {
                 Text(stringResource(R.string.settings_photos_header), color = HavenTheme.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
                 Spacer(Modifier.height(4.dp))

@@ -1808,11 +1808,23 @@ async function main() {
     if (you) tap(you);
     const gear = (await waitNode(/^Settings$/)).hit;
     if (gear) tap(gear);
-    const about = (await waitNode(/^About$/, { scroll: true })).hit;
-    if (about) tap(about);
-    const lic = (await waitNode(/open-source software|Open source licenses/i)).hit;
-    score('terms [android]: About ▸ Open source licenses opens', !!(you && gear && about && lic),
-      `you=${!!you} settings=${!!gear} about=${!!about} licenses=${!!lic}`);
+    // The licenses row sits under About; depending on scroll position and layout the row, the
+    // About header or both are on screen. Go for the row; open About only when it is not there.
+    const licRe = /open-source software|Open source licenses/i;
+    let about = null;
+    let lic = (await waitNode(licRe, { scroll: true, ms: 8_000 })).hit;
+    if (!lic) {
+      about = (await waitNode(/^About\b/i, { scroll: true })).hit;
+      if (about) tap(about);
+      lic = (await waitNode(licRe, { scroll: true })).hit;
+    }
+    const licShown = !!lic;
+    if (lic) tap(lic);
+    await sleep(1500);
+    // The licenses SCREEN is open when its own text is on screen (the row alone is not enough).
+    const opened = uiNodes().some((x) => /open-source software/i.test(x.text || x.desc || ''));
+    score('terms [android]: About ▸ Open source licenses opens', !!(you && gear && licShown && opened),
+      `you=${!!you} settings=${!!gear} row=${licShown} about=${!!about} screen=${opened}`);
     shOk('adb', ['shell', 'input', 'keyevent', 'KEYCODE_BACK']);
     shOk('adb', ['shell', 'input', 'keyevent', 'KEYCODE_BACK']);
   }
@@ -2483,7 +2495,12 @@ async function main() {
     // Relay-first: B read A's media from a relay A uses, nothing streamed peer to peer.
     const after = await snap(['ios', ...readersOfA]);
     const d = (n, k) => delta(rf(before[n]), rf(after[n]), k);
-    const readDelta = (n, hex) => statsCounter(after[n], hex, 'getOk') - statsCounter(before[n], hex, 'getOk');
+    // A relay restart or GC resets its counters, which made the delta negative (R_A Δ-2419). A
+    // counter that went DOWN restarted from zero, so what it reads now is the growth since.
+    const readDelta = (n, hex) => {
+      const a = statsCounter(after[n], hex, 'getOk'); const b = statsCounter(before[n], hex, 'getOk');
+      return a >= b ? a - b : a;
+    };
     score('multirelay: B fetched A\'s content from A\'s relays (R_A / R_C getOk grew)',
       readDelta('stub', RA.node) + readDelta('stub', RC.node) > 0,
       `R_A Δ${readDelta('stub', RA.node)} R_C Δ${readDelta('stub', RC.node)} R_B Δ${readDelta('stub', RB.node)}`);

@@ -161,6 +161,13 @@ changes how circles, posts or calls work day to day.
   (`web/data/claims.json`, set with `Scripts/stamp-audit-date.sh`). `Scripts/check-claims.mjs` and
   `Scripts/claims-rules.json` fail CI on absolutes; `--release` refuses a stale date.
 
+- **A relay learned from another of your devices keeps the addresses you already had.** The relay
+  list one of your devices shares now adds to a relay's known addresses and keeps its access token
+  instead of replacing them, so a shared update could no longer leave a relay with only an address
+  that does not answer. A relay whose addresses have all stopped answering is also still tried
+  again, so it is never skipped for the rest of the session. A shared update still cannot make a
+  relay trusted on its own: only the signed owner-added flag does that.
+
 ### Terms and notices
 - **Terms of use, version 2, on every platform.** Everyone is shown the updated ground rules once and
   asked to agree, on iPhone, iPad, Mac, Android, desktop and the web client. The summary now states

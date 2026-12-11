@@ -1,0 +1,41 @@
+# Klipy GIFs (opt-in, tap to load)
+
+Decided by the owner 2026-12-11. Machine-readable contract: `docs/klipy-gifs.json` (hosts, API shape, the nine-locale strings).
+Every platform has a test that compares its constants to that file.
+
+## What it is
+A GIF search backed by Klipy. A picked GIF is sent as a plain Klipy **link** in the ordinary text of a message, comment or post.
+A recipient sees a placeholder card and loads the GIF from Klipy only when they tap it. Nothing is relayed, proxied, cached or
+stored by Haven: Klipy's integration rules forbid re-hosting and caching its media, and a link is what they allow.
+
+## Why it is mutual opt-in
+Loading or searching contacts Klipy, which sees the device's IP address and what it searched for or viewed (Klipy's privacy
+policy also lists ad identifiers). So:
+1. A device-local switch **Klipy GIFs** (Settings) is **off until the person accepts a one-time consent** ("Load GIFs from Klipy?").
+   The consent appears the first time they open the GIF search or tap a Klipy card. Declining leaves cards unloaded and the search closed.
+   The setting is stored on this device only (never synced, never in a backup, never sent to a relay).
+2. Every card is tap to load, every time. Nothing loads on scroll, on receipt, or in a notification.
+3. Turning the setting off puts every card back to its placeholder and hides the search.
+
+## The link (what travels in the message)
+The message text is exactly one URL, no other text: `https://<host>/<path>.<ext>#w=<width>&h=<height>`.
+- `host` is exactly one of `static.klipy.com`, `static1.klipy.com`, `static2.klipy.com` (exact match; no wildcard, no userinfo, no port).
+- `ext` is `gif` or `webp`; path characters are `[A-Za-z0-9/_.-]`; whole URL ≤ 512 characters; `https` only.
+- The fragment is optional and carries the size for the placeholder's aspect ratio (`w`,`h` integers 1…4000). The fragment is never sent to Klipy.
+Anything else (other host, other scheme, extra text, bad characters) is **not** a Klipy card; it renders as ordinary text exactly as before.
+This matters for safety: the sender controls the URL, so a recipient's device is never pointed at a host outside that list.
+Older Haven versions show the URL as text. Receiving never needs the app key and is never paywalled.
+
+## Search (needs the app key)
+`GET https://api.klipy.com/api/v1/{app_key}/gifs/search?q=&page=&per_page=24&content_filter=medium&format_filter=gif,webp`
+and `/gifs/trending` with the same paging. Response `{"result":true,"data":{"data":[ITEM],"current_page":1,"per_page":24,"has_next":true}}`;
+`ITEM.file` is `{hd|md|sm|xs: {gif|webp|jpg|mp4|webm: {url,width,height,size}}}`; `ITEM.id` can exceed 2^53 (read it as a string or int64, or ignore it).
+Haven sends the **`md` `gif`** URL (falling back to `md` `webp`, then `sm`), with its width and height as the fragment, after checking it against the link rules above.
+Not sent, by design: `customer_id`, `locale`, the share-trigger call. No response or media is written to disk (ephemeral session, no URL cache).
+The search field's placeholder is the literal "Search KLIPY" (Klipy's attribution rule); "Powered by KLIPY" sits under the results.
+The app key is **not committed**: it comes from the build environment (`KLIPY_APP_KEY`; Android `local.properties`/env; desktop `HAVEN_KLIPY_APP_KEY`)
+and, when empty, the search is hidden while received cards still work. Testing keys are limited to 100 requests an hour (debounce typing ~400 ms).
+
+## Open items for the owner
+- Klipy Partner Panel: create the app key, request production access, and (their rule) confirm the integration is the "load from their link" kind.
+- Haven's privacy claims and `docs/GIFS-AND-CUSTOM-EMOJI.md` ("No GIF vendor in the path") are updated: Klipy is now an optional vendor.

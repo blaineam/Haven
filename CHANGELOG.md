@@ -10,6 +10,12 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 ## Unreleased
 
 ### Added
+- **Klipy GIFs on desktop and the browser client (opt-in, tap to load).** A message, comment or post that is exactly one
+  valid Klipy link shows a "GIF from Klipy" card and loads from Klipy only when tapped, after a one-time device-local
+  consent; Settings has a "Klipy GIFs" switch that puts every card back. A "GIF search (Klipy)" composer action (shown only
+  when the build has `HAVEN_KLIPY_APP_KEY`) sends the picked GIF as a plain link. The link rules live in one module
+  (`desktop/ui/klipy.js`); the desktop CSP gained only the three Klipy image hosts and `https://api.klipy.com`.
+  See `docs/KLIPY-GIFS.md`.
 - **Haven Plus, an optional paid tier (not yet released).** Core Haven stays free: messaging, receiving
   everything, calls, circles, file sharing, the default emoji, default media length and default theme.
   Plus unlocks, for what you *send or create* only: every Unicode emoji group (the Smileys & Emotion and

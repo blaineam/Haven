@@ -39,3 +39,9 @@ and, when empty, the search is hidden while received cards still work. Testing k
 ## Open items for the owner
 - Klipy Partner Panel: create the app key, request production access, and (their rule) confirm the integration is the "load from their link" kind.
 - Haven's privacy claims and `docs/GIFS-AND-CUSTOM-EMOJI.md` ("No GIF vendor in the path") are updated: Klipy is now an optional vendor.
+
+## Desktop and browser client notes
+- One implementation serves both (`desktop/ui`; the browser build copies it). Link rules and response parsing: `desktop/ui/klipy.js`; tests: `desktop/ui-test/klipy.test.mjs`.
+- Desktop CSP (`desktop/src-tauri/tauri.conf.json`): `img-src` adds exactly `https://static.klipy.com https://static1.klipy.com https://static2.klipy.com`, `connect-src` adds exactly `https://api.klipy.com`; the browser client's `web-client/csp.txt` adds the same three image hosts (its `connect-src` already allows `https:`). `app.security.test.mjs` pins both.
+- The key is baked in with `option_env!("HAVEN_KLIPY_APP_KEY")` (command `klipy_app_key`); never committed. The browser client has no key yet, so it shows cards but hides the search.
+- Finite play: a loaded GIF moves for a few seconds (Settings > Motion rules), then rests on the frame it reached (drawn to a canvas, which can be shown but not read); tap to replay. "Never" shows one still.

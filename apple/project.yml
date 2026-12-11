@@ -31,7 +31,6 @@ settings:
     SWIFT_VERSION: "5.0"
     DEVELOPMENT_TEAM: "8ZVSPZYSVF"
     CODE_SIGN_STYLE: Automatic
-    HAVEN_KLIPY_APP_KEY: ""
     TARGETED_DEVICE_FAMILY: "1,2"
     # Emit localizable strings from bare SwiftUI Text("…")/Label("…") literals so
     # `xcodebuild -exportLocalizations` sees them and Localizable.xcstrings can

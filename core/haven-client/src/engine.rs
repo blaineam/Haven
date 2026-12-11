@@ -5260,7 +5260,15 @@ impl Engine {
         for relay in relays {
             // A relay that cannot be reached says nothing about its packs: change nothing.
             let Some(index) = self.http_get_from_relay(&relay, "haven/emoji/index").await else {
-                log::info!("relay emoji refresh: {} gave no index (unreachable, parked, refused or empty)", &relay[..relay.len().min(8)]);
+                let (held, tok) = {
+                    let p = self.prefs.lock();
+                    p.relay_entries.get(&relay).map(|e| (e.http_urls.clone(), !e.http_token.is_empty())).unwrap_or_default()
+                };
+                let state: Vec<String> = held.iter().map(|u| format!("{u}{}", if self.http_url_bad(u) { " [parked]" } else { "" })).collect();
+                log::info!(
+                    "relay emoji refresh: {} gave no index (unreachable, parked, refused or empty) — holds urls={:?} token={} reachable_now={}",
+                    &relay[..relay.len().min(8)], state, tok, self.relay_http_reachable(&relay).is_some()
+                );
                 continue;
             };
             let ids = crate::relayemoji::parse_index(&index);

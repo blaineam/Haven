@@ -69,6 +69,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.platform.testTag
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -2391,6 +2392,7 @@ fun PostCard(
     // Staged reply attachments (iOS `commentMedia`) — photos/videos via the picker, voice via the recorder.
     val commentMedia = remember(item.id) { androidx.compose.runtime.mutableStateListOf<String>() }
     var commentAttachMenu by remember(item.id) { mutableStateOf(false) }
+    var showCommentGif by remember(item.id) { mutableStateOf(false) }
     var showCommentRecorder by remember(item.id) { mutableStateOf(false) }
     var commentViewer by remember(item.id) { mutableStateOf<Pair<String, String>?>(null) }   // (circle, ref) being viewed
     // Same store-under-the-circle's-key flow as the post composer's picker.
@@ -2627,9 +2629,15 @@ fun PostCard(
             // from the copy rather than repeated next to it — a shared post link is long enough to
             // swamp the sentence around it. Only the FIRST url: a second link gets no card of its
             // own, so stripping it would lose it. A post that was only a link becomes just its card.
-            val shown = remember(item.body) { bodyWithoutPreviewedUrl(item.body) }
-            if (shown.isNotBlank()) LinkedText(shown, color = HavenTheme.textPrimary, fontSize = 15.sp, circleId = circleId)
-            LinkPreviewCard(item.body, Modifier.padding(top = if (shown.isNotBlank()) 10.dp else 0.dp))
+            val klipyCard = remember(item.body) { com.blaineam.haven.core.KlipyLink.parse(item.body) }
+            if (klipyCard != null) {
+                // A post that is exactly one Klipy link: the tap-to-load card, never a link-preview fetch.
+                KlipyCard(klipyCard)
+            } else {
+                val shown = remember(item.body) { bodyWithoutPreviewedUrl(item.body) }
+                if (shown.isNotBlank()) LinkedText(shown, color = HavenTheme.textPrimary, fontSize = 15.sp, circleId = circleId)
+                LinkPreviewCard(item.body, Modifier.padding(top = if (shown.isNotBlank()) 10.dp else 0.dp))
+            }
         }
 
         // Location pins render as a tap-to-open-Maps chip; photos/videos as a gallery.
@@ -2836,6 +2844,11 @@ fun PostCard(
                         text = { Text(stringResource(R.string.circle_audio_reply_cd), color = HavenTheme.textPrimary) },
                         onClick = { commentAttachMenu = false; showCommentRecorder = true },
                     )
+                    if (com.blaineam.haven.core.KlipyGifs.searchAvailable) DropdownMenuItem(
+                        text = { Text(stringResource(R.string.klipy_picker_button), color = HavenTheme.textPrimary) },
+                        onClick = { commentAttachMenu = false; showCommentGif = true },
+                        modifier = Modifier.testTag("klipy:pickerButton"),
+                    )
                 }
             }
             Spacer(Modifier.size(4.dp))
@@ -2870,6 +2883,7 @@ fun PostCard(
             }
         }
     }
+    KlipySearchEntry(showCommentGif, onPick = { HavenNet.comment(circleId, item.id, it, emptyList()) }, onDismiss = { showCommentGif = false })
     if (showCommentRecorder) {
         VoiceRecorderDialog(
             circleId = circleId,

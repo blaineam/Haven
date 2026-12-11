@@ -3286,8 +3286,12 @@ async function main() {
         : { op: 'post', body: SAT, media: 'photo', photo_path: satPhoto, circle_id: lane.circle() }, 12_000);
 
       // 1. The post still arrives — it is real, signed and sealed; only bytes were deferred.
-      await convergeAll(constrainedAudience, (j) => Boolean(parsePreview(find(j, SAT))),
+      // Two facts, scored apart: the SIGNED EVENT reaching the other account (a post must never
+      // vanish because its preview could not be minted), and it carrying a preview marker.
+      await convergeAll(constrainedAudience, (j) => Boolean(find(j, SAT)),
         BUDGET.mediaEvent, `satellite post event (${author}→)${lane.label}`);
+      await convergeAll(constrainedAudience, (j) => Boolean(parsePreview(find(j, SAT))),
+        BUDGET.mediaEvent, `satellite post carries a preview marker (${author}→)${lane.label}`);
       // 2. The ~6 KB preview crosses.
       await convergeAll(constrainedAudience, (j) => {
         const p = find(j, SAT); const v = parsePreview(p);

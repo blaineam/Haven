@@ -334,10 +334,17 @@ object LocalMedia {
         // never carry a preview again, silently.
         previewCompanion(ref)?.let { if (has(it)) return }
         // Upright pixels, or the encoder bakes the EXIF rotation in the wrong way round.
-        val decoded = decodeUpright(bytes, PreviewCodec.MAX_DIMENSION) ?: return
-        val data = runCatching { PreviewCodec.encode(decoded) }.getOrNull()
+        val decoded = decodeUpright(bytes, PreviewCodec.MAX_DIMENSION)
+        if (decoded == null) { android.util.Log.w("LocalMedia", "preview mint ${ref.take(12)}: image did not decode"); return }
+        val encoded = runCatching { PreviewCodec.encode(decoded) }
         decoded.recycle()
-        if (data == null) return
+        val data = encoded.getOrNull()
+        if (data == null) {
+            // Never silent: a photo with no preview cannot cross an ultra-constrained link at all.
+            android.util.Log.w("LocalMedia", "preview mint ${ref.take(12)}: no AVIF preview (encode " +
+                (encoded.exceptionOrNull()?.let { "threw ${it.javaClass.simpleName}: ${it.message}" } ?: "returned null/over budget") + ")")
+            return
+        }
         val previewRef = store(circleId, data, isVideo = false)
         thumbPrefs.edit()
             .putString("p|$ref", previewRef)

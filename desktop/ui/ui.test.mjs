@@ -281,3 +281,101 @@ test('an avatar is always something an <img> can show, never a path', () => {
   const raw = appSrc.match(/el\("img", \{ src: (?:\w+\.)?avatar\b[^)]/g) || [];
   assert.deepEqual(raw, [], `an <img> uses an avatar without avatarSrc: ${raw.join(' ; ')}`);
 });
+
+// ── Haven Plus gates (docs/PAID-TIER.md, docs/paid-tier.json) ───────────────────────────────────
+const tierSpec = JSON.parse(readFileSync(join(here, '..', '..', 'docs', 'paid-tier.json'), 'utf8'));
+
+/** The pure gate block of app.js (between its markers), evaluated with a chosen entitlement. */
+function loadGates(entitled, HOST_WEB = false) {
+  const a = appSrc.indexOf('// plus-gates:begin');
+  const b = appSrc.indexOf('// plus-gates:end');
+  assert.ok(a > 0 && b > a, 'plus-gates block moved in app.js');
+  const ctx = vm.createContext({ HOST_WEB });
+  vm.runInContext(appSrc.slice(a, b) + '\n' + (entitled === null ? '' : 'plusState.entitled = ' + entitled + ';') + '\n' +
+    'globalThis.o = { PLUS_BUY_URL, PLUS_FREE_EMOJI_GROUPS, PLUS_FREE_PALETTES, PLUS_FREE_MEDIA_SEC, PLUS_PAID_MEDIA_SEC, ' +
+    'plusEntitled, emojiGroupLocked, paletteLocked, mediaCapSec, splitEmojiGroups, plusState };', ctx);
+  return ctx.o;
+}
+
+test('plus: app.js tables match docs/paid-tier.json', () => {
+  const g = loadGates(false);
+  assert.deepEqual([...g.PLUS_FREE_EMOJI_GROUPS], tierSpec.freeEmojiGroups);
+  assert.deepEqual([...g.PLUS_FREE_PALETTES], tierSpec.freePalettes);
+  assert.equal(g.PLUS_FREE_MEDIA_SEC, tierSpec.limits.freeVideoSeconds);
+  assert.equal(g.PLUS_FREE_MEDIA_SEC, tierSpec.limits.freeVoiceSeconds);
+  assert.equal(g.PLUS_PAID_MEDIA_SEC, tierSpec.limits.paidVideoSeconds);
+  assert.equal(g.PLUS_PAID_MEDIA_SEC, tierSpec.limits.paidVoiceSeconds);
+  // The palette table is exactly free + paid.
+  const ids = [...appSrc.match(/const PALETTES = \{([\s\S]*?)\n\};/)[1].matchAll(/^\s+(\w+): \[/gm)].map((m) => m[1]).sort();
+  assert.deepEqual(ids, [...tierSpec.freePalettes, ...tierSpec.paidPalettes].sort());
+  // The paid ceiling is today's cap, untouched.
+  assert.match(appSrc, /MAX_DURATION_SEC: 900,/);
+  assert.match(g.PLUS_BUY_URL, /^https:\/\/wemiller\.com\/apps\/haven\/plus$/);
+});
+
+test('plus: free tier locks groups beyond the two free ones, paid palettes and media over 3 minutes', () => {
+  const g = loadGates(false);
+  assert.equal(g.emojiGroupLocked('Smileys & Emotion'), false);
+  assert.equal(g.emojiGroupLocked('People & Body'), false);
+  for (const n of ['Animals & Nature', 'Food & Drink', 'Flags']) assert.equal(g.emojiGroupLocked(n), true, n);
+  for (const id of tierSpec.freePalettes) assert.equal(g.paletteLocked(id), false, id);
+  for (const id of tierSpec.paidPalettes) assert.equal(g.paletteLocked(id), true, id);
+  assert.equal(g.mediaCapSec(), 180);
+  const split = g.splitEmojiGroups([['Smileys & Emotion', [1]], ['Animals & Nature', [2]], ['People & Body', [3]], ['Flags', [4]]]);
+  assert.deepEqual([...split.open.map((x) => x[0])], ['Smileys & Emotion', 'People & Body']);
+  assert.deepEqual([...split.locked], ['Animals & Nature', 'Flags']);
+});
+
+test('plus: entitled (Plus, grandfathered or license) unlocks everything and the 15-minute cap', () => {
+  const g = loadGates(true);
+  assert.equal(g.emojiGroupLocked('Flags'), false);
+  for (const id of tierSpec.paidPalettes) assert.equal(g.paletteLocked(id), false, id);
+  assert.equal(g.mediaCapSec(), 900);
+  assert.equal(g.splitEmojiGroups([['Flags', [1]]]).locked.length, 0);
+});
+
+test('plus: a browser build (no license host) is not gated; entitlement is only a strict true', () => {
+  assert.equal(loadGates(null, true).plusEntitled(), true);
+  const g = loadGates(false);
+  g.plusState.entitled = 'yes';
+  assert.equal(g.plusEntitled(), false);
+  g.plusState.entitled = undefined;
+  assert.equal(g.plusEntitled(), false);
+});
+
+test('plus: custom and relay emoji are never gated (picker custom tab has no entitlement check)', () => {
+  const a = appSrc.indexOf('const drawCustom = async');
+  const b = appSrc.indexOf('// -- GIF tab');
+  assert.ok(a > 0 && b > a);
+  assert.doesNotMatch(appSrc.slice(a, b), /plusEntitled|emojiGroupLocked|plusSheet/);
+});
+
+test('plus: entitlement is read only by composer/picker/chooser code, never by receive or display code', () => {
+  const readers = [...appSrc.matchAll(/\b(plusEntitled|mediaCapSec|emojiGroupLocked|paletteLocked|splitEmojiGroups)\(/g)].map((m) => m.index);
+  const fnAt = (i) => { const pre = appSrc.slice(0, i); const m = [...pre.matchAll(/^(?:async )?function (\w+)/gm)].pop(); return m ? m[1] : '(top)'; };
+  const allowed = new Set(['plusEntitled', 'emojiGroupLocked', 'paletteLocked', 'mediaCapSec', 'splitEmojiGroups', 'plusSheet',
+    'paletteGroup', 'settingsSheet', 'emojiPicker', 'stopAndSeal', 'voiceNote', 'recordClip', 'optimizeVideoStrippingMetadata']);
+  const outside = [...new Set(readers.map(fnAt))].filter((n) => !allowed.has(n));
+  // Anything else reading entitlement must be a composer entry point; list it so a new reader is a conscious choice.
+  assert.deepEqual(outside.filter((n) => /receive|decode|render|display|wire|sync|relay|push|profile|backup/i.test(n)), []);
+});
+
+test('plus: the optional-support note exists, in English and in every locale the file ships', () => {
+  const w = loadStrings();
+  const en = w.HAVEN_STRINGS_EN.paywall_support_note;
+  assert.match(en, /^Haven Plus is completely optional\. Haven is one of more than 24 apps maintained by one person in his spare time, and they don't earn enough to live on\. Your support funds new features and the fixes each new device and software update requires\. If you find Haven useful, it is appreciated, and the free app stays free either way\.$/);
+  const langs = Object.keys(w.__T);
+  assert.equal(langs.length, 6, 'the file ships six translations plus English (export compliance: never fr/zh)');
+  for (const lang of langs) assert.ok(w.__T[lang].paywall_support_note && w.__T[lang].paywall_support_note !== en, `${lang} note translated`);
+  assert.match(appSrc, /function plusSupportNote\(\)/);
+});
+
+test('plus: every new plus_* / paywall string exists in English and every locale', () => {
+  const w = loadStrings();
+  const keys = Object.keys(w.HAVEN_STRINGS_EN).filter((k) => k.startsWith('plus_') || k.startsWith('paywall_'));
+  assert.ok(keys.length >= 30);
+  for (const lang of Object.keys(w.__T)) {
+    const missing = keys.filter((k) => !(k in w.__T[lang]));
+    assert.deepEqual(missing, [], `${lang} lacks plus strings`);
+  }
+});

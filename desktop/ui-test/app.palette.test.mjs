@@ -93,8 +93,10 @@ test('boot applies a saved palette, and a corrupt saved value falls back to suns
   assert.equal(rootStyle(bad.app)['--p2'], '#EC4899');
 });
 
-test('Settings has a swatch per palette; picking one re-themes live, persists, and retints the window icon', async () => {
-  const { app } = await boot();
+const PLUS_ON = { entitled: true, source: 'license', kind: 'lifetime', expires: null, holder: null, license_error: null, keys_configured: true };
+
+test('Settings has a swatch per palette; picking one re-themes live, persists, and retints the window icon (Haven Plus on)', async () => {
+  const { app } = await boot({ be: { plus_status: PLUS_ON } });
   const icons = [];
   app.ctx.__TAURI__.window = { getCurrentWindow: () => ({ setIcon: async (b) => { icons.push(b.length); } }) };
   app.ctx.fetch = async (url) => ({ ok: true, url, arrayBuffer: async () => new ArrayBuffer(8) });
@@ -110,6 +112,17 @@ test('Settings has a swatch per palette; picking one re-themes live, persists, a
   assert.equal(app.q('#modal-root .swatch.on').getAttribute('aria-checked'), 'true');
   assert.deepEqual(icons, [8], 'setIcon was handed the palette PNG');
   assert.match(app.q('#modal-root').textContent, /installed app icon/);
+});
+
+test('free tier: paid palettes are locked in the chooser and open the Plus sheet; free ones still apply', async () => {
+  const { app } = await boot({ be: { plus_status: { entitled: false, source: 'none' } } });
+  await tab(app, 'you');
+  await click(app, '#tb-right button.icon-btn');
+  const sw = (id) => app.qa('#modal-root .swatch').find((s) => s.getAttribute('data-palette') === id);
+  await click(app, sw('forest'));
+  assert.equal(app.localStorage.getItem('haven-palette'), null, 'a locked palette is not applied');
+  await click(app, sw('neutral'));
+  assert.equal(app.localStorage.getItem('haven-palette'), 'neutral');
 });
 
 test('neutral strips colour: every stop is a grey', async () => {

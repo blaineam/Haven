@@ -12,6 +12,9 @@ pub(crate) use haven_client::{
 #[cfg(test)]
 pub(crate) use haven_client::covtest_util;
 mod commands;
+// Haven Plus (optional paid tier): offline license verify + local entitlement. Never on the wire.
+pub mod license;
+mod plus;
 // The PII-free screenshot dataset. `cfg` — NOT a runtime check — so the seeder and every synthetic
 // identity in it are absent from a release binary: no env var can reach code that isn't compiled.
 #[cfg(debug_assertions)]
@@ -633,6 +636,9 @@ pub fn run() {
             commands::music_search,
             commands::music_suggestions,
             commands::music_resolve,
+            plus::plus_status,
+            plus::plus_apply,
+            plus::plus_clear,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Haven")

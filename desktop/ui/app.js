@@ -3152,6 +3152,7 @@ const MEDIA_TARGETS = {
   AUDIO_MAX_CHANNELS: 2,
   // Hard length cap. Refused at IMPORT — a refusal must never mint a media ref with no bytes
   // behind it, so every check below runs BEFORE `add_media` is invoked.
+  // Paid ceiling (Haven Plus). The cap actually applied while composing is `mediaCapSec()`: 3 min free.
   MAX_DURATION_SEC: 900,               // 15 minutes
   // Source-size caps. Desktop has no equivalent on iOS (the OS picker bounds it there), but the
   // WebView re-encode holds the decoded frames plus the recorded chunks in memory, and the drop
@@ -3208,8 +3209,8 @@ function recordVoice(circleId) {
         secs++; timeEl.textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
         // Length cap: stop AT the limit rather than refusing after the fact — the user keeps what
         // they recorded, and nothing over the cap is ever sealed.
-        if (secs >= MEDIA_TARGETS.MAX_DURATION_SEC && recorder && recorder.state !== "inactive") {
-          toast(t("voice_note_cap", MEDIA_TARGETS.MAX_DURATION_SEC / 60));
+        if (secs >= mediaCapSec() && recorder && recorder.state !== "inactive") {
+          toast(plusEntitled() ? t("voice_note_cap", mediaCapSec() / 60) : t("plus_media_cap_free", mediaCapSec() / 60, PLUS_PAID_MEDIA_SEC / 60), plusEntitled() ? null : plusSheet);
           recorder.stop();
         }
       }, 1000);
@@ -3281,10 +3282,10 @@ function cameraDialog(circleId) {
         // for a clip that would then have to be rejected.
         recTimer = setTimeout(() => {
           if (recorder && recorder.state !== "inactive") {
-            toast(t("clip_cap", MEDIA_TARGETS.MAX_DURATION_SEC / 60));
+            toast(plusEntitled() ? t("clip_cap", mediaCapSec() / 60) : t("plus_media_cap_free", mediaCapSec() / 60, PLUS_PAID_MEDIA_SEC / 60), plusEntitled() ? null : plusSheet);
             recorder.stop();
           }
-        }, MEDIA_TARGETS.MAX_DURATION_SEC * 1000);
+        }, mediaCapSec() * 1000);
         recorder.onstop = async () => {
           if (recTimer) { clearTimeout(recTimer); recTimer = null; }
           if (rafId) cancelAnimationFrame(rafId);
@@ -3588,8 +3589,10 @@ function optimizeVideoStrippingMetadata(file, maxDim = MEDIA_TARGETS.VIDEO_LONG_
       // Length cap, checked the moment the decoder knows the duration — before a single frame is
       // drawn, recorded or sealed.
       const dur = video.duration;
-      if (Number.isFinite(dur) && dur > MEDIA_TARGETS.MAX_DURATION_SEC) {
-        return refuse(t("video_too_long", Math.round(dur / 60), MEDIA_TARGETS.MAX_DURATION_SEC / 60));
+      if (Number.isFinite(dur) && dur > mediaCapSec()) {
+        return refuse(plusEntitled() || dur > PLUS_PAID_MEDIA_SEC
+          ? t("video_too_long", Math.round(dur / 60), PLUS_PAID_MEDIA_SEC / 60)
+          : t("plus_media_cap_free", mediaCapSec() / 60, PLUS_PAID_MEDIA_SEC / 60));
       }
       const vw = video.videoWidth || 1280, vh = video.videoHeight || 720;
       const scale = Math.min(1, maxDim / Math.max(vw, vh));
@@ -3666,7 +3669,7 @@ function optimizeVideoStrippingMetadata(file, maxDim = MEDIA_TARGETS.VIDEO_LONG_
       // the check above can't fire, so bound the capture in wall-clock time instead. The re-encode
       // runs at playback speed, so this is the same ceiling expressed the other way.
       const capTimer = setTimeout(() => { if (rec && rec.state !== "inactive") rec.stop(); },
-                                  MEDIA_TARGETS.MAX_DURATION_SEC * 1000);
+                                  mediaCapSec() * 1000);
       rec.addEventListener("stop", () => clearTimeout(capTimer));
       try { rec.start(); } catch (e) { clearTimeout(capTimer); return fail(e); }
       // An UNMUTED element can have playback refused by autoplay policy. Falling back to muted
@@ -5159,12 +5162,18 @@ function emojiPicker(anchor, circleId, target, opts) {
   const drawEmoji = (groups) => {
     const needle = search.value.trim().toLowerCase();
     if (needle) {
-      const hits = groups.flatMap(([, items]) => items).filter((i) => i.label.includes(needle) || i.glyph === needle);
+      // Search stays inside the groups this person can pick from.
+      const hits = splitEmojiGroups(groups).open.flatMap(([, items]) => items).filter((i) => i.label.includes(needle) || i.glyph === needle);
       body.replaceChildren(...(hits.length ? section(t("search"), hits.map(glyphCell)) : [el("div", { class: "menu-head" }, "—")]));
       return;
     }
     const quick = frequentEmoji(16).map((glyph) => ({ glyph, label: "", variants: [] }));
-    body.replaceChildren(...section(t("more_reactions"), quick.map(glyphCell)), ...groups.flatMap(([name, items]) => section(name, items.map(glyphCell))));
+    const { open, locked } = splitEmojiGroups(groups);
+    const paywall = locked.length ? [el("div", { class: "menu-head" }, t("plus_title")),
+      el("div", { class: "muted small", style: "padding:2px 4px" }, t("plus_emoji_locked")),
+      el("button", { class: "btn small ghost", onclick: () => { closeMenu(); plusSheet(); } }, t("plus_see")),
+      plusSupportNote()] : [];
+    body.replaceChildren(...section(t("more_reactions"), quick.map(glyphCell)), ...open.flatMap(([name, items]) => section(name, items.map(glyphCell))), ...paywall);
   };
 
   // -- Custom tab
@@ -7691,10 +7700,12 @@ function paletteGroup() {
   const label = el("div", { class: "muted small palette-name" }, t(PALETTE_NAME_KEYS[cur]));
   const swatches = Object.entries(PALETTES).map(([id, stops]) => {
     const b = el("button", {
-      class: "swatch" + (id === cur ? " on" : ""), role: "radio", "data-palette": id,
-      "aria-checked": id === cur ? "true" : "false", title: t(PALETTE_NAME_KEYS[id]), "aria-label": t(PALETTE_NAME_KEYS[id]),
+      class: "swatch" + (id === cur ? " on" : "") + (paletteLocked(id) ? " locked" : ""), role: "radio", "data-palette": id,
+      "aria-checked": id === cur ? "true" : "false", title: t(PALETTE_NAME_KEYS[id]) + (paletteLocked(id) ? " · " + t("plus_title") : ""),
+      "aria-label": t(PALETTE_NAME_KEYS[id]) + (paletteLocked(id) ? " · " + t("plus_title") : ""),
       style: `background:linear-gradient(135deg, ${stops[0]}, ${stops[1]} 55%, ${stops[2]})`,
       onclick: () => {
+        if (paletteLocked(id)) { toast(t("plus_palette_locked", t(PALETTE_NAME_KEYS[id])), plusSheet); return; }
         const pid = setPalette(id);
         for (const s of swatches) {
           const on = s.dataset.palette === pid;
@@ -7778,6 +7789,9 @@ async function settingsSheet() {
     }, { value: themeNow === "light" ? t("light") : t("dark") })),
     paletteGroup(),
     foot(t("palette_foot")),
+
+    // Haven Plus (optional). Direct builds verify an offline license; see plus.rs.
+    HOST_WEB ? null : group(row(t("plus_title"), "sparkles", () => plusSheet(), { value: plusEntitled() ? t("plus_row_on") : t("plus_row_free") })),
 
     // The importer reads a multi-gigabyte archive straight off disk by path; a page has no path.
     HOST_WEB ? null : group(row(t("import_from_instagram"), "square.and.arrow.down", () => instagramImportSheet())),
@@ -10187,6 +10201,103 @@ function initTheme() {
   if (saved) document.documentElement.dataset.theme = saved;
 }
 
+// ---- Haven Plus (docs/PAID-TIER.md) ------------------------------------------------------
+// Optional paid tier. HARD RULES: entitlement is read ONLY by the composer / picker / theme-chooser UI
+// gates below. Receive, decode and display never look at it, and it is never sent anywhere (no frame,
+// relay, push, profile, backup or sync). The desktop host keeps it in the local config dir
+// (src-tauri/src/plus.rs); this file only asks `plus_status`. Limits mirror docs/paid-tier.json.
+// plus-gates:begin
+// PLANNED page, not live yet: the owner must publish it (or change this constant) before release.
+const PLUS_BUY_URL = "https://wemiller.com/apps/haven/plus";
+const PLUS_FREE_EMOJI_GROUPS = ["Smileys & Emotion", "People & Body"];
+const PLUS_FREE_PALETTES = ["sunset", "neutral"];
+const PLUS_FREE_MEDIA_SEC = 180;      // 3 minutes
+const PLUS_PAID_MEDIA_SEC = 900;      // 15 minutes (today's cap)
+// A browser build has no license host, so it is not gated; the desktop app starts free until the host answers.
+const plusState = { entitled: HOST_WEB, source: HOST_WEB ? "web" : "none", kind: null, expires: null, holder: null, licenseError: null };
+function plusEntitled() { return plusState.entitled === true; }
+function emojiGroupLocked(name) { return !plusEntitled() && !PLUS_FREE_EMOJI_GROUPS.includes(name); }
+function paletteLocked(id) { return !plusEntitled() && !PLUS_FREE_PALETTES.includes(id); }
+/** Seconds of video / voice note a person may attach or record right now (composer only). */
+function mediaCapSec() { return plusEntitled() ? PLUS_PAID_MEDIA_SEC : PLUS_FREE_MEDIA_SEC; }
+/** Split picker groups into the ones open to this person and the names that are locked. */
+function splitEmojiGroups(groups) {
+  const open = [], locked = [];
+  for (const g of groups) (emojiGroupLocked(g[0]) ? locked : open).push(g);
+  return { open, locked: locked.map((g) => g[0]) };
+}
+// plus-gates:end
+
+function applyPlusStatus(st) {
+  plusState.entitled = !!(st && st.entitled);
+  plusState.source = (st && st.source) || "none";
+  plusState.kind = (st && st.kind) || null;
+  plusState.expires = (st && st.expires) || null;
+  plusState.holder = (st && st.holder) || null;
+  plusState.licenseError = (st && st.license_error) || (st && st.licenseError) || null;
+}
+/** Ask the host (never the network). Also writes the one-time grandfather marker on the first run. */
+async function refreshPlus() {
+  if (HOST_WEB) return plusState;
+  try { applyPlusStatus(await hostInvoke("plus_status")); } catch (_) {}
+  return plusState;
+}
+const PLUS_ERR_KEYS = { malformed: "plus_err_malformed", signature: "plus_err_signature", product: "plus_err_product", expired: "plus_err_expired" };
+const PLUS_KIND_KEYS = { lifetime: "plus_kind_lifetime", yearly: "plus_kind_yearly", monthly: "plus_kind_monthly", gift: "plus_kind_gift" };
+
+/** The optional-support note, shown on every paywall surface. */
+function plusSupportNote() { return el("div", { class: "muted small plus-support-note", style: "margin-top:10px" }, t("paywall_support_note")); }
+
+/** Settings ▸ Haven Plus: what it adds, the license key box, how to buy, and the always-visible note. */
+function plusSheet() {
+  const on = plusEntitled();
+  const body = el("div", { class: "col", style: "gap:10px" });
+  const status = el("div", { class: "set-group" });
+  const draw = () => {
+    const rows = [];
+    const stateKey = plusState.source === "grandfathered" ? "plus_state_grandfathered" : on ? "plus_state_license" : "plus_state_free";
+    rows.push(el("div", { class: "set-row" }, el("span", { style: "flex:1;font-weight:600" }, t(stateKey))));
+    if (plusState.kind && PLUS_KIND_KEYS[plusState.kind]) rows.push(el("div", { class: "set-row muted small" }, t("plus_kind", t(PLUS_KIND_KEYS[plusState.kind]))));
+    if (plusState.expires) rows.push(el("div", { class: "set-row muted small" }, t("plus_valid_until", new Date(plusState.expires * 1000).toLocaleDateString())));
+    if (plusState.holder) rows.push(el("div", { class: "set-row muted small" }, t("plus_holder", plusState.holder)));
+    if (plusState.licenseError && PLUS_ERR_KEYS[plusState.licenseError]) rows.push(el("div", { class: "set-row small" }, t("plus_saved_key_bad", t(PLUS_ERR_KEYS[plusState.licenseError]))));
+    status.replaceChildren(...rows);
+  };
+  draw();
+  const input = el("input", { type: "text", class: "emoji-search", placeholder: t("plus_key_ph"), "aria-label": t("plus_key_label"), autocomplete: "off", spellcheck: "false" });
+  const apply = el("button", { class: "btn small", onclick: async () => {
+    const key = input.value.trim();
+    if (!key) return;
+    try {
+      applyPlusStatus(await hostInvoke("plus_apply", { key }));
+      input.value = "";
+      toast(t("plus_applied"));
+      draw();
+    } catch (e) {
+      toast(t(PLUS_ERR_KEYS[String(e)] || "plus_err_malformed"));
+    }
+  } }, t("plus_apply"));
+  const remove = el("button", { class: "btn small ghost", onclick: async () => {
+    try { applyPlusStatus(await hostInvoke("plus_clear")); toast(t("plus_removed")); draw(); } catch (_) {}
+  } }, t("plus_remove_key"));
+  body.append(
+    el("div", { class: "muted small" }, t("plus_intro")),
+    el("ul", { class: "small", style: "margin:0;padding-left:18px" },
+      el("li", {}, t("plus_unlock_emoji")),
+      el("li", {}, t("plus_unlock_media", PLUS_PAID_MEDIA_SEC / 60, PLUS_FREE_MEDIA_SEC / 60)),
+      el("li", {}, t("plus_unlock_palettes"))),
+    el("div", { class: "muted small" }, t("plus_always_free")),
+    status,
+    HOST_WEB ? null : el("div", { class: "col", style: "gap:6px" },
+      el("div", { style: "font-weight:600" }, t("plus_key_label")), input,
+      el("div", { class: "row", style: "gap:8px" }, apply, remove)),
+    el("div", { class: "col", style: "gap:4px" },
+      el("button", { class: "btn small", onclick: () => openExternal(PLUS_BUY_URL) }, t("plus_buy")),
+      el("div", { class: "muted small" }, t("plus_buy_note"))),
+    plusSupportNote());
+  sheet(t("plus_title"), body);
+}
+
 // ---- palettes (docs/PALETTES.md) --------------------------------------------------------
 // One curated set shared by every client: three gradient stops per palette, stop 2 is the tint.
 // The whole UI reads CSS variables (--p1/2/3, --p*-rgb, --p2-ink-*; see styles.css), so a switch is
@@ -10610,6 +10721,8 @@ function endSplash() { $("#boot-splash")?.remove(); }
 
 async function boot() {
   initTheme();
+  // Must precede the onboarding check: the one-time grandfather marker records whether an identity existed.
+  await refreshPlus();
   initPalette();
   // Fresh install → no identity/engine yet. Show the welcome screen and stop before touching any
   // engine command (which would error). onboard_create/onboard_link relaunch into the real app.

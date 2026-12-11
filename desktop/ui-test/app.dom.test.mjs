@@ -1441,7 +1441,7 @@ test('onboarding: a fresh install shows the welcome with three clearly different
   assert.ok(overlay(app));
   const choices = overlay(app).querySelectorAll('button.btn.ghost');
   assert.equal(choices.length, 3, 'new / add this device / move the account');
-  assert.deepEqual(app.commands().filter((c) => !['needs_onboarding'].includes(c)), [], 'no engine command before an identity exists');
+  assert.deepEqual(app.commands().filter((c) => !['needs_onboarding', 'plus_status'].includes(c)), [], 'no engine command before an identity exists');
 });
 
 test('onboarding: new-to-Haven walks name → how it works → ground rules, then creates the identity', async () => {

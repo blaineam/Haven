@@ -95,6 +95,8 @@ hex = "0.4"
 data-encoding = "2"
 dirs = "7"
 base64 = "0.22"
+# Haven Plus offline license verification (Ed25519). Same version the core crates already use.
+ed25519-dalek = "3"
 log = "0.4"
 
 # Free-space query for the re-optimize headroom guard (see reoptimize::free_space_bytes). Both are

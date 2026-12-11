@@ -67,11 +67,11 @@ object Entitlement {
 
     private var prefs: android.content.SharedPreferences? = null
 
-    private var purchased by mutableStateOf(false)
+    private var hasPurchase by mutableStateOf(false)
     private var grandfathered by mutableStateOf(false)
 
     /** Current tier; Compose-observable. */
-    val tier: Tier get() = PlusPolicy.tier(purchased, grandfathered)
+    val tier: Tier get() = PlusPolicy.tier(hasPurchase, grandfathered)
     val isPlus: Boolean get() = tier == Tier.PLUS
     val isGrandfathered: Boolean get() = grandfathered
 
@@ -85,12 +85,12 @@ object Entitlement {
         val g = PlusPolicy.grandfatherDecision(decided, names)
         if (decided == null) p.edit().putBoolean(KEY_GRANDFATHERED, g).commit()
         grandfathered = g
-        purchased = p.getBoolean(KEY_PURCHASED, false)
+        hasPurchase = p.getBoolean(KEY_PURCHASED, false)
     }
 
     /** Result of a Play query / purchase update. Cached locally only. */
     fun setPurchased(value: Boolean) {
-        purchased = value
+        hasPurchase = value
         prefs?.edit()?.putBoolean(KEY_PURCHASED, value)?.apply()
     }
 }

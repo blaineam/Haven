@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::license::{self, Kind, LicenseError};
+use crate::license::{self, LicenseError};
 
 const KEY_FILE: &str = "license.key";
 const STATE_FILE: &str = "state.json";

@@ -39,6 +39,19 @@ Anyone who installed a release before the first paid-tier release keeps everythi
   install already holds a circle or identity. It is local only, so a wipe or reinstall loses it. Honest impact:
   a pre-existing Android user who reinstalls after the update falls back to the free tier.
 
+### What a long-time free user sees (fresh install, new device, reinstall)
+| Situation | Apple (iOS, iPadOS, Mac) | Android | Desktop / direct |
+|---|---|---|---|
+| Updates in place | Everything kept | Everything kept (marker written on first run of the Plus release, because the install already has an identity) | Everything kept (same marker) |
+| Reinstall, same Apple Account / Google account | Everything kept: the App Store's signed original-install record is per Apple Account, not per device | **Falls back to free**: Play exposes no first-install date to the app, and the marker is deliberately not in any backup | Falls back to free |
+| New device, same account | Everything kept (same record) | Falls back to free | Falls back to free |
+| Different Apple Account | Free tier unless they buy | n/a | n/a |
+What is lost on a fall-back is only the ability to *send* the paid things (full emoji groups, clips over 3 minutes, six palettes).
+They still receive everything, and a palette they had chosen keeps rendering. Apple is fully grandfathered; Android and desktop
+are not, which is an owner decision (a server-free fix does not exist: a store-held record or a server lookup is the only
+way to prove "installed before Plus", and the no-account rule forbids the lookup). Cheapest mitigation if wanted: also
+grant Plus-equivalent limits to the first N weeks after the Plus release on every fresh Android install.
+
 ## Surfaces
 Every paywall surface shows the optional-support note (`paywall.support_note`), translated into the 9 locales:
 paid features are optional, support funds new features and OS-update fixes, one person maintains 24+ apps in

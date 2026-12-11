@@ -1713,6 +1713,51 @@ async function main() {
     }
   }
 
+  // ── viewrefresh: a new post / DM must show in the OPEN view with no navigation ────────────────────
+  // The owner's report: views did not reload on push, so you had to leave and come back. Engine
+  // `dump` convergence proves ingest only; the desktop webview can also report what its active view
+  // RENDERS (`ui view_has`), so this step asserts the rendered text after NO click following the
+  // initial tab select. Mobile legs have no rendered-view probe yet: they are asserted at engine
+  // level here and the visual check stays with the sim/emulator screenshots.
+  async function stepViewRefresh() {
+    const shared = await ensureSharedCircle();
+    if (!shared || !B) { score('viewrefresh (needs a circle shared with B)', false); return; }
+    const aHex = (await freshDump(devices.ios))?.account_hex || '';
+    const rendered = async (needle) => {
+      await op(devices.desktop, { op: 'ui', action: 'view_has', dm_to: needle }, 1500);
+      const j = await freshDump(devices.desktop);
+      try { return JSON.parse((j?.call?.trail || '').replace(/^view:/, '')); } catch { return {}; }
+    };
+    const renderedWithin = async (needle, ms) => {
+      const end = Date.now() + ms;
+      let r = {};
+      while (Date.now() < end) { r = await rendered(needle); if (r.has) return r; await sleep(1500); }
+      return r;
+    };
+    // 1. circle feed open, a post lands from another device
+    const postBody = `${MARKER}_VR_Post`;
+    if (devices.desktop) {
+      await op(devices.desktop, { op: 'ui', action: 'click', dm_to: '.tab[data-view="circle"]' }, 3000);
+      await sleep(2500);
+      await op(devices.ios, { op: 'post', body: postBody, circle_id: shared }, 2000);
+      const r = await renderedWithin(postBody, BUDGET.text * 2);
+      score('viewrefresh: post appears in the open circle view with no navigation [desktop]', !!r.has, `view=${r.view || '?'}`);
+    }
+    await convergeAll(all.filter((n) => n !== 'ios' && devices[n]), hasPost(postBody), BUDGET.text, 'viewrefresh: post ingested on every device');
+    // 2. Messages list open, a DM lands from the friend
+    const dmBody = `${MARKER}_VR_DM`;
+    if (devices.desktop && aHex) {
+      await op(devices.desktop, { op: 'ui', action: 'click', dm_to: '.tab[data-view="messages"]' }, 3000);
+      await sleep(2500);
+      await op(devices.stub, { op: 'dm', dm_to: aHex, body: dmBody }, 2000);
+      const r = await renderedWithin(dmBody, BUDGET.text * 2);
+      score('viewrefresh: DM shows in the open Messages view with no navigation [desktop]', !!r.has, `view=${r.view || '?'}`);
+    }
+    if (aHex) await convergeAll(all.filter((n) => devices[n]), (j) => Object.values(j.dms || {}).flat().some((m) => m.body === dmBody), BUDGET.text * 2, 'viewrefresh: DM ingested on every device');
+    // 3. back to the feed so later steps start where they expect
+    if (devices.desktop) await op(devices.desktop, { op: 'ui', action: 'click', dm_to: '.tab[data-view="circle"]' }, 3000);
+  }
+
   // ── launch: cold start → first feed, and catch-up after being dead ─────────────────────────────
   // ── terms (Android): the gate as a user meets it, then the licenses screen ──────────────────────
   //
@@ -2904,7 +2949,7 @@ async function main() {
   // Warm the fleet before ANY timed content assertion (see warmUp above). Satellite counts: it is
   // the most timing-sensitive step in the suite, so running it on a cold fleet measures the fleet
   // coming up rather than the feature.
-  if (['post', 'satellite', 'relayfirst', 'progress', 'audience', 'callgate', 'launch', 'responsive', 'multirelay'].some((x) => STEPS.includes(x))) await warmUp();
+  if (['post', 'satellite', 'relayfirst', 'progress', 'audience', 'callgate', 'launch', 'responsive', 'multirelay', 'viewrefresh'].some((x) => STEPS.includes(x))) await warmUp();
 
   // 3. posts: text + photo + video (author iOS; friend authors one from stub)
   if (STEPS.includes('post')) {
@@ -3540,6 +3585,11 @@ async function main() {
     // And the acceptor completes from the parked grant alone.
     await convergeAll(['stub'], (j) => j.friend_invites?.accepted?.some((a) => a.granted),
       BUDGET.text * 3, 'grant fetched — friendship async-complete');
+  }
+
+  if (STEPS.includes('viewrefresh')) {
+    try { await stepViewRefresh(); }
+    catch (e) { score('viewrefresh: step ran to completion', false, String(e?.stack || e).split('\n').slice(0, 3).join(' | ')); }
   }
 
   if (STEPS.includes('relayhistory')) {

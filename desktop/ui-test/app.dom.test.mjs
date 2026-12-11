@@ -56,6 +56,17 @@ test('a post that landed while the window was hidden shows when it is shown agai
   assert.match(app.q('#view-circle').textContent, /arrived while hidden/);
 });
 
+test('QA view_has reports whether the active view renders a needle, without navigating', async () => {
+  const { app } = await boot();
+  const text = app.q('#view-circle').textContent.trim().split(/\s+/)[0];
+  await app.emit('haven:qa-ui', { action: 'view_has', to: text });
+  await app.emit('haven:qa-ui', { action: 'view_has', to: 'zz-not-on-screen-zz' });
+  await app.settle();
+  const trails = app.calls.filter((c) => c.cmd === 'qa_set_call_state').map((c) => c.args.trail);
+  assert.match(trails.at(-2), /^view:\{"view":"view-circle","has":true\}$/);
+  assert.match(trails.at(-1), /"has":false/);
+});
+
 test('an empty composer does not post', async () => {
   const { app } = await boot();
   await click(app, '.composer-send');

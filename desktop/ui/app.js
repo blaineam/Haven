@@ -10915,6 +10915,13 @@ async function boot() {
       const n = document.querySelector(String(a.to));
       if (n) n.click();
     }
+    else if (a.action === "view_has" && a.to) {
+      // Does the ACTIVE view's rendered text contain this needle right now? Lets a test prove a
+      // post/DM shows up with NO navigation (the engine dump alone proves ingest, not the view).
+      const v = document.querySelector('[id^="view-"].active');
+      invoke("qa_set_call_state", { ringing: !!call.ringing, inCall: !!call.inCall, session: call.session || "",
+        trail: "view:" + JSON.stringify({ view: v ? v.id : null, has: !!v && v.textContent.includes(String(a.to)) }) }).catch(() => {});
+    }
     else if (a.action === "probe") {
       // Structural snapshot of the call UI, reported through the trail channel — lets a test (or a
       // headless verification pass) assert the RENDERED layout without screen capture: which layout

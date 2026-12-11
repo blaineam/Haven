@@ -156,6 +156,24 @@ pub fn needs_onboarding() -> R<bool> {
     Ok(fresh)
 }
 
+/// The Klipy app key baked in at build time (`HAVEN_KLIPY_APP_KEY`), or "" when the build has none.
+/// Never committed. The search runs in the webview against api.klipy.com (Klipy requires the call to
+/// come from the client), so the key is handed to the UI; an empty key hides the GIF search while
+/// received cards keep working. Only a plain token is returned, since the UI splices it into a URL path.
+#[tauri::command]
+pub fn klipy_app_key() -> String {
+    clean_klipy_key(option_env!("HAVEN_KLIPY_APP_KEY"))
+}
+
+pub(crate) fn clean_klipy_key(raw: Option<&str>) -> String {
+    let k = raw.unwrap_or("").trim();
+    if !k.is_empty() && k.len() <= 128 && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
+        k.to_string()
+    } else {
+        String::new()
+    }
+}
+
 /// True when this run is the demo/screenshot capture. Always false in release, where the module that
 /// reads the env var doesn't exist — so the frontend can gate capture-only behaviour on it safely.
 #[tauri::command]

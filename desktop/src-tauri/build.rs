@@ -13,6 +13,9 @@ fn main() {
     // edited, so every file has to be named individually.
     watch(Path::new("../ui"));
 
+    // The Klipy app key is read with option_env! (commands.rs `klipy_app_key`), so a changed value must rebuild.
+    println!("cargo:rerun-if-env-changed=HAVEN_KLIPY_APP_KEY");
+
     tauri_build::build()
 }
 

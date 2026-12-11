@@ -1743,7 +1743,14 @@ async function main() {
       const open = (await rendered(postBody)).circle;
       await op(devices.ios, { op: 'post', body: postBody, ...(open && open !== 'default' ? { circle_id: open } : {}) }, 2000);
       const r = await renderedWithin(postBody, BUDGET.text * 2);
-      score('viewrefresh: post appears in the open circle view with no navigation [desktop]', !!r.has, `view=${r.view || '?'}`);
+      let diag = `view=${r.view || '?'} circle=${open || '?'}`;
+      if (!r.has) {
+        // Diagnose: does it render once the tab is re-selected (a real refresh gap) or not at all (wrong circle)?
+        await op(devices.desktop, { op: 'ui', action: 'click', dm_to: '.tab[data-view="circle"]' }, 3000);
+        await sleep(2000);
+        diag += ` afterReselect=${!!(await rendered(postBody)).has}`;
+      }
+      score('viewrefresh: post appears in the open circle view with no navigation [desktop]', !!r.has, diag);
     }
     await convergeAll(all.filter((n) => n !== 'ios' && devices[n]), hasPost(postBody), BUDGET.text, 'viewrefresh: post ingested on every device');
     // 2. Messages list open, a DM lands from the friend

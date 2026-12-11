@@ -133,9 +133,11 @@ enum AnimatedSource: Hashable, Sendable {
     case media(ref: String, circleId: String?)
     /// A relay pack image: already verified and cached on disk by `RelayEmojiPacks`.
     case file(key: String, path: String)
+    /// Decoded in memory only and inserted by its owner (Klipy cards: Klipy's rules forbid keeping its media on disk).
+    case memory(key: String)
 
     var key: String {
-        switch self { case .media(let r, _): return r; case .file(let k, _): return k }
+        switch self { case .media(let r, _): return r; case .file(let k, _): return k; case .memory(let k): return k }
     }
 }
 
@@ -161,6 +163,7 @@ final class AnimatedImageCache {
         switch s {
         case .media(let ref, _): url = MediaStore.shared.hasLocalFile(ref) ? MediaStore.shared.storagePath(for: ref) : nil
         case .file(_, let path): url = FileManager.default.fileExists(atPath: path) ? URL(fileURLWithPath: path) : nil
+        case .memory: url = nil   // only ever a cache hit; the owner inserts the decoded image
         }
         guard let url else { return nil }
         let task = Task.detached(priority: .userInitiated) { () -> AnimatedImage? in
@@ -172,6 +175,11 @@ final class AnimatedImageCache {
         inflight[key] = nil
         if let img { cache.setObject(img, forKey: key as NSString, cost: max(1, img.cost)) }
         return img
+    }
+
+    /// A decoded image that has no file behind it (see `AnimatedSource.memory`).
+    func insertMemory(_ img: AnimatedImage, key: String, maxPixel: Int) {
+        cache.setObject(img, forKey: "\(key)@\(maxPixel)" as NSString, cost: max(1, img.cost))
     }
 
     func clear() { cache.removeAllObjects() }

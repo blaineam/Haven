@@ -10,7 +10,7 @@ import AppKit
 
 // GIF input without any GIF service: the system keyboard hands over image data (iOS #images, a
 // paste, a drop); Haven seals it as ordinary media. A keyboard that pastes a LINK stays a link —
-// nothing here ever fetches a URL. "My GIFs" is the device-local library of animated images you
+// nothing in this file fetches a URL (the optional, tap-to-load Klipy GIFs live in KlipyGifs.swift). "My GIFs" is the device-local library of animated images you
 // saved from a post, a message or your clipboard.
 
 // MARK: - Ingest
@@ -189,11 +189,17 @@ struct PasteImageChip: View {
 struct GifAttachMenuItems: View {
     let onRef: (String) -> Void
     @Binding var showMyGifs: Bool
+    /// Present only where the Klipy search sheet is hosted (and only when this build has a Klipy key).
+    var showKlipy: Binding<Bool>? = nil
     @State private var error: String?
 
     var body: some View {
         Button { showMyGifs = true } label: { Label("My GIFs…", systemImage: "sparkles.rectangle.stack") }
             .accessibilityIdentifier("attach.myGifs")
+        if let showKlipy, KlipyStore.shared.canSearch {
+            Button { showKlipy.wrappedValue = true } label: { Label("GIF search (Klipy)", systemImage: "magnifyingglass") }
+                .accessibilityIdentifier("attach.klipy")
+        }
         Button {
             guard let data = Clipboard.imageData() else { return }
             Task { @MainActor in

@@ -297,6 +297,7 @@ struct FeedView: View {
     @State private var showFilePicker = false      // macOS file browser (NSOpenPanel)
     @State private var showMediaPicker = false
     @State private var showMyGifs = false
+    @State private var showKlipy = false
     @State private var showAudioRecorder = false
     @State private var showCamera = false
     @State private var showSongPicker = false
@@ -624,6 +625,7 @@ struct FeedView: View {
                     Task { @MainActor in if case .success(let r) = await AnimatedAttachment.ingest(data) { attachedMedia.append(r.ref) } }
                 }.macSheetFrame()
             }
+            .klipyPicker(isPresented: $showKlipy) { compose = $0 }
             .sheet(isPresented: $showLocationPicker) {
                 LocationPicker { ref in attachedMedia.append(ref) }.macSheetClose()
             }
@@ -823,7 +825,7 @@ struct FeedView: View {
                             #endif
                         } label: { Label("Files…", systemImage: "folder") }
                         Button { showCamera = true } label: { Label("Camera", systemImage: "camera") }
-                        GifAttachMenuItems(onRef: { attachedMedia.append($0) }, showMyGifs: $showMyGifs)
+                        GifAttachMenuItems(onRef: { attachedMedia.append($0) }, showMyGifs: $showMyGifs, showKlipy: $showKlipy)
                         Button { showSongPicker = true } label: { Label("Add a song", systemImage: "music.note") }
                         Button { showLocationPicker = true } label: { Label("Pin a location", systemImage: "mappin.and.ellipse") }
                         Divider()
@@ -1393,6 +1395,7 @@ struct PostCommentField: View {
     @State private var showMediaPicker = false
     @State private var showAudioRecorder = false
     @State private var showMyGifs = false
+    @State private var showKlipy = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -1411,7 +1414,7 @@ struct PostCommentField: View {
                 Menu {
                     Button { showMediaPicker = true } label: { Label("Photo or Video", systemImage: "photo") }
                     Button { showAudioRecorder = true } label: { Label("Audio reply", systemImage: "mic") }
-                    GifAttachMenuItems(onRef: { media.append($0) }, showMyGifs: $showMyGifs)
+                    GifAttachMenuItems(onRef: { media.append($0) }, showMyGifs: $showMyGifs, showKlipy: $showKlipy)
                 } label: { Image(systemName: "paperclip").foregroundStyle(.secondary) }
                 .menuIndicator(.hidden)   // no macOS disclosure chevron next to the paperclip
                 #if os(macOS)
@@ -1451,6 +1454,7 @@ struct PostCommentField: View {
                 Task { @MainActor in if case .success(let r) = await AnimatedAttachment.ingest(data) { media.append(r.ref) } }
             }.macSheetFrame()
         }
+        .klipyPicker(isPresented: $showKlipy) { text = $0 }
     }
 
     private func attachChip(_ ref: String) -> some View {

@@ -31,6 +31,7 @@ settings:
     SWIFT_VERSION: "5.0"
     DEVELOPMENT_TEAM: "8ZVSPZYSVF"
     CODE_SIGN_STYLE: Automatic
+    HAVEN_KLIPY_APP_KEY: ""
     TARGETED_DEVICE_FAMILY: "1,2"
     # Emit localizable strings from bare SwiftUI Text("…")/Label("…") literals so
     # `xcodebuild -exportLocalizations` sees them and Localizable.xcstrings can
@@ -91,6 +92,8 @@ targets:
       path: HavenApp/Info.plist
       properties:
         CFBundleDisplayName: Haven
+        # Klipy app key (empty = no GIF search UI; received Klipy cards still work). Never committed: set HAVEN_KLIPY_APP_KEY in the environment or a gitignored xcconfig.
+        HavenKlipyAppKey: "$(HAVEN_KLIPY_APP_KEY)"
         # Track the build settings (a managed Info.plist won't do this automatically).
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
@@ -221,6 +224,8 @@ targets:
       path: HavenApp/Info.macOS.plist
       properties:
         CFBundleDisplayName: Haven
+        # Klipy app key (empty = no GIF search UI; received Klipy cards still work). Never committed: set HAVEN_KLIPY_APP_KEY in the environment or a gitignored xcconfig.
+        HavenKlipyAppKey: "$(HAVEN_KLIPY_APP_KEY)"
         CFBundleIconName: AppIcon
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
@@ -507,6 +512,8 @@ targets:
       - path: HavenApp/Palette.swift
       # Haven Plus gate rules (free emoji groups / palettes / media length, grandfather cutoff) — pure.
       - path: HavenApp/PlusTier.swift
+      # Klipy GIF link rules + response parser (docs/klipy-gifs.json) — pure.
+      - path: HavenApp/KlipyLink.swift
       - path: HavenApp/MultiCirclePost.swift
       # Which circles a multi-circle post's media is sealed for (one blob, every selected circle).
       - path: HavenApp/MediaCircleSets.swift

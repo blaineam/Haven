@@ -366,6 +366,11 @@ struct LinkPreviewCard: View {
     @StateObject private var meta = LinkMetaLoader()
 
     var body: some View {
+        // A Klipy GIF link is never an Open Graph preview: it is the tap-to-load GIF card (KlipyGifs.swift).
+        if let klipy = KlipyLink.parse(url) { KlipyCard(link: klipy) } else { preview }
+    }
+
+    private var preview: some View {
         Button { LinkPresenter.shared.open(url.absoluteString) } label: {
             VStack(alignment: .leading, spacing: 0) {
                 if let img = meta.image {

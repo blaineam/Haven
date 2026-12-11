@@ -294,6 +294,7 @@ struct SettingsView: View {
                 }
                 AppearanceSection()
                 MotionSection()
+                KlipySection()
                 Section {
                     Toggle("Save your posts to Photos", isOn: $settings.saveToPhotos)
                         .tint(HavenTheme.pink)

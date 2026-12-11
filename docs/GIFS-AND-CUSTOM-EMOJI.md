@@ -6,7 +6,8 @@ leak**, and animation that plays briefly and then rests.
 
 ## Principles
 
-1. **No GIF vendor in the path.** No Giphy/Tenor/etc. request ever leaves a device by default,
+1. **No GIF vendor in the path by default.** (Amended 2026-12-11: an optional, off-until-accepted Klipy search exists, see `docs/KLIPY-GIFS.md`; the default stays vendor-free and Klipy only loads on an explicit tap after a one-time consent.)
+   Original rule: **No GIF vendor in the path.** No Giphy/Tenor/etc. request ever leaves a device by default,
    so there is no API key, quota, bill, or tracking of what members search for.
 2. **Everything is just sealed media.** A GIF or emoji image is an ordinary content-addressed
    media blob (chunking, relay-HTTP/S3/iroh transport, sealing, ledger all unchanged).

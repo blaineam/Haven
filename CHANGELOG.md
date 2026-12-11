@@ -10,6 +10,14 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 ## Unreleased
 
 ### Added
+- **Klipy GIFs (opt-in, tap to load; Apple first, other platforms follow).** A GIF search backed by Klipy. A picked GIF is sent as a plain
+  Klipy link in the message text; the recipient sees a placeholder and the GIF loads from Klipy only when they tap it. The first search
+  or tap on a device asks for a one-time consent that says Klipy can see the device's IP address and what it searches for and views
+  (Settings ▸ Klipy GIFs turns it off). Only `https` links on `static.klipy.com`, `static1.klipy.com` and `static2.klipy.com` become cards;
+  anything else stays ordinary text, so a sender cannot point a reader's device elsewhere. Nothing is relayed, proxied, cached or stored,
+  no customer id, locale or share-trigger call is sent, and older versions show the link as text. The search needs a Klipy app key
+  (`HAVEN_KLIPY_APP_KEY` at build time, never committed); without one the search is hidden and received cards still work.
+  Contract: `docs/klipy-gifs.json`, spec `docs/KLIPY-GIFS.md`.
 - **Haven Plus, an optional paid tier (not yet released).** Core Haven stays free: messaging, receiving
   everything, calls, circles, file sharing, the default emoji, default media length and default theme.
   Plus unlocks, for what you *send or create* only: every Unicode emoji group (the Smileys & Emotion and

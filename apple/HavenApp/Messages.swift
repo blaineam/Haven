@@ -445,6 +445,7 @@ struct DMThreadView: View {
     @State private var attachedTrack: TrackRefFfi?
     @State private var showMedia = false
     @State private var showMyGifs = false
+    @State private var showKlipy = false
     @State private var showSongs = false
     @State private var showAudio = false
     @State private var zoom: ZoomTarget?
@@ -1050,7 +1051,7 @@ struct DMThreadView: View {
             HStack(spacing: 10) {
                 Menu {
                     Button { showMedia = true } label: { Label("Photo or video", systemImage: "photo") }
-                    GifAttachMenuItems(onRef: { attachedMedia.append($0) }, showMyGifs: $showMyGifs)
+                    GifAttachMenuItems(onRef: { attachedMedia.append($0) }, showMyGifs: $showMyGifs, showKlipy: $showKlipy)
                     Button { showAudio = true } label: { Label("Voice message", systemImage: "mic") }
                     Button { showSongs = true } label: { Label("Song", systemImage: "music.note") }
                     Button { secret.toggle() } label: { Label(secret ? "Secret: on" : "Send secretly", systemImage: secret ? "lock.fill" : "lock") }
@@ -1098,6 +1099,7 @@ struct DMThreadView: View {
                 Task { @MainActor in if case .success(let r) = await AnimatedAttachment.ingest(data) { attachedMedia.append(r.ref) } }
             }.macSheetFrame()
         }
+        .klipyPicker(isPresented: $showKlipy) { text = $0 }
         .sheet(isPresented: $showSongs) {
             SongPicker(onPick: { t in attachedTrack = t },
                        suggestFor: (media: attachedMedia, caption: text)).macSheetFrame()

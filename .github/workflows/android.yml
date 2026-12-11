@@ -674,7 +674,6 @@ jobs:
           fi
       - name: Push listing metadata + changelogs (no build)
         id: listing
-        id: listing
         env:
           SUPPLY_JSON_KEY_DATA: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
           VC: ${{ inputs.listing_only_version_code }}

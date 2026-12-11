@@ -85,9 +85,6 @@ async fn run() -> AnyResult<()> {
     let dir = std::env::temp_dir().join(format!("haven-web-primary-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir)?;
-    // Nothing of a harness run may land in the real app's folders: the tunnel helper's log
-    // otherwise goes to the platform data dir (`…/Haven/logs`), next to a person's real identity.
-    std::env::set_var("HAVEN_CLOUDFLARED_LOG_DIR", dir.join("logs"));
     let paths = Paths { base: dir.clone(), root: dir.clone() };
     {
         // The operator's choices: announce this front door as-is (no tunnel), and offer web access.

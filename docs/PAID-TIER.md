@@ -60,3 +60,15 @@ spare time, the free app stays free. Store copy labels the paid features (guidel
 ## Guard
 `Scripts/check-paid-tier.mjs` (CI) fails if entitlement symbols appear in core/, relay/, push/ or any wire code,
 checks `docs/paid-tier.json` against the platform tables, and checks the support note exists in all 9 locales.
+
+## Test coverage and last results
+| Layer | Where | Result (2026-12-11) |
+|---|---|---|
+| Limits, gates, grandfather rules, table vs `paid-tier.json` | `HavenLogicTests/PlusTierTests` (Apple), `PlusPolicyTest` (Android), `plus.rs`/`license.rs` tests (desktop) | 976 Apple logic tests, 13 desktop Rust tests, Android unit suite: all green |
+| Guard | `Scripts/check-paid-tier.test.mjs`, Soren `paid-tier`, `dependency-audit.yml` | green |
+| iOS UI | `HavenUITests/PlusUITests` (free, Plus and pre-Plus tiers pinned by the DEBUG-only `HAVEN_PLUS=free\|plus\|legacy`; unset under `-UITestMode` means `plus`) | 7 of 7 green in the Tart guest (with 2 older screen tests that rely on the default), simulator only inside the guest |
+| Android UI | `PlusSheetInstrumentedTest` | compiled; runs with the Soren `android` suite on the emulator host (not yet run) |
+| Desktop UI | `desktop/ui-test` Plus cases | green (317 of 317 UI tests) |
+
+Not covered by a UI test: the 180 s voice cap and the over-limit video toast. A simulator cannot produce a real 3-minute
+recording or clip; the limit logic is covered by the unit tests above. A real-device pass belongs with the first Plus build.

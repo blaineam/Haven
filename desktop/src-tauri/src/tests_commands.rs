@@ -645,3 +645,17 @@ async fn circle_governance_report_and_housekeeping_commands_map_the_engine() {
 fn now_ms_for_test() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64
 }
+
+#[test]
+fn the_klipy_app_key_is_a_plain_token_or_nothing() {
+    assert_eq!(clean_klipy_key(None), "");
+    assert_eq!(clean_klipy_key(Some("")), "");
+    assert_eq!(clean_klipy_key(Some("  abc_DEF-123 \n")), "abc_DEF-123");
+    for bad in ["a/b", "a b", "a?x=1", "a#b", "../x", "k\u{e9}y", &"x".repeat(129)] {
+        assert_eq!(clean_klipy_key(Some(bad)), "", "{bad}");
+    }
+    // This build is made without the variable: the search stays hidden.
+    if option_env!("HAVEN_KLIPY_APP_KEY").is_none() {
+        assert_eq!(klipy_app_key(), "");
+    }
+}

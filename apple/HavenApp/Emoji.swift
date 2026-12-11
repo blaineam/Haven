@@ -53,6 +53,9 @@ enum EmojiCatalog {
         return items.isEmpty ? nil : (g.name, items)
     }
 
+    /// Every glyph in a group outside the free set (composer-side gate input only).
+    static let lockedGlyphs: Set<String> = Set(groups.filter { !PlusTier.freeEmojiGroups.contains($0.name) }.flatMap { $0.items.map(\.glyph) })
+
     static func search(_ q: String) -> [Item] {
         let needle = q.trimmingCharacters(in: .whitespaces).lowercased()
         guard !needle.isEmpty else { return [] }
@@ -93,6 +96,7 @@ struct ReactionPicker: View {
     @ObservedObject private var store = EmojiStore.shared
     @ObservedObject private var custom = CustomEmojiStore.shared
     @ObservedObject private var packs = RelayEmojiPacks.shared
+    @ObservedObject private var plus = PlusStore.shared
     @State private var query = ""
     @State private var tab: Tab = .emoji
     @State private var showAdd = false
@@ -140,6 +144,7 @@ struct ReactionPicker: View {
             case .gif: gifTab
             }
         }
+        .plusPaywall()
         .task { RelayEmojiPacks.shared.refreshIfStale() }
         .sheet(isPresented: $showAdd) { AddEmojiSheet(circleId: cid).macSheetFrame() }
     }
@@ -151,14 +156,24 @@ struct ReactionPicker: View {
             if query.trimmingCharacters(in: .whitespaces).isEmpty {
                 section("Frequently used", store.frequent(16).map { EmojiCatalog.Item(glyph: $0, name: "", variants: []) })
                 ForEach(EmojiCatalog.groups, id: \.name) { g in
-                    section(g.name, g.items)
+                    if PlusTier.emojiGroupLocked(g.name, entitled: plus.entitled) { lockedSection(g.name, g.items.prefix(8)) }
+                    else { section(g.name, g.items) }
                 }
             } else {
-                let hits = EmojiCatalog.search(query)
+                let all = EmojiCatalog.search(query)
+                let lockedGlyphs = plus.entitled ? Set<String>() : EmojiCatalog.lockedGlyphs
+                let hits = all.filter { !lockedGlyphs.contains($0.glyph) }
+                let lockedCount = all.count - hits.count
                 if hits.isEmpty {
                     Text("No emoji match “\(query)”").font(.callout).foregroundStyle(.secondary)
                 } else {
                     section("Results", hits)
+                }
+                if lockedCount > 0 {
+                    Button { plus.present(.emoji) } label: {
+                        Label("\(lockedCount) more in Haven Plus", systemImage: "lock.fill").font(.callout)
+                    }
+                    .accessibilityIdentifier("reaction.searchLocked")
                 }
             }
         }
@@ -168,6 +183,20 @@ struct ReactionPicker: View {
         store.record(e)
         onPick(e)
         dismiss()
+    }
+
+    /// A group outside the free set: a taste of it, dimmed, and one tap to the paywall. Never a dead end.
+    private func lockedSection(_ title: String, _ items: ArraySlice<EmojiCatalog.Item>) -> some View {
+        Button { plus.present(.emoji) } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                Label(LocalizedStringKey(title), systemImage: "lock.fill").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                LazyVGrid(columns: cols, spacing: 8) {
+                    ForEach(items) { Text($0.glyph).font(.system(size: 30)).opacity(0.35) }
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("reaction.locked.\(title)")
     }
 
     private func section(_ title: String, _ items: [EmojiCatalog.Item]) -> some View {

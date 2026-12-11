@@ -505,6 +505,8 @@ targets:
       - path: HavenApp/LicenseNotices.swift
       # Palette table + resolve/fallback, and the long-press multi-circle target rule.
       - path: HavenApp/Palette.swift
+      # Haven Plus gate rules (free emoji groups / palettes / media length, grandfather cutoff) — pure.
+      - path: HavenApp/PlusTier.swift
       - path: HavenApp/MultiCirclePost.swift
       # Which circles a multi-circle post's media is sealed for (one blob, every selected circle).
       - path: HavenApp/MediaCircleSets.swift

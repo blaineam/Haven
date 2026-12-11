@@ -568,6 +568,7 @@ struct RootView: View {
         }
         // Shared links open inside Haven (in-app browser) from anywhere — posts, comments, bios.
         // (No macSheetFrame — the browser sets its own wide frame; adding both fights over size.)
+        .plusPaywall()
         .sheet(item: $linkPresenter.presented) { presented in
             InAppBrowserView(url: presented.url)
         }

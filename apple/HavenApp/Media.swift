@@ -1070,10 +1070,18 @@ final class MediaStore: ObservableObject {
         // Not applied when re-optimizing: that clip is ALREADY shared and already costing the circle
         // its full size. Refusing to shrink it because it is long leaves everyone paying the larger
         // bill — the limit governs what you may newly hand a circle, not what you may improve.
-        if !forceOptimize, let dur = try? await AVURLAsset(url: src).load(.duration),
-           dur.seconds > Self.maxVideoSeconds {
-            HavenLog.sync("video add: REJECTED — \(Int(dur.seconds))s exceeds the \(Int(Self.maxVideoSeconds))s limit")
-            return empty
+        if !forceOptimize, let dur = try? await AVURLAsset(url: src).load(.duration) {
+            if dur.seconds > Self.maxVideoSeconds {
+                HavenLog.sync("video add: REJECTED — \(Int(dur.seconds))s exceeds the \(Int(Self.maxVideoSeconds))s limit")
+                return empty
+            }
+            // Haven Plus: the composer rule for how long a clip YOU attach may be. Receiving is never checked.
+            let allowed = await MainActor.run { PlusTier.mediaLimit(entitled: PlusStore.shared.entitled) }
+            if dur.seconds > allowed {
+                HavenLog.sync("video add: not attached — \(Int(dur.seconds))s is over the \(Int(allowed))s free limit")
+                await MainActor.run { PlusStore.shared.present(.mediaLength) }
+                return empty
+            }
         }
         let wantOptimize = forceOptimize || CircleSettingsStore.shared.autoOptimize(FeedStore.shared.activeCircleId)
         // Always try to produce an optimized playable when possible. Auto-optimize OFF used to skip

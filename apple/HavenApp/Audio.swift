@@ -8,6 +8,8 @@ import AVFoundation
 final class AudioRecorder: NSObject, ObservableObject {
     @Published var isRecording = false
     @Published var elapsed: TimeInterval = 0
+    /// Recording ended because the length limit was reached (the view then attaches what was recorded).
+    @Published var limitHit = false
     private var recorder: AVAudioRecorder?
     private var timer: Timer?
     private(set) var url: URL?
@@ -29,9 +31,19 @@ final class AudioRecorder: NSObject, ObservableObject {
         recorder?.record()
         url = u
         isRecording = true
+        limitHit = false
         elapsed = 0
         timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
-            Task { @MainActor in self.elapsed += 0.1 }
+            Task { @MainActor in
+                self.elapsed += 0.1
+                // Haven Plus: the composer rule for how long a voice note YOU record may be.
+                let limit = PlusTier.mediaLimit(entitled: PlusStore.shared.entitled)
+                if self.elapsed >= limit {
+                    self.limitHit = true
+                    _ = self.stop()
+                    if limit < PlusTier.paidMediaSeconds { PlusStore.shared.present(.mediaLength) }
+                }
+            }
         }
     }
 
@@ -85,6 +97,16 @@ struct AudioRecorderView: View {
             .padding(40)
         }
         .presentationDetents([.medium]).havenPausesPostAudio()
+        .plusPaywall()
+        .onChange(of: rec.limitHit) { _, hit in
+            // The length limit ended the recording: attach what was recorded, exactly as the stop button would.
+            guard hit, let u = rec.url else { return }
+            Task { @MainActor in
+                let r = await MediaStore.shared.addAudio(url: u)
+                if !r.isEmpty { onDone(r) }
+                dismiss()
+            }
+        }
     }
 }
 

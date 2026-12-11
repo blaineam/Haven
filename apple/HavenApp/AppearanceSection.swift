@@ -3,10 +3,12 @@ import SwiftUI
 /// Settings ▸ Appearance: pick Haven's colour palette (and the matching app icon).
 struct AppearanceSection: View {
     @ObservedObject private var store = PaletteStore.shared
+    @ObservedObject private var plus = PlusStore.shared
     private let columns = [GridItem(.adaptive(minimum: 64), spacing: 14)]
 
     var body: some View {
         Section {
+            PlusRow()
             LazyVGrid(columns: columns, spacing: 14) {
                 ForEach(HavenPalette.all) { p in
                     swatch(p)
@@ -26,7 +28,8 @@ struct AppearanceSection: View {
 
     private func swatch(_ p: HavenPalette) -> some View {
         let selected = store.palette == p
-        return Button { store.select(p) } label: {
+        let locked = PlusTier.paletteLocked(p.id, entitled: plus.entitled)
+        return Button { if locked { plus.present(.theme) } else { store.select(p) } } label: {
             VStack(spacing: 6) {
                 Circle()
                     .fill(LinearGradient(colors: [p.first, p.tint, p.last], startPoint: .topLeading, endPoint: .bottomTrailing))
@@ -34,6 +37,7 @@ struct AppearanceSection: View {
                     .overlay(Circle().strokeBorder(.white.opacity(0.25), lineWidth: 1))
                     .overlay {
                         if selected { Image(systemName: "checkmark").font(.headline.bold()).foregroundStyle(.white) }
+                        else if locked { Image(systemName: "lock.fill").font(.subheadline.bold()).foregroundStyle(.white).shadow(radius: 2) }
                     }
                     .padding(3)
                     .overlay(Circle().strokeBorder(selected ? p.tint : .clear, lineWidth: 2))

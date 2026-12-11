@@ -1,0 +1,126 @@
+import Foundation
+import StoreKit
+import Security
+
+/// Haven Plus entitlement, decided ON THIS DEVICE from the App Store only (StoreKit 2). There is no Haven
+/// account, server or relay involvement: the answer is cached in a this-device-only Keychain item
+/// (never synced, never in a backup) and is never put in any frame, request, profile or push call.
+@MainActor
+final class PlusStore: ObservableObject {
+    static let shared = PlusStore()
+
+    @Published private(set) var isPlus = false
+    /// Why (for the settings row): purchased vs. an install that predates Plus.
+    @Published private(set) var legacy = false
+    @Published private(set) var products: [Product] = []
+    @Published var paywall: PlusReason?
+    @Published private(set) var busy = false
+    @Published private(set) var message: String?
+
+    private var updates: Task<Void, Never>?
+
+    private init() {
+        updates = Task { [weak self] in
+            for await _ in Transaction.updates { await self?.refresh() }
+        }
+        // Keychain I/O stays off the main thread (see AccountStore's watchdog notes): seed from the cache, then ask StoreKit.
+        Task {
+            let cached = await Task.detached { Self.readCache() }.value
+            if !self.isPlus { self.isPlus = cached }
+            await self.refresh(); await self.loadProducts()
+        }
+    }
+
+    /// The composer-side gate. Everything that asks "may I send / pick this" goes through here.
+    var entitled: Bool { isPlus || legacy }
+
+    func present(_ reason: PlusReason) { paywall = reason }
+
+    // Which on-screen view presents the paywall (most recently appeared wins).
+    private var hosts: [UUID] = []
+    var topHost: UUID? { hosts.last }
+    func registerHost(_ id: UUID) { hosts.removeAll { $0 == id }; hosts.append(id); objectWillChange.send() }
+    func unregisterHost(_ id: UUID) { hosts.removeAll { $0 == id }; objectWillChange.send() }
+
+    // MARK: entitlement
+
+    func refresh() async {
+        var found = false
+        var failed = false
+        for await result in Transaction.currentEntitlements {
+            switch result {
+            case .verified(let t):
+                guard PlusProduct(rawValue: t.productID) != nil, t.revocationDate == nil else { continue }
+                if let exp = t.expirationDate, exp < Date() { continue }
+                found = true
+            case .unverified: failed = true
+            }
+        }
+        var grand = false
+        do {
+            let tx = try await AppTransaction.shared
+            if case .verified(let app) = tx {
+                #if os(macOS)
+                let isMac = true
+                #else
+                let isMac = false
+                #endif
+                grand = PlusTier.grandfathered(originalAppVersion: app.originalAppVersion, isMac: isMac)
+            }
+        } catch { failed = true }
+        // A transient StoreKit failure must not take Plus away from someone who has it: keep the cache.
+        if failed && !found { return }
+        isPlus = found
+        legacy = grand
+        Task.detached { Self.writeCache(found) }
+    }
+
+    func loadProducts() async {
+        guard let list = try? await Product.products(for: PlusProduct.allCases.map(\.rawValue)) else { return }
+        let order = PlusProduct.allCases.map(\.rawValue)
+        products = list.sorted { (order.firstIndex(of: $0.id) ?? 9) < (order.firstIndex(of: $1.id) ?? 9) }
+    }
+
+    func buy(_ p: Product) async {
+        busy = true; message = nil
+        defer { busy = false }
+        do {
+            switch try await p.purchase() {
+            case .success(let v):
+                if case .verified(let t) = v { await t.finish(); await refresh() }
+                else { message = "The App Store could not verify that purchase." }
+            case .pending, .userCancelled: break
+            @unknown default: break
+            }
+        } catch { message = error.localizedDescription }
+    }
+
+    func restore() async {
+        busy = true; message = nil
+        defer { busy = false }
+        do { try await AppStore.sync() } catch { message = error.localizedDescription }
+        await refresh()
+        if !entitled { message = "Nothing to restore on this Apple Account." }
+    }
+
+    // MARK: cache (this-device-only Keychain; not synced, not migrated by a backup restore)
+
+    nonisolated private static func query(_ account: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "com.blaineam.kith.plus", kSecAttrAccount as String: account]
+    }
+    nonisolated private static func readCache() -> Bool {
+        var q = query("haven.plus.entitled"); q[kSecReturnData as String] = true
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return false }
+        return d == Data("1".utf8)
+    }
+    nonisolated private static func writeCache(_ on: Bool) {
+        SecItemDelete(query("haven.plus.entitled") as CFDictionary)
+        guard on else { return }
+        var q = query("haven.plus.entitled")
+        q[kSecValueData as String] = Data("1".utf8)
+        q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        q[kSecAttrSynchronizable as String] = false
+        SecItemAdd(q as CFDictionary, nil)
+    }
+}

@@ -242,7 +242,7 @@ private fun KlipyThumb(item: KlipyLink.Item, modifier: Modifier) {
     }
     val aspect = if (item.width != null && item.height != null) (item.width.toFloat() / item.height).coerceIn(0.5f, 2f) else 1f
     Box(modifier.fillMaxWidth().aspectRatio(aspect).clip(RoundedCornerShape(10.dp)).background(HavenTheme.background)
-        .semantics { contentDescription = "GIF" }) {
+        .testTag("klipy:result").semantics { contentDescription = "GIF" }) {
         img?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
     }
 }

@@ -1065,6 +1065,7 @@ struct DMThreadView: View {
                     Image(systemName: "plus.circle.fill").font(.title2).foregroundStyle(HavenTheme.pink)
                 }
                 .menuIndicator(.hidden)
+                .accessibilityIdentifier("dmAttach")
                 #if os(macOS)
                 .menuStyle(.borderlessButton)   // match the feed composer: just the pink circle, no button chrome
                 .fixedSize()

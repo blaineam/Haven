@@ -50,4 +50,31 @@ final class KlipyUITests: HavenUITestCase {
         XCTAssertTrue(scroll(app, to: toggle, max: 14), "Settings lists Klipy GIFs")
         XCTAssertEqual(toggle.value as? String, "0", "off until the person accepts")
     }
+
+    /// LIVE (needs a build made with HAVEN_KLIPY_APP_KEY and a network): search, pick, the sent link becomes a card, a tap loads the GIF.
+    func testLiveSearchPickAndLoad() throws {
+        let app = launch(tab: "messages", env: ["HAVEN_KLIPY": "accepted"])
+        XCTAssertTrue(text(app, containing: "Theo").waitForExistence(timeout: 40))
+        text(app, containing: "Theo").tap()
+        XCTAssertTrue(text(app, containing: "sending the gpx now").waitForExistence(timeout: 20))
+        element(app, "dmAttach").tap()
+        let item = app.buttons["attach.klipy"].firstMatch
+        try XCTSkipUnless(item.waitForExistence(timeout: 10), "this build has no Klipy key")
+        item.tap()
+        let search = element(app, "klipy.search")
+        XCTAssertTrue(search.waitForExistence(timeout: 10), "consent was pinned, so the search shows straight away")
+        XCTAssertTrue(app.staticTexts["Powered by KLIPY"].exists)
+        let results = app.buttons.matching(identifier: "klipy.result")
+        XCTAssertTrue(results.firstMatch.waitForExistence(timeout: 45), "trending results arrive from Klipy")
+        search.tap(); search.typeText("cat")
+        XCTAssertTrue(wait(search, until: "value == %@", "cat", timeout: 10))
+        sleep(3)
+        XCTAssertTrue(results.firstMatch.waitForExistence(timeout: 45), "search results arrive")
+        results.firstMatch.tap()
+        element(app, "dmSend").tap()   // a pick fills the composer; the person sends it
+        let card = element(app, "klipy.card")
+        XCTAssertTrue(card.waitForExistence(timeout: 20), "the picked GIF is sent as a tap-to-load card")
+        card.tap()
+        XCTAssertTrue(element(app, "klipy.gif").waitForExistence(timeout: 45), "tapping loads the GIF from Klipy")
+    }
 }

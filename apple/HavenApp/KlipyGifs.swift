@@ -251,7 +251,7 @@ struct KlipyPicker: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 6)], spacing: 6) {
                     ForEach(model.items) { item in
                         Button { onPick(item.send); dismiss() } label: { KlipyThumb(url: item.thumb) }
-                            .buttonStyle(.plain).accessibilityLabel(Text(item.title))
+                            .buttonStyle(.plain).accessibilityLabel(Text(item.title)).accessibilityIdentifier("klipy.result")
                             .onAppear { model.more(after: item) }
                     }
                 }.padding(.horizontal, 8)

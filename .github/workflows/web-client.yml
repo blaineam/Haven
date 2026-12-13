@@ -55,6 +55,10 @@ jobs:
         with:
           workspaces: core
           key: web-client-check
+      - name: Install clang and llvm (ring's C needs a wasm32-capable clang and llvm-ar; the runner image no longer ships llvm-ar)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang llvm
       - name: cargo check haven-web for wasm32
         working-directory: core
         env:

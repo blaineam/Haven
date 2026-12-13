@@ -12,7 +12,14 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 ### Added
 - **Google Play Billing removed from Haven (owner decision 2026-12-12).** The Android app no longer includes the billing library,
   products, purchase buttons or Restore; the Plus sheet on Android is informational and sells nothing. Play-distributed builds keep
-  the free limits and cannot be unlocked; the full set comes through a licence code from web checkout in direct builds (not built yet).
+  the free limits and cannot be unlocked.
+- **Android Play and direct distributions.** The default build is the Play build and contains no unlock path at all (no licence code,
+  claim client, signature library or strings; CI scans the bundle with `Scripts/check-play-artifact.mjs`). The direct (sideload) build,
+  `-PhavenDistribution=direct`, unlocks Plus with a licence code from the Licensing service, verified offline against pinned keys
+  (`docs/licensing-endpoints.json`, test or live) and refreshed in the background. Strings in 9 languages.
+- **Haven Plus pricing is $5.99 a year or $14.99 once, on every platform; the monthly plan is gone** (Apple product, Android and desktop
+  constants, desktop licence kind, strings and the CI guard updated). Apple also grandfathers anyone whose original purchase predates
+  the free switch (2026-08-23).
 - **Klipy GIFs (opt-in, tap to load; Apple first, other platforms follow).** A GIF search backed by Klipy. A picked GIF is sent as a plain
   Klipy link in the message text; the recipient sees a placeholder and the GIF loads from Klipy only when they tap it. The first search
   or tap on a device asks for a one-time consent that says Klipy can see the device's IP address and what it searches for and views

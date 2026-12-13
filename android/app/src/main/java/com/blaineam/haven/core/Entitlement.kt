@@ -16,7 +16,6 @@ enum class Tier { FREE, PLUS }
 
 /** The pure spec table and gate rules. No Android, no state: unit-tested against docs/paid-tier.json. */
 object PlusPolicy {
-    const val PRODUCT_MONTHLY = "haven.plus.monthly"
     const val PRODUCT_YEARLY = "haven.plus.yearly"
     const val PRODUCT_LIFETIME = "haven.plus.lifetime"
 
@@ -62,16 +61,15 @@ object PlusPolicy {
 /** Device-local entitlement state (composer/picker/theme-chooser read this; nothing else may). */
 object Entitlement {
     private const val PREFS = "plus_entitlement"   // not `haven.*`: must not look like prior Haven state
-    private const val KEY_PURCHASED = "purchased"
     private const val KEY_GRANDFATHERED = "grandfathered"
 
     private var prefs: android.content.SharedPreferences? = null
 
-    private var hasPurchase by mutableStateOf(false)
+    private var hasLicence by mutableStateOf(false)
     private var grandfathered by mutableStateOf(false)
 
     /** Current tier; Compose-observable. */
-    val tier: Tier get() = PlusPolicy.tier(hasPurchase, grandfathered)
+    val tier: Tier get() = PlusPolicy.tier(hasLicence, grandfathered)
     val isPlus: Boolean get() = tier == Tier.PLUS
     val isGrandfathered: Boolean get() = grandfathered
 
@@ -85,14 +83,11 @@ object Entitlement {
         val g = PlusPolicy.grandfatherDecision(decided, names)
         if (decided == null) p.edit().putBoolean(KEY_GRANDFATHERED, g).commit()
         grandfathered = g
-        hasPurchase = p.getBoolean(KEY_PURCHASED, false)
     }
 
-    /** Result of a Play query / purchase update. Cached locally only. */
-    fun setPurchased(value: Boolean) {
-        hasPurchase = value
-        prefs?.edit()?.putBoolean(KEY_PURCHASED, value)?.apply()
-    }
+    /** Direct distribution: a verified licence is (or is no longer) held. In memory only: DirectUnlock.init re-derives it
+     *  from the stored licence on every start, so nothing here can be forged by editing preferences. The Play build never calls this. */
+    fun setLicensed(value: Boolean) { hasLicence = value }
 }
 
 /** Main-thread toast for a refused send-side clip (the refusal channel itself stays `null`). */

@@ -48,7 +48,7 @@ else {
   try {
     const s = JSON.parse(readFileSync(specPath, 'utf8'));
     const ids = Object.values(s.products || {}).map((p) => p.id);
-    if (ids.length !== 3 || new Set(ids).size !== 3) problems.push('paid-tier.json: need three distinct product ids');
+    if (ids.length !== 2 || new Set(ids).size !== 2) problems.push('paid-tier.json: need exactly two distinct product ids (yearly, lifetime; no monthly plan)');
     if (!Object.values(s.products || {}).some((p) => p.kind === 'lifetime')) problems.push('paid-tier.json: a subscription needs a lifetime option');
     if (!(s.limits?.freeVideoSeconds < s.limits?.paidVideoSeconds)) problems.push('paid-tier.json: free media limit must be below the paid limit');
     if (!(s.freePalettes || []).includes('sunset')) problems.push('paid-tier.json: the default theme (sunset) must be free');

@@ -30,8 +30,8 @@ class PlusSheetInstrumentedTest {
     private val ctx = InstrumentationRegistry.getInstrumentation().targetContext
     private val res = ctx.resources
 
-    @Before fun setUp() { Entitlement.init(ctx); Entitlement.setPurchased(false) }
-    @After fun tearDown() { Entitlement.setPurchased(false) }
+    @Before fun setUp() { Entitlement.init(ctx); Entitlement.setLicensed(false) }
+    @After fun tearDown() { Entitlement.setLicensed(false) }
 
     @Test fun the_sheet_carries_the_optional_note_and_no_purchase_controls() {
         rule.setContent { PlusSheet(onDismiss = {}) }
@@ -40,7 +40,7 @@ class PlusSheetInstrumentedTest {
         assertTrue("the note says Plus is optional", note.contains("optional"))
         rule.onNodeWithText(note).assertIsDisplayed()
         rule.onNodeWithTag("plus:restore").assertDoesNotExist()
-        for (id in listOf(PlusPolicy.PRODUCT_MONTHLY, PlusPolicy.PRODUCT_YEARLY, PlusPolicy.PRODUCT_LIFETIME)) {
+        for (id in listOf(PlusPolicy.PRODUCT_YEARLY, PlusPolicy.PRODUCT_LIFETIME)) {
             rule.onNodeWithTag("plus:$id").assertDoesNotExist()
         }
     }
@@ -53,7 +53,7 @@ class PlusSheetInstrumentedTest {
     }
 
     @Test fun an_entitled_state_shows_the_active_or_included_status_and_keeps_the_note() {
-        Entitlement.setPurchased(true)
+        Entitlement.setLicensed(true)
         rule.setContent { PlusSheet(onDismiss = {}) }
         val status = if (Entitlement.isGrandfathered) R.string.plus_status_grandfathered else R.string.plus_status_active
         rule.onNodeWithText(res.getString(status)).assertIsDisplayed()

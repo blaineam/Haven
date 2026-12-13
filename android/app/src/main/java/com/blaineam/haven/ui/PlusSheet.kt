@@ -43,6 +43,7 @@ fun PlusSheet(onDismiss: () -> Unit) {
                 Text(stringResource(R.string.plus_feature_media), color = HavenTheme.textSecondary, fontSize = 13.sp)
                 Text(stringResource(R.string.plus_feature_palettes), color = HavenTheme.textSecondary, fontSize = 13.sp)
                 Spacer(Modifier.height(12.dp))
+                DirectUnlockSection()   // empty in the Play build
                 Spacer(Modifier.height(8.dp))
                 // Always shown on every paywall surface (docs/PAID-TIER.md).
                 Text(stringResource(R.string.plus_support_note), color = HavenTheme.textSecondary, fontSize = 12.sp,

@@ -51107,58 +51107,6 @@
         }
       }
     },
-    "Monthly and yearly renew until you cancel in your Apple Account settings. Lifetime is one purchase." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Monatlich und jährlich verlängern sich, bis du in den Einstellungen deines Apple-Kontos kündigst. Lifetime ist ein einmaliger Kauf."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mensual y anual se renuevan hasta que canceles en los ajustes de tu cuenta de Apple. De por vida es una única compra."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mensuel et annuel se renouvellent jusqu’à résiliation dans les réglages de votre compte Apple. À vie est un achat unique."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mensile e annuale si rinnovano finché non annulli nelle impostazioni del tuo account Apple. A vita è un acquisto singolo."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "月額と年額は、Apple Accountの設定で解約するまで自動更新されます。買い切りは1回の購入です。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "월간 및 연간 구독은 Apple 계정 설정에서 취소할 때까지 갱신됩니다. 평생 이용권은 한 번 구매하는 것입니다."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mensal e anual renovam até você cancelar nos ajustes da sua conta Apple. Vitalício é uma compra única."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "月度和年度订阅会自动续订，直到你在 Apple 账户设置中取消。终身版为一次性购买。"
-          }
-        }
-      }
-    },
     "Restore Purchases" : {
       "localizations" : {
         "de" : {
@@ -51207,58 +51155,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "恢复购买"
-          }
-        }
-      }
-    },
-    "Monthly" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Monatlich"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mensual"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mensuel"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mensile"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "月額"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "월간"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mensal"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "月度"
           }
         }
       }
@@ -52100,6 +51996,58 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "从 Klipy 搜索并加载 GIF。Klipy 能看到你的 IP 地址以及你搜索和查看的内容，Haven 看不到。GIF 只有在你轻点后才会加载。"
+          }
+        }
+      }
+    },
+    "Yearly renews until you cancel in your Apple Account settings. Lifetime is one purchase." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jährlich verlängert sich, bis du in den Einstellungen deines Apple-Kontos kündigst. Lifetime ist ein einmaliger Kauf."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anual se renueva hasta que canceles en los ajustes de tu cuenta de Apple. De por vida es una única compra."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Annuel se renouvelle jusqu’à résiliation dans les réglages de votre compte Apple. À vie est un achat unique."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Annuale si rinnova finché non annulli nelle impostazioni del tuo account Apple. A vita è un acquisto singolo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "年額は、Apple Accountの設定で解約するまで自動更新されます。買い切りは1回の購入です。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "연간 구독은 Apple 계정 설정에서 취소할 때까지 갱신됩니다. 평생 이용권은 한 번 구매하는 것입니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anual renova até você cancelar nos ajustes da sua conta Apple. Vitalício é uma compra única."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "年度订阅会自动续订，直到你在 Apple 账户设置中取消。终身版为一次性购买。"
           }
         }
       }

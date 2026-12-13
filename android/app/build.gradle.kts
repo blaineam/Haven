@@ -5,6 +5,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val haven_direct = ((project.findProperty("havenDistribution") as String?) ?: "play") == "direct"
+
 android {
     namespace = "com.blaineam.haven"
     // Play Console requires target API 36+ (Android 16) for new uploads / updates.
@@ -46,6 +48,19 @@ android {
                 rootProject.file("local.properties").takeIf { it.isFile }?.inputStream()?.use { props.load(it) }
             }.getProperty("klipy.appKey") ?: "").replace(Regex("[^A-Za-z0-9_-]"), "")
         buildConfigField("String", "KLIPY_APP_KEY", "\"$klipyKey\"")
+        // Distribution (docs/PAID-TIER.md). DEFAULT = `play`: the Google Play build. It has NO unlock path at all:
+        // `src/play` holds inert stubs and none of the licence, claim or activation code, strings or libraries is
+        // compiled in (Scripts/check-play-artifact.mjs proves it on the built artifact). `-PhavenDistribution=direct`
+        // builds the sideloaded / self-hosted build, which adds `src/direct` and unlocks Plus with a licence code from
+        // the Licensing service (docs/licensing-endpoints.json: `active` test|live, override -PhavenLicensingEnv).
+        if (haven_direct) {
+            val ep = groovy.json.JsonSlurper().parse(rootProject.file("../docs/licensing-endpoints.json")) as Map<*, *>
+            val envName = (project.findProperty("havenLicensingEnv") as String?) ?: System.getenv("LICENSING_ENV") ?: ep["active"] as String
+            val env = (ep["environments"] as Map<*, *>)[envName] as Map<*, *>
+            buildConfigField("String", "LICENSING_BASE_URL", "\"${(env["baseUrl"] as String).trimEnd('/')}\"")
+            buildConfigField("String", "LICENSING_KEYS", "\"${(env["publicKeys"] as List<*>).joinToString(",")}\"")
+            buildConfigField("String", "LICENSING_ENV", "\"$envName\"")
+        }
         // Our own runner, so the whole instrumented-test process is hermetic before
         // `HavenApplication.onCreate` can schedule a mailbox poll. See HavenTestRunner.
         testInstrumentationRunner = "com.blaineam.haven.HavenTestRunner"
@@ -119,6 +134,11 @@ android {
     testBuildType = (project.findProperty("havenTestBuildType") as String?) ?: "debug"
 
     sourceSets {
+        getByName("main") {
+            if (haven_direct) { kotlin.directories += "src/direct/java"; res.directories += "src/direct/res" }
+            else kotlin.directories += "src/play/java"
+        }
+        getByName("test").kotlin.directories += if (haven_direct) "src/directTest/java" else "src/playTest/java"
         // The demo dataset's photos/avatars live with the debug-only assets; the minified smoke
         // run seeds the same dataset, so it needs them too. Release never sees them.
         getByName("minified").assets.directories += "src/debug/assets"
@@ -156,6 +176,9 @@ android {
 }
 
 dependencies {
+    // Direct (sideload) distribution only: Ed25519 verification of Licensing-service licences. minSdk 29 has no
+    // platform Ed25519 (API 33+). Not in the Play build.
+    if (haven_direct) implementation("org.bouncycastle:bcprov-jdk18on:1.80.2")
     val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
     implementation(composeBom)
 

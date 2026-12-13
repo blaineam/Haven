@@ -7,7 +7,6 @@ import Foundation
 /// ONLY. Nothing that receives, decodes, displays, relays or signs may import this file's gates. The CI
 /// guard `Scripts/check-paid-tier.mjs` fails if an entitlement symbol appears in wire code.
 enum PlusProduct: String, CaseIterable {
-    case monthly = "haven.plus.monthly"
     case yearly = "haven.plus.yearly"
     case lifetime = "haven.plus.lifetime"
 }

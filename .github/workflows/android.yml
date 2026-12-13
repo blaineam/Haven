@@ -416,6 +416,8 @@ jobs:
           mkdir -p ../out
           find app/build/outputs/bundle -name '*.aab' -exec cp {} ../out/ \;
           ls -la ../out
+          # The Play bundle must carry no unlock path (no licence code, claim client, billing library or strings).
+          node ../Scripts/check-play-artifact.mjs ../out/*.aab
 
       # The R8 mapping for THIS build (release is minified + obfuscated since 2.0.0). Play needs it to
       # deobfuscate crash and ANR stack traces; it is uploaded alongside the AAB below, and kept here

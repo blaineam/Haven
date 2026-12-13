@@ -2,9 +2,8 @@
   "version": 1,
   "name": "Haven Plus",
   "products": {
-    "monthly":  { "id": "haven.plus.monthly",  "kind": "subscription", "proposedUsd": "0.99" },
-    "yearly":   { "id": "haven.plus.yearly",   "kind": "subscription", "proposedUsd": "5.99" },
-    "lifetime": { "id": "haven.plus.lifetime", "kind": "lifetime",     "proposedUsd": "14.99" }
+    "yearly":   { "id": "haven.plus.yearly",   "kind": "subscription", "usd": "5.99" },
+    "lifetime": { "id": "haven.plus.lifetime", "kind": "lifetime",     "usd": "14.99" }
   },
   "limits": {
     "freeVideoSeconds": 180,

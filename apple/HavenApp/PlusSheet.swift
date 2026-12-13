@@ -67,7 +67,7 @@ struct PlusSheet: View {
                     Text("Prices are not available right now. Check your connection and try again.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
-                Text("Monthly and yearly renew until you cancel in your Apple Account settings. Lifetime is one purchase.")
+                Text("Yearly renews until you cancel in your Apple Account settings. Lifetime is one purchase.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Button("Restore Purchases") { Task { await store.restore() } }
@@ -80,7 +80,6 @@ struct PlusSheet: View {
 
     private func title(_ p: Product) -> LocalizedStringKey {
         switch PlusProduct(rawValue: p.id) {
-        case .monthly: return "Monthly"
         case .yearly: return "Yearly"
         case .lifetime: return "Lifetime"
         case nil: return LocalizedStringKey(p.displayName)

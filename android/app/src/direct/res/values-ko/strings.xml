@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="plus_code_heading">Haven Plus 라이선스 코드가 있나요?</string>
+    <string name="plus_code_label">라이선스 코드</string>
+    <string name="plus_code_activate">활성화</string>
+    <string name="plus_code_invalid">코드가 올바르지 않거나 이미 사용되었습니다.</string>
+    <string name="plus_code_not_entitled">이 구매는 더 이상 유효하지 않습니다.</string>
+    <string name="plus_code_install_limit">이 코드는 기기 수 한도에 도달했습니다.</string>
+    <string name="plus_code_offline">라이선스 서비스에 연결할 수 없습니다. 연결을 확인한 후 다시 시도하세요.</string>
+    <string name="plus_code_rejected">라이선스를 확인할 수 없어 아무것도 변경되지 않았습니다.</string>
+</resources>

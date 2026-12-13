@@ -10417,7 +10417,7 @@ async function refreshPlus() {
   return plusState;
 }
 const PLUS_ERR_KEYS = { malformed: "plus_err_malformed", signature: "plus_err_signature", product: "plus_err_product", expired: "plus_err_expired" };
-const PLUS_KIND_KEYS = { lifetime: "plus_kind_lifetime", yearly: "plus_kind_yearly", monthly: "plus_kind_monthly", gift: "plus_kind_gift" };
+const PLUS_KIND_KEYS = { lifetime: "plus_kind_lifetime", yearly: "plus_kind_yearly", gift: "plus_kind_gift" };
 
 /** The optional-support note, shown on every paywall surface. */
 function plusSupportNote() { return el("div", { class: "muted small plus-support-note", style: "margin-top:10px" }, t("paywall_support_note")); }

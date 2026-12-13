@@ -22,7 +22,9 @@ class PlusPolicyTest {
     @Test fun specTableMatchesJson() {
         val j = spec()
         val p = j.getJSONObject("products")
-        assertEquals(PlusPolicy.PRODUCT_MONTHLY, p.getJSONObject("monthly").getString("id"))
+        assertFalse("no monthly plan", p.has("monthly"))
+        assertEquals("5.99", p.getJSONObject("yearly").getString("usd"))
+        assertEquals("14.99", p.getJSONObject("lifetime").getString("usd"))
         assertEquals(PlusPolicy.PRODUCT_YEARLY, p.getJSONObject("yearly").getString("id"))
         assertEquals(PlusPolicy.PRODUCT_LIFETIME, p.getJSONObject("lifetime").getString("id"))
         val l = j.getJSONObject("limits")

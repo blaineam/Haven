@@ -22,13 +22,13 @@ limit. Emoji packs and custom emoji are never gated and stay signed and verified
 ## Entitlement (on device, per store, no Haven server)
 - Apple/Mac: StoreKit 2 `Transaction.currentEntitlements` for the three product ids, plus Restore Purchases
   (`AppStore.sync`). Verified JWS only (`.verified`).
-- Android: **no purchase path in this build.** Google Play Billing was removed (owner decision, 2026-12-12): no billing library, no products, no Restore. Android paid unlock is a licence code from the shared Licensing service (web checkout) in direct builds, not yet built; Play-distributed builds keep the free limits and cannot be unlocked.
+- Android: **two distributions, one codebase** (owner decision 2026-12-12). The **Play** build (default) has NO unlock path: no Play Billing, no licence code, claim client, signature library or activation strings are compiled in, so it keeps the fixed free limits (existing installs keep Plus through the local grandfather marker). `Scripts/check-play-artifact.mjs` scans the built bundle in CI and fails if any such code or string is present, and a unit test pins `DirectUnlock.AVAILABLE == false`. The **direct** (sideload / self-hosted) build, `./gradlew -PhavenDistribution=direct`, adds `src/direct`: Plus unlocks with a licence code from the shared Licensing service (`POST /v1/claim`, product `haven-android`, prefix `HVL1`, feature `plus`), the signed licence is stored on the device and verified OFFLINE against the keys pinned in `docs/licensing-endpoints.json` (`active` test|live, override `-PhavenLicensingEnv=live`), and refreshed in the background (7 day grace). The Play sheet never mentions sideloading. The Licensing catalog entry Haven needs is in the shared notes (`haven-licensing-catalog-request.md`).
 - Microsoft Store builds: Store licensing (add-on) on the packaged build. (Not in this branch; needs the Partner Center add-ons.)
 - Direct/Linux/Flatpak builds: no store, so Plus is a signed offline license (Ed25519, public key in the client,
   same `HVN1.<claims>.<sig>` scheme as Enter Space Light) purchased outside the app. The app only verifies.
 - The result is cached in local storage only (Keychain on Apple, app-private prefs on Android, desktop app config). It is never
   in a frame, relay request, push call, signed profile, backup or sync.
-- Product ids: `haven.plus.monthly`, `haven.plus.yearly` (one subscription group), `haven.plus.lifetime`.
+- Product ids: `haven.plus.yearly` (auto-renewing subscription, $5.99/yr) and `haven.plus.lifetime` ($14.99 once). Same prices on every platform; there is no monthly plan.
   Machine-readable table: `docs/paid-tier.json` (every client has a test against it).
 
 ## Grandfathering

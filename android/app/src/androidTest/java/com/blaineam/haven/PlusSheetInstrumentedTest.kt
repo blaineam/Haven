@@ -55,8 +55,7 @@ class PlusSheetInstrumentedTest {
     @Test fun an_entitled_state_shows_the_active_or_included_status_and_keeps_the_note() {
         Entitlement.setLicensed(true)
         rule.setContent { PlusSheet(onDismiss = {}) }
-        val status = if (Entitlement.isGrandfathered) R.string.plus_status_grandfathered else R.string.plus_status_active
-        rule.onNodeWithText(res.getString(status)).assertIsDisplayed()
+        rule.onNodeWithText(res.getString(R.string.plus_status_active)).assertIsDisplayed()
         rule.onNodeWithTag("plus:note").assertIsDisplayed()
         rule.onNodeWithTag("plus:restore").assertDoesNotExist()   // no purchase controls, even when entitled
     }

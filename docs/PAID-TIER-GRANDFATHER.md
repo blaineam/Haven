@@ -1,7 +1,14 @@
 # Haven Plus: grandfathering past buyers (design, 2026-12-11)
 
-Status: **design only**. Nothing here is implemented, pushed or submitted. Owner's requirement (relayed from the lead
+Status: **design only** (superseded by the OWNER DECISION below). Nothing here is implemented, pushed or submitted. Owner's requirement (relayed from the lead
 chat): *anyone who bought Haven while it was paid is grandfathered into Haven Plus.*
+
+## OWNER DECISION (2026-12-13): grandfathering is ONLY Apple buyers
+The earlier-install fallback is removed on every platform. `PlusTier.grandfathered(originalPurchaseDate:)` is true only when the
+Apple original purchase date is before `freeSwitchDate` (2026-08-23T00:00:00Z). The `firstPaidBuild`/`firstPaidMacVersion`
+placeholders are gone (so the "first Plus build number" release-checklist item no longer matters for entitlement), as are the
+Android and desktop local markers. Free-era installers get the free tier. Everything below that mentions the version rule,
+the local marker or the placeholders is historical.
 
 ## CORRECTION (owner, 2026-12-12): paid buyers exist on Apple only
 Haven was never sold on Android or Windows (those stores only ever had it free), so there are **no Play or Microsoft Store buyers**

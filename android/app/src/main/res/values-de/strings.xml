@@ -990,7 +990,6 @@
     <string name="plus_video_limit">Angehängte Videos können bis zu %1$d Minuten lang sein. Längere Videos sind eine Funktion von Haven Plus (kostenpflichtig, optional).</string>
     <string name="plus_voice_limit">Sprachnachrichten sind auf %1$d Minuten begrenzt. Längere sind eine Funktion von Haven Plus (kostenpflichtig, optional).</string>
     <string name="plus_status_active">Haven Plus ist auf diesem Gerät aktiv.</string>
-    <string name="plus_status_grandfathered">Haven Plus ist auf diesem Gerät enthalten. Danke, dass du Haven schon vor Plus genutzt hast.</string>
     <string name="plus_paid_features_heading">Kostenpflichtige Funktionen</string>
     <string name="plus_feature_emoji">Emoji-Gruppen über Smileys &amp; Personen hinaus (kostenpflichtig)</string>
     <string name="plus_feature_media">Videos und Sprachnachrichten bis zu 15 Minuten; kostenlos sind 3 Minuten (kostenpflichtig)</string>

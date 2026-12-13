@@ -83,20 +83,8 @@ class PlusPolicyTest {
         assertFalse(PlusPolicy.voiceAllowed(181, Tier.FREE))
     }
 
-    @Test fun grandfatherDecision() {
-        // Existing install: any haven.* prefs besides the install record.
-        assertTrue(PlusPolicy.grandfatherDecision(null, listOf("haven.install.xml", "haven.appearance.xml")))
-        // Fresh install: only the record just written.
-        assertFalse(PlusPolicy.grandfatherDecision(null, listOf("haven.install.xml")))
-        assertFalse(PlusPolicy.grandfatherDecision(null, emptyList()))
-        // A decision, once made, never changes (a later install gaining state is not grandfathered).
-        assertFalse(PlusPolicy.grandfatherDecision(false, listOf("haven.install.xml", "haven.appearance.xml")))
-        assertTrue(PlusPolicy.grandfatherDecision(true, emptyList()))
-    }
-
-    @Test fun tierCombinesPurchaseAndGrandfather() {
-        assertEquals(Tier.FREE, PlusPolicy.tier(false, false))
-        assertEquals(Tier.PLUS, PlusPolicy.tier(true, false))
-        assertEquals(Tier.PLUS, PlusPolicy.tier(false, true))
+    @Test fun tierIsPlusOnlyWithALicence() {
+        assertEquals(Tier.FREE, PlusPolicy.tier(false))
+        assertEquals(Tier.PLUS, PlusPolicy.tier(true))
     }
 }

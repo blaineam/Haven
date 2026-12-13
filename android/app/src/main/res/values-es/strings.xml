@@ -996,7 +996,6 @@ Se configura para arrancar en cada reinicio y luego muestra un id de nodo. Añá
     <string name="plus_video_limit">Los vídeos que adjuntes pueden durar hasta %1$d minutos. Los vídeos más largos son una función de Haven Plus (de pago, opcional).</string>
     <string name="plus_voice_limit">Las notas de voz están limitadas a %1$d minutos. Las más largas son una función de Haven Plus (de pago, opcional).</string>
     <string name="plus_status_active">Haven Plus está activo en este dispositivo.</string>
-    <string name="plus_status_grandfathered">Haven Plus está incluido en este dispositivo. Gracias por usar Haven desde antes de que existiera Plus.</string>
     <string name="plus_paid_features_heading">Funciones de pago</string>
     <string name="plus_feature_emoji">Grupos de emojis más allá de Caras y Personas (de pago)</string>
     <string name="plus_feature_media">Vídeos y notas de voz de hasta 15 minutos; en la versión gratuita son 3 minutos (de pago)</string>

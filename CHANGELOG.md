@@ -17,6 +17,9 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   claim client, signature library or strings; CI scans the bundle with `Scripts/check-play-artifact.mjs`). The direct (sideload) build,
   `-PhavenDistribution=direct`, unlocks Plus with a licence code from the Licensing service, verified offline against pinned keys
   (`docs/licensing-endpoints.json`, test or live) and refreshed in the background. Strings in 9 languages.
+- **Grandfathering is now ONLY Apple buyers** (owner decision 2026-12-13). Plus for life goes to an Apple Account whose original purchase
+  predates 2026-08-23. The "installed before Plus" version rule, the `firstPaidBuild`/`firstPaidMacVersion` placeholders and the Android
+  and desktop local markers are removed; free-era installers get the free tier. Haven was never sold on Android, Windows or desktop.
 - **Haven Plus pricing is $5.99 a year or $14.99 once, on every platform; the monthly plan is gone** (Apple product, Android and desktop
   constants, desktop licence kind, strings and the CI guard updated). Apple also grandfathers anyone whose original purchase predates
   the free switch (2026-08-23).

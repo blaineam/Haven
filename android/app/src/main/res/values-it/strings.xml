@@ -990,7 +990,6 @@
     <string name="plus_video_limit">I video che alleghi possono durare fino a %1$d minuti. I video più lunghi sono una funzione di Haven Plus (a pagamento, facoltativa).</string>
     <string name="plus_voice_limit">I messaggi vocali sono limitati a %1$d minuti. Quelli più lunghi sono una funzione di Haven Plus (a pagamento, facoltativa).</string>
     <string name="plus_status_active">Haven Plus è attivo su questo dispositivo.</string>
-    <string name="plus_status_grandfathered">Haven Plus è incluso su questo dispositivo. Grazie per usare Haven da prima che esistesse Plus.</string>
     <string name="plus_paid_features_heading">Funzioni a pagamento</string>
     <string name="plus_feature_emoji">Gruppi di emoji oltre Faccine e Persone (a pagamento)</string>
     <string name="plus_feature_media">Video e messaggi vocali fino a 15 minuti; nella versione gratuita sono 3 minuti (a pagamento)</string>

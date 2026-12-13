@@ -32,7 +32,7 @@ fun PlusSheet(onDismiss: () -> Unit) {
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 if (Entitlement.isPlus) {
-                    Text(stringResource(if (Entitlement.isGrandfathered) R.string.plus_status_grandfathered else R.string.plus_status_active),
+                    Text(stringResource(R.string.plus_status_active),
                         color = HavenTheme.pink, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                     Spacer(Modifier.height(8.dp))
                 }

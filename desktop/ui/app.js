@@ -10410,7 +10410,7 @@ function applyPlusStatus(st) {
   plusState.holder = (st && st.holder) || null;
   plusState.licenseError = (st && st.license_error) || (st && st.licenseError) || null;
 }
-/** Ask the host (never the network). Also writes the one-time grandfather marker on the first run. */
+/** Ask the host (never the network). */
 async function refreshPlus() {
   if (HOST_WEB) return plusState;
   try { applyPlusStatus(await hostInvoke("plus_status")); } catch (_) {}
@@ -10429,7 +10429,7 @@ function plusSheet() {
   const status = el("div", { class: "set-group" });
   const draw = () => {
     const rows = [];
-    const stateKey = plusState.source === "grandfathered" ? "plus_state_grandfathered" : on ? "plus_state_license" : "plus_state_free";
+    const stateKey = on ? "plus_state_license" : "plus_state_free";
     rows.push(el("div", { class: "set-row" }, el("span", { style: "flex:1;font-weight:600" }, t(stateKey))));
     if (plusState.kind && PLUS_KIND_KEYS[plusState.kind]) rows.push(el("div", { class: "set-row muted small" }, t("plus_kind", t(PLUS_KIND_KEYS[plusState.kind]))));
     if (plusState.expires) rows.push(el("div", { class: "set-row muted small" }, t("plus_valid_until", new Date(plusState.expires * 1000).toLocaleDateString())));
@@ -10895,7 +10895,6 @@ function endSplash() { $("#boot-splash")?.remove(); }
 
 async function boot() {
   initTheme();
-  // Must precede the onboarding check: the one-time grandfather marker records whether an identity existed.
   await refreshPlus();
   initPalette();
   // Fresh install → no identity/engine yet. Show the welcome screen and stop before touching any

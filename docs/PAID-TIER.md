@@ -22,7 +22,7 @@ limit. Emoji packs and custom emoji are never gated and stay signed and verified
 ## Entitlement (on device, per store, no Haven server)
 - Apple/Mac: StoreKit 2 `Transaction.currentEntitlements` for the three product ids, plus Restore Purchases
   (`AppStore.sync`). Verified JWS only (`.verified`).
-- Android: **two distributions, one codebase** (owner decision 2026-12-12). The **Play** build (default) has NO unlock path: no Play Billing, no licence code, claim client, signature library or activation strings are compiled in, so it keeps the fixed free limits (existing installs keep Plus through the local grandfather marker). `Scripts/check-play-artifact.mjs` scans the built bundle in CI and fails if any such code or string is present, and a unit test pins `DirectUnlock.AVAILABLE == false`. The **direct** (sideload / self-hosted) build, `./gradlew -PhavenDistribution=direct`, adds `src/direct`: Plus unlocks with a licence code from the shared Licensing service (`POST /v1/claim`, product `haven-android`, prefix `HVL1`, feature `plus`), the signed licence is stored on the device and verified OFFLINE against the keys pinned in `docs/licensing-endpoints.json` (`active` test|live, override `-PhavenLicensingEnv=live`), and refreshed in the background (7 day grace). The Play sheet never mentions sideloading. The Licensing catalog entry Haven needs is in the shared notes (`haven-licensing-catalog-request.md`).
+- Android: **two distributions, one codebase** (owner decision 2026-12-12). The **Play** build (default) has NO unlock path: no Play Billing, no licence code, claim client, signature library or activation strings are compiled in, so it keeps the fixed free limits (no grandfathering on Android: Haven was never sold there). `Scripts/check-play-artifact.mjs` scans the built bundle in CI and fails if any such code or string is present, and a unit test pins `DirectUnlock.AVAILABLE == false`. The **direct** (sideload / self-hosted) build, `./gradlew -PhavenDistribution=direct`, adds `src/direct`: Plus unlocks with a licence code from the shared Licensing service (`POST /v1/claim`, product `haven-android`, prefix `HVL1`, feature `plus`), the signed licence is stored on the device and verified OFFLINE against the keys pinned in `docs/licensing-endpoints.json` (`active` test|live, override `-PhavenLicensingEnv=live`), and refreshed in the background (7 day grace). The Play sheet never mentions sideloading. The Licensing catalog entry Haven needs is in the shared notes (`haven-licensing-catalog-request.md`).
 - Microsoft Store builds: Store licensing (add-on) on the packaged build. (Not in this branch; needs the Partner Center add-ons.)
 - Direct/Linux/Flatpak builds: no store, so Plus is a signed offline license (Ed25519, public key in the client,
   same `HVN1.<claims>.<sig>` scheme as Enter Space Light) purchased outside the app. The app only verifies.
@@ -32,25 +32,14 @@ limit. Emoji packs and custom emoji are never gated and stay signed and verified
   Machine-readable table: `docs/paid-tier.json` (every client has a test against it).
 
 ## Grandfathering
-Anyone who installed a release before the first paid-tier release keeps everything they have today.
-- Apple: `AppTransaction.shared` (verified) `originalAppVersion` below the first paid-tier build number. Survives
-  reinstall and new devices. Haven's earlier $10 buyers are covered too.
-- Android / desktop / Mac direct: a one-time local marker written on the first run of the paid-tier release when the
-  install already holds a circle or identity. It is local only, so a wipe or reinstall loses it. Honest impact:
-  a pre-existing Android user who reinstalls after the update falls back to the free tier.
-
-### What a long-time free user sees (fresh install, new device, reinstall)
-| Situation | Apple (iOS, iPadOS, Mac) | Android | Desktop / direct |
-|---|---|---|---|
-| Updates in place | Everything kept | Everything kept (marker written on first run of the Plus release, because the install already has an identity) | Everything kept (same marker) |
-| Reinstall, same Apple Account / Google account | Everything kept: the App Store's signed original-install record is per Apple Account, not per device | **Falls back to free**: Play exposes no first-install date to the app, and the marker is deliberately not in any backup | Falls back to free |
-| New device, same account | Everything kept (same record) | Falls back to free | Falls back to free |
-| Different Apple Account | Free tier unless they buy | n/a | n/a |
-What is lost on a fall-back is only the ability to *send* the paid things (full emoji groups, clips over 3 minutes, six palettes).
-They still receive everything, and a palette they had chosen keeps rendering. Apple is fully grandfathered; Android and desktop
-are not, which is an owner decision (a server-free fix does not exist: a store-held record or a server lookup is the only
-way to prove "installed before Plus", and the no-account rule forbids the lookup). Cheapest mitigation if wanted: also
-grant Plus-equivalent limits to the first N weeks after the Plus release on every fresh Android install.
+**Only Apple buyers.** Owner decision 2026-12-13: an Apple Account whose `AppTransaction.originalPurchaseDate` is before
+2026-08-23 (it bought Haven while it cost $9.99) keeps Plus for life. There is no "installed before Plus" rule and no local
+marker on any platform. Haven was never sold on Android, Windows or desktop, so there is nothing to grandfather there.
+- Apple (iOS, iPadOS, tvOS, visionOS, Mac App Store): the purchase date in the verified App Store record. It survives
+  reinstall and new devices (per Apple Account). Free-era installers (installed after the free switch) get the free tier.
+- Android and desktop: free tier; Plus only with a licence code (direct build) or a desktop licence. Receiving is never gated.
+What a non-buyer loses is only the ability to *send* the paid things (full emoji groups, clips over 3 minutes, six
+palettes). They still receive everything, and a palette they had chosen keeps rendering.
 
 ## Surfaces
 Every paywall surface shows the optional-support note (`paywall.support_note`), translated into the 9 locales:

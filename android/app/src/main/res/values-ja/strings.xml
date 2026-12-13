@@ -990,7 +990,6 @@
     <string name="plus_video_limit">添付できる動画は最長%1$d分です。それより長い動画は Haven Plus の機能です(有料・任意)。</string>
     <string name="plus_voice_limit">ボイスメモは%1$d分までです。それより長いものは Haven Plus の機能です(有料・任意)。</string>
     <string name="plus_status_active">この端末では Haven Plus が有効です。</string>
-    <string name="plus_status_grandfathered">この端末には Haven Plus が含まれています。Plus ができる前から Haven をご利用いただきありがとうございます。</string>
     <string name="plus_paid_features_heading">有料機能</string>
     <string name="plus_feature_emoji">スマイリーと人以外の絵文字グループ(有料)</string>
     <string name="plus_feature_media">最長15分の動画とボイスメモ(無料は3分)(有料)</string>

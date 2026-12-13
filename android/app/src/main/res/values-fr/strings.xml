@@ -991,7 +991,6 @@ Tout ce que vous publiez est chiffré de bout en bout pour votre cercle.</string
     <string name="plus_video_limit">Les vidéos que vous joignez peuvent durer jusqu\'à %1$d minutes. Les vidéos plus longues sont une fonction de Haven Plus (payante, facultative).</string>
     <string name="plus_voice_limit">Les messages vocaux sont limités à %1$d minutes. Les plus longs sont une fonction de Haven Plus (payante, facultative).</string>
     <string name="plus_status_active">Haven Plus est actif sur cet appareil.</string>
-    <string name="plus_status_grandfathered">Haven Plus est inclus sur cet appareil. Merci d\'utiliser Haven depuis avant l\'existence de Plus.</string>
     <string name="plus_paid_features_heading">Fonctions payantes</string>
     <string name="plus_feature_emoji">Groupes d\'émojis au-delà de Smileys et Personnes (payant)</string>
     <string name="plus_feature_media">Vidéos et messages vocaux jusqu\'à 15 minutes ; la version gratuite offre 3 minutes (payant)</string>

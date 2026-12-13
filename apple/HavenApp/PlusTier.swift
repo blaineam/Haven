@@ -24,13 +24,6 @@ enum PlusTier {
     static let freeMediaSeconds: Double = 180
     static let paidMediaSeconds: Double = 900
 
-    /// The first App Store build that ships Plus. An install whose ORIGINAL build is below this existed
-    /// before Plus and keeps everything it has today. MUST equal the build number of the first Plus
-    /// release (release checklist in docs/PAID-TIER.md) — too high grandfathers new users, too low
-    /// pays out nothing but never takes anything away.
-    static let firstPaidBuild = 703
-    static let firstPaidMacVersion = "2.4.0"
-
     /// Longest video / voice note the composer accepts.
     static func mediaLimit(entitled: Bool) -> Double { entitled ? paidMediaSeconds : freeMediaSeconds }
     static func emojiGroupLocked(_ name: String, entitled: Bool) -> Bool { !entitled && !freeEmojiGroups.contains(name) }
@@ -45,18 +38,9 @@ enum PlusTier {
     /// free re-download, because the original purchase date never changes.
     static func boughtWhilePaid(originalPurchaseDate: Date) -> Bool { originalPurchaseDate < freeSwitchDate }
 
-    /// Grandfathered if they bought while paid, or (the first free-era installers) installed before the first Plus build.
-    static func grandfathered(originalPurchaseDate: Date, originalAppVersion: String, isMac: Bool) -> Bool {
-        boughtWhilePaid(originalPurchaseDate: originalPurchaseDate)
-            || grandfathered(originalAppVersion: originalAppVersion, isMac: isMac)
-    }
-
-    /// `AppTransaction.originalAppVersion`: the build number on iOS/tvOS/visionOS, the marketing version on macOS.
-    static func grandfathered(originalAppVersion: String, isMac: Bool) -> Bool {
-        if isMac { return compareVersions(originalAppVersion, firstPaidMacVersion) < 0 }
-        guard let build = Int(originalAppVersion) else { return false }
-        return build < firstPaidBuild
-    }
+    /// Grandfathered ONLY if the Apple Account's original purchase predates the free switch. There is deliberately no
+    /// "installed before Plus" rule (owner decision 2026-12-13): a free-era installer gets the free tier like anyone else.
+    static func grandfathered(originalPurchaseDate: Date) -> Bool { boughtWhilePaid(originalPurchaseDate: originalPurchaseDate) }
 
     /// Numeric dotted-version compare (`2.3.2` < `2.4.0`); missing parts count as 0, junk as 0.
     static func compareVersions(_ a: String, _ b: String) -> Int {

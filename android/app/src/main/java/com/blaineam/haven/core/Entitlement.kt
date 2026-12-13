@@ -46,44 +46,17 @@ object PlusPolicy {
     fun videoAllowed(seconds: Double, tier: Tier): Boolean = seconds <= videoLimitSeconds(tier)
     fun voiceAllowed(seconds: Int, tier: Tier): Boolean = seconds <= voiceLimitSeconds(tier)
 
-    /**
-     * One-time grandfather decision on the first run of the paid-tier release.
-     * [decided] is the stored marker (null = never decided). An install that already held Haven state
-     * (any `haven.*` preferences file other than `haven.install.xml`) predates the paid tier.
-     */
-    fun grandfatherDecision(decided: Boolean?, prefsFileNames: List<String>): Boolean =
-        decided ?: prefsFileNames.any { it.startsWith("haven.") && it != "haven.install.xml" }
-
-    fun tier(purchased: Boolean, grandfathered: Boolean): Tier =
-        if (purchased || grandfathered) Tier.PLUS else Tier.FREE
+    /** Plus only with a verified licence (direct build). There is no grandfathering on Android: Haven was never sold there. */
+    fun tier(licensed: Boolean): Tier = if (licensed) Tier.PLUS else Tier.FREE
 }
 
 /** Device-local entitlement state (composer/picker/theme-chooser read this; nothing else may). */
 object Entitlement {
-    private const val PREFS = "plus_entitlement"   // not `haven.*`: must not look like prior Haven state
-    private const val KEY_GRANDFATHERED = "grandfathered"
-
-    private var prefs: android.content.SharedPreferences? = null
-
     private var hasLicence by mutableStateOf(false)
-    private var grandfathered by mutableStateOf(false)
 
     /** Current tier; Compose-observable. */
-    val tier: Tier get() = PlusPolicy.tier(hasLicence, grandfathered)
+    val tier: Tier get() = PlusPolicy.tier(hasLicence)
     val isPlus: Boolean get() = tier == Tier.PLUS
-    val isGrandfathered: Boolean get() = grandfathered
-
-    /** Call from Application.onCreate right after InstallRecord.ensure, before other stores write state. */
-    fun init(context: Context) {
-        val app = context.applicationContext
-        val p = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        prefs = p
-        val decided = if (p.contains(KEY_GRANDFATHERED)) p.getBoolean(KEY_GRANDFATHERED, false) else null
-        val names = java.io.File(app.applicationInfo.dataDir, "shared_prefs").list()?.toList().orEmpty()
-        val g = PlusPolicy.grandfatherDecision(decided, names)
-        if (decided == null) p.edit().putBoolean(KEY_GRANDFATHERED, g).commit()
-        grandfathered = g
-    }
 
     /** Direct distribution: a verified licence is (or is no longer) held. In memory only: DirectUnlock.init re-derives it
      *  from the stored licence on every start, so nothing here can be forged by editing preferences. The Play build never calls this. */

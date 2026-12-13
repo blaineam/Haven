@@ -990,7 +990,6 @@
     <string name="plus_video_limit">첨부하는 동영상은 최대 %1$d분까지입니다. 더 긴 동영상은 Haven Plus 기능입니다(유료, 선택).</string>
     <string name="plus_voice_limit">음성 메시지는 %1$d분으로 제한됩니다. 더 긴 메시지는 Haven Plus 기능입니다(유료, 선택).</string>
     <string name="plus_status_active">이 기기에서 Haven Plus가 활성화되어 있습니다.</string>
-    <string name="plus_status_grandfathered">이 기기에는 Haven Plus가 포함되어 있습니다. Plus가 생기기 전부터 Haven을 사용해 주셔서 감사합니다.</string>
     <string name="plus_paid_features_heading">유료 기능</string>
     <string name="plus_feature_emoji">스마일리 및 사람 외의 이모지 그룹(유료)</string>
     <string name="plus_feature_media">최대 15분 동영상 및 음성 메시지, 무료는 3분(유료)</string>

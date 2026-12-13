@@ -28,7 +28,7 @@ enum PlusTier {
     /// before Plus and keeps everything it has today. MUST equal the build number of the first Plus
     /// release (release checklist in docs/PAID-TIER.md) — too high grandfathers new users, too low
     /// pays out nothing but never takes anything away.
-    static let firstPaidBuild = 650
+    static let firstPaidBuild = 703
     static let firstPaidMacVersion = "2.4.0"
 
     /// Longest video / voice note the composer accepts.

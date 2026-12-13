@@ -120,6 +120,28 @@ final class PlusUITests: HavenUITestCase {
         add(shot)
     }
 
+    /// Design-review contact sheet: the paywall's hero in each of its three scenes (it cycles every ~4 s). Attaches `paywall-scene-N`.
+    func testCapturePaywallScenes() {
+        let app = launch(tab: "you", env: ["HAVEN_PLUS": "free", "HAVEN_PLUS_SHOT_PRICES": "1"])
+        openSettings(app)
+        let row = element(app, "settings.plus")
+        XCTAssertTrue(scroll(app, to: row, up: false, max: 8) || row.waitForExistence(timeout: 5))
+        row.tap()
+        assertPaywall(app, "paywall scenes")
+        XCTAssertTrue(element(app, "PlusBuy.haven.plus.lifetime").waitForExistence(timeout: 10))
+        for i in 0..<3 {
+            sleep(i == 0 ? 1 : 4)
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "paywall-scene-\(i)"; shot.lifetime = .keepAlways
+            add(shot)
+        }
+        element(app, "PlusBuy.haven.plus.lifetime").tap()
+        sleep(1)
+        let sel = XCTAttachment(screenshot: app.screenshot())
+        sel.name = "paywall-lifetime-selected"; sel.lifetime = .keepAlways
+        add(sel)
+    }
+
     // MARK: Plus and legacy tiers
 
     /// A Plus user has every palette and emoji group open, and the sheet says so.

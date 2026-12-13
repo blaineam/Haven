@@ -10,7 +10,9 @@
     },
     "live": {
       "baseUrl": "https://licensed.wemiller.com",
-      "publicKeys": []
+      "publicKeys": [
+        "z9RNhJ6Qevnl3Zp3mw3nLZ-NJtcx1kmNEAU_s5m2PAQ"
+      ]
     }
   },
   "paths": {

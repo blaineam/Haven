@@ -3,7 +3,13 @@
 Status: **design only**. Nothing here is implemented, pushed or submitted. Owner's requirement (relayed from the lead
 chat): *anyone who bought Haven while it was paid is grandfathered into Haven Plus.*
 
-## Who the past buyers are (facts from the repo)
+## CORRECTION (owner, 2026-12-12): paid buyers exist on Apple only
+Haven was never sold on Android or Windows (those stores only ever had it free), so there are **no Play or Microsoft Store buyers**
+and nothing to grandfather there beyond the existing-install marker. Only App Store buyers (iPhone, iPad, Mac) are founders; the
+Apple rule in `PlusTier.swift` (original purchase date before 2026-08-23) covers them. Everything below about Play order numbers and
+Microsoft receipts is superseded and not needed.
+
+## Who the past buyers are (facts from the repo; the Play and Microsoft Store lines are superseded by the correction above)
 - Haven was a **one-time $9.99** purchase (D-series decisions; CHANGELOG "Haven is free"). It went **free on 2026-08-22/23**:
   Google Play and the Microsoft Store were switched to Free on **2026-08-23** (Play's switch is one-way); the App Store
   "followed" (exact date: ask App Store Connect, see "Numbers needed").

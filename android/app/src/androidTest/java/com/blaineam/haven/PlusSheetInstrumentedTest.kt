@@ -58,6 +58,6 @@ class PlusSheetInstrumentedTest {
         val status = if (Entitlement.isGrandfathered) R.string.plus_status_grandfathered else R.string.plus_status_active
         rule.onNodeWithText(res.getString(status)).assertIsDisplayed()
         rule.onNodeWithTag("plus:note").assertIsDisplayed()
-        rule.onNodeWithTag("plus:restore").assertIsDisplayed()
+        rule.onNodeWithTag("plus:restore").assertDoesNotExist()   // no purchase controls, even when entitled
     }
 }

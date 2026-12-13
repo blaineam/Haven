@@ -105,6 +105,21 @@ final class PlusUITests: HavenUITestCase {
         dismissPaywall(app)
     }
 
+    /// App Review screenshot of the purchase sheet (DEBUG price rows, see PlusSheet). Attaches a PNG named `review-plus-sheet`.
+    func testCaptureReviewScreenshots() {
+        let app = launch(tab: "you", env: ["HAVEN_PLUS": "free", "HAVEN_PLUS_SHOT_PRICES": "1"])
+        openSettings(app)
+        let row = element(app, "settings.plus")
+        XCTAssertTrue(scroll(app, to: row, up: false, max: 8) || row.waitForExistence(timeout: 5))
+        row.tap()
+        assertPaywall(app, "review screenshot")
+        XCTAssertTrue(element(app, "PlusBuy.haven.plus.lifetime").waitForExistence(timeout: 10))
+        sleep(1)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "review-plus-sheet"; shot.lifetime = .keepAlways
+        add(shot)
+    }
+
     // MARK: Plus and legacy tiers
 
     /// A Plus user has every palette and emoji group open, and the sheet says so.

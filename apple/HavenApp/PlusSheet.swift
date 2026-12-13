@@ -63,7 +63,19 @@ struct PlusSheet: View {
                     .disabled(store.busy)
                     .accessibilityIdentifier("PlusBuy.\(p.id)")
                 }
-                if store.products.isEmpty {
+                #if DEBUG
+                // App Review screenshots only: the simulator has no StoreKit products, so a UI test pins the two
+                // real price points ($5.99/yr, $14.99 once). DEBUG builds only; never compiled into a release.
+                if store.products.isEmpty, ProcessInfo.processInfo.environment["HAVEN_PLUS_SHOT_PRICES"] == "1" {
+                    ForEach([("haven.plus.yearly", "Yearly", "$5.99"), ("haven.plus.lifetime", "Lifetime", "$14.99")], id: \.0) { row in
+                        HStack { Text(row.1).font(.headline); Spacer(); Text(row.2).font(.headline.monospacedDigit()) }
+                            .padding(.vertical, 8).padding(.horizontal, 4).frame(maxWidth: .infinity)
+                            .foregroundStyle(.white).background(HavenTheme.pink, in: RoundedRectangle(cornerRadius: 10))
+                            .accessibilityIdentifier("PlusBuy.\(row.0)")
+                    }
+                }
+                #endif
+                if store.products.isEmpty && !Self.shotPrices {
                     Text("Prices are not available right now. Check your connection and try again.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
@@ -76,6 +88,15 @@ struct PlusSheet: View {
         }
         .task { await store.loadProducts() }
         .onChange(of: store.entitled) { _, now in if now { dismiss() } }
+    }
+
+    /// DEBUG-only App Review screenshot mode (see the price rows above); always false in release.
+    private static var shotPrices: Bool {
+        #if DEBUG
+        return ProcessInfo.processInfo.environment["HAVEN_PLUS_SHOT_PRICES"] == "1"
+        #else
+        return false
+        #endif
     }
 
     private func title(_ p: Product) -> LocalizedStringKey {

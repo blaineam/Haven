@@ -8,6 +8,7 @@ struct PlusSheet: View {
     @ObservedObject private var store = PlusStore.shared
     @Environment(\.dismiss) private var dismiss
     @State private var selected = PlusProduct.yearly.rawValue
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         #if os(macOS)
@@ -118,7 +119,7 @@ struct PlusSheet: View {
             ? String(localized: "Billed every year")
             : (years.map { String(format: String(localized: "Pays for itself after %@ years of Yearly"), $0) } ?? String(localized: "Pay once, keep it"))
         return Button { withAnimation(HavenTheme.snappy) { selected = plan.kind.rawValue } } label: {
-            HStack(alignment: .center, spacing: 12) {
+            (typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(alignment: .center, spacing: 12))) {
                 Image(systemName: on ? "checkmark.circle.fill" : "circle")
                     .font(.title3)
                     .foregroundStyle(on ? AnyShapeStyle(PlusStyle.gradient) : AnyShapeStyle(.secondary))
@@ -126,7 +127,7 @@ struct PlusSheet: View {
                     Text(plan.kind == .yearly ? "Yearly" : "Lifetime").font(.headline)
                     Text(sub).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer(minLength: 8)
+                if !typeSize.isAccessibilitySize { Spacer(minLength: 8) }
                 Text(plan.price).font(.title2.bold().monospacedDigit())
             }
             .padding(16).frame(maxWidth: .infinity, alignment: .leading)
@@ -197,6 +198,7 @@ private struct PlusCTAStyle: ButtonStyle {
 private struct PlusHero: View {
     let reason: PlusReason
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var scene = 0
     @State private var beat = 0
     private static let palettes = ["ocean", "grape", "rose", "forest", "sky", "ember"].map { HavenPalette.resolve($0) }
@@ -220,7 +222,8 @@ private struct PlusHero: View {
             }
             .padding(18)
         }
-        .frame(height: 150)
+        .frame(minHeight: 150)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: scene)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.5), value: beat)
         .accessibilityHidden(true)
@@ -247,6 +250,7 @@ private struct PlusHero: View {
                 }
             }
             Text("Every emoji").font(.subheadline.weight(.semibold))
+                .opacity(typeSize.isAccessibilitySize ? 0 : 1).frame(height: typeSize.isAccessibilitySize ? 0 : nil)
         }
     }
 
@@ -264,6 +268,7 @@ private struct PlusHero: View {
             }
             .frame(height: 10)
             Text("Longer videos and voice notes").font(.subheadline.weight(.semibold))
+                .opacity(typeSize.isAccessibilitySize ? 0 : 1).frame(height: typeSize.isAccessibilitySize ? 0 : nil)
         }
     }
 
@@ -280,6 +285,7 @@ private struct PlusHero: View {
                 }
             }
             Text("All color palettes").font(.subheadline.weight(.semibold))
+                .opacity(typeSize.isAccessibilitySize ? 0 : 1).frame(height: typeSize.isAccessibilitySize ? 0 : nil)
         }
     }
 }
@@ -289,6 +295,7 @@ private struct PlusHero: View {
 /// Three previews, not bullets. The card for what the person just tried to use carries a ring so the paywall leads in.
 private struct PlusBenefits: View {
     let focus: PlusReason
+    @Environment(\.dynamicTypeSize) private var typeSize
     private let columns = [GridItem(.adaptive(minimum: 300), spacing: 10, alignment: .top)]
 
     var body: some View {
@@ -319,13 +326,14 @@ private struct PlusBenefits: View {
 
     private func card<P: View>(_ r: PlusReason, _ title: LocalizedStringKey, _ detail: LocalizedStringKey,
                                @ViewBuilder preview: () -> P) -> some View {
-        HStack(alignment: .center, spacing: 14) {
-            preview().frame(width: 96, alignment: .leading).accessibilityHidden(true)
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(alignment: .center, spacing: 14))
+        return layout {
+            preview().dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: 96, alignment: .leading).clipped().accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.subheadline.weight(.semibold))
                 Text(detail).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            Spacer(minLength: 0)
+            if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
         }
         .padding(14).frame(maxWidth: .infinity, alignment: .leading)
         .background(.background, in: RoundedRectangle(cornerRadius: 18, style: .continuous))

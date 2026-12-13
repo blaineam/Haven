@@ -995,11 +995,6 @@
     <string name="plus_feature_emoji">Emoji-Gruppen über Smileys &amp; Personen hinaus (kostenpflichtig)</string>
     <string name="plus_feature_media">Videos und Sprachnachrichten bis zu 15 Minuten; kostenlos sind 3 Minuten (kostenpflichtig)</string>
     <string name="plus_feature_palettes">Sechs weitere Farbpaletten (kostenpflichtig)</string>
-    <string name="plus_monthly">Monatlich</string>
-    <string name="plus_yearly">Jährlich</string>
-    <string name="plus_lifetime">Lebenslang (einmalig)</string>
-    <string name="plus_price_unavailable">Nicht verfügbar</string>
-    <string name="plus_restore">Käufe wiederherstellen</string>
     <string name="plus_title">Haven Plus</string>
     <!-- Klipy GIFs (docs/KLIPY-GIFS.md, docs/klipy-gifs.json): optional, tap to load -->
     <string name="klipy_consent_title">GIFs von Klipy laden?</string>

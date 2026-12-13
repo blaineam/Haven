@@ -19,9 +19,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * The Haven Plus paywall on Android: the optional-support note, all three products, Restore and a way out are
- * on the sheet in every state, and a purchase flips the status line. Play Billing itself is not reachable from an
- * emulator without a licensed account, so prices read "Unavailable" here; the sheet must stay usable anyway.
+ * The Haven Plus sheet on Android: this build sells nothing (no Play Billing), so the sheet carries no product rows or
+ * Restore button; the optional-support note and a way out are on it in every state, and an entitled state shows the
+ * status line.
  * The media limits (180 s free, 900 s paid) are covered by PlusPolicyTest.
  */
 @RunWith(AndroidJUnit4::class)
@@ -33,15 +33,15 @@ class PlusSheetInstrumentedTest {
     @Before fun setUp() { Entitlement.init(ctx); Entitlement.setPurchased(false) }
     @After fun tearDown() { Entitlement.setPurchased(false) }
 
-    @Test fun every_paywall_carries_the_optional_note_restore_and_three_products() {
+    @Test fun the_sheet_carries_the_optional_note_and_no_purchase_controls() {
         rule.setContent { PlusSheet(onDismiss = {}) }
         rule.onNodeWithTag("plus:note").assertIsDisplayed()
         val note = res.getString(R.string.plus_support_note)
         assertTrue("the note says Plus is optional", note.contains("optional"))
         rule.onNodeWithText(note).assertIsDisplayed()
-        rule.onNodeWithTag("plus:restore").assertIsDisplayed()
+        rule.onNodeWithTag("plus:restore").assertDoesNotExist()
         for (id in listOf(PlusPolicy.PRODUCT_MONTHLY, PlusPolicy.PRODUCT_YEARLY, PlusPolicy.PRODUCT_LIFETIME)) {
-            rule.onNodeWithTag("plus:$id").assertIsDisplayed()
+            rule.onNodeWithTag("plus:$id").assertDoesNotExist()
         }
     }
 
@@ -52,7 +52,7 @@ class PlusSheetInstrumentedTest {
         assertEquals(1, dismissed)
     }
 
-    @Test fun a_purchase_shows_the_active_or_included_status_and_keeps_the_note() {
+    @Test fun an_entitled_state_shows_the_active_or_included_status_and_keeps_the_note() {
         Entitlement.setPurchased(true)
         rule.setContent { PlusSheet(onDismiss = {}) }
         val status = if (Entitlement.isGrandfathered) R.string.plus_status_grandfathered else R.string.plus_status_active

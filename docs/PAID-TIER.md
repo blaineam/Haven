@@ -22,7 +22,7 @@ limit. Emoji packs and custom emoji are never gated and stay signed and verified
 ## Entitlement (on device, per store, no Haven server)
 - Apple/Mac: StoreKit 2 `Transaction.currentEntitlements` for the three product ids, plus Restore Purchases
   (`AppStore.sync`). Verified JWS only (`.verified`).
-- Android: Play Billing `queryPurchasesAsync` (INAPP lifetime, SUBS monthly/yearly), acknowledge purchases.
+- Android: **no purchase path in this build.** Google Play Billing was removed (owner decision, 2026-12-12): no billing library, no products, no Restore. Android paid unlock is a licence code from the shared Licensing service (web checkout) in direct builds, not yet built; Play-distributed builds keep the free limits and cannot be unlocked.
 - Microsoft Store builds: Store licensing (add-on) on the packaged build. (Not in this branch; needs the Partner Center add-ons.)
 - Direct/Linux/Flatpak builds: no store, so Plus is a signed offline license (Ed25519, public key in the client,
   same `HVN1.<claims>.<sig>` scheme as Enter Space Light) purchased outside the app. The app only verifies.

@@ -10,6 +10,9 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 ## Unreleased
 
 ### Added
+- **Google Play Billing removed from Haven (owner decision 2026-12-12).** The Android app no longer includes the billing library,
+  products, purchase buttons or Restore; the Plus sheet on Android is informational and sells nothing. Play-distributed builds keep
+  the free limits and cannot be unlocked; the full set comes through a licence code from web checkout in direct builds (not built yet).
 - **Klipy GIFs (opt-in, tap to load; Apple first, other platforms follow).** A GIF search backed by Klipy. A picked GIF is sent as a plain
   Klipy link in the message text; the recipient sees a placeholder and the GIF loads from Klipy only when they tap it. The first search
   or tap on a device asks for a one-time consent that says Klipy can see the device's IP address and what it searches for and views
@@ -30,8 +33,8 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   People & Body groups, custom emoji and relay packs stay free), videos and voice notes up to 15 minutes
   (free: 3 minutes), and the six extra colour palettes (Sunset and Neutral stay free). Receiving is never
   gated: a free user sees a 15-minute video, every emoji and every palette their friends use. Monthly,
-  yearly and lifetime. Entitlement is decided on the device from the store (StoreKit 2, Play Billing, or a
-  signed offline license on direct desktop builds), is never sent anywhere and never reaches a relay,
+  yearly and lifetime. Entitlement is decided on the device from the store (StoreKit 2 on Apple, or a
+  signed offline license on direct and desktop builds; Google Play Billing is not used, 2026-12-12), is never sent anywhere and never reaches a relay,
   push call, profile or backup. People who installed before Plus keep everything they have today
   (Apple: verified against the original install; Android and desktop: a local marker). Every paywall
   says plainly that Plus is optional. See `docs/PAID-TIER.md`. New CI guard `Scripts/check-paid-tier.mjs`.

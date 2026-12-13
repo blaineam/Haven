@@ -1030,11 +1030,6 @@ O que já tentei:
     <string name="plus_feature_emoji">Grupos de emojis além de Carinhas e Pessoas (pago)</string>
     <string name="plus_feature_media">Vídeos e mensagens de voz de até 15 minutos; no gratuito são 3 minutos (pago)</string>
     <string name="plus_feature_palettes">Mais seis paletas de cores (pago)</string>
-    <string name="plus_monthly">Mensal</string>
-    <string name="plus_yearly">Anual</string>
-    <string name="plus_lifetime">Vitalício (pagamento único)</string>
-    <string name="plus_price_unavailable">Indisponível</string>
-    <string name="plus_restore">Restaurar compras</string>
     <string name="plus_title">Haven Plus</string>
     <!-- Klipy GIFs (docs/KLIPY-GIFS.md, docs/klipy-gifs.json): optional, tap to load -->
     <string name="klipy_consent_title">Carregar GIFs do Klipy?</string>

@@ -55,6 +55,22 @@ final class PlusTierTests: XCTestCase {
         XCTAssertFalse(PlusTier.grandfathered(originalAppVersion: "garbage", isMac: false), "unparseable is not a free pass")
     }
 
+    func testBoughtWhilePaidByOriginalPurchaseDate() {
+        let day: TimeInterval = 86_400
+        XCTAssertEqual(PlusTier.freeSwitchDate, ISO8601DateFormatter().date(from: "2026-08-23T00:00:00Z"))
+        XCTAssertTrue(PlusTier.boughtWhilePaid(originalPurchaseDate: PlusTier.freeSwitchDate.addingTimeInterval(-1)))
+        XCTAssertTrue(PlusTier.boughtWhilePaid(originalPurchaseDate: PlusTier.freeSwitchDate.addingTimeInterval(-40 * day)))
+        XCTAssertFalse(PlusTier.boughtWhilePaid(originalPurchaseDate: PlusTier.freeSwitchDate), "the switch instant is free")
+        XCTAssertFalse(PlusTier.boughtWhilePaid(originalPurchaseDate: PlusTier.freeSwitchDate.addingTimeInterval(day)))
+        // A buyer who reinstalled long after the switch still has the old ORIGINAL date, whatever build they run now.
+        let bought = PlusTier.freeSwitchDate.addingTimeInterval(-10 * day), fresh = PlusTier.freeSwitchDate.addingTimeInterval(120 * day)
+        XCTAssertTrue(PlusTier.grandfathered(originalPurchaseDate: bought, originalAppVersion: "9999", isMac: false))
+        XCTAssertTrue(PlusTier.grandfathered(originalPurchaseDate: bought, originalAppVersion: "2.9.0", isMac: true))
+        // A free-era installer is still covered by the version rule; a post-Plus install is not.
+        XCTAssertTrue(PlusTier.grandfathered(originalPurchaseDate: fresh, originalAppVersion: "641", isMac: false))
+        XCTAssertFalse(PlusTier.grandfathered(originalPurchaseDate: fresh, originalAppVersion: "9999", isMac: false))
+    }
+
     func testGrandfatherByMacVersion() {
         XCTAssertTrue(PlusTier.grandfathered(originalAppVersion: "2.3.2", isMac: true))
         XCTAssertTrue(PlusTier.grandfathered(originalAppVersion: "1.9.12", isMac: true))

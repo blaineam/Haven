@@ -37,6 +37,21 @@ enum PlusTier {
     static func emojiGroupLocked(_ name: String, entitled: Bool) -> Bool { !entitled && !freeEmojiGroups.contains(name) }
     static func paletteLocked(_ id: String, entitled: Bool) -> Bool { !entitled && !freePalettes.contains(id) }
 
+    /// Haven stopped being a paid download on 2026-08-22 (App Store, per CHANGELOG/D20) and 2026-08-23 (Play, Microsoft
+    /// Store). Anyone whose ORIGINAL purchase predates this bought it while it cost $9.99 and gets Plus for life. The cutoff is
+    /// the later date, so it can only include more people. docs/PAID-TIER-GRANDFATHER.md.
+    static let freeSwitchDate = Date(timeIntervalSince1970: 1_787_443_200)   // 2026-08-23T00:00:00Z
+
+    /// `AppTransaction.originalPurchaseDate` before the free switch: a paying customer. Survives reinstall and a later
+    /// free re-download, because the original purchase date never changes.
+    static func boughtWhilePaid(originalPurchaseDate: Date) -> Bool { originalPurchaseDate < freeSwitchDate }
+
+    /// Grandfathered if they bought while paid, or (the first free-era installers) installed before the first Plus build.
+    static func grandfathered(originalPurchaseDate: Date, originalAppVersion: String, isMac: Bool) -> Bool {
+        boughtWhilePaid(originalPurchaseDate: originalPurchaseDate)
+            || grandfathered(originalAppVersion: originalAppVersion, isMac: isMac)
+    }
+
     /// `AppTransaction.originalAppVersion`: the build number on iOS/tvOS/visionOS, the marketing version on macOS.
     static func grandfathered(originalAppVersion: String, isMac: Bool) -> Bool {
         if isMac { return compareVersions(originalAppVersion, firstPaidMacVersion) < 0 }

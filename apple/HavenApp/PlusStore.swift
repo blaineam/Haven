@@ -82,7 +82,8 @@ final class PlusStore: ObservableObject {
                 #else
                 let isMac = false
                 #endif
-                grand = PlusTier.grandfathered(originalAppVersion: app.originalAppVersion, isMac: isMac)
+                grand = PlusTier.grandfathered(originalPurchaseDate: app.originalPurchaseDate,
+                                               originalAppVersion: app.originalAppVersion, isMac: isMac)
             }
         } catch { failed = true }
         // A transient StoreKit failure must not take Plus away from someone who has it: keep the cache.

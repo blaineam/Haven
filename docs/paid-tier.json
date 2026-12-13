@@ -16,6 +16,7 @@
   "freePalettes": ["sunset", "neutral"],
   "paidPalettes": ["ocean", "forest", "rose", "ember", "sky", "grape"],
   "grandfather": {
+    "freeSwitchDate": "2026-08-23T00:00:00Z",
     "firstPaidTierMarketingVersion": "2.4.0",
     "rule": "An install that existed before the first paid-tier release keeps everything it has today."
   },

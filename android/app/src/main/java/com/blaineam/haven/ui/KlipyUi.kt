@@ -168,6 +168,7 @@ fun KlipySettingsRow() {
 @Composable
 fun KlipySearchEntry(visible: Boolean, onPick: (String) -> Unit, onDismiss: () -> Unit) {
     if (!visible) return
+    if (!com.blaineam.haven.core.Entitlement.canSendGif()) { PlusSheet(onDismiss = onDismiss); return }
     if (!KlipyGifs.isOn) {
         KlipyConsentDialog(onAccept = {}, onDecline = onDismiss)
     } else {

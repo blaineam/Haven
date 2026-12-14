@@ -110,6 +110,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.viewinterop.AndroidView
 import com.blaineam.haven.R
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.Hd
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
@@ -138,6 +139,9 @@ fun CircleScreen(onAddFriend: () -> Unit) {
     var draft by remember { mutableStateOf("") }
     // Staged media for the next post — photos/videos AND a `geo:` location ref (multi-attach, iOS parity).
     val pendingMedia = remember { androidx.compose.runtime.mutableStateListOf<String>() }
+    var showPlusMedia by remember { mutableStateOf(false) }
+    var highQuality by remember { mutableStateOf(false) }   // per post; Plus (direct build) only
+    if (showPlusMedia) PlusSheet(onDismiss = { showPlusMedia = false })
     var pendingMusic by remember { mutableStateOf<uniffi.haven_ffi.TrackRefFfi?>(null) }
     var showMusicDialog by remember { mutableStateOf(false) }
     // Content shared into Haven from another app no longer lands here. It used to silently prefill
@@ -214,7 +218,7 @@ fun CircleScreen(onAddFriend: () -> Unit) {
         HavenNet.post(active, draft.trim(), pendingMedia.toList(), pendingMusic, retentionSecs = disappearSecs,
             onPublished = { com.blaineam.haven.support.RatingManager.maybeAskAfterPublish(context) })
         com.blaineam.haven.core.MultiCircleHint.notePost()
-        draft = ""; pendingMedia.clear(); pendingMusic = null; disappearSecs = null
+        draft = ""; pendingMedia.clear(); pendingMusic = null; disappearSecs = null; highQuality = false
     }
     // Long-press on Post: author the SAME post once per chosen circle (HavenNet.postToCircles). The
     // active circle goes first. Attachments are sealed ONCE for every chosen circle up front, so the one
@@ -228,7 +232,7 @@ fun CircleScreen(onAddFriend: () -> Unit) {
         HavenNet.postToCircles(ids, body, media, music, retentionSecs = secs,
             onPublished = { com.blaineam.haven.support.RatingManager.maybeAskAfterPublish(context) })
         com.blaineam.haven.core.MultiCircleHint.markShown()   // found the gesture — the tip is moot
-        draft = ""; pendingMedia.clear(); pendingMusic = null; disappearSecs = null
+        draft = ""; pendingMedia.clear(); pendingMusic = null; disappearSecs = null; highQuality = false
     }
     var cameraForPost by remember { mutableStateOf(false) }
     val camPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
@@ -245,8 +249,12 @@ fun CircleScreen(onAddFriend: () -> Unit) {
         val cid = HavenNet.activeCircle.value
         // OFF the main thread: this callback arrives on the main looper, and each video here is a
         // full decode→encode→mux. Doing it inline froze the app until Android killed it.
+        // Direct build, free tier: at most 10 per post (adding only; an over-cap draft still sends).
+        val slots = com.blaineam.haven.core.Entitlement.mediaSlotsLeft(
+            com.blaineam.haven.core.MediaVariants.displayRefs(pendingMedia.toList()).size, 0)
+        if (uris.size > slots) showPlusMedia = true
         mediaScope.launch {
-            uris.forEach { uri ->
+            uris.take(slots).forEach { uri ->
                 val refs = com.blaineam.haven.core.MediaProcessing.processing {
                     if (com.blaineam.haven.core.isVideoUri(context, uri)) {
                         // Full poster + optional original companions (iOS prepareVideo parity).
@@ -254,7 +262,10 @@ fun CircleScreen(onAddFriend: () -> Unit) {
                             maxSeconds = com.blaineam.haven.core.PlusPolicy.videoLimitSeconds(com.blaineam.haven.core.Entitlement.tier),
                             onProgress = com.blaineam.haven.core.MediaProcessing::report).mediaRefs
                     } else {
-                        loadAndDownscale(context, uri)?.let { listOf(LocalMedia.store(cid, it)) }
+                        (if (highQuality && com.blaineam.haven.core.Entitlement.canUseHighQuality())
+                            loadAndDownscale(context, uri, maxDim = com.blaineam.haven.core.PlusPolicy.HQ_STILL_LONG_EDGE,
+                                quality = com.blaineam.haven.core.PlusPolicy.HQ_STILL_JPEG_QUALITY)
+                        else loadAndDownscale(context, uri))?.let { listOf(LocalMedia.store(cid, it)) }
                             ?: emptyList()
                     }
                 }
@@ -436,8 +447,17 @@ fun CircleScreen(onAddFriend: () -> Unit) {
                 Box(Modifier.size(40.dp).clip(CircleShape).clickable { openCamera(true) },
                     contentAlignment = Alignment.Center) { Icon(Icons.Filled.PhotoCamera, stringResource(R.string.circle_camera_cd), tint = HavenTheme.pink) }
                 Box(Modifier.size(40.dp).clip(CircleShape).clickable {
-                    picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                    val left = com.blaineam.haven.core.Entitlement.mediaSlotsLeft(
+                        com.blaineam.haven.core.MediaVariants.displayRefs(pendingMedia.toList()).size, 0)
+                    if (left > 0) picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                    else if (com.blaineam.haven.core.Entitlement.gated) showPlusMedia = true
                 }, contentAlignment = Alignment.Center) { Icon(Icons.Filled.AddPhotoAlternate, stringResource(R.string.circle_add_photo_video_cd), tint = HavenTheme.pink) }
+                Box(Modifier.size(40.dp).clip(CircleShape).clickable {
+                    if (com.blaineam.haven.core.Entitlement.canUseHighQuality()) highQuality = !highQuality else showPlusMedia = true
+                }, contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Hd, stringResource(R.string.circle_high_quality_cd),
+                        tint = if (highQuality) HavenTheme.pink else HavenTheme.textSecondary)
+                }
                 Box(Modifier.size(40.dp).clip(CircleShape).clickable { showMusicDialog = true },
                     contentAlignment = Alignment.Center) { Icon(Icons.Filled.MusicNote, stringResource(R.string.circle_add_song_cd), tint = HavenTheme.pink) }
                 Box(Modifier.size(40.dp).clip(CircleShape).clickable { attachLocation() },

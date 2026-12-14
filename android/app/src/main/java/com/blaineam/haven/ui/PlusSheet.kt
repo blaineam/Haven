@@ -101,6 +101,17 @@ fun PlusSheet(onDismiss: () -> Unit) {
                 Spacer(Modifier.height(8.dp))
                 FeatureRow(R.string.plus_feature_emoji) { EmojiPreview() }
                 Spacer(Modifier.height(8.dp))
+                // The 2026-12-13 rules apply only where Plus can be unlocked (direct build). The Play build must not advertise them.
+                if (com.blaineam.haven.core.Entitlement.gated) {
+                    FeatureRow(R.string.plus_feature_content) { EmojiPreview() }
+                    Spacer(Modifier.height(8.dp))
+                    FeatureRow(R.string.plus_feature_post_media) { MediaPreview() }
+                    Spacer(Modifier.height(8.dp))
+                    FeatureRow(R.string.plus_feature_quality) { MediaPreview() }
+                    Spacer(Modifier.height(8.dp))
+                    FeatureRow(R.string.plus_feature_calls) { PalettePreview() }
+                    Spacer(Modifier.height(8.dp))
+                }
                 FeatureRow(R.string.plus_feature_media) { MediaPreview() }
                 Spacer(Modifier.height(8.dp))
                 FeatureRow(R.string.plus_feature_palettes) { PalettePreview() }

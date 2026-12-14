@@ -87,4 +87,41 @@ class PlusPolicyTest {
         assertEquals(Tier.FREE, PlusPolicy.tier(false))
         assertEquals(Tier.PLUS, PlusPolicy.tier(true))
     }
+
+    @Test fun newLimitsMatchSpec() {
+        val l = spec().getJSONObject("limits")
+        assertEquals(l.getInt("freeMediaPerPost"), PlusPolicy.FREE_MEDIA_PER_POST)
+        assertEquals(l.getInt("paidMediaPerPost"), PlusPolicy.PAID_MEDIA_PER_POST)
+        assertEquals(l.getInt("freeCallParticipants"), PlusPolicy.FREE_CALL_PARTICIPANTS)
+        assertEquals(l.getInt("highQualityImageMaxDimension"), PlusPolicy.HQ_STILL_LONG_EDGE)
+    }
+
+    @Test fun mediaPerPostAddingOnlyAndOverCapDraftStillSends() {
+        assertEquals(10, PlusPolicy.mediaPerPostLimit(Tier.FREE, gated = true))
+        assertEquals(30, PlusPolicy.mediaPerPostLimit(Tier.PLUS, gated = true))
+        assertEquals(4, PlusPolicy.mediaSlotsLeft(4, 2, Tier.FREE, gated = true))
+        assertEquals(0, PlusPolicy.mediaSlotsLeft(14, 0, Tier.FREE, gated = true))   // over-cap draft: no more slots, send is never blocked
+    }
+
+    @Test fun playBuildIsNeverGatedByTheNewRules() {
+        assertEquals(30, PlusPolicy.mediaPerPostLimit(Tier.FREE, gated = false))
+        assertTrue(PlusPolicy.customEmojiAllowed(Tier.FREE, usedBefore = false, gated = false))
+        assertTrue(PlusPolicy.gifAllowed(Tier.FREE, usedBefore = false, gated = false))
+        assertTrue(PlusPolicy.highQualityAllowed(Tier.FREE, gated = false))
+        assertTrue(PlusPolicy.sendOriginalAllowed(Tier.FREE, gated = false))
+        assertTrue(PlusPolicy.callSizeAllowed(9, Tier.FREE, gated = false))
+    }
+
+    @Test fun directBuildGatesAndGrandfathersByLocalUse() {
+        assertFalse(PlusPolicy.customEmojiAllowed(Tier.FREE, usedBefore = false, gated = true))
+        assertTrue(PlusPolicy.customEmojiAllowed(Tier.FREE, usedBefore = true, gated = true))
+        assertTrue(PlusPolicy.customEmojiAllowed(Tier.PLUS, usedBefore = false, gated = true))
+        assertFalse(PlusPolicy.gifAllowed(Tier.FREE, usedBefore = false, gated = true))
+        assertTrue(PlusPolicy.gifAllowed(Tier.FREE, usedBefore = true, gated = true))
+        assertFalse(PlusPolicy.highQualityAllowed(Tier.FREE, gated = true))
+        assertFalse(PlusPolicy.sendOriginalAllowed(Tier.FREE, gated = true))
+        assertTrue(PlusPolicy.callSizeAllowed(3, Tier.FREE, gated = true))
+        assertFalse(PlusPolicy.callSizeAllowed(4, Tier.FREE, gated = true))
+        assertTrue(PlusPolicy.callSizeAllowed(12, Tier.PLUS, gated = true))
+    }
 }

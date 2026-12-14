@@ -1048,4 +1048,9 @@
     <string name="klipy_picker_button">GIF search (Klipy)</string>
     <string name="klipy_settings_toggle">Klipy GIFs</string>
     <string name="klipy_settings_footer">Search and load GIFs from Klipy. Klipy sees your IP address and what you search for and view; Haven does not. GIFs only load when you tap them.</string>
+    <string name="plus_feature_content">Sending custom emoji and GIFs (paid; free if you already used them)</string>
+    <string name="plus_feature_post_media">Up to 30 photos and videos per post; free is 10 (paid)</string>
+    <string name="plus_feature_quality">Higher quality photos per post, and sending the original (paid)</string>
+    <string name="plus_feature_calls">Calls with more than 3 people; free is up to 3 (paid)</string>
+    <string name="circle_high_quality_cd">Higher quality photos for this post</string>
 </resources>

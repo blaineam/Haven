@@ -15,6 +15,12 @@ class HavenApplication : Application() {
         // day it first ran (the dated default of the hosted relay's older request signature).
         runCatching { com.blaineam.haven.core.InstallRecord.ensure(this) }
         runCatching { com.blaineam.haven.core.DirectUnlock.init(this) }
+        runCatching { com.blaineam.haven.core.Entitlement.attachUsedBeforeProbe(this) {
+            val me = setOf(runCatching { com.blaineam.haven.core.HavenNet.accountNodeHex }.getOrDefault(""),
+                runCatching { com.blaineam.haven.core.HavenNet.nodeIdHex }.getOrDefault("")).filter { it.isNotEmpty() }.map { it.lowercase() }.toSet()
+            val own = com.blaineam.haven.core.CircleEmojiStore.entries(com.blaineam.haven.core.HavenNet.activeCircle.value).any { it.author.lowercase() in me }
+            Triple(own, com.blaineam.haven.core.MyGifs.list().isNotEmpty(), com.blaineam.haven.core.KlipyGifs.isOn)
+        } }
         runCatching { com.blaineam.haven.core.KlipyGifs.init(this) }   // device-local Klipy consent (backup-excluded prefs)
         com.blaineam.haven.core.QaStats.mark("app_create")   // DEBUG launch timeline
         com.blaineam.haven.core.AnswerToken.init(this)  // per-install, so an earlier process's Answer tap still works

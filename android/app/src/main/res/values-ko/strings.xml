@@ -1007,4 +1007,9 @@
     <string name="klipy_picker_button">GIF 검색(Klipy)</string>
     <string name="klipy_settings_toggle">Klipy GIF</string>
     <string name="klipy_settings_footer">Klipy에서 GIF를 검색하고 불러옵니다. Klipy는 내 IP 주소와 검색하거나 본 내용을 볼 수 있지만 Haven은 볼 수 없습니다. GIF는 탭할 때만 불러옵니다.</string>
+    <string name="plus_feature_content">커스텀 이모지와 GIF 보내기 (유료, 이미 사용했다면 계속 무료)</string>
+    <string name="plus_feature_post_media">게시물당 사진과 동영상 최대 30개, 무료는 10개 (유료)</string>
+    <string name="plus_feature_quality">게시물별 고화질 사진과 원본 보내기 (유료)</string>
+    <string name="plus_feature_calls">3명을 넘는 통화, 무료는 최대 3명 (유료)</string>
+    <string name="circle_high_quality_cd">이 게시물의 사진을 고화질로</string>
 </resources>

@@ -1,5 +1,6 @@
 package com.blaineam.haven.ui
 
+import com.blaineam.haven.core.Entitlement
 import android.graphics.Paint
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -248,6 +249,8 @@ private fun CustomEmojiTab(circleId: String, onPick: (String) -> Unit) {
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { RelayEmojiPacks.refreshIfStale() } }
     val own = CircleEmojiStore.entries(circleId)
     val me = remember { setOf(runCatching { HavenNet.accountNodeHex }.getOrDefault(""), runCatching { HavenNet.nodeIdHex }.getOrDefault("")).filter { it.isNotEmpty() }.map { it.lowercase() } }
+    var showPlusGate by remember { mutableStateOf(false) }
+    if (showPlusGate) PlusSheet(onDismiss = { showPlusGate = false })
     var pending by remember { mutableStateOf<ByteArray?>(null) }
     var pendingName by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<Int?>(null) }
@@ -268,14 +271,14 @@ private fun CustomEmojiTab(circleId: String, onPick: (String) -> Unit) {
         }
         item(key = "add") {
             Box(Modifier.padding(4.dp).size(40.dp).clip(RoundedCornerShape(10.dp)).background(HavenTheme.card)
-                .clickable { pick.launch("image/*") }, contentAlignment = Alignment.Center) {
+                .clickable { if (Entitlement.canSendCustomEmoji()) pick.launch("image/*") else showPlusGate = true }, contentAlignment = Alignment.Center) {
                 Text("+", fontSize = 22.sp, color = HavenTheme.pink)
             }
         }
         items(own, key = { "o:${it.name}" }) { e ->
             var menu by remember { mutableStateOf(false) }
             Box(Modifier.padding(4.dp).clip(RoundedCornerShape(10.dp)).combinedClickable(
-                onClick = { onPick(e.token) },
+                onClick = { if (Entitlement.canSendCustomEmoji()) onPick(e.token) else showPlusGate = true },
                 onLongClick = { if (e.author.lowercase() in me) menu = true },
             ).padding(2.dp)) {
                 CustomEmojiGlyph(circleId, e, 36.dp, interactive = false)
@@ -291,7 +294,7 @@ private fun CustomEmojiTab(circleId: String, onPick: (String) -> Unit) {
                     modifier = Modifier.padding(top = 8.dp, bottom = 2.dp))
             }
             items(pack.entries, key = { "r:${pack.id}:${it.name}" }) { e ->
-                Box(Modifier.padding(4.dp).clip(RoundedCornerShape(10.dp)).clickable { onPick(e.token) }.padding(2.dp)) {
+                Box(Modifier.padding(4.dp).clip(RoundedCornerShape(10.dp)).clickable { if (Entitlement.canSendCustomEmoji()) onPick(e.token) else showPlusGate = true }.padding(2.dp)) {
                     CustomEmojiGlyph(circleId, e, 36.dp, interactive = false)
                 }
             }
@@ -354,6 +357,8 @@ private fun CustomEmojiTab(circleId: String, onPick: (String) -> Unit) {
 private fun MyGifsTab(onGif: (ByteArray) -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
+    var showPlusGate by remember { mutableStateOf(false) }
+    if (showPlusGate) PlusSheet(onDismiss = { showPlusGate = false })
     MyGifs.version.intValue
     val items = MyGifs.list().filter { it.reactionEligible }
     val add = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -375,7 +380,7 @@ private fun MyGifsTab(onGif: (ByteArray) -> Unit) {
             var poster by remember(g.id) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
             LaunchedEffect(g.id) { poster = withContext(Dispatchers.IO) { decodePoster(g.file.readBytes(), 128) } }
             Box(Modifier.padding(4.dp).size(64.dp).clip(RoundedCornerShape(10.dp)).background(HavenTheme.card)
-                .clickable { scope.launch(Dispatchers.IO) { onGif(g.file.readBytes()) } }) {
+                .clickable { if (Entitlement.canSendGif()) scope.launch(Dispatchers.IO) { onGif(g.file.readBytes()) } else showPlusGate = true }) {
                 poster?.let { androidx.compose.foundation.Image(it, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop) }
             }
         }

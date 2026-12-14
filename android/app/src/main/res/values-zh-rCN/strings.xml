@@ -1007,4 +1007,9 @@
     <string name="klipy_picker_button">搜索 GIF（Klipy）</string>
     <string name="klipy_settings_toggle">Klipy GIF</string>
     <string name="klipy_settings_footer">从 Klipy 搜索并加载 GIF。Klipy 能看到你的 IP 地址以及你搜索和查看的内容，Haven 看不到。GIF 只有在你轻点后才会加载。</string>
+    <string name="plus_feature_content">发送自定义表情和 GIF（付费；如果你之前已用过则仍免费）</string>
+    <string name="plus_feature_post_media">每个帖子最多 30 张照片和视频；免费版为 10（付费）</string>
+    <string name="plus_feature_quality">按帖子选择更高画质，并可发送原图（付费）</string>
+    <string name="plus_feature_calls">超过 3 人的通话；免费版最多 3 人（付费）</string>
+    <string name="circle_high_quality_cd">此帖使用更高画质照片</string>
 </resources>

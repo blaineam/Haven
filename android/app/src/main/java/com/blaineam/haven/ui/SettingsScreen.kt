@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.clickable
 import com.blaineam.haven.core.RelayHistoryProgress
+import com.blaineam.haven.core.Entitlement
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -90,6 +91,8 @@ fun SettingsScreen(onBack: () -> Unit) {
     var retention by remember { mutableIntStateOf(profile.retentionDays) }
     var confirmReset by remember { mutableStateOf(false) }
     var showTransfer by remember { mutableStateOf(false) }
+    var showPlusSheet by remember { mutableStateOf(false) }
+    if (showPlusSheet) PlusSheet(onDismiss = { showPlusSheet = false })
     var showRestore by remember { mutableStateOf(false) }
     var report by remember { mutableStateOf<uniffi.haven_ffi.SelfTestReport?>(null) }
     val core = remember { com.blaineam.haven.core.HavenCore.get(context) }
@@ -230,7 +233,10 @@ fun SettingsScreen(onBack: () -> Unit) {
                 SettingSwitch(stringResource(R.string.settings_save_my_posts), profile.saveMyPosts) { profile.saveMyPosts = it }
                 SettingSwitch(stringResource(R.string.settings_save_others_posts), profile.saveOthersPosts) { profile.saveOthersPosts = it }
                 SettingSwitch(stringResource(R.string.settings_auto_optimize_media), profile.autoOptimize) { profile.autoOptimize = it }
-                SettingSwitch(stringResource(R.string.settings_also_send_original), profile.sendOriginal) { profile.sendOriginal = it }
+                SettingSwitch(stringResource(R.string.settings_also_send_original) + if (Entitlement.canSendOriginal()) "" else " 🔒",
+                    profile.sendOriginal && Entitlement.canSendOriginal()) { on ->
+                    if (!on || Entitlement.canSendOriginal()) profile.sendOriginal = on else showPlusSheet = true
+                }
                 SettingSwitch(stringResource(R.string.settings_super_data_saver), profile.superDataSaver) { profile.superDataSaver = it }
                 Spacer(Modifier.height(8.dp))
                 Text(stringResource(R.string.settings_low_data_header), color = HavenTheme.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)

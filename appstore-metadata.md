@@ -26,26 +26,28 @@ Everything you share is end-to-end encrypted with hybrid post-quantum cryptograp
 
 Haven is a stronghold for the people you love. Everything is end-to-end encrypted between your devices, so advertisers, data brokers and even the people who made it have no way into your circle's content.
 
+HAVEN PLUS (OPTIONAL IN-APP PURCHASE)
+Haven is free to use. Haven Plus is an optional upgrade, a yearly subscription or a one-time purchase, with the price shown in the app before you buy. It adds every emoji group, custom emoji and GIF sending, up to 30 photos or videos per post (10 without Plus), higher-quality photos, calls with more than three people, longer video and voice messages, and six more palettes. Everyone can always receive, read and reply. Anyone who bought Haven before it went free keeps Plus for life.
+
+Haven Plus is completely optional. Haven is one of more than 24 apps maintained by one person in his spare time, and they don't earn enough to live on. Your support funds new features and the fixes each new device and software update requires. If you find Haven useful, it is appreciated, and the free app stays free either way.
+
 ## keywords
 private,encrypted,family,friends,circle,secure,messaging,offline,stories,calls,no ads,quantum
 
 ## promotional_text
-New in 2.0: your relay does the heavy lifting for photos and videos, so your phone stays cool — and you always see exactly who a post reaches. Still free.
+Free to use. Haven Plus is an optional in-app purchase: custom emoji and GIFs, 30 photos or videos per post, higher-quality photos and bigger calls.
 
 ## whats_new
-2.3.2 — Stronger privacy protections.
-• Turning off a circle’s lock now asks for Face ID or your passcode, and locked circles stay hidden on Apple Watch.
-• Notifications and calls from people you have blocked or do not know can no longer pose as someone else.
-• Invite links now ask before connecting you.
-• Your circles’ keys and history are now stored encrypted on your device.
-• Safer handling of shared files, links and photos, and stronger relays.
+2.4.0 — Haven Plus, an optional upgrade.
+• Haven Plus (optional in-app purchase) adds custom emoji and GIF sending, 30 photos or videos per post, an opt-in higher-quality mode for photos, calls with more than three people, and more.
+• Haven stays free: everyone can still receive, read, reply, join calls and post up to 10 photos or videos.
+• Anyone who bought Haven before it went free keeps Plus for life.
 
 ## whats_new_macos
-2.3.2 — Stronger privacy protections.
-• Turning off a circle’s lock now asks for Touch ID or your password.
-• Invite links now ask before connecting you.
-• Your circles’ keys and history are now stored encrypted on your device.
-• Safer handling of shared files, links and photos, and stronger relays.
+2.4.0 — Haven Plus, an optional upgrade.
+• Haven Plus (optional in-app purchase) adds custom emoji and GIF sending, 30 photos or videos per post, an opt-in higher-quality mode for photos, calls with more than three people, and more.
+• Haven stays free: everyone can still receive, read, reply, join calls and post up to 10 photos or videos.
+• Anyone who bought Haven before it went free keeps Plus for life.
 
 ## whats_new_windows
 2.3.2 — Stronger privacy protections.
@@ -109,7 +111,7 @@ blaine@wemiller.com
 
 ## availability
 <!-- Store policy — applied by: rocket territories "Haven" --apply   (_shared/rocket/docs/compliance.md)
-     free app, no IAP — stays in the EU as a non-trader; France (ANSSI crypto filing) and China (ICP filing) are out -->
+     free download with optional Plus IAPs — stays in the EU as a non-trader; France (ANSSI crypto filing) and China (ICP filing) are out -->
 exclude: france, china
 new_territories: yes
 

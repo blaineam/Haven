@@ -2034,6 +2034,7 @@ function buildComposer(onPost, placeholder = t("share_something"), opts = {}) {
     if (!hasVideo) { muteVideo = false; muteBtn.textContent = t("mute_video"); muteBtn.classList.remove("primary"); }
   };
   const addAttachment = async (ref, isVideo, isAudio, thumbRef = null) => {
+    if (!mediaSlotsLeft(state.attachments.length)) { plusGate(t("plus_gate_posts", mediaPerPostLimit(), PLUS_PAID_MEDIA_PER_POST)); return; }
     const url = isAudio ? null : await invoke("media_data_url", { circleId, reference: ref }).catch(() => null);
     state.attachments.push({ ref, url, isVideo, isAudio, thumbRef });
     drawPreviews();
@@ -2095,6 +2096,7 @@ function buildComposer(onPost, placeholder = t("share_something"), opts = {}) {
     }
     ta.value = ""; autoGrow();
     state.attachments = [];
+    state.hqNext = false;   // higher quality is per post
     music = null;
     muteVideo = false;
     // Retention is per-message here, matching Apple's composer (its DM sheet is the sticky one).
@@ -2115,6 +2117,11 @@ function buildComposer(onPost, placeholder = t("share_something"), opts = {}) {
   const plus = el("button", { class: "composer-plus", title: t("attach"), "aria-label": t("attach") }, icon("plus"));
   plus.addEventListener("click", () => popMenu(plus, [
     { label: t("photo_or_video"), icon: "photo", on: () => fileInput.click() },
+    { label: state.hqNext && highQualityAllowed() ? t("hq_photos_on") : t("hq_photos") + (highQualityAllowed() ? "" : " 🔒"), icon: "photo", on: () => {
+      if (!highQualityAllowed()) { plusGate(t("plus_gate_hq")); return; }
+      state.hqNext = !state.hqNext;
+      toast(state.hqNext ? t("hq_photos_on") : t("hq_photos_off"));
+    } },
     { label: t("gif_my_gifs"), icon: "play.rectangle", on: () => myGifsPopup(plus, async (u8) => {
       try {
         const r = await invoke("stage_gif", { circleId, dataBase64: bytesToB64(u8) });
@@ -3350,6 +3357,8 @@ async function sanitizeMediaFile(f, isVideo) {
     if (!isVideo) {
       const animated = await animatedPassthrough(f);        // a GIF / animated WebP / APNG goes up unchanged
       if (animated !== undefined) return animated;
+      // Per-post opt-in higher-quality mode (Plus only); otherwise the standard optimized size.
+      if (state.hqNext && highQualityAllowed()) return await imageToJpegBase64(f, PLUS_HQ_STILL_LONG_EDGE, PLUS_HQ_JPEG_QUALITY);
       return await imageToJpegBase64(f);
     }
     const showProgress = !mediaQuiet;
@@ -3368,6 +3377,8 @@ async function sanitizeMediaFile(f, isVideo) {
 
 async function handleFiles(files, after) {
   for (const f of files) {
+    // Adding only: a draft that already holds more than the cap keeps everything and still sends.
+    if (!mediaSlotsLeft(state.attachments.length)) { plusGate(t("plus_gate_posts", mediaPerPostLimit(), PLUS_PAID_MEDIA_PER_POST)); break; }
     const isVideo = f.type.startsWith("video");
     const b64 = await sanitizeMediaFile(f, isVideo);
     if (b64 === null) continue;                    // refused — no ref, no attachment entry
@@ -5017,6 +5028,7 @@ const KlipyGif = {
   async picker(onPick) {
     if (!this.canSearch() || !(await this.consent())) return;
     const key = this.appKeyValue;
+    if (!gifSendAllowed()) { plusGate(t("plus_gate_gif")); return; }
     const input = el("input", { type: "search", class: "klipy-search", placeholder: HavenKlipy.LITERALS.searchPlaceholder, "aria-label": HavenKlipy.LITERALS.searchPlaceholder, autocomplete: "off", spellcheck: "false", maxlength: "200" });
     const grid = el("div", { class: "klipy-grid" });
     const status = el("div", { class: "muted small", style: "text-align:center" });
@@ -5333,7 +5345,7 @@ function emojiPicker(anchor, circleId, target, opts) {
   // -- Custom tab
   const customCell = (entry, circle, own) => {
     const img = emojiImage(entry, circle, "picker");
-    const b = el("button", { class: "emoji-cell custom", title: ":" + entry.name + ":", "aria-label": ":" + entry.name + ":", onclick: () => pick(entry.token) }, img);
+    const b = el("button", { class: "emoji-cell custom", title: ":" + entry.name + ":", "aria-label": ":" + entry.name + ":", onclick: () => { if (!customEmojiSendAllowed()) { plusGate(t("plus_gate_custom")); return; } pick(entry.token); } }, img);
     if (own) b.addEventListener("contextmenu", (ev) => {
       ev.preventDefault();
       popMenu(b, [{ label: t("emoji_remove"), icon: "xmark", danger: true, on: async () => {
@@ -5348,7 +5360,7 @@ function emojiPicker(anchor, circleId, target, opts) {
     const relay = EmojiSets.relay;
     const needle = search.value.trim().toLowerCase();
     const match = (e) => !needle || e.name.includes(needle);
-    const nodes = [el("button", { class: "btn small ghost emoji-add-btn", onclick: () => { closeMenu(); addEmojiDialog(circleId, () => {}); } }, "+ " + t("emoji_add"))];
+    const nodes = [el("button", { class: "btn small ghost emoji-add-btn", onclick: () => { if (!customEmojiSendAllowed()) { plusGate(t("plus_gate_custom")); return; } closeMenu(); addEmojiDialog(circleId, () => {}); } }, "+ " + t("emoji_add"))];
     const mine = set.list.filter(match);
     nodes.push(...section(t("emoji_this_circle"), mine.map((e) => customCell(e, circleId, e.is_me))));
     if (!set.list.length) nodes.push(el("div", { class: "muted small", style: "padding:6px 4px" }, t("emoji_none_yet")));
@@ -5374,6 +5386,7 @@ function emojiPicker(anchor, circleId, target, opts) {
       // Still until you point at it — opening the picker never starts a wall of animation.
       const url = "data:" + g.mime + ";base64," + bytesToB64(g.bytes);
       const b = el("button", { class: "emoji-cell gif", title: "GIF", onclick: async () => {
+        if (!gifSendAllowed()) { plusGate(t("plus_gate_gif")); return; }
         closeMenu();
         try { await invoke("gif_react", { circleId, target, dataBase64: bytesToB64(g.bytes) }); }
         catch (err) { toast(String(err && err.message || err)); }
@@ -5418,6 +5431,7 @@ function emojiPicker(anchor, circleId, target, opts) {
 
 /** "My GIFs" as a popup for a composer: choosing one hands its bytes to `onPick(u8, name)`. */
 async function myGifsPopup(anchor, onPick) {
+  if (!gifSendAllowed()) { plusGate(t("plus_gate_gif")); return; }
   const list = await MyGifs.list();
   if (!list.length) { toast(t("gif_none_yet")); return; }
   popMenu(anchor, list.slice(0, 12).map((g) => ({
@@ -8274,6 +8288,7 @@ async function privacyMediaSheet() {
     const chk = el("input", { type: "checkbox", style: "width:auto" });
     chk.checked = !!on;
     chk.onchange = async () => {
+      if (key === "send_original" && chk.checked && !sendOriginalAllowed()) { chk.checked = false; plusGate(t("plus_gate_original")); return; }
       const body = { notificationDetail: null, superDataSaver: null, sendOriginal: null };
       if (key === "super_data_saver") body.superDataSaver = chk.checked;
       if (key === "send_original") body.sendOriginal = chk.checked;
@@ -8311,7 +8326,7 @@ async function privacyMediaSheet() {
 
   sheet(t("privacy_media"), el("div", { class: "col", style: "gap:10px" },
     el("div", { class: "set-group" },
-      toggle(t("also_send_original"), "send_original", prefs.send_original),
+      toggle(t("also_send_original") + (sendOriginalAllowed() ? "" : " 🔒"), "send_original", prefs.send_original && sendOriginalAllowed()),
       toggle(t("super_data_saver"), "super_data_saver", prefs.super_data_saver)),
     el("div", { class: "set-foot" },
       t("privacy_toggles_foot")),
@@ -9639,6 +9654,7 @@ const invitees = () => [...call.roster].filter((h) => h !== call.me).sort();
 
 async function callStart(others, name, video) {
   if (call.inCall || call.ringing || call.connecting) { others.forEach((o) => call.roster.add(o)); return; }
+  if (!callSizeAllowed(new Set([...others, state.node]).size)) { plusGate(t("plus_gate_call", PLUS_FREE_CALL_PARTICIPANTS)); return; }
   call.me = state.node;
   call.session = `win-${call.me.slice(0, 8)}-${Date.now()}`;
   call.roster = new Set([...others, call.me]);
@@ -9662,6 +9678,7 @@ async function addToCall(others) {
   if (!(call.inCall || call.connecting)) return;
   const fresh = others.filter((o) => o !== call.me && !call.roster.has(o));
   if (!fresh.length) return;
+  if (!callSizeAllowed(call.roster.size + fresh.length)) { plusGate(t("plus_gate_call", PLUS_FREE_CALL_PARTICIPANTS)); return; }
   fresh.forEach((o) => call.roster.add(o));
   await invoke("call_group_invite", { sessionId: call.session, groupName: call.name || "Haven call", roster: [...call.roster], to: invitees() });
   if (call.localStream) fresh.forEach(connectPeerIfNeeded);
@@ -9680,6 +9697,8 @@ function addToCallDialog() {
 }
 
 async function callAccept() {
+  // A free device does not join a call of more than three people; it declines and says why.
+  if (!callSizeAllowed(call.roster.size)) { await callHangup(); plusGate(t("plus_gate_call", PLUS_FREE_CALL_PARTICIPANTS)); return; }
   clearTimeout(call.ringTimer); call.ringTimer = null;
   call.ringing = false; call.inCall = true; qaPushCallState();
   // Stop my OTHER devices ringing before they can join and take the audio. Every device of mine
@@ -10400,6 +10419,25 @@ function splitEmojiGroups(groups) {
   for (const g of groups) (emojiGroupLocked(g[0]) ? locked : open).push(g);
   return { open, locked: locked.map((g) => g[0]) };
 }
+const PLUS_FREE_MEDIA_PER_POST = 10;
+const PLUS_PAID_MEDIA_PER_POST = 30;
+const PLUS_FREE_CALL_PARTICIPANTS = 3;
+const PLUS_HQ_STILL_LONG_EDGE = 3072;
+const PLUS_HQ_JPEG_QUALITY = 0.85;
+// Device-local "used before" flags: decided ONCE from local data when this rule first ships, never from
+// anything a server or a peer says. An install that already used custom emoji or GIFs keeps them free.
+const plusUsed = { emoji: false, gif: false, decided: false };
+/** Photos / videos one post may hold. Applied only when ADDING media; a draft already over it still sends. */
+function mediaPerPostLimit() { return plusEntitled() ? PLUS_PAID_MEDIA_PER_POST : PLUS_FREE_MEDIA_PER_POST; }
+function mediaSlotsLeft(current) { return Math.max(0, mediaPerPostLimit() - Math.max(0, current | 0)); }
+/** A draft over the cap is never blocked from sending (the cap guards adding, not sending). */
+function mediaCountBlocksSend() { return false; }
+function customEmojiSendAllowed() { return plusEntitled() || plusUsed.emoji === true; }
+function gifSendAllowed() { return plusEntitled() || plusUsed.gif === true; }
+function highQualityAllowed() { return plusEntitled(); }
+function sendOriginalAllowed() { return plusEntitled(); }
+/** Free calls hold up to three people on this device; nothing about Plus is ever sent to anyone. */
+function callSizeAllowed(n) { return plusEntitled() || n <= PLUS_FREE_CALL_PARTICIPANTS; }
 // plus-gates:end
 
 function applyPlusStatus(st) {
@@ -10416,6 +10454,30 @@ async function refreshPlus() {
   try { applyPlusStatus(await hostInvoke("plus_status")); } catch (_) {}
   return plusState;
 }
+const PLUS_USED_KEY = "haven-plus-used-before";
+function plusLoadUsed() {
+  try {
+    const o = JSON.parse(personal.getItem(PLUS_USED_KEY) || "null");
+    if (o && o.decided) { plusUsed.emoji = !!o.emoji; plusUsed.gif = !!o.gif; plusUsed.decided = true; }
+  } catch (_) {}
+}
+/** Once, after the engine is up: did this install already author custom emoji or keep GIFs? Local data only. */
+async function plusDecideUsedBefore() {
+  if (plusUsed.decided || HOST_WEB) return;
+  let emoji = false, gif = false;
+  try {
+    const circles = await invoke("circles").catch(() => []);
+    for (const c of circles) {
+      const set = await EmojiSets.load(c.id);
+      if (set.list.some((e) => e.is_me)) { emoji = true; break; }
+    }
+  } catch (_) {}
+  try { gif = (await MyGifs.list()).length > 0 || KlipyGif.enabled(); } catch (_) {}
+  plusUsed.emoji = emoji; plusUsed.gif = gif; plusUsed.decided = true;
+  personal.setItem(PLUS_USED_KEY, JSON.stringify({ emoji, gif, decided: true }));
+}
+/** Say why, and open the Plus sheet from the toast. Used by every sending gate. */
+function plusGate(msg) { toast(msg, plusSheet); }
 const PLUS_ERR_KEYS = { malformed: "plus_err_malformed", signature: "plus_err_signature", product: "plus_err_product", expired: "plus_err_expired" };
 const PLUS_KIND_KEYS = { lifetime: "plus_kind_lifetime", yearly: "plus_kind_yearly", gift: "plus_kind_gift" };
 
@@ -10459,7 +10521,11 @@ function plusSheet() {
     el("ul", { class: "small", style: "margin:0;padding-left:18px" },
       el("li", {}, t("plus_unlock_emoji")),
       el("li", {}, t("plus_unlock_media", PLUS_PAID_MEDIA_SEC / 60, PLUS_FREE_MEDIA_SEC / 60)),
-      el("li", {}, t("plus_unlock_palettes"))),
+      el("li", {}, t("plus_unlock_palettes")),
+      el("li", {}, t("plus_unlock_custom")),
+      el("li", {}, t("plus_unlock_posts", PLUS_PAID_MEDIA_PER_POST, PLUS_FREE_MEDIA_PER_POST)),
+      el("li", {}, t("plus_unlock_hq")),
+      el("li", {}, t("plus_unlock_calls", PLUS_FREE_CALL_PARTICIPANTS))),
     el("div", { class: "muted small" }, t("plus_always_free")),
     status,
     HOST_WEB ? null : el("div", { class: "col", style: "gap:6px" },
@@ -10896,6 +10962,7 @@ function endSplash() { $("#boot-splash")?.remove(); }
 async function boot() {
   initTheme();
   await refreshPlus();
+  plusLoadUsed();
   initPalette();
   // Fresh install → no identity/engine yet. Show the welcome screen and stop before touching any
   // engine command (which would error). onboard_create/onboard_link relaunch into the real app.
@@ -10949,6 +11016,7 @@ async function boot() {
   } catch (e) {
     toast(t("backend_not_ready", e));
   }
+  await plusDecideUsedBefore();   // once, from local data only (custom emoji authored / GIF library / Klipy consent)
   await KlipyGif.loadKey();   // after the identity gate: an engine-free host command, but nothing runs before onboarding
   await Pins.load();   // adopt pins synced from the user's other devices before Messages renders
   await refreshStatus();

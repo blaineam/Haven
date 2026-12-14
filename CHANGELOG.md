@@ -14,6 +14,11 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   `Scripts/verify-web-site.mjs` replaces every `*` in a redirect probe, not just the first. Tooling only; no app change.
 
 ### Added
+- **Haven Plus gates on desktop (owner decisions 2026-12-13).** Custom-emoji sending and GIF sending (My GIFs, Klipy) need Plus unless
+  this install already used them (a local flag decided once from local data); 10 photos or videos per post free, 30 with Plus, counted
+  only when adding, so a draft already over the cap still sends; a per-post opt-in higher-quality photo mode and "Also send original"
+  are Plus only; a free device holds calls of up to three people and declines larger ones, with nothing about Plus sent to anyone.
+  Receiving, seeing and joining stay free. Strings in the six desktop languages; tests added to `ui.test.mjs` and the DOM suites.
 - **Google Play Billing removed from Haven (owner decision 2026-12-12).** The Android app no longer includes the billing library,
   products, purchase buttons or Restore; the Plus sheet on Android is informational and sells nothing. Play-distributed builds keep
   the free limits and cannot be unlocked.

@@ -33,6 +33,7 @@ const hostInvoke = TAURI.core ? TAURI.core.invoke : async () => { throw new Erro
 // that name goes straight to the host from then on.
 const hostOnlyCommands = new Set();
 async function invoke(cmd, args = {}) {
+  plusCheckTypedEmoji(cmd, args);
   if (!hostOnlyCommands.has(cmd)) {
     try {
       return await hostInvoke("engine_invoke", { name: cmd, args });
@@ -10475,6 +10476,20 @@ async function plusDecideUsedBefore() {
   try { gif = (await MyGifs.list()).length > 0 || KlipyGif.enabled(); } catch (_) {}
   plusUsed.emoji = emoji; plusUsed.gif = gif; plusUsed.decided = true;
   personal.setItem(PLUS_USED_KEY, JSON.stringify({ emoji, gif, decided: true }));
+}
+const PLUS_TEXT_SEND_CMDS = new Set(["post", "post_multi", "comment", "comment_media", "edit_post", "send_dm"]);
+/** A custom emoji typed (or autocompleted) into text is a custom-emoji SEND however it got there, so the
+ *  composer paths that bypass the picker (typed `:name:`, edit-post, replies, DMs) hit the same gate. */
+function plusCheckTypedEmoji(cmd, args) {
+  if (!PLUS_TEXT_SEND_CMDS.has(cmd) || customEmojiSendAllowed()) return;
+  const body = args && typeof args.body === "string" ? args.body : "";
+  if (!body.includes(":")) return;
+  const circles = args.circleIds || [args.circleId];
+  const known = new Set();
+  for (const c of circles) for (const e of EmojiSets.names(c)) known.add(e.name);
+  for (const m of body.matchAll(/:([a-z0-9_-]{1,32})(?:#[0-9a-f]{8})?:/g)) {
+    if (known.has(m[1])) { plusGate(t("plus_gate_custom")); throw new Error(t("plus_gate_custom")); }
+  }
 }
 /** Say why, and open the Plus sheet from the toast. Used by every sending gate. */
 function plusGate(msg) { toast(msg, plusSheet); }

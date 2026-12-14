@@ -300,6 +300,22 @@ test('Plus: a free install that never used custom emoji cannot SEND one (toast),
   assert.match(lastCall(app, 'react').args.emoji, /^:(dot|party)#[0-9a-f]{8}:$/, 'with Plus it sends');
 });
 
+test('Plus: a typed :name: in a post, reply, edit or DM is a custom-emoji send and is gated like the picker', async () => {
+  const theirs = { ...STATIC, is_me: false };
+  const { app } = await boot({ state: { feeds: { default: [BO_POST()] } }, be: { circle_emoji: [theirs] } });
+  await app.ev('EmojiSets.load("default")');
+  for (const cmd of ['post', 'comment', 'edit_post', 'send_dm']) {
+    const threw = await app.ev(`invoke(${JSON.stringify(cmd)}, { circleId: "default", target: "bp1", body: "hi :${STATIC.name}:" }).then(() => false, () => true)`);
+    assert.equal(threw, true, cmd + ' is refused for a free install');
+    assert.equal(lastCall(app, cmd), undefined, cmd + ' never reaches the engine');
+  }
+  const plain = await app.ev('invoke("comment", { circleId: "default", target: "bp1", body: "a time of 10:30:00 and :nope:" }).then(() => true, () => false)');
+  assert.equal(plain, true, 'text that merely contains colons is not blocked');
+  await app.ev('plusState.entitled = true');
+  await app.ev(`invoke("comment", { circleId: "default", target: "bp1", body: "hi :${STATIC.name}:" })`);
+  assert.ok(lastCall(app, 'comment'), 'with Plus it sends');
+});
+
 test('Custom tab: an unpinned relay pack is listed with a Trust button, not offered for use', async () => {
   const packs = [{ relay: 'r'.repeat(64), id: '0123456789abcdef', name: 'other', rev: 1, trusted: false, verified: true, rejected: 0,
     emoji: [{ name: 'ship', content_ref: 'f'.repeat(64), animated: false, w: 32, h: 32, bytes: 400, token: ':ship#ffffffff:', image_ok: false }] }];

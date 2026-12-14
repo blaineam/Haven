@@ -202,6 +202,10 @@ struct MediaPicker: NSViewControllerRepresentable {
     /// loads before it dismisses, so the placeholders live only as long as that takes.
     var onSelected: ((Int) -> Void)? = nil
     var onSettled: ((Int) -> Void)? = nil
+    /// Max items this pick may add (the composer's remaining slots under the per-post limit).
+    var limit: Int = 30
+    /// Accepted for parity with iOS; the Mac picker adds photos at full quality already.
+    var highQuality: Bool = false
     @Environment(\.dismiss) private var dismiss
 
     func makeNSViewController(context: Context) -> PHPickerViewController {

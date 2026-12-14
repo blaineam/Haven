@@ -23,12 +23,16 @@ struct MediaPicker: UIViewControllerRepresentable {
     /// How many chosen items each `onPicked` batch settles — equal to the placeholders to retire.
     /// An item that failed to load settles too (with no refs), so the count always reaches zero.
     var onSettled: ((Int) -> Void)? = nil
+    /// Max items this pick may add (the composer's remaining slots under the per-post limit).
+    var limit: Int = 30
+    /// Plus's per-post higher-quality compression mode (photos picked now).
+    var highQuality: Bool = false
     @Environment(\.dismiss) private var dismiss
 
     func makeUIViewController(context: Context) -> PHPickerViewController {
         var config = PHPickerConfiguration()
         config.filter = .any(of: [.images, .videos])
-        config.selectionLimit = 30
+        config.selectionLimit = max(1, limit)
         config.preferredAssetRepresentationMode = .current
         let picker = PHPickerViewController(configuration: config)
         picker.delegate = context.coordinator
@@ -64,7 +68,7 @@ struct MediaPicker: UIViewControllerRepresentable {
             let optimize = CircleSettingsStore.shared.autoOptimize(FeedStore.shared.activeCircleId)
             let batch = Batch(total: total, onPicked: parent.onPicked, onSettled: parent.onSettled)
             for (i, provider) in providers.enumerated() {
-                Coordinator.loadRefs(from: provider, optimize: optimize) { refs in batch.record(i, refs) }
+                Coordinator.loadRefs(from: provider, optimize: optimize, highQuality: parent.highQuality) { refs in batch.record(i, refs) }
             }
             parent.dismiss()
         }
@@ -124,25 +128,25 @@ struct MediaPicker: UIViewControllerRepresentable {
         /// Load one picker item to one or more stored media refs via completion handlers, so the
         /// transfer is initiated synchronously (connection still live) and survives the picker's
         /// dismissal. Videos return a bundle (poster + optimized + optional original).
-        private static func loadRefs(from provider: NSItemProvider, optimize: Bool,
+        private static func loadRefs(from provider: NSItemProvider, optimize: Bool, highQuality: Bool = false,
                                      completion: @escaping ([String]) -> Void) {
             if let type = preferredImageType(provider) {
                 // FILE representation: the bytes stay on disk and ImageIO decodes them straight to the
                 // target size, so a 48 MP frame never has to exist in memory as pixels. The URL is only
                 // valid inside the handler — copy it out first.
                 provider.loadFileRepresentation(forTypeIdentifier: type) { url, _ in
-                    guard let url else { loadImageData(from: provider, optimize: optimize, completion: completion); return }
+                    guard let url else { loadImageData(from: provider, optimize: optimize, highQuality: highQuality, completion: completion); return }
                     let ext = url.pathExtension.isEmpty ? "img" : url.pathExtension
                     let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("pick_\(UUID().uuidString).\(ext)")
                     do { try FileManager.default.copyItem(at: url, to: tmp) } catch {
-                        loadImageData(from: provider, optimize: optimize, completion: completion); return
+                        loadImageData(from: provider, optimize: optimize, highQuality: highQuality, completion: completion); return
                     }
                     decodeQueue.async {
-                        let prepared = MediaStore.prepareImage(fileURL: tmp, optimize: optimize)
+                        let prepared = MediaStore.prepareImage(fileURL: tmp, optimize: optimize, highQuality: highQuality)
                         try? FileManager.default.removeItem(at: tmp)
                         guard let prepared else {
                             HavenLog.sync("picker: ImageIO could not read \(type); falling back to a decoded image")
-                            loadImageData(from: provider, optimize: optimize, completion: completion); return
+                            loadImageData(from: provider, optimize: optimize, highQuality: highQuality, completion: completion); return
                         }
                         DispatchQueue.main.async { completion([MediaStore.shared.adopt(prepared)]) }
                     }
@@ -168,11 +172,11 @@ struct MediaPicker: UIViewControllerRepresentable {
         /// Fallbacks for a provider that won't vend a file: the raw bytes (still prepared off-main,
         /// GPS intact), then — some providers only vend a decoded image — the legacy on-main path
         /// (no GPS available then).
-        private static func loadImageData(from provider: NSItemProvider, optimize: Bool,
+        private static func loadImageData(from provider: NSItemProvider, optimize: Bool, highQuality: Bool = false,
                                           completion: @escaping ([String]) -> Void) {
             provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
                 decodeQueue.async {
-                    if let data, let prepared = MediaStore.prepareImage(data: data, optimize: optimize) {
+                    if let data, let prepared = MediaStore.prepareImage(data: data, optimize: optimize, highQuality: highQuality) {
                         DispatchQueue.main.async { completion([MediaStore.shared.adopt(prepared)]) }
                     } else {
                         provider.loadObject(ofClass: PlatformImage.self) { obj, _ in
@@ -203,7 +207,7 @@ struct MediaPicker: NSViewControllerRepresentable {
     func makeNSViewController(context: Context) -> PHPickerViewController {
         var config = PHPickerConfiguration(photoLibrary: .shared())
         config.filter = .any(of: [.images, .videos])
-        config.selectionLimit = 30
+        config.selectionLimit = max(1, limit)
         config.preferredAssetRepresentationMode = .current
         let picker = PHPickerViewController(configuration: config)
         picker.delegate = context.coordinator

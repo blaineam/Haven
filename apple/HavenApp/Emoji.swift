@@ -227,7 +227,7 @@ struct ReactionPicker: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("This circle").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 LazyVGrid(columns: cols, spacing: 8) {
-                    Button { showAdd = true } label: {
+                    Button { if PlusStore.shared.allowCustomEmoji() { showAdd = true } } label: {
                         Image(systemName: "plus").font(.title2).frame(width: 40, height: 40)
                             .background(Color.secondary.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
@@ -262,7 +262,7 @@ struct ReactionPicker: View {
 
     private func customCell(_ e: EmojiSetEntry) -> some View {
         let mine = e.packId == nil && e.author == FeedStore.shared.myAccountHex
-        return Button { pick(e.token) } label: {
+        return Button { if PlusStore.shared.allowCustomEmoji() { pick(e.token) } } label: {
             CustomEmojiImage(source: custom.source(for: e, circleId: cid), height: 36)
                 .frame(width: 40, height: 40)
         }
@@ -279,6 +279,7 @@ struct ReactionPicker: View {
 
     @ViewBuilder private var gifTab: some View {
         MyGifsPicker(limit: EmojiLimits.reactionBytes) { _, data in
+            guard PlusStore.shared.allowGif() else { return }
             onPickGif?(data)
             dismiss()
         }

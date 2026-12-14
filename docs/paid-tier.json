@@ -2,21 +2,68 @@
   "version": 1,
   "name": "Haven Plus",
   "products": {
-    "yearly":   { "id": "haven.plus.yearly",   "kind": "subscription", "usd": "5.99" },
-    "lifetime": { "id": "haven.plus.lifetime", "kind": "lifetime",     "usd": "14.99" }
+    "yearly": {
+      "id": "haven.plus.yearly",
+      "kind": "subscription",
+      "usd": "5.99"
+    },
+    "lifetime": {
+      "id": "haven.plus.lifetime",
+      "kind": "lifetime",
+      "usd": "14.99"
+    }
   },
   "limits": {
     "freeVideoSeconds": 180,
     "paidVideoSeconds": 900,
     "freeVoiceSeconds": 180,
-    "paidVoiceSeconds": 900
+    "paidVoiceSeconds": 900,
+    "freeMediaPerPost": 10,
+    "paidMediaPerPost": 30,
+    "freeCallParticipants": 3,
+    "highQualityImageMaxDimension": 3072
   },
-  "freeEmojiGroups": ["Smileys & Emotion", "People & Body"],
-  "freePalettes": ["sunset", "neutral"],
-  "paidPalettes": ["ocean", "forest", "rose", "ember", "sky", "grape"],
+  "freeEmojiGroups": [
+    "Smileys & Emotion",
+    "People & Body"
+  ],
+  "freePalettes": [
+    "sunset",
+    "neutral"
+  ],
+  "paidPalettes": [
+    "ocean",
+    "forest",
+    "rose",
+    "ember",
+    "sky",
+    "grape"
+  ],
   "grandfather": {
     "freeSwitchDate": "2026-08-23T00:00:00Z",
-    "rule": "Only an Apple original purchase dated before freeSwitchDate (a buyer from when Haven cost $9.99) gets Plus for life. No install-age rule, no marker on any platform."
+    "rule": "Only an Apple original purchase dated before freeSwitchDate (a buyer from when Haven cost $9.99) gets Plus for life. No install-age rule, no marker on any platform.",
+    "usedBefore": "Custom emoji and GIF sending stay free on an install that had already used them when the rule shipped, recorded once in the local Keychain from local data only. Apple buyers of any Haven Plus product keep them through Plus. Never inferred from server data."
   },
-  "alwaysFree": ["messaging", "receiving everything", "calls", "circles", "file sharing", "default emoji", "default media length", "default theme"]
+  "alwaysFree": [
+    "messaging",
+    "receiving everything",
+    "calls (up to 3 people)",
+    "circles",
+    "file sharing",
+    "default emoji",
+    "default theme",
+    "default media length"
+  ],
+  "plusOnly": [
+    "every emoji group",
+    "sending custom emoji (grandfathered: installs that already used it)",
+    "sending GIFs (grandfathered: installs that already used it)",
+    "up to 30 photos and videos per post (free 10, adding only)",
+    "per-post higher quality photos",
+    "Also send original",
+    "calls with more than 3 people (decided on the device, nothing sent to peers)",
+    "videos and voice notes up to 15 minutes",
+    "six more color palettes",
+    "file sending, once built"
+  ]
 }

@@ -31,6 +31,11 @@ struct PlusSheet: View {
         case .emoji: return "Every emoji group is part of Haven Plus"
         case .mediaLength: return "Videos and voice notes over 3 minutes are part of Haven Plus"
         case .theme: return "More colors are part of Haven Plus"
+        case .customEmoji: return "Sending custom emoji is part of Haven Plus"
+        case .gif: return "Sending GIFs is part of Haven Plus"
+        case .mediaCount: return "Posts with more than 10 photos and videos are part of Haven Plus"
+        case .quality: return "Higher quality photos are part of Haven Plus"
+        case .callSize: return "Calls with more than 3 people are part of Haven Plus"
         }
     }
 
@@ -205,7 +210,12 @@ private struct PlusHero: View {
     private static let emoji = ["🦊", "🌮", "🚀", "🎸", "🪐", "🏔️"]
 
     private var pinned: Int? {
-        switch reason { case .general: return nil; case .emoji: return 0; case .mediaLength: return 1; case .theme: return 2 }
+        switch reason {
+        case .general: return nil
+        case .emoji, .customEmoji, .gif: return 0
+        case .mediaLength, .mediaCount, .quality, .callSize: return 1
+        case .theme: return 2
+        }
     }
     private var tint: Color { HavenPalette.color(Self.palettes[beat % Self.palettes.count].stops[1]) }
     private var tint2: Color { HavenPalette.color(Self.palettes[beat % Self.palettes.count].stops[0]) }
@@ -300,8 +310,17 @@ private struct PlusBenefits: View {
 
     var body: some View {
         LazyVGrid(columns: columns, spacing: 10) {
-            card(.emoji, "Every emoji", "All emoji groups, not just Smileys and People. Custom emoji stay free.") {
+            card(.emoji, "Every emoji, custom emoji and GIFs", "All emoji groups, and sending custom emoji and GIFs. If you already used them, they stay free for you.") {
                 HStack(spacing: 2) { ForEach(["🦊", "🌮", "🚀", "🎸"], id: \.self) { Text($0).font(.body) } }
+            }
+            card(.mediaCount, "More in every post", "Up to 30 photos and videos per post. Free is up to 10.") {
+                HStack(spacing: 3) { ForEach(0..<4, id: \.self) { _ in RoundedRectangle(cornerRadius: 3).fill(PlusStyle.gradient).frame(width: 14, height: 14) } }
+            }
+            card(.quality, "Higher quality photos", "Choose a higher quality for any post, and send the original too.") {
+                Image(systemName: "sparkles").font(.title3).foregroundStyle(PlusStyle.gradient)
+            }
+            card(.callSize, "Bigger group calls", "Calls with more than 3 people. Free calls are up to 3.") {
+                Image(systemName: "person.3.fill").font(.title3).foregroundStyle(PlusStyle.gradient)
             }
             card(.mediaLength, "Longer videos and voice notes", "Up to 15 minutes. Free is up to 3 minutes.") {
                 GeometryReader { g in

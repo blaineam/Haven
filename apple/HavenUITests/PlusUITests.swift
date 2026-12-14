@@ -58,6 +58,18 @@ final class PlusUITests: HavenUITestCase {
         XCTAssertTrue(app.navigationBars["React"].exists, "closing the paywall returns to the picker")
     }
 
+    /// Sending custom emoji is Plus. A fresh free install taps the add button and gets the paywall, not the editor.
+    func testFreeUserCustomEmojiAddOpensPaywall() {
+        let app = launch(env: ["HAVEN_PLUS": "free"])
+        openPicker(app)
+        app.segmentedControls["reaction.tabs"].buttons["Custom"].tap()
+        let add = element(app, "reaction.addEmoji")
+        XCTAssertTrue(add.waitForExistence(timeout: 10), "the Custom tab offers the add button")
+        add.tap()
+        assertPaywall(app, "custom emoji")
+        dismissPaywall(app)
+    }
+
     /// Search never lists a paid glyph for a free user; it says how many more Plus has, and that button opens the paywall.
     func testFreeUserSearchOffersLockedCount() {
         let app = launch(env: ["HAVEN_PLUS": "free"])

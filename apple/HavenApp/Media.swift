@@ -780,19 +780,19 @@ final class MediaStore: ObservableObject {
         let pixelSize: CGSize
     }
 
-    nonisolated static func prepareImage(fileURL: URL, optimize: Bool) -> PreparedImage? {
+    nonisolated static func prepareImage(fileURL: URL, optimize: Bool, highQuality: Bool = false) -> PreparedImage? {
         guard let src = CGImageSourceCreateWithURL(fileURL as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
         else { return nil }
-        return prepareImage(source: src, optimize: optimize)
+        return prepareImage(source: src, optimize: optimize, highQuality: highQuality)
     }
 
-    nonisolated static func prepareImage(data: Data, optimize: Bool) -> PreparedImage? {
+    nonisolated static func prepareImage(data: Data, optimize: Bool, highQuality: Bool = false) -> PreparedImage? {
         guard let src = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary)
         else { return nil }
-        return prepareImage(source: src, optimize: optimize)
+        return prepareImage(source: src, optimize: optimize, highQuality: highQuality)
     }
 
-    nonisolated static func prepareImage(source src: CGImageSource, optimize: Bool) -> PreparedImage? {
+    nonisolated static func prepareImage(source src: CGImageSource, optimize: Bool, highQuality: Bool = false) -> PreparedImage? {
         guard CGImageSourceGetCount(src) > 0 else { return nil }
         let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
         let w = (props?[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue ?? 0
@@ -805,12 +805,14 @@ final class MediaStore: ObservableObject {
         ]
         // Auto-optimize → longest edge at the target. Off → the source's own size (ImageIO needs an
         // explicit ceiling to keep the transform; without one it caps at a small default).
-        let target = Double(MediaOptimizationTarget.imageMaxDimension)
+        // Plus's per-post higher-quality mode raises the optimize target (composer opt-in; never read on receive).
+        let hq = highQuality && PlusTier.highQualityAllowed(entitled: PlusStore.entitledSnapshot)
+        let target = Double(hq ? PlusTier.highQualityImageMaxDimension : MediaOptimizationTarget.imageMaxDimension)
         let ceiling = optimize ? min(longest > 0 ? longest : target, target)
                                : longest
         if ceiling > 0 { opts[kCGImageSourceThumbnailMaxPixelSize] = Int(ceiling.rounded(.up)) }
         guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
-        let quality = optimize ? MediaOptimizationTarget.imageQuality : 0.95
+        let quality = optimize ? (hq ? PlusTier.highQualityImageQuality : MediaOptimizationTarget.imageQuality) : 0.95
         guard let jpeg = encodeJPEG(cg, quality: quality) else { return nil }
         let ref = contentRef(.image, jpeg)
         // Same thresholds as `addImage` — the companions are a property of the stored bytes.
@@ -1163,7 +1165,7 @@ final class MediaStore: ObservableObject {
         // explicitly want the pristine file available). Strip metadata first so GPS never rides
         // along. Skip when the "optimized" ref is already the same bytes (encode failed → passthrough).
         let wantOriginal = alsoOriginal
-            ?? (SettingsStore.shared.sendOriginal || !wantOptimize)
+            ?? ((SettingsStore.shared.sendOriginal && PlusStore.entitledSnapshot) || !wantOptimize)
         var originalRef: String? = nil
         if wantOriginal, !forceOptimize {
             let origScratch = scratchURL("mp4")

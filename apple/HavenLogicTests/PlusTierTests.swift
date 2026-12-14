@@ -17,6 +17,10 @@ final class PlusTierTests: XCTestCase {
         XCTAssertEqual(PlusTier.freeMediaSeconds, limits["freeVoiceSeconds"])
         XCTAssertEqual(PlusTier.paidMediaSeconds, limits["paidVideoSeconds"])
         XCTAssertEqual(PlusTier.paidMediaSeconds, limits["paidVoiceSeconds"])
+        XCTAssertEqual(PlusTier.freeMediaPerPost, Int(try XCTUnwrap(limits["freeMediaPerPost"])))
+        XCTAssertEqual(PlusTier.paidMediaPerPost, Int(try XCTUnwrap(limits["paidMediaPerPost"])))
+        XCTAssertEqual(PlusTier.freeCallParticipants, Int(try XCTUnwrap(limits["freeCallParticipants"])))
+        XCTAssertEqual(Double(PlusTier.highQualityImageMaxDimension), limits["highQualityImageMaxDimension"])
         XCTAssertEqual(PlusTier.freeEmojiGroups, Set(try XCTUnwrap(s["freeEmojiGroups"] as? [String])))
         XCTAssertEqual(PlusTier.freePalettes, Set(try XCTUnwrap(s["freePalettes"] as? [String])))
         let products = try XCTUnwrap(s["products"] as? [String: [String: String]])
@@ -60,5 +64,53 @@ final class PlusTierTests: XCTestCase {
         // Owner decision 2026-12-13: no "installed before Plus" rule. A free-era installer is NOT grandfathered.
         XCTAssertFalse(PlusTier.grandfathered(originalPurchaseDate: fresh))
         XCTAssertFalse(PlusTier.grandfathered(originalPurchaseDate: PlusTier.freeSwitchDate))
+    }
+
+    // MARK: owner decisions 2026-12-13
+
+    func testMediaPerPostLimits() {
+        XCTAssertEqual(PlusTier.mediaPerPostLimit(entitled: false), 10)
+        XCTAssertEqual(PlusTier.mediaPerPostLimit(entitled: true), 30)
+        XCTAssertEqual(PlusTier.mediaSlotsLeft(current: 4, pending: 2, entitled: false), 4)
+        XCTAssertEqual(PlusTier.mediaSlotsLeft(current: 10, pending: 0, entitled: false), 0)
+        XCTAssertEqual(PlusTier.mediaSlotsLeft(current: 29, pending: 0, entitled: true), 1)
+    }
+
+    /// A free draft already over the cap (made before the rule, or while Plus was on) gets no more slots but still sends.
+    func testFreeOverCapDraftStillSends() {
+        XCTAssertEqual(PlusTier.mediaSlotsLeft(current: 14, pending: 0, entitled: false), 0)
+        XCTAssertFalse(PlusTier.mediaCountBlocksSend(count: 14, entitled: false))
+        XCTAssertFalse(PlusTier.mediaCountBlocksSend(count: 30, entitled: false))
+    }
+
+    func testCustomEmojiAndGifGrandfatherByLocalUse() {
+        XCTAssertFalse(PlusTier.customEmojiSendAllowed(entitled: false, usedBefore: false))
+        XCTAssertTrue(PlusTier.customEmojiSendAllowed(entitled: false, usedBefore: true))
+        XCTAssertTrue(PlusTier.customEmojiSendAllowed(entitled: true, usedBefore: false))
+        XCTAssertFalse(PlusTier.gifSendAllowed(entitled: false, usedBefore: false))
+        XCTAssertTrue(PlusTier.gifSendAllowed(entitled: false, usedBefore: true))
+        XCTAssertTrue(PlusTier.gifSendAllowed(entitled: true, usedBefore: false))
+        let fresh = PlusTier.usedBeforeDecision(hasOwnCustomEmoji: false, hasGifLibrary: false, klipyAccepted: false)
+        XCTAssertFalse(fresh.customEmoji); XCTAssertFalse(fresh.gif)
+        let emojiUser = PlusTier.usedBeforeDecision(hasOwnCustomEmoji: true, hasGifLibrary: false, klipyAccepted: false)
+        XCTAssertTrue(emojiUser.customEmoji); XCTAssertFalse(emojiUser.gif)
+        let gifUser = PlusTier.usedBeforeDecision(hasOwnCustomEmoji: false, hasGifLibrary: false, klipyAccepted: true)
+        XCTAssertFalse(gifUser.customEmoji); XCTAssertTrue(gifUser.gif)
+    }
+
+    func testQualityAndOriginalArePlusOnly() {
+        XCTAssertFalse(PlusTier.highQualityAllowed(entitled: false))
+        XCTAssertTrue(PlusTier.highQualityAllowed(entitled: true))
+        XCTAssertFalse(PlusTier.sendOriginalAllowed(entitled: false))
+        XCTAssertTrue(PlusTier.sendOriginalAllowed(entitled: true))
+        XCTAssertGreaterThan(PlusTier.highQualityImageMaxDimension, MediaOptimizationTarget.imageMaxDimension)
+        XCTAssertGreaterThan(PlusTier.highQualityImageQuality, MediaOptimizationTarget.imageQuality)
+    }
+
+    /// Local-only: the cap depends on the participant count and MY tier; nothing about anyone's tier is an input.
+    func testCallCapIsLocalOnly() {
+        XCTAssertTrue(PlusTier.callSizeAllowed(participants: 3, entitled: false))
+        XCTAssertFalse(PlusTier.callSizeAllowed(participants: 4, entitled: false))
+        XCTAssertTrue(PlusTier.callSizeAllowed(participants: 12, entitled: true))
     }
 }

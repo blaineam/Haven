@@ -17,6 +17,15 @@ final class PlusStore: ObservableObject {
     @Published private(set) var busy = false
     @Published private(set) var message: String?
 
+    /// Thread-safe copy of `entitled` for media code that runs off the main actor (picker decode queue, export).
+    /// Set only by this store; read only by composer-side gates, never by receive/decode/wire code.
+    nonisolated(unsafe) private static var snapshot = false
+    nonisolated static var entitledSnapshot: Bool { snapshot }
+
+    /// Local "this install had already used it when the rule shipped" flags (this-device Keychain, never synced).
+    @Published private(set) var usedCustomEmoji = false
+    @Published private(set) var usedGif = false
+
     private var updates: Task<Void, Never>?
 
     #if DEBUG
@@ -28,9 +37,16 @@ final class PlusStore: ObservableObject {
     #endif
 
     private init() {
+        // Local data only (never server data): did this install already author custom emoji, keep GIFs, or accept Klipy?
+        usedBeforeProbe = {
+            let me = FeedStore.shared.myAccountHex
+            let own = CustomEmojiStore.shared.circleSets.values.contains { $0.contains { $0.author == me } }
+            return (own, !MyGifsStore.shared.items.isEmpty, KlipyStore.shared.accepted)
+        }
         #if DEBUG
         if let tier = Self.pinned {
             isPlus = tier == "plus"; legacy = tier == "legacy"
+            Self.snapshot = isPlus || legacy
             return
         }
         #endif
@@ -41,12 +57,57 @@ final class PlusStore: ObservableObject {
         Task {
             let cached = await Task.detached { Self.readCache() }.value
             if !self.isPlus { self.isPlus = cached }
+            self.usedCustomEmoji = await Task.detached { Self.readFlag("haven.plus.usedEmoji") }.value
+            self.usedGif = await Task.detached { Self.readFlag("haven.plus.usedGif") }.value
+            self.usedDecided = await Task.detached { Self.readFlag("haven.plus.usedDecided") }.value
+            self.syncSnapshot()
             await self.refresh(); await self.loadProducts()
         }
     }
 
     /// The composer-side gate. Everything that asks "may I send / pick this" goes through here.
     var entitled: Bool { isPlus || legacy }
+
+    private func syncSnapshot() { Self.snapshot = entitled }
+
+    /// Gates (composer side only). Each returns true when the action may go ahead; otherwise it opens the paywall.
+    func allowCustomEmoji() -> Bool {
+        ensureUsedDecided()
+        if PlusTier.customEmojiSendAllowed(entitled: entitled, usedBefore: usedCustomEmoji) { return true }
+        present(.customEmoji); return false
+    }
+    func allowGif() -> Bool {
+        ensureUsedDecided()
+        if PlusTier.gifSendAllowed(entitled: entitled, usedBefore: usedGif) { return true }
+        present(.gif); return false
+    }
+    func allowHighQuality() -> Bool {
+        if PlusTier.highQualityAllowed(entitled: entitled) { return true }
+        present(.quality); return false
+    }
+    /// Slots left for ADDING media to a post; 0 opens the paywall (only when the person tried to add).
+    func mediaSlots(current: Int, pending: Int) -> Int {
+        PlusTier.mediaSlotsLeft(current: current, pending: pending, entitled: entitled)
+    }
+
+    /// Reads the local stores (custom emoji authored by this install, the GIF library, Klipy consent). Set once at launch.
+    var usedBeforeProbe: (() -> (hasOwnCustomEmoji: Bool, hasGifLibrary: Bool, klipyAccepted: Bool))?
+    private var usedDecided = false
+
+    /// The first time a gate is asked (stores are loaded by then), decide from local data only whether this install had
+    /// already used custom-emoji or GIF sending, and remember it. Never re-decided, so a later purchase or removal cannot change it.
+    private func ensureUsedDecided() {
+        guard !usedDecided, let probe = usedBeforeProbe else { return }
+        usedDecided = true
+        let p = probe()
+        let d = PlusTier.usedBeforeDecision(hasOwnCustomEmoji: p.hasOwnCustomEmoji, hasGifLibrary: p.hasGifLibrary, klipyAccepted: p.klipyAccepted)
+        usedCustomEmoji = d.customEmoji; usedGif = d.gif
+        Task.detached {
+            Self.writeFlag("haven.plus.usedEmoji", d.customEmoji)
+            Self.writeFlag("haven.plus.usedGif", d.gif)
+            Self.writeFlag("haven.plus.usedDecided", true)
+        }
+    }
 
     func present(_ reason: PlusReason) { paywall = reason }
 
@@ -84,6 +145,7 @@ final class PlusStore: ObservableObject {
         if failed && !found { return }
         isPlus = found
         legacy = grand
+        syncSnapshot()
         Task.detached { Self.writeCache(found) }
     }
 
@@ -131,6 +193,21 @@ final class PlusStore: ObservableObject {
         var out: CFTypeRef?
         guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return false }
         return d == Data("1".utf8)
+    }
+    nonisolated private static func readFlag(_ account: String) -> Bool {
+        var q = query(account); q[kSecReturnData as String] = true
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return false }
+        return d == Data("1".utf8)
+    }
+    nonisolated private static func writeFlag(_ account: String, _ on: Bool) {
+        SecItemDelete(query(account) as CFDictionary)
+        guard on || account == "haven.plus.usedDecided" else { return }
+        var q = query(account)
+        q[kSecValueData as String] = Data("1".utf8)
+        q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        q[kSecAttrSynchronizable as String] = false
+        SecItemAdd(q as CFDictionary, nil)
     }
     nonisolated private static func writeCache(_ on: Bool) {
         SecItemDelete(query("haven.plus.entitled") as CFDictionary)

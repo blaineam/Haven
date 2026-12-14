@@ -124,7 +124,7 @@ export async function verify(dir, base, { log = console.log } = {}) {
   // 4. redirects
   if (existsSync(join(dir, "_redirects"))) {
     for (const r of parseRedirects(readFileSync(join(dir, "_redirects"), "utf8"))) {
-      const probe = r.from.replace("*", "verify-probe");
+      const probe = r.from.replace(/\*/g, "verify-probe");
       const res = await fetchNoRedirect(probe.replace(/^\//, ""));
       const target = new URL(r.to.replace(":splat", "verify-probe"), root).href;
       const got = res.headers.get("location") ? new URL(res.headers.get("location"), root).href : null;

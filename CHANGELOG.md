@@ -9,6 +9,10 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Security
+- CodeQL cleanups in repo scripts: the npx-pin check regex in `Scripts/check-floating-installs.rb` no longer backtracks super-linearly, and
+  `Scripts/verify-web-site.mjs` replaces every `*` in a redirect probe, not just the first. Tooling only; no app change.
+
 ### Added
 - **Google Play Billing removed from Haven (owner decision 2026-12-12).** The Android app no longer includes the billing library,
   products, purchase buttons or Restore; the Plus sheet on Android is informational and sells nothing. Play-distributed builds keep

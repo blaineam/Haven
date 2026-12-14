@@ -995,6 +995,7 @@ Tout ce que vous publiez est chiffré de bout en bout pour votre cercle.</string
     <string name="plus_feature_emoji">Groupes d\'émojis au-delà de Smileys et Personnes (payant)</string>
     <string name="plus_feature_media">Vidéos et messages vocaux jusqu\'à 15 minutes ; la version gratuite offre 3 minutes (payant)</string>
     <string name="plus_feature_palettes">Six palettes de couleurs de plus (payant)</string>
+    <string name="plus_headline">Faites de chaque message le vôtre</string>
     <string name="plus_title">Haven Plus</string>
     <!-- Klipy GIFs (docs/KLIPY-GIFS.md, docs/klipy-gifs.json): optional, tap to load -->
     <string name="klipy_consent_title">Charger les GIF depuis Klipy ?</string>

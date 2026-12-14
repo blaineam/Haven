@@ -994,6 +994,7 @@
     <string name="plus_feature_emoji">Gruppi di emoji oltre Faccine e Persone (a pagamento)</string>
     <string name="plus_feature_media">Video e messaggi vocali fino a 15 minuti; nella versione gratuita sono 3 minuti (a pagamento)</string>
     <string name="plus_feature_palettes">Sei palette di colori in più (a pagamento)</string>
+    <string name="plus_headline">Rendi ogni messaggio tuo</string>
     <string name="plus_title">Haven Plus</string>
     <!-- Klipy GIFs (docs/KLIPY-GIFS.md, docs/klipy-gifs.json): optional, tap to load -->
     <string name="klipy_consent_title">Caricare le GIF da Klipy?</string>

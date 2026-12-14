@@ -1035,6 +1035,7 @@
     <string name="plus_feature_emoji">Emoji groups beyond Smileys &amp; People (paid)</string>
     <string name="plus_feature_media">Videos and voice notes up to 15 minutes; free is 3 minutes (paid)</string>
     <string name="plus_feature_palettes">Six more color palettes (paid)</string>
+    <string name="plus_headline">Make every message yours</string>
     <string name="plus_title">Haven Plus</string>
     <!-- Klipy GIFs (docs/KLIPY-GIFS.md, docs/klipy-gifs.json): optional, tap to load -->
     <string name="klipy_consent_title">Load GIFs from Klipy?</string>

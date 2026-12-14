@@ -994,6 +994,7 @@
     <string name="plus_feature_emoji">스마일리 및 사람 외의 이모지 그룹(유료)</string>
     <string name="plus_feature_media">최대 15분 동영상 및 음성 메시지, 무료는 3분(유료)</string>
     <string name="plus_feature_palettes">컬러 팔레트 6개 추가(유료)</string>
+    <string name="plus_headline">모든 메시지를 나답게</string>
     <string name="plus_title">Haven Plus</string>
     <!-- Klipy GIFs (docs/KLIPY-GIFS.md, docs/klipy-gifs.json): optional, tap to load -->
     <string name="klipy_consent_title">Klipy에서 GIF를 불러올까요?</string>

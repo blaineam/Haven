@@ -1000,6 +1000,7 @@ Se configura para arrancar en cada reinicio y luego muestra un id de nodo. Añá
     <string name="plus_feature_emoji">Grupos de emojis más allá de Caras y Personas (de pago)</string>
     <string name="plus_feature_media">Vídeos y notas de voz de hasta 15 minutos; en la versión gratuita son 3 minutos (de pago)</string>
     <string name="plus_feature_palettes">Seis paletas de color más (de pago)</string>
+    <string name="plus_headline">Haz tuyo cada mensaje</string>
     <string name="plus_title">Haven Plus</string>
     <!-- Klipy GIFs (docs/KLIPY-GIFS.md, docs/klipy-gifs.json): optional, tap to load -->
     <string name="klipy_consent_title">¿Cargar GIF de Klipy?</string>

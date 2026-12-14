@@ -994,6 +994,7 @@
     <string name="plus_feature_emoji">スマイリーと人以外の絵文字グループ(有料)</string>
     <string name="plus_feature_media">最長15分の動画とボイスメモ(無料は3分)(有料)</string>
     <string name="plus_feature_palettes">さらに6つのカラーパレット(有料)</string>
+    <string name="plus_headline">すべてのメッセージを自分らしく</string>
     <string name="plus_title">Haven Plus</string>
     <!-- Klipy GIFs (docs/KLIPY-GIFS.md, docs/klipy-gifs.json): optional, tap to load -->
     <string name="klipy_consent_title">KlipyからGIFを読み込みますか？</string>

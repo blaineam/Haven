@@ -994,6 +994,7 @@
     <string name="plus_feature_emoji">表情与人物之外的更多表情符号分组(付费)</string>
     <string name="plus_feature_media">最长 15 分钟的视频和语音留言;免费为 3 分钟(付费)</string>
     <string name="plus_feature_palettes">另外六种配色方案(付费)</string>
+    <string name="plus_headline">让每条消息都与众不同</string>
     <string name="plus_title">Haven Plus</string>
     <!-- Klipy GIFs (docs/KLIPY-GIFS.md, docs/klipy-gifs.json): optional, tap to load -->
     <string name="klipy_consent_title">从 Klipy 加载 GIF？</string>

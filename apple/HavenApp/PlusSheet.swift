@@ -59,6 +59,12 @@ struct PlusSheet: View {
                 .accessibilityIdentifier("PlusSupportNote")
             Button("Restore Purchases") { Task { await store.restore() } }
                 .disabled(store.busy).accessibilityIdentifier("PlusRestore")
+            // Guideline 3.1.2: a subscription paywall links the Terms of Use (Apple's standard EULA) and the Privacy Policy.
+            HStack(spacing: 16) {
+                Link("Terms of Use", destination: TermsPolicy.eulaURL).accessibilityIdentifier("PlusTerms")
+                Link("Privacy Policy", destination: TermsPolicy.privacyPolicyURL).accessibilityIdentifier("PlusPrivacy")
+            }
+            .font(.footnote)
             if let m = store.message { Text(LocalizedStringKey(m)).font(.footnote).foregroundStyle(.secondary) }
         }
         .task { await store.loadProducts() }

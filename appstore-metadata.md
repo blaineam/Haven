@@ -31,6 +31,9 @@ Haven is free to use. Haven Plus is an optional upgrade, a yearly subscription o
 
 Haven Plus is completely optional. Haven is one of more than 24 apps maintained by one person in his spare time, and they don't earn enough to live on. Your support funds new features and the fixes each new device and software update requires. If you find Haven useful, it is appreciated, and the free app stays free either way.
 
+Terms of Use: https://www.apple.com/legal/internet-services/itunes/dev/stdeula/
+Privacy Policy: https://wemiller.com/privacy/
+
 ## keywords
 private,encrypted,family,friends,circle,secure,messaging,offline,stories,calls,no ads,quantum
 

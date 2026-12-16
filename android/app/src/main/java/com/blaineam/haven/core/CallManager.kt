@@ -353,6 +353,17 @@ object CallManager {
             .setVideoEncoderFactory(LoggingEncoderFactory(
                 DefaultVideoEncoderFactory(eglBase.eglBaseContext, true, true)))
             .setVideoDecoderFactory(DefaultVideoDecoderFactory(eglBase.eglBaseContext))
+            // Echo on speaker: the default audio module trusts each phone's built-in (hardware) echo
+            // canceller, and on many Android devices that one is weak or absent on the loudspeaker,
+            // so the far end hears itself. Force libwebrtc's own AEC3 + noise suppression instead —
+            // the same canceller the iOS side runs — and keep the VOICE_COMMUNICATION source so the
+            // platform does not also double-process the signal.
+            .setAudioDeviceModule(
+                org.webrtc.audio.JavaAudioDeviceModule.builder(appContext)
+                    .setUseHardwareAcousticEchoCanceler(false)
+                    .setUseHardwareNoiseSuppressor(false)
+                    .setAudioSource(android.media.MediaRecorder.AudioSource.VOICE_COMMUNICATION)
+                    .createAudioDeviceModule())
             .createPeerConnectionFactory().also { factory = it }
 
     // ---- Sealed + signed call signaling (audit R1) ----

@@ -67,11 +67,11 @@ on:
       # version to a different track, or a staged rollout. The DEFAULT is `internal`, so a manual
       # run you forget to configure can't publish anything publicly.
       play_track:
-        description: "Google Play track (auto = let the tag decide: plain tag → production, rc → internal)"
+        description: "Google Play track for this manual run (default internal; auto = ref decides: plain tag → production, rc → internal)"
         required: false
-        default: auto
+        default: internal
         type: choice
-        options: [auto, internal, alpha, beta, production]
+        options: [internal, alpha, beta, production, auto]
       play_rollout:
         description: "Staged-rollout fraction 0.0-1.0 for a partial release (blank/1.0 = full). Only for alpha/beta/production."
         required: false

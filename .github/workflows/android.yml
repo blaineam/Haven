@@ -551,7 +551,7 @@ jobs:
             --mapping android/app/build/outputs/mapping/release/mapping.txt
             --track "$TRACK"
             --release_status "$STATUS"
-            --release_name "$RELEASE_NAME"
+            --version_name "$RELEASE_NAME"
             --metadata_path "$RUNNER_TEMP/play-metadata"
             --skip_upload_apk true
             --changes_not_sent_for_review false

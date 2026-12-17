@@ -28,6 +28,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SHARED = process.env.SOREN_SHARED || join(ROOT, '../_shared');
 import { connect } from 'node:net';
 import { forwardOverSsh } from './lib/tcp-over-ssh.mjs';
+import { mintTurnCredentials } from './lib/turn-creds.mjs';
 const { acquireLock, ensureHostStartingVm, resolveVmConfig, sshBaseArgs, target } = await import(join(SHARED, 'soren/lib/vm.mjs'));
 const log = (m) => console.log(`[e2e-vm] ${m}`);
 const ANDROID = process.env.E2E_ANDROID !== '0';
@@ -40,6 +41,20 @@ function remoteEmulatorHost() {
 const EMU_DOCKER = process.env.E2E_ANDROID === '0' ? '' : remoteEmulatorHost();
 // Console port N, adb N+1. Remote: 5584 (adb only scans 5555-5585; 5580 was taken on the NAS and adb
 // then reports "offline"). Local: 5580, clear of other sessions' emulators.
+// A TURN server both the emulator (on the Docker host) and the guest can reach: WebRTC media is UDP and the
+// only other path between them is the TCP tunnel. `turnUrl` in ~/.soren/vm.json (or E2E_TURN_URL) names it and
+// ~/.soren/turn-qa-secret holds its secret. The credentials are minted here, time-limited, so the secret itself
+// never enters the guest; the screenshare step hands them to both clients (docs/QA.md, "TURN for calls").
+function turnEnv() {
+  let url = process.env.E2E_TURN_URL || '';
+  if (!url) { try { url = JSON.parse(readFileSync(join(homedir(), '.soren/vm.json'), 'utf8')).turnUrl || ''; } catch { /* none */ } }
+  if (!url || process.env.E2E_TURN === '0') return {};
+  let secret = '';
+  try { secret = readFileSync(process.env.E2E_TURN_SECRET_FILE || join(homedir(), '.soren/turn-qa-secret'), 'utf8').trim(); } catch { /* none */ }
+  if (!secret) { log(`TURN ${url} named but no secret file — screenshare will run without it`); return {}; }
+  const c = mintTurnCredentials(secret, { ttlSecs: 24 * 3600 });
+  return { E2E_TURN_URL: url, E2E_TURN_USER: c.user, E2E_TURN_PASS: c.pass };
+}
 const EMU_PORT = Number(process.env.E2E_EMU_PORT) || (EMU_DOCKER ? 5584 : 5580);
 const EMU_SCRIPT = join(SHARED, 'hank/docker/android-emulator/emulator.sh');
 const SERIAL = `emulator-${EMU_PORT}`;
@@ -401,6 +416,7 @@ async function main() {
     // across runs, so that topology gets its own bound (~1.25x the worst measurement). A value given
     // in E2E_BUDGET_LAUNCH_ANDROID still wins, and a native emulator keeps the 8 s.
     ...(EMU_DOCKER && !process.env.E2E_BUDGET_LAUNCH_ANDROID ? { E2E_BUDGET_LAUNCH_ANDROID: '22000' } : {}),
+    ...(EMU_DOCKER ? turnEnv() : {}),
     E2E_PREBUILT: '1',
     E2E_ANDROID_HOST_ALIAS: '0',
     E2E_EMU_MAX_UPTIME_S: '0',        // the guest cannot reboot the host's emulator; it is cold-booted here

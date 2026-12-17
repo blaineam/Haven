@@ -1411,7 +1411,21 @@ async function main() {
   const androidAlive = () => adbText(['shell', 'pidof', AND_PKG]).trim().length > 0;
   const androidPid = () => adbText(['shell', 'pidof', AND_PKG]).trim();
 
+  // With a TURN server named (the guest run, emulator on the Docker host) both ends of the call use it: it is the
+  // only UDP path between them (docs/QA.md, "TURN for calls"). Cleared again so no other step sees it.
   async function stepScreenShare() {
+    const turn = process.env.E2E_TURN_URL
+      ? { urls: [process.env.E2E_TURN_URL], user: process.env.E2E_TURN_USER || '', pass: process.env.E2E_TURN_PASS || '' } : null;
+    const ends = [devices.android, devices.stub].filter(Boolean);
+    if (turn) {
+      await Promise.all(ends.map((d) => op(d, { op: 'ice_override', ...turn }, 1500)));
+      log(`screenshare: call ICE pointed at ${turn.urls[0]}`);
+    }
+    try { await stepScreenShareCall(); }
+    finally { if (turn) await Promise.all(ends.map((d) => op(d, { op: 'ice_override', urls: [] }, 1500))); }
+  }
+
+  async function stepScreenShareCall() {
     const and = devices.android, stub = devices.stub;
     if (!and || !B) { score('screenshare (needs the android leg and B)', false, !and ? 'no android device' : 'B unknown'); return; }
     shOk('adb', ['shell', 'appops', 'set', AND_PKG, 'PROJECT_MEDIA', 'default']);   // real consent only

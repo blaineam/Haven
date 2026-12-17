@@ -14,6 +14,7 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - **Android:** when a photo gets no AVIF preview, the log now says why (the encoder's exception, the smallest size reached, the device ABIs) instead of a bare "no preview".
 
 ### QA
+- **The Docker-host emulator's screenshare steps get a UDP route.** A second, isolated `haven-relay` container on the Docker host (UDP 3479 only; the production relay is untouched) is the TURN server both the emulator and the QA guest can reach. The harness mints time-limited credentials on the host (`Scripts/lib/turn-creds.mjs`, format pinned against `haven_net::mint_credentials` in both languages), and the `screenshare` step points both clients' call ICE at it through a new DEBUG `ice_override` qa op (iOS/Mac and Android) and clears it after. See [`docs/QA.md`](docs/QA.md).
 - The guest e2e gives the Android launch step a 22 s bound when the emulator runs on the Docker host (software-drawn, 10.6-17.6 s measured) and keeps 8 s for a native emulator; `E2E_BUDGET_LAUNCH_ANDROID` still overrides. The three Android-authored satellite preview checks are SKIPPED, with the encoder's own log line as the reason, on an x86_64 emulator (the AV1 encoder is arm64/armv7 only).
 
 ### Security

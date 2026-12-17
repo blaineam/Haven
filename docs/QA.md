@@ -258,7 +258,9 @@ copy is re-signed ad hoc without the entitlements that need a provisioning profi
 rebooted at the start of every run: a run with the simulator can leave its virtual sound device stuck.
 The guest's QA simulator is erased too, because reinstalling the app there did not remove its old relays.
 
-**Android launch budget.** `E2E_BUDGET_LAUNCH_ANDROID` is 8 s for an emulator drawn by hardware on this Mac. With a Docker-host emulator (`emulatorDocker`) the guest runner defaults it to 16 s: that container draws every frame in software and measures a steady 10.6-13.2 s. An explicit value wins.
+**Android launch budget.** `E2E_BUDGET_LAUNCH_ANDROID` is 8 s for an emulator drawn by hardware on this Mac. With a Docker-host emulator (`emulatorDocker`) the guest runner defaults it to 22 s: that container draws every frame in software and measured 10.6-17.6 s across runs. An explicit value wins.
+
+**Android satellite lane on an x86_64 emulator.** The bundled AV1 encoder exists only for arm64 and armv7, so an x86_64 emulator cannot mint a preview and the three `satellite … (android→)` preview checks are scored SKIPPED, with the encoder's own log line as the reason. Only that evidence skips them: any other reason for a missing preview stays RED, and `satellite post event` and `full photo completes on return` still run (the photo must still arrive in full when the link returns).
 
 **Calls with the Docker-host emulator.** WebRTC media is UDP, and the only path from that emulator to the guest is the TCP tunnel, so ICE between the emulator and the guest stub cannot connect and the Android-to-stub `screenshare` steps cannot pass in this topology (the Android sender captures frames, the stub decodes none). They need a UDP route (a TURN server both sides can reach) before they can gate there.
 

@@ -397,10 +397,10 @@ async function main() {
   const env = {
     ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('E2E_') && !k.startsWith('E2E_VM_'))),
     // The Android launch budget (8 s) was calibrated on a hardware-accelerated emulator on this Mac. The
-    // headless x86_64 container on the Docker host draws every frame in software and measures a steady
-    // 10.6-13.2 s, so that topology gets its own bound (~1.2x the worst measurement). A value given
+    // headless x86_64 container on the Docker host draws every frame in software and measures 10.6-17.6 s
+    // across runs, so that topology gets its own bound (~1.25x the worst measurement). A value given
     // in E2E_BUDGET_LAUNCH_ANDROID still wins, and a native emulator keeps the 8 s.
-    ...(EMU_DOCKER && !process.env.E2E_BUDGET_LAUNCH_ANDROID ? { E2E_BUDGET_LAUNCH_ANDROID: '16000' } : {}),
+    ...(EMU_DOCKER && !process.env.E2E_BUDGET_LAUNCH_ANDROID ? { E2E_BUDGET_LAUNCH_ANDROID: '22000' } : {}),
     E2E_PREBUILT: '1',
     E2E_ANDROID_HOST_ALIAS: '0',
     E2E_EMU_MAX_UPTIME_S: '0',        // the guest cannot reboot the host's emulator; it is cold-booted here

@@ -14,7 +14,7 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - **Android:** when a photo gets no AVIF preview, the log now says why (the encoder's exception, the smallest size reached, the device ABIs) instead of a bare "no preview".
 
 ### QA
-- The guest e2e gives the Android launch step a 16 s bound when the emulator runs on the Docker host (software-drawn, steady 10.6-13.2 s) and keeps 8 s for a native emulator; `E2E_BUDGET_LAUNCH_ANDROID` still overrides.
+- The guest e2e gives the Android launch step a 22 s bound when the emulator runs on the Docker host (software-drawn, 10.6-17.6 s measured) and keeps 8 s for a native emulator; `E2E_BUDGET_LAUNCH_ANDROID` still overrides. The three Android-authored satellite preview checks are SKIPPED, with the encoder's own log line as the reason, on an x86_64 emulator (the AV1 encoder is arm64/armv7 only).
 
 ### Security
 - CodeQL cleanups in repo scripts: the npx-pin check regex in `Scripts/check-floating-installs.rb` no longer backtracks super-linearly, and

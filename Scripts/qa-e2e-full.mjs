@@ -205,6 +205,14 @@ const CHANNELS = {};
 const channelFor = (dev) => (CHANNELS[dev.label] ??= new ChannelFreshness(dev.label, FRESH));
 const lastSlowWarn = {};
 
+// Did the Android encoder refuse to mint this photo's preview because the CPU architecture has no AV1
+// encoder? Returns the evidence (the log line) or '' — never a guess from the ABI alone.
+function androidEncoderRefused() {
+  const log = String(shOk('adb', ['logcat', '-d', '-t', '6000', '-s', 'PreviewCodec:W']) || '');
+  const line = log.split('\n').find((l) => /AV1\/AVIF encoding is not supported on target architecture/.test(l));
+  return line ? line.replace(/^.*PreviewCodec:\s*/, '').slice(0, 140) : '';
+}
+
 function score(name, ok, detail = '') {
   REPORT.push({ name, ok, detail });
   log(`${ok ? 'GREEN' : 'RED  '} ${name}${detail ? ` — ${detail}` : ''}`);
@@ -3361,6 +3369,18 @@ async function main() {
       // vanish because its preview could not be minted), and it carrying a preview marker.
       await convergeAll(constrainedAudience, (j) => Boolean(find(j, SAT)),
         BUDGET.mediaEvent, `satellite post event (${author}→)${lane.label}`);
+      // An x86_64 emulator cannot mint a preview: the bundled AV1 encoder only exists for arm64 and
+      // armv7, and says so in the log ("AV1/AVIF encoding is not supported on target architecture").
+      // That is a property of the test device, not of the product (every phone is arm64) and not
+      // something these three checks can say anything about. Only that positive evidence turns them
+      // into SKIPPED; any other reason for a missing preview stays RED.
+      const noEncoder = author === 'android' && androidEncoderRefused();
+      if (noEncoder) {
+        const why = `SKIPPED — this emulator cannot encode AVIF (${noEncoder}); previews need an arm64 Android device`;
+        score(`satellite post carries a preview marker (${author}→)${lane.label}`, true, why);
+        score(`satellite preview blob (${author}→)${lane.label}`, true, why);
+        score(`satellite holds back the full photo (${author}→)${lane.label}`, true, why);
+      } else {
       await convergeAll(constrainedAudience, (j) => Boolean(parsePreview(find(j, SAT))),
         BUDGET.mediaEvent, `satellite post carries a preview marker (${author}→)${lane.label}`);
       // 2. The ~6 KB preview crosses.
@@ -3389,6 +3409,7 @@ async function main() {
         leaked ? `full media reached ${leaked} while the link was ultra-constrained`
                : arrived === 0 ? 'INCONCLUSIVE — no preview arrived anywhere, so there was nothing to hold back'
                : 'preview only, as designed');
+      }
 
       // 4. Back in coverage — the deferred half must complete ON ITS OWN, with no further action.
       //    Not measurable once the AUTHOR's emulator has died: nothing is left to send the full copy,

@@ -38,7 +38,7 @@ pub mod cfquicktunnel {
 pub use hosting::*;
 #[cfg(target_arch = "wasm32")]
 pub use portable::{
-    active_derp_urls, apply_derp_urls, haven_fabric_active, host_from_http_url, parse_turn_urls, set_origin_relays,
+    active_derp_urls, apply_derp_urls, haven_fabric_active, host_from_http_url, origin_relay_urls, parse_turn_urls, set_origin_relays,
     suggest_turn_urls, DEFAULT_DERP_BIND, DEFAULT_PATH_ROUTER_BIND, DEFAULT_TURN_BIND, DEFAULT_TURN_USER,
 };
 #[cfg(target_arch = "wasm32")]
@@ -360,6 +360,11 @@ pub mod portable {
             let known = std::mem::take(&mut *g);
             *g = clean(known.into_iter().chain(origin).collect());
         }
+    }
+
+    /// The relay front door(s) that served this page, as given to [`set_origin_relays`].
+    pub fn origin_relay_urls() -> Vec<String> {
+        ORIGIN_URLS.read().map(|g| g.clone()).unwrap_or_default()
     }
 
     /// Install the known Haven DERP URLs (trimmed, de-duplicated, sorted) on top of the page's

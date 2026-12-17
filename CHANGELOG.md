@@ -10,6 +10,7 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 ## Unreleased
 
 ### Fixed
+- **Web: a browser served by a relay on a loopback or LAN front door can read its circle again.** Since the 12-09 relay-address hardening a browser refused every loopback address a relay document or the account's own devices taught it, including the front door that served its own page, so it linked (that rides DERP) but never learned the relay's HTTP mailbox address and never saw a new post. The browser engine now also accepts the exact address that served its page (scheme, host and port; nothing else), and native engines still refuse loopback from any document. This is what the browser smoke (`web-client.yml`) had timed out on since 12-13: "timed out waiting for that post in the browser".
 - **Relay:** a relay bound to loopback (behind its own proxy or tunnel) no longer advertises a LAN URL nothing listens on. Peers adopt a relay's published URLs as its new set, so the unreachable address replaced the working one the owner had added. The LAN address is advertised only when the http door is bound to a wildcard or to that address.
 - **Android:** when a photo gets no AVIF preview, the log now says why (the encoder's exception, the smallest size reached, the device ABIs) instead of a bare "no preview".
 

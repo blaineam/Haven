@@ -1,4 +1,4 @@
-//! Haven Plus on the desktop: where the license and the grandfather marker live, and the three Tauri
+//! Haven Plus on the desktop: where the license lives, and the three Tauri
 //! commands the Plus sheet uses (`plus_status`, `plus_apply`, `plus_clear`).
 //!
 //! HARD RULES (docs/PAID-TIER.md, security audit):
@@ -10,18 +10,17 @@
 
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::license::{self, LicenseError};
 
 const KEY_FILE: &str = "license.key";
-const STATE_FILE: &str = "state.json";
 
 /// What the UI gets. Contains no key material, only what the Plus sheet displays.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct PlusStatus {
     pub entitled: bool,
-    /// "none" | "grandfathered" | "license" | "store"
+    /// "none" | "license" | "store"
     pub source: &'static str,
     pub kind: Option<&'static str>,
     pub expires: Option<i64>,
@@ -31,12 +30,6 @@ pub struct PlusStatus {
     pub license_error: Option<&'static str>,
     /// False while the compiled-in public key is still the placeholder (no license can verify).
     pub keys_configured: bool,
-}
-
-#[derive(Serialize, Deserialize)]
-struct Marker {
-    v: u32,
-    grandfathered: bool,
 }
 
 /// The local config dir for Plus. Debug/QA builds honour `HAVEN_DESKTOP_DATA` so scratch runs are hermetic.
@@ -62,28 +55,8 @@ fn store_entitlement() -> Option<bool> {
     None
 }
 
-/// Grandfathering: the first time this release runs, record whether the install already held an
-/// identity/circles. Written once, local only: a wipe or reinstall loses it (honest, documented).
-fn grandfathered(dir: &Path, existing_install: bool) -> bool {
-    let f = dir.join(STATE_FILE);
-    if let Ok(raw) = std::fs::read(&f) {
-        if let Ok(m) = serde_json::from_slice::<Marker>(&raw) {
-            return m.grandfathered;
-        }
-    }
-    let m = Marker { v: 1, grandfathered: existing_install };
-    if std::fs::create_dir_all(dir).is_ok() {
-        let _ = std::fs::write(&f, serde_json::to_vec(&m).unwrap_or_default());
-    }
-    m.grandfathered
-}
-
-pub(crate) fn status_in(dir: &Path, existing_install: bool, now: i64) -> PlusStatus {
+pub(crate) fn status_in(dir: &Path, now: i64) -> PlusStatus {
     let mut st = PlusStatus { source: "none", keys_configured: !license::public_key_is_placeholder(), ..Default::default() };
-    if grandfathered(dir, existing_install) {
-        st.entitled = true;
-        st.source = "grandfathered";
-    }
     if store_entitlement() == Some(true) {
         st.entitled = true;
         st.source = "store";
@@ -103,38 +76,32 @@ pub(crate) fn status_in(dir: &Path, existing_install: bool, now: i64) -> PlusSta
     st
 }
 
-pub(crate) fn apply_in(dir: &Path, existing_install: bool, token: &str, now: i64) -> Result<PlusStatus, LicenseError> {
+pub(crate) fn apply_in(dir: &Path, token: &str, now: i64) -> Result<PlusStatus, LicenseError> {
     license::verify(token, now)?;
     std::fs::create_dir_all(dir).map_err(|_| LicenseError::Malformed)?;
     std::fs::write(dir.join(KEY_FILE), token.trim()).map_err(|_| LicenseError::Malformed)?;
-    Ok(status_in(dir, existing_install, now))
+    Ok(status_in(dir, now))
 }
 
-pub(crate) fn clear_in(dir: &Path, existing_install: bool, now: i64) -> PlusStatus {
+pub(crate) fn clear_in(dir: &Path, now: i64) -> PlusStatus {
     let _ = std::fs::remove_file(dir.join(KEY_FILE));
-    status_in(dir, existing_install, now)
-}
-
-/// Same test `needs_onboarding` makes, inverted: does this install already hold an identity?
-fn existing_install() -> bool {
-    let Ok(base) = crate::store::Paths::resolve() else { return false };
-    !crate::store::Identities::load(&base).is_empty() || crate::store::load_seed().ok().flatten().is_some()
+    status_in(dir, now)
 }
 
 #[tauri::command]
 pub fn plus_status() -> Result<PlusStatus, String> {
-    Ok(status_in(&plus_dir()?, existing_install(), now_unix()))
+    Ok(status_in(&plus_dir()?, now_unix()))
 }
 
 /// Verify and store a license key. Errors are the stable code (`malformed|signature|product|expired`).
 #[tauri::command]
 pub fn plus_apply(key: String) -> Result<PlusStatus, String> {
-    apply_in(&plus_dir()?, existing_install(), &key, now_unix()).map_err(|e| e.code().to_string())
+    apply_in(&plus_dir()?, &key, now_unix()).map_err(|e| e.code().to_string())
 }
 
 #[tauri::command]
 pub fn plus_clear() -> Result<PlusStatus, String> {
-    Ok(clear_in(&plus_dir()?, existing_install(), now_unix()))
+    Ok(clear_in(&plus_dir()?, now_unix()))
 }
 
 #[cfg(test)]
@@ -150,22 +117,17 @@ mod tests {
     }
 
     #[test]
-    fn fresh_install_is_free_and_existing_install_is_grandfathered_once() {
+    fn an_install_with_no_licence_is_free_and_never_grandfathered() {
         let d = tmp();
-        assert!(!status_in(&d, false, 1).entitled);
-        // The marker is sticky: a later "existing" answer cannot grandfather a fresh install.
-        assert!(!status_in(&d, true, 2).entitled);
-        let e = tmp();
-        let s = status_in(&e, true, 1);
-        assert!(s.entitled && s.source == "grandfathered");
-        // And it stays even if the identity check later says otherwise.
-        assert!(status_in(&e, false, 2).entitled);
+        let s = status_in(&d, 1);
+        assert!(!s.entitled && s.source == "none", "Haven was never sold on desktop: no grandfathering");
+        assert!(!d.join("state.json").exists(), "no marker is written any more");
     }
 
     #[test]
     fn apply_refuses_bad_keys_and_stores_nothing() {
         let d = tmp();
-        assert_eq!(apply_in(&d, false, "HVN1.x.y", 1).unwrap_err(), LicenseError::Malformed);
+        assert_eq!(apply_in(&d, "HVN1.x.y", 1).unwrap_err(), LicenseError::Malformed);
         assert!(!d.join(KEY_FILE).exists());
         // With the placeholder public key every well-formed key is refused (fails closed).
         let _ = std::fs::remove_dir_all(&d);
@@ -176,8 +138,8 @@ mod tests {
         let d = tmp();
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join(KEY_FILE), "garbage").unwrap();
-        assert_eq!(status_in(&d, false, 1).license_error, Some("malformed"));
-        assert!(clear_in(&d, false, 1).license_error.is_none());
+        assert_eq!(status_in(&d, 1).license_error, Some("malformed"));
+        assert!(clear_in(&d, 1).license_error.is_none());
         assert!(!d.join(KEY_FILE).exists());
     }
 }

@@ -767,8 +767,8 @@ free and ad-free, but it now offers an in-app purchase. Spec and prices: `docs/P
 
 **Why:** the maker maintains more than 24 apps alone and none of them covers their costs; a paid tier
 that never touches receiving, circles or calls funds OS and device fixes without making anyone a
-customer of a server. Entitlement is per store and on the device (StoreKit 2, Play Billing, the
-Microsoft Store, or an offline signed license key on desktop); the relay and the Rust core never see it
+customer of a server. Entitlement is per store and on the device (StoreKit 2 on Apple, or an offline
+signed license key on Android direct builds and desktop; Google Play Billing was dropped 2026-12-12); the relay and the Rust core never see it
 (`Scripts/check-paid-tier.mjs` fails CI if they do).
 
 **Consequences:** D20's EU reasoning no longer holds for builds with Plus: the trader declaration

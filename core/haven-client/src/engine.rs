@@ -837,6 +837,33 @@ fn http_put_timeout(len: usize) -> std::time::Duration {
 /// Most media addresses one relay entry of an interface document may teach.
 const MAX_INTERFACE_URLS: usize = crate::store::Prefs::MAX_RELAY_HTTP_URLS;
 
+/// Is `url` exactly the front door that served this browser's page?
+///
+/// The shared predicate refuses a loopback address from any document, because a relay (or anyone who
+/// can write one) must not be able to point a device at a service on the device's own machine. The
+/// page's own origin is the one address a browser has by construction: it fetched this code from
+/// there, so naming it back to the browser teaches it nothing it does not already trust. Without
+/// this a browser served by a relay on a loopback or LAN front door could link (that rides DERP) but
+/// never learn that relay's HTTP mailbox address, and so never read a post (the browser smoke, which
+/// serves its relay on 127.0.0.1, has timed out waiting for one since the 12-09 hardening).
+/// Exact scheme, host and port only: no other address is let through by this.
+pub(crate) fn url_is_origin(url: &str, origins: &[String]) -> bool {
+    let key = |u: &str| u.trim().trim_end_matches('/').to_ascii_lowercase();
+    let u = key(url);
+    !u.is_empty() && origins.iter().any(|o| key(o) == u)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn page_origin_url(url: &str) -> bool {
+    url_is_origin(url, &crate::net::origin_relay_urls())
+}
+
+/// Only a browser has a page origin; every native engine keeps the plain predicate.
+#[cfg(not(target_arch = "wasm32"))]
+fn page_origin_url(_url: &str) -> bool {
+    false
+}
+
 /// The addresses a relay's interface document may teach, each judged by the shared predicate
 /// (`haven_p2p::relayurl`): media `urls`, the `derp` endpoint and the `turn` URLs.
 /// `owner_added` decides how much of a private network is trusted.
@@ -847,7 +874,7 @@ pub(crate) fn vet_interface_document(v: &serde_json::Value, owner_added: bool) -
             a.iter()
                 .filter_map(|u| u.as_str())
                 .map(str::trim)
-                .filter(|u| haven_p2p::relayurl::interface_url_ok(u, owner_added))
+                .filter(|u| haven_p2p::relayurl::interface_url_ok(u, owner_added) || page_origin_url(u))
                 .map(str::to_string)
                 .take(MAX_INTERFACE_URLS)
                 .collect()
@@ -16468,5 +16495,36 @@ mod relay_http_timeout_tests {
         // An 8 MB relay chunk gets a ~1 Mbit/s floor (94 s), never an unbounded wait.
         let chunk = http_put_timeout(8 * 1024 * 1024);
         assert!(chunk >= Duration::from_secs(90) && chunk <= Duration::from_secs(120), "{chunk:?}");
+    }
+}
+
+#[cfg(test)]
+mod page_origin_tests {
+    use super::{url_is_origin, vet_interface_document};
+
+    fn o(v: &[&str]) -> Vec<String> { v.iter().map(|s| s.to_string()).collect() }
+
+    #[test]
+    fn only_the_exact_front_door_that_served_the_page_matches() {
+        let origins = o(&["http://127.0.0.1:45331"]);
+        assert!(url_is_origin("http://127.0.0.1:45331", &origins));
+        assert!(url_is_origin("  http://127.0.0.1:45331/ ", &origins));
+        assert!(url_is_origin("HTTP://127.0.0.1:45331", &origins));
+        // Another port, host, scheme, or path under it is a different address.
+        assert!(!url_is_origin("http://127.0.0.1:45332", &origins));
+        assert!(!url_is_origin("http://localhost:45331", &origins));
+        assert!(!url_is_origin("https://127.0.0.1:45331", &origins));
+        assert!(!url_is_origin("http://127.0.0.1:45331/x", &origins));
+        assert!(!url_is_origin("", &o(&[""])));
+        assert!(!url_is_origin("http://127.0.0.1:45331", &[]));
+    }
+
+    /// Natively there is no page, so a loopback address in a document is refused for an owner-added
+    /// relay too (the web build adds only the page's own origin, see `url_is_origin`).
+    #[test]
+    fn a_native_engine_still_refuses_loopback_from_a_document() {
+        let doc = serde_json::json!({ "urls": ["http://127.0.0.1:45331"] });
+        assert!(vet_interface_document(&doc, true).0.is_empty());
+        assert!(vet_interface_document(&doc, false).0.is_empty());
     }
 }

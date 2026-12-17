@@ -990,16 +990,11 @@
     <string name="plus_video_limit">Angehängte Videos können bis zu %1$d Minuten lang sein. Längere Videos sind eine Funktion von Haven Plus (kostenpflichtig, optional).</string>
     <string name="plus_voice_limit">Sprachnachrichten sind auf %1$d Minuten begrenzt. Längere sind eine Funktion von Haven Plus (kostenpflichtig, optional).</string>
     <string name="plus_status_active">Haven Plus ist auf diesem Gerät aktiv.</string>
-    <string name="plus_status_grandfathered">Haven Plus ist auf diesem Gerät enthalten. Danke, dass du Haven schon vor Plus genutzt hast.</string>
     <string name="plus_paid_features_heading">Kostenpflichtige Funktionen</string>
     <string name="plus_feature_emoji">Emoji-Gruppen über Smileys &amp; Personen hinaus (kostenpflichtig)</string>
     <string name="plus_feature_media">Videos und Sprachnachrichten bis zu 15 Minuten; kostenlos sind 3 Minuten (kostenpflichtig)</string>
     <string name="plus_feature_palettes">Sechs weitere Farbpaletten (kostenpflichtig)</string>
-    <string name="plus_monthly">Monatlich</string>
-    <string name="plus_yearly">Jährlich</string>
-    <string name="plus_lifetime">Lebenslang (einmalig)</string>
-    <string name="plus_price_unavailable">Nicht verfügbar</string>
-    <string name="plus_restore">Käufe wiederherstellen</string>
+    <string name="plus_headline">Mach jede Nachricht zu deiner</string>
     <string name="plus_title">Haven Plus</string>
     <!-- Klipy GIFs (docs/KLIPY-GIFS.md, docs/klipy-gifs.json): optional, tap to load -->
     <string name="klipy_consent_title">GIFs von Klipy laden?</string>
@@ -1012,4 +1007,9 @@
     <string name="klipy_picker_button">GIF-Suche (Klipy)</string>
     <string name="klipy_settings_toggle">Klipy-GIFs</string>
     <string name="klipy_settings_footer">GIFs von Klipy suchen und laden. Klipy sieht deine IP-Adresse und was du suchst und ansiehst, Haven nicht. GIFs werden erst geladen, wenn du sie antippst.</string>
+    <string name="plus_feature_content">Eigene Emojis und GIFs senden (Plus; kostenlos, wenn du sie schon genutzt hast)</string>
+    <string name="plus_feature_post_media">Bis zu 30 Fotos und Videos pro Beitrag; kostenlos sind 10 (Plus)</string>
+    <string name="plus_feature_quality">Fotos in höherer Qualität pro Beitrag und das Original senden (Plus)</string>
+    <string name="plus_feature_calls">Anrufe mit mehr als 3 Personen; kostenlos bis zu 3 (Plus)</string>
+    <string name="circle_high_quality_cd">Höhere Fotoqualität für diesen Beitrag</string>
 </resources>

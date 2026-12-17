@@ -3,7 +3,7 @@
 //!   cargo run --example plus_mint -- gen
 //!       prints a new Ed25519 seed (hex) and its public key (base64url). Put the PUBLIC key in
 //!       `license::PUBLIC_KEYS_B64`; keep the seed in a secret store, never in the repo.
-//!   HAVEN_PLUS_SEED=<hex> cargo run --example plus_mint -- sign <id> <lifetime|yearly|monthly|gift> [days] [holder]
+//!   HAVEN_PLUS_SEED=<hex> cargo run --example plus_mint -- sign <id> <lifetime|yearly|gift> [days] [holder]
 //!   cargo run --example plus_mint -- verify <token> <public-key-b64url>
 use ed25519_dalek::SigningKey;
 use haven_desktop_lib::license::{encode_public_key, parse_public_key, sign, verify_with, Claims, Kind, PRODUCT};
@@ -30,7 +30,6 @@ fn main() {
             let kind = match a[2].as_str() {
                 "lifetime" => Kind::Lifetime,
                 "yearly" => Kind::Yearly,
-                "monthly" => Kind::Monthly,
                 "gift" => Kind::Gift,
                 _ => panic!("kind must be lifetime|yearly|monthly|gift"),
             };

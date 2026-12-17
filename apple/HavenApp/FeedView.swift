@@ -296,6 +296,8 @@ struct FeedView: View {
     @State private var showFilesImporter = false   // pick media from the Files app (iOS/iPadOS)
     @State private var showFilePicker = false      // macOS file browser (NSOpenPanel)
     @State private var showMediaPicker = false
+    @State private var highQuality = false          // Plus: per-post higher-quality photos (resets after send)
+    @State private var showMediaFull = false
     @State private var showMyGifs = false
     @State private var showKlipy = false
     @State private var showAudioRecorder = false
@@ -613,7 +615,9 @@ struct FeedView: View {
         .sheet(isPresented: $showMediaPicker) {
                 MediaPicker(onPicked: { refs in attachedMedia.append(contentsOf: refs) },
                             onSelected: { n in pendingMedia += n },
-                            onSettled: { n in pendingMedia = max(0, pendingMedia - n) }).macSheetClose()
+                            onSettled: { n in pendingMedia = max(0, pendingMedia - n) },
+                            limit: PlusStore.shared.mediaSlots(current: MediaVariants.displayRefs(attachedMedia).count, pending: pendingMedia),
+                            highQuality: highQuality).macSheetClose()
             }
             #if os(macOS)
             .sheet(isPresented: $showFilePicker) {
@@ -626,6 +630,9 @@ struct FeedView: View {
                 }.macSheetFrame()
             }
             .klipyPicker(isPresented: $showKlipy) { compose = $0 }
+            .alert("That's the most for one post", isPresented: $showMediaFull) {
+                Button("OK", role: .cancel) {}
+            } message: { Text("A post can have up to \(PlusTier.paidMediaPerPost) photos and videos.") }
             .sheet(isPresented: $showLocationPicker) {
                 LocationPicker { ref in attachedMedia.append(ref) }.macSheetClose()
             }
@@ -816,7 +823,14 @@ struct FeedView: View {
                 }
                 HStack(spacing: 10) {
                     Menu {
-                        Button { showMediaPicker = true } label: { Label("Photo or Video", systemImage: "photo.on.rectangle") }
+                        Button { openMediaPicker() } label: { Label("Photo or Video", systemImage: "photo.on.rectangle") }
+                        Button {
+                            if highQuality { highQuality = false } else if PlusStore.shared.allowHighQuality() { highQuality = true }
+                        } label: {
+                            Label(highQuality ? "Higher quality photos: on" : "Higher quality photos",
+                                  systemImage: highQuality ? "checkmark.circle.fill" : (PlusStore.shared.entitled ? "sparkles" : "lock.fill"))
+                        }
+                        .accessibilityIdentifier("attach.highQuality")
                         Button {
                             #if os(iOS)
                             showFilesImporter = true   // Files app
@@ -1006,6 +1020,14 @@ struct FeedView: View {
 
     /// One tile in the composer's attachment tray. See `ComposerAttachmentTile` for why every
     /// attachment draws one whether or not it has a picture to show.
+    /// Adding media only: a draft already over the free limit keeps every item and still sends; it just gets no more slots.
+    private func openMediaPicker() {
+        let slots = PlusStore.shared.mediaSlots(current: MediaVariants.displayRefs(attachedMedia).count, pending: pendingMedia)
+        if slots > 0 { showMediaPicker = true }
+        else if PlusStore.shared.entitled { showMediaFull = true }
+        else { PlusStore.shared.present(.mediaCount) }
+    }
+
     @ViewBuilder private func attachmentChip(_ ref: String) -> some View {
         if SharedLocation.parse(ref) != nil {
             ZStack(alignment: .topTrailing) {
@@ -1093,7 +1115,7 @@ struct FeedView: View {
         let text = compose.trimmingCharacters(in: .whitespacesAndNewlines)
         guard pendingMedia == 0, !text.isEmpty || !attachedMedia.isEmpty else { return }
         ScheduledStore.shared.schedule(circleId: store.activeCircleId, isDM: false, body: text, media: attachedMedia, at: date)
-        compose = ""; attachedMedia = []; attachedTrack = nil; composeRetention = nil; muteVideo = false; showLocation = false
+        compose = ""; attachedMedia = []; attachedTrack = nil; composeRetention = nil; muteVideo = false; showLocation = false; highQuality = false
         composeFocused = false
     }
 
@@ -1138,7 +1160,7 @@ struct FeedView: View {
         sendTargets = nil
         postCount += 1
         if postCount >= 6 { multiHintShown = true }
-        compose = ""; attachedMedia = []; attachedTrack = nil; composeRetention = nil; muteVideo = false
+        compose = ""; attachedMedia = []; attachedTrack = nil; composeRetention = nil; muteVideo = false; highQuality = false
         showLocation = false; composeFocused = false
         Task { @MainActor in
             var media = base
@@ -1412,7 +1434,10 @@ struct PostCommentField: View {
             }
             HStack(spacing: 8) {
                 Menu {
-                    Button { showMediaPicker = true } label: { Label("Photo or Video", systemImage: "photo") }
+                    Button {
+                        if PlusStore.shared.mediaSlots(current: media.count, pending: pendingMedia) > 0 { showMediaPicker = true }
+                        else if !PlusStore.shared.entitled { PlusStore.shared.present(.mediaCount) }
+                    } label: { Label("Photo or Video", systemImage: "photo") }
                     Button { showAudioRecorder = true } label: { Label("Audio reply", systemImage: "mic") }
                     GifAttachMenuItems(onRef: { media.append($0) }, showMyGifs: $showMyGifs, showKlipy: $showKlipy)
                 } label: { Image(systemName: "paperclip").foregroundStyle(.secondary) }
@@ -1446,7 +1471,8 @@ struct PostCommentField: View {
         .sheet(isPresented: $showMediaPicker) {
             MediaPicker(onPicked: { refs in media.append(contentsOf: refs) },
                         onSelected: { n in pendingMedia += n },
-                        onSettled: { n in pendingMedia = max(0, pendingMedia - n) }).macSheetFrame()
+                        onSettled: { n in pendingMedia = max(0, pendingMedia - n) },
+                        limit: PlusStore.shared.mediaSlots(current: media.count, pending: pendingMedia)).macSheetFrame()
         }
         .sheet(isPresented: $showAudioRecorder) { AudioRecorderView { ref in media.append(ref) }.macSheetFrame() }
         .sheet(isPresented: $showMyGifs) {

@@ -612,8 +612,12 @@ pub async fn run(cfg: Config, probation: bool) -> Result<bool> {
                 }
                 if !in_container() {
                     if let Some(ip) = primary_lan_ip() {
-                        let lan = format!("http://{ip}:{port}");
-                        if !urls.iter().any(|u| u == &lan) { urls.push(lan); }
+                        // Only a door that is really listening on the LAN address is advertised: a relay
+                        // bound to loopback (behind its own proxy or tunnel) must not hand peers a URL
+                        // that nothing answers, because they adopt the document's URLs as the new set.
+                        if let Some(lan) = lan_url_for_bind(bind, &ip, port) {
+                            if !urls.iter().any(|u| u == &lan) { urls.push(lan); }
+                        }
                     }
                 }
                 if dropped_http {
@@ -797,6 +801,20 @@ async fn sigterm() {
 /// This machine's primary LAN IPv4 (UDP-connect trick — no packet is actually sent).
 /// Are we running inside a container (Docker/containerd/podman)? A container's own network view
 /// (bridge address) must never be advertised to clients as a reachable TURN host.
+/// The LAN URL a relay may advertise for its plain-http door, or `None` when that door is not
+/// reachable at the LAN address. `bind` is the `--http` address as given (`host:port`).
+/// * wildcard (`0.0.0.0`, `::`, or no host): listening on every interface, so the LAN address works;
+/// * the LAN address itself: works;
+/// * loopback or any other address: the LAN address would be refused, so nothing is advertised.
+pub(crate) fn lan_url_for_bind(bind: &str, lan_ip: &str, port: u16) -> Option<String> {
+    let host = bind.rsplit_once(':').map(|(h, _)| h.trim_matches(['[', ']'])).unwrap_or("");
+    let listens_on_lan = match host.parse::<std::net::IpAddr>() {
+        Ok(ip) => ip.is_unspecified() || ip.to_string() == lan_ip,
+        Err(_) => host.is_empty(),
+    };
+    listens_on_lan.then(|| format!("http://{lan_ip}:{port}"))
+}
+
 fn in_container() -> bool {
     if std::path::Path::new("/.dockerenv").exists() || std::path::Path::new("/run/.containerenv").exists() {
         return true;
@@ -1203,5 +1221,29 @@ mod rclone_args_tests {
         assert!(!body.contains("--auth-key"), "never on the command line");
         let call = &src[src.find("start_rclone(&cfg").unwrap()..];
         assert!(call.contains("[127, 0, 0, 1]") || src.contains("SocketAddr::from(([127, 0, 0, 1], cfg.s3_port))"));
+    }
+}
+
+#[cfg(test)]
+mod lan_url_tests {
+    use super::lan_url_for_bind;
+
+    #[test]
+    fn a_wildcard_bind_is_reachable_on_the_lan_address() {
+        assert_eq!(lan_url_for_bind("0.0.0.0:8674", "192.168.1.9", 8674).as_deref(), Some("http://192.168.1.9:8674"));
+        assert_eq!(lan_url_for_bind("[::]:8674", "192.168.1.9", 8674).as_deref(), Some("http://192.168.1.9:8674"));
+        assert_eq!(lan_url_for_bind(":8674", "192.168.1.9", 8674).as_deref(), Some("http://192.168.1.9:8674"));
+    }
+
+    #[test]
+    fn binding_the_lan_address_itself_is_reachable() {
+        assert_eq!(lan_url_for_bind("192.168.1.9:8674", "192.168.1.9", 8674).as_deref(), Some("http://192.168.1.9:8674"));
+    }
+
+    #[test]
+    fn a_loopback_or_other_bind_advertises_no_lan_url() {
+        assert_eq!(lan_url_for_bind("127.0.0.1:18684", "192.168.64.11", 18684), None);
+        assert_eq!(lan_url_for_bind("[::1]:8674", "192.168.1.9", 8674), None);
+        assert_eq!(lan_url_for_bind("10.9.9.9:8674", "192.168.1.9", 8674), None);
     }
 }

@@ -200,6 +200,11 @@ final class FeedStoreQaDriverTests: XCTestCase {
         XCTAssertFalse(RelayMailboxStore.shared.isActive(relay))
         RelayMailboxStore.shared.eraseNow(relay); RelayMailboxStore.shared.dropErased(relay)
 
+        _ = await run(["op": "ice_override", "urls": ["turn:10.0.0.10:3479", "http://nope"], "user": "9999999999:haven", "pass": "pw"]) { _ in HavenFabric.shared.turnUrls == ["turn:10.0.0.10:3479"] }
+        XCTAssertEqual(HavenFabric.shared.turnUrls, ["turn:10.0.0.10:3479"])
+        XCTAssertEqual(HavenFabric.shared.turnUser, "9999999999:haven")
+        _ = await run(["op": "ice_override", "urls": []]) { _ in HavenFabric.shared.turnUrls.isEmpty }
+        XCTAssertTrue(HavenFabric.shared.turnUrls.isEmpty)
         _ = await run(["op": "heavy_work_override", "suspend": true, "reason": "unit test"]) { _ in HeavyWorkMonitor.current.suspendHeavyIO }
         XCTAssertTrue(HeavyWorkMonitor.current.suspendHeavyIO)
         XCTAssertEqual(HeavyWorkMonitor.current.forced, "unit test")

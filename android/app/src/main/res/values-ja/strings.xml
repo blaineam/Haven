@@ -990,16 +990,11 @@
     <string name="plus_video_limit">添付できる動画は最長%1$d分です。それより長い動画は Haven Plus の機能です(有料・任意)。</string>
     <string name="plus_voice_limit">ボイスメモは%1$d分までです。それより長いものは Haven Plus の機能です(有料・任意)。</string>
     <string name="plus_status_active">この端末では Haven Plus が有効です。</string>
-    <string name="plus_status_grandfathered">この端末には Haven Plus が含まれています。Plus ができる前から Haven をご利用いただきありがとうございます。</string>
     <string name="plus_paid_features_heading">有料機能</string>
     <string name="plus_feature_emoji">スマイリーと人以外の絵文字グループ(有料)</string>
     <string name="plus_feature_media">最長15分の動画とボイスメモ(無料は3分)(有料)</string>
     <string name="plus_feature_palettes">さらに6つのカラーパレット(有料)</string>
-    <string name="plus_monthly">月額</string>
-    <string name="plus_yearly">年額</string>
-    <string name="plus_lifetime">買い切り(1回のみ)</string>
-    <string name="plus_price_unavailable">利用できません</string>
-    <string name="plus_restore">購入を復元</string>
+    <string name="plus_headline">すべてのメッセージを自分らしく</string>
     <string name="plus_title">Haven Plus</string>
     <!-- Klipy GIFs (docs/KLIPY-GIFS.md, docs/klipy-gifs.json): optional, tap to load -->
     <string name="klipy_consent_title">KlipyからGIFを読み込みますか？</string>
@@ -1012,4 +1007,9 @@
     <string name="klipy_picker_button">GIF検索（Klipy）</string>
     <string name="klipy_settings_toggle">Klipy GIF</string>
     <string name="klipy_settings_footer">KlipyのGIFを検索して読み込みます。KlipyにはあなたのIPアドレスと検索・表示した内容が見えますが、Havenには見えません。GIFはタップしたときだけ読み込まれます。</string>
+    <string name="plus_feature_content">カスタム絵文字とGIFの送信（有料。すでにお使いなら無料のまま）</string>
+    <string name="plus_feature_post_media">1投稿あたり最大30枚の写真と動画。無料は10（有料）</string>
+    <string name="plus_feature_quality">投稿ごとの高画質写真とオリジナルの送信（有料）</string>
+    <string name="plus_feature_calls">4人以上の通話。無料は最大3人（有料）</string>
+    <string name="circle_high_quality_cd">この投稿の写真を高画質にする</string>
 </resources>

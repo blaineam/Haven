@@ -155,6 +155,9 @@ object CallManager {
 
     private var isCaller = false
     private var mediaStarted = false
+    /** Set when the free-tier call size refused an action; the UI shows the Plus sheet and clears it. Direct build only. */
+    val callSizeRefused = androidx.compose.runtime.mutableStateOf(false)
+
     private val roster = HashSet<String>()                 // includes me
     private val peers = HashMap<String, WebRTCPeer>()
     /** Our random half of each pair's hairpin media key, and the peer's once its offer or answer
@@ -350,6 +353,17 @@ object CallManager {
             .setVideoEncoderFactory(LoggingEncoderFactory(
                 DefaultVideoEncoderFactory(eglBase.eglBaseContext, true, true)))
             .setVideoDecoderFactory(DefaultVideoDecoderFactory(eglBase.eglBaseContext))
+            // Echo on speaker: the default audio module trusts each phone's built-in (hardware) echo
+            // canceller, and on many Android devices that one is weak or absent on the loudspeaker,
+            // so the far end hears itself. Force libwebrtc's own AEC3 + noise suppression instead —
+            // the same canceller the iOS side runs — and keep the VOICE_COMMUNICATION source so the
+            // platform does not also double-process the signal.
+            .setAudioDeviceModule(
+                org.webrtc.audio.JavaAudioDeviceModule.builder(appContext)
+                    .setUseHardwareAcousticEchoCanceler(false)
+                    .setUseHardwareNoiseSuppressor(false)
+                    .setAudioSource(android.media.MediaRecorder.AudioSource.VOICE_COMMUNICATION)
+                    .createAudioDeviceModule())
             .createPeerConnectionFactory().also { factory = it }
 
     // ---- Sealed + signed call signaling (audit R1) ----
@@ -420,6 +434,10 @@ object CallManager {
     fun startCallDirect(others: List<String>, name: String, session: String? = null) = onCall { startCallOnCall(others, name, session) }
 
     private fun startCallOnCall(others: List<String>, name: String, session: String?) {
+        // Direct build, free tier: at most 3 people (counting me) in a call I start. Local check; nothing is sent.
+        if (!inCall.value && !ringing.value && !connecting.value && !Entitlement.callSizeAllowed(others.toSet().size + 1)) {
+            Log.i(TAG, "startCall refused — free tier call size"); callSizeRefused.value = true; return
+        }
         if (inCall.value || ringing.value || connecting.value) {
             // Already in a call → treat as adding people.
             others.forEach { roster.add(it) }
@@ -457,6 +475,7 @@ object CallManager {
         if (!(inCall.value || connecting.value)) return
         val fresh = hexes.filter { it != myHex && !roster.contains(it) }
         if (fresh.isEmpty()) return
+        if (!Entitlement.callSizeAllowed(roster.size + fresh.size)) { callSizeRefused.value = true; return }
         roster.addAll(fresh)
         refreshParticipants()
         // Frame 21 with the NEW roster — to the newcomers (so they ring/join) AND existing members (so
@@ -490,6 +509,7 @@ object CallManager {
 
     private fun acceptOnCall() {
         if (inCall.value) { Log.i(TAG, "accept ignored — already in the call"); return }
+        if (ringing.value && !Entitlement.callSizeAllowed(maxOf(roster.size, 1))) { callSizeRefused.value = true; hangup(); return }
         if (sessionId.isEmpty() || !ringing.value) {
             Log.i(TAG, "accept ignored — nothing ringing (session=${sessionId.take(8)} ringing=${ringing.value})")
             return

@@ -194,16 +194,20 @@ struct GifAttachMenuItems: View {
     @State private var error: String?
 
     var body: some View {
-        Button { showMyGifs = true } label: { Label("My GIFs…", systemImage: "sparkles.rectangle.stack") }
+        Button { if PlusStore.shared.allowGif() { showMyGifs = true } } label: { Label("My GIFs…", systemImage: "sparkles.rectangle.stack") }
             .accessibilityIdentifier("attach.myGifs")
         if let showKlipy, KlipyStore.shared.canSearch {
-            Button { showKlipy.wrappedValue = true } label: { Label("GIF search (Klipy)", systemImage: "magnifyingglass") }
+            Button { if PlusStore.shared.allowGif() { showKlipy.wrappedValue = true } } label: { Label("GIF search (Klipy)", systemImage: "magnifyingglass") }
                 .accessibilityIdentifier("attach.klipy")
         }
         Button {
             guard let data = Clipboard.imageData() else { return }
             Task { @MainActor in
-                if case .success(let r) = await AnimatedAttachment.ingest(data) { onRef(r.ref) }
+                if case .success(let r) = await AnimatedAttachment.ingest(data) {
+                    // A plain pasted photo stays free; only an animated image is GIF sharing.
+                    if r.animated, !PlusStore.shared.allowGif() { return }
+                    onRef(r.ref)
+                }
             }
         } label: { Label("Paste image or GIF", systemImage: "doc.on.clipboard") }
             .accessibilityIdentifier("attach.pasteImage")

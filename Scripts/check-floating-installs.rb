@@ -87,7 +87,7 @@ files.each do |f|
       end
     end
 
-    if l =~ /\bnpx\s+(?:--?\S+\s+)*([^\s-]\S*)/
+    if l =~ /\bnpx\s+(?:-\S*\s+)*([^\s-]\S*)/
       p = $1
       ver = p.sub(/\A@/, "").include?("@") ? p.sub(/\A@/, "").split("@", 2)[1] : nil
       bad(f, n, "npx #{p} is not pinned to an exact version") unless ver && ver =~ EXACT

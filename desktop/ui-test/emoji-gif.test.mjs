@@ -286,6 +286,36 @@ test('the picker has Emoji | Custom | GIF tabs; Custom lists the circle’s emoj
   assert.match(lastCall(app, 'react').args.emoji, /^:(dot|party)#[0-9a-f]{8}:$/, 'the reaction is the custom emoji token');
 });
 
+test('Plus: a free install that never used custom emoji cannot SEND one (toast), but one that did keeps them', async () => {
+  const theirs = { ...STATIC, is_me: false };
+  const { app } = await boot({ state: { feeds: { default: [BO_POST()] } }, be: { circle_emoji: [theirs] } });
+  assert.equal(await app.ev('plusUsed.emoji'), false, 'nothing of mine: not grandfathered');
+  await click(app, '.card[data-post="bp1"] .quick .more');
+  await click(app, app.qa('#menu-root .emoji-tab')[1]);
+  await app.settle();
+  await click(app, app.qa('#menu-root .emoji-cell.custom')[0]);
+  assert.equal(lastCall(app, 'react'), undefined, 'the reaction is not sent');
+  await app.ev('plusState.entitled = true');
+  await click(app, app.qa('#menu-root .emoji-cell.custom')[0]);
+  assert.match(lastCall(app, 'react').args.emoji, /^:(dot|party)#[0-9a-f]{8}:$/, 'with Plus it sends');
+});
+
+test('Plus: a typed :name: in a post, reply, edit or DM is a custom-emoji send and is gated like the picker', async () => {
+  const theirs = { ...STATIC, is_me: false };
+  const { app } = await boot({ state: { feeds: { default: [BO_POST()] } }, be: { circle_emoji: [theirs] } });
+  await app.ev('EmojiSets.load("default")');
+  for (const cmd of ['post', 'comment', 'edit_post', 'send_dm']) {
+    const threw = await app.ev(`invoke(${JSON.stringify(cmd)}, { circleId: "default", target: "bp1", body: "hi :${STATIC.name}:" }).then(() => false, () => true)`);
+    assert.equal(threw, true, cmd + ' is refused for a free install');
+    assert.equal(lastCall(app, cmd), undefined, cmd + ' never reaches the engine');
+  }
+  const plain = await app.ev('invoke("comment", { circleId: "default", target: "bp1", body: "a time of 10:30:00 and :nope:" }).then(() => true, () => false)');
+  assert.equal(plain, true, 'text that merely contains colons is not blocked');
+  await app.ev('plusState.entitled = true');
+  await app.ev(`invoke("comment", { circleId: "default", target: "bp1", body: "hi :${STATIC.name}:" })`);
+  assert.ok(lastCall(app, 'comment'), 'with Plus it sends');
+});
+
 test('Custom tab: an unpinned relay pack is listed with a Trust button, not offered for use', async () => {
   const packs = [{ relay: 'r'.repeat(64), id: '0123456789abcdef', name: 'other', rev: 1, trusted: false, verified: true, rejected: 0,
     emoji: [{ name: 'ship', content_ref: 'f'.repeat(64), animated: false, w: 32, h: 32, bytes: 400, token: ':ship#ffffffff:', image_ok: false }] }];
@@ -302,6 +332,7 @@ test('Custom tab: an unpinned relay pack is listed with a Trust button, not offe
 
 test('GIF tab: My GIFs lists saved GIFs (≤ 2 MB) and reacting sends the bytes through gif_react', async () => {
   const { app } = await boot({ state: { feeds: { default: [BO_POST()] } } });
+  await app.ev('plusState.entitled = true');   // sending a GIF is a Plus feature
   await app.ev(`(async () => { await MyGifs.put({ id: "g1", name: "wave", size: 100, mime: "image/gif", savedAt: 2, bytes: new Uint8Array([1, 2, 3]), poster: "data:image/webp;base64,P" });
     await MyGifs.put({ id: "g2", name: "huge", size: 3 * 1024 * 1024, mime: "image/gif", savedAt: 1, bytes: new Uint8Array([9]), poster: null }); })()`);
   await click(app, '.card[data-post="bp1"] .quick .more');

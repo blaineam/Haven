@@ -43,7 +43,9 @@ const until = async (what, fn, ms = 90000) => {
 const invoke = (page, name, args = {}) =>
   page.evaluate(([name, args]) => window.__TAURI__.core.invoke("engine_invoke", { name, args }), [name, args]).catch(() => null);
 
-const peer = startPeer(bin, [join(root, "dist")]);
+// The relay the site names as its rendezvous must admit a stranger, as a real one does (`--derp-open`);
+// with the public rendezvous relays there is nothing of ours to open.
+const peer = startPeer(bin, [join(root, "dist")], PUBLIC ? {} : { HAVEN_SMOKE_DERP_OPEN: "1" });
 const cleanup = [() => peer.kill()];
 const diagnose = [];
 let failed = false;

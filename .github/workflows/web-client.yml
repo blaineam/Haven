@@ -191,7 +191,7 @@ jobs:
         env:
           NODE_PATH: ${{ github.workspace }}/tools/ci-node/playwright/node_modules
           SMOKE_BROWSER: webkit
-          SMOKE_LOG: info
+          SMOKE_LOG: debug
           HAVEN_SMOKE_LOG: info
         run: node web-client/smoke/site.mjs core/target/debug/examples/web_primary_engine
       # And in WebKit through the PUBLIC rendezvous relays, as a page on a real web site meets a

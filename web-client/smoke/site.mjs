@@ -75,6 +75,7 @@ try {
 
   // Every mailbox call the page makes, and where it went.
   const calls = [];
+  const netFails = [];
   const dotted = new Set();
   const { browser, page } = await openPage(`${site.url}/`, {
     ready: () => !!window.__HAVEN_WEB__,
@@ -88,6 +89,9 @@ try {
       page.on("websocket", (ws) => {
         try { if (new URL(ws.url()).hostname.endsWith(".")) dotted.add(new URL(ws.url()).hostname); } catch {}
       });
+      page.on("requestfailed", (r) => {
+        try { netFails.push(`${r.method()} ${new URL(r.url()).origin}${new URL(r.url()).pathname.slice(0, 60)} -> ${r.failure()?.errorText}`); } catch {}
+      });
       page.on("response", (r) => {
         const u = new URL(r.url());
         if (/^\/(k|l|n|t)\//.test(u.pathname)) calls.push({ origin: u.origin, method: r.request().method(), status: r.status(), path: decodeURIComponent(u.pathname) });
@@ -98,7 +102,7 @@ try {
   const pageLog = [];
   page.on("console", (m) => { pageLog.push(`[${m.type()}] ${m.text()}`.slice(0, 300)); });
   // Printed in this order so that a page which stopped answering still leaves its console behind.
-  diagnose.push(async () => `page console (last 60):\n  ${pageLog.slice(-60).join("\n  ")}`);
+  diagnose.push(async () => `page console (last 120):\n  ${pageLog.slice(-120).join("\n  ")}`);
   diagnose.push(async () => `page main thread answers: ${(await bounded(page.evaluate(() => 1 + 1).catch(() => "error"), 8000)) ?? "NO (no reply in 8 s)"}`);
   diagnose.push(async () => `page: ${JSON.stringify({
     url: page.url(),
@@ -106,6 +110,8 @@ try {
     status: await invoke(page, "seedless_status"),
     me: await invoke(page, "my_node_hex"),
     calls: calls.slice(-10),
+    callsSeen: calls.length,
+    requestsFailed: netFails.slice(-15),
     crashes,
   })}`);
   const crashes = [];

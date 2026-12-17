@@ -22,7 +22,39 @@ use std::sync::{Arc, Weak};
 ///
 /// Note the guards are `!Send`, so holding one across an `.await` is now a COMPILE error rather
 /// than a latent deadlock — worth keeping in mind when this shape appears.
+#[cfg(not(target_arch = "wasm32"))]
 use parking_lot::Mutex as StdMutex;
+#[cfg(target_arch = "wasm32")]
+use browser_lock::Mutex as StdMutex;
+
+/// In a browser there is exactly one thread, so a lock that is already held when it is asked for
+/// is held by a caller further up THIS stack, and waiting for it can never end. parking_lot's
+/// single-threaded wait is a spin, which freezes the whole page (WebKit froze this way, minutes,
+/// with nothing in any log). Here the same situation is a panic that names the call site, which
+/// the page reports and which is fixable.
+#[cfg(target_arch = "wasm32")]
+mod browser_lock {
+    pub struct Mutex<T>(parking_lot::Mutex<T>);
+
+    impl<T> Mutex<T> {
+        pub fn new(v: T) -> Self {
+            Self(parking_lot::Mutex::new(v))
+        }
+        #[track_caller]
+        pub fn lock(&self) -> parking_lot::MutexGuard<'_, T> {
+            match self.0.try_lock() {
+                Some(g) => g,
+                None => panic!("[haven panic] a lock was asked for again while this call already holds it, at {}", std::panic::Location::caller()),
+            }
+        }
+    }
+
+    impl<T: Default> Default for Mutex<T> {
+        fn default() -> Self {
+            Self::new(T::default())
+        }
+    }
+}
 use web_time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;

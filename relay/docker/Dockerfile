@@ -46,7 +46,7 @@ RUN set -eux; \
     cargo build --release -p haven-relay --manifest-path core/Cargo.toml; \
     cp core/target/release/haven-relay /haven-relay
 
-FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 # Keep in sync with core/haven-net/src/cfquicktunnel.rs CLOUDFLARED_VERSION.
 ARG CLOUDFLARED_VERSION=2026.10.4
 ARG HAVEN_RELAY_VERSION=v2.3.0

@@ -9,6 +9,13 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Fixed
+- **Relay:** a relay bound to loopback (behind its own proxy or tunnel) no longer advertises a LAN URL nothing listens on. Peers adopt a relay's published URLs as its new set, so the unreachable address replaced the working one the owner had added. The LAN address is advertised only when the http door is bound to a wildcard or to that address.
+- **Android:** when a photo gets no AVIF preview, the log now says why (the encoder's exception, the smallest size reached, the device ABIs) instead of a bare "no preview".
+
+### QA
+- The guest e2e gives the Android launch step a 16 s bound when the emulator runs on the Docker host (software-drawn, steady 10.6-13.2 s) and keeps 8 s for a native emulator; `E2E_BUDGET_LAUNCH_ANDROID` still overrides.
+
 ### Security
 - CodeQL cleanups in repo scripts: the npx-pin check regex in `Scripts/check-floating-installs.rb` no longer backtracks super-linearly, and
   `Scripts/verify-web-site.mjs` replaces every `*` in a redirect probe, not just the first. Tooling only; no app change.

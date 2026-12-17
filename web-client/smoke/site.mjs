@@ -53,7 +53,7 @@ const invoke = (page, name, args = {}) =>
 const watchdog = setTimeout(async () => {
   console.error(`FAIL watchdog: still running after ${WATCHDOG_MIN} minutes`);
   console.error("primary said:\n  " + peer.lines.filter((l) => !l.startsWith("TICKET")).slice(-25).join("\n  "));
-  for (const f of diagnose) { try { console.error(await bounded(f(), 30000) ?? "(diagnosis did not finish)"); } catch (err) { console.error(`(diagnosis failed: ${err.message})`); } }
+  for (const f of diagnose) { try { console.error(await bounded(f(), 60000) ?? "(diagnosis did not finish)"); } catch (err) { console.error(`(diagnosis failed: ${err.message})`); } }
   process.exit(1);
 }, WATCHDOG_MIN * 60000);
 watchdog.unref?.();
@@ -97,6 +97,9 @@ try {
   cleanup.push(() => browser.close());
   const pageLog = [];
   page.on("console", (m) => { pageLog.push(`[${m.type()}] ${m.text()}`.slice(0, 300)); });
+  // Printed in this order so that a page which stopped answering still leaves its console behind.
+  diagnose.push(async () => `page console (last 60):\n  ${pageLog.slice(-60).join("\n  ")}`);
+  diagnose.push(async () => `page main thread answers: ${(await bounded(page.evaluate(() => 1 + 1).catch(() => "error"), 8000)) ?? "NO (no reply in 8 s)"}`);
   diagnose.push(async () => `page: ${JSON.stringify({
     url: page.url(),
     onboarding: (await bounded(page.evaluate(() => window.__HAVEN_WEB__?.app()?.needsOnboarding?.()).catch(() => "?"), 10000)) ?? "(page did not answer)",
@@ -104,7 +107,7 @@ try {
     me: await invoke(page, "my_node_hex"),
     calls: calls.slice(-10),
     crashes,
-  })}\npage console (last 40):\n  ${pageLog.slice(-40).join("\n  ")}`);
+  })}`);
   const crashes = [];
   // While the page is being torn down (a reload, or erasing itself), WebKit reports each fetch it
   // cancels as an uncaught "…due to access control checks". Those are not crashes of a running
@@ -306,7 +309,7 @@ try {
   console.error(`FAIL ${e.message}`);
   // What each side last knew, so a failure on a machine nobody is watching can be read.
   console.error("primary said:\n  " + peer.lines.filter((l) => !l.startsWith("TICKET")).slice(-25).join("\n  "));
-  for (const f of diagnose) { try { console.error(await bounded(f(), 30000) ?? "(diagnosis did not finish)"); } catch (err) { console.error(`(diagnosis failed: ${err.message})`); } }
+  for (const f of diagnose) { try { console.error(await bounded(f(), 60000) ?? "(diagnosis did not finish)"); } catch (err) { console.error(`(diagnosis failed: ${err.message})`); } }
 } finally {
   for (const f of cleanup.reverse()) { try { await f(); } catch {} }
   process.exit(failed ? 1 : 0);

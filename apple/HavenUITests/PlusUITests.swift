@@ -36,7 +36,11 @@ final class PlusUITests: HavenUITestCase {
     }
 
     private func dismissPaywall(_ app: XCUIApplication) {
-        button(app, labeled: "Done").tap()
+        // On iPad the picker's own sheet is still up under the paywall, so more than one "Done" exists; the paywall's is
+        // the topmost, which is the last one in the tree.
+        let dones = app.buttons.matching(NSPredicate(format: "label == %@", "Done"))
+        XCTAssertTrue(dones.firstMatch.waitForExistence(timeout: 10), "the paywall offers Done")
+        dones.element(boundBy: dones.count - 1).tap()
         XCTAssertTrue(element(app, "PlusTitle").waitForNonExistence(timeout: 10), "Done closes the paywall")
     }
 

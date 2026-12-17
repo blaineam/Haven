@@ -4,6 +4,6 @@
   "private": true,
   "description": "Cloudflare Pages deploy tooling for web-release. Installed with `npm ci --ignore-scripts` so the lockfile (with integrity hashes) decides every byte.",
   "dependencies": {
-    "wrangler": "4.172.0"
+    "wrangler": "4.172.1"
   }
 }

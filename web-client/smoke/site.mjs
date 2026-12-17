@@ -30,21 +30,33 @@ if (!bin) {
   process.exit(2);
 }
 const PUBLIC = process.env.SMOKE_RENDEZVOUS === "public";
+const WATCHDOG_MIN = PUBLIC ? 25 : 12;
 const step = (s) => console.log(`ok  ${s}`);
+// A browser call that never returns (a page whose main thread is stuck) must not outlast the
+// deadline of the wait that made it: every call is bounded, and an unanswered one reads as "not yet".
+const bounded = (p, ms = 20000) => Promise.race([p, new Promise((r) => setTimeout(() => r(null), ms))]);
 const until = async (what, fn, ms = 90000) => {
   const deadline = Date.now() + ms;
   for (;;) {
-    const v = await fn().catch(() => null);
+    const v = await bounded(Promise.resolve().then(fn)).catch(() => null);
     if (v) return v;
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
     await new Promise((r) => setTimeout(r, 200));
   }
 };
 const invoke = (page, name, args = {}) =>
-  page.evaluate(([name, args]) => window.__TAURI__.core.invoke("engine_invoke", { name, args }), [name, args]).catch(() => null);
+  bounded(page.evaluate(([name, args]) => window.__TAURI__.core.invoke("engine_invoke", { name, args }), [name, args]).catch(() => null));
 
 // The relay the site names as its rendezvous must admit a stranger, as a real one does (`--derp-open`);
 // with the public rendezvous relays there is nothing of ours to open.
+// Backstop: a run that is still going long after it should have finished is a hang, and says where.
+const watchdog = setTimeout(async () => {
+  console.error(`FAIL watchdog: still running after ${WATCHDOG_MIN} minutes`);
+  console.error("primary said:\n  " + peer.lines.filter((l) => !l.startsWith("TICKET")).slice(-25).join("\n  "));
+  for (const f of diagnose) { try { console.error(await bounded(f(), 30000) ?? "(diagnosis did not finish)"); } catch (err) { console.error(`(diagnosis failed: ${err.message})`); } }
+  process.exit(1);
+}, WATCHDOG_MIN * 60000);
+watchdog.unref?.();
 const peer = startPeer(bin, [join(root, "dist")], PUBLIC ? {} : { HAVEN_SMOKE_DERP_OPEN: "1" });
 const cleanup = [() => peer.kill()];
 const diagnose = [];
@@ -87,7 +99,7 @@ try {
   page.on("console", (m) => { pageLog.push(`[${m.type()}] ${m.text()}`.slice(0, 300)); });
   diagnose.push(async () => `page: ${JSON.stringify({
     url: page.url(),
-    onboarding: await page.evaluate(() => window.__HAVEN_WEB__?.app()?.needsOnboarding?.()).catch(() => "?"),
+    onboarding: (await bounded(page.evaluate(() => window.__HAVEN_WEB__?.app()?.needsOnboarding?.()).catch(() => "?"), 10000)) ?? "(page did not answer)",
     status: await invoke(page, "seedless_status"),
     me: await invoke(page, "my_node_hex"),
     calls: calls.slice(-10),
@@ -135,7 +147,9 @@ try {
   // get through: the person would scan again. A dial that was REFUSED without being tried
   // ("dial backoff") is the bug this guards against, and any other refusal is a failure.
   let refusal = null;
+  const pairDeadline = Date.now() + 240000;
   for (let asked = 0, seen = 0; !peer.lines.includes("PAIRED"); ) {
+    if (Date.now() > pairDeadline) throw new Error("timed out waiting for the primary to answer the code (no PAIRED, no PAIRFAIL)");
     const fails = peer.lines.filter((l) => l.startsWith("PAIRFAIL"));
     if (fails.length > seen) {
       seen = fails.length;
@@ -292,7 +306,7 @@ try {
   console.error(`FAIL ${e.message}`);
   // What each side last knew, so a failure on a machine nobody is watching can be read.
   console.error("primary said:\n  " + peer.lines.filter((l) => !l.startsWith("TICKET")).slice(-25).join("\n  "));
-  for (const f of diagnose) { try { console.error(await f()); } catch (err) { console.error(`(diagnosis failed: ${err.message})`); } }
+  for (const f of diagnose) { try { console.error(await bounded(f(), 30000) ?? "(diagnosis did not finish)"); } catch (err) { console.error(`(diagnosis failed: ${err.message})`); } }
 } finally {
   for (const f of cleanup.reverse()) { try { await f(); } catch {} }
   process.exit(failed ? 1 : 0);

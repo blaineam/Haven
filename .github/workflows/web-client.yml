@@ -124,6 +124,8 @@ jobs:
     needs: build
     if: ${{ inputs.packaging_only != true }}
     runs-on: ubuntu-latest
+    # A hung browser must fail with its logs, not sit until GitHub's six hours.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
@@ -160,11 +162,13 @@ jobs:
       - name: Page guards, storage, service worker, push worker, old-address forwarder, site verifier
         run: node --test web-client/storage.test.mjs web-client/sw.test.mjs web-client/hardening.test.mjs web-client/forwarder/forward.test.mjs push/worker.test.mjs Scripts/verify-web-site.test.mjs
       - name: Browser smoke
+        timeout-minutes: 12
         env:
           NODE_PATH: ${{ github.workspace }}/tools/ci-node/playwright/node_modules
         run: node web-client/smoke/engine.mjs core/target/debug/examples/web_primary_engine
       # And in WebKit: Safari refuses things Chromium lets through, and plays media its own way.
       - name: Browser smoke, in WebKit (linking through media)
+        timeout-minutes: 12
         env:
           NODE_PATH: ${{ github.workspace }}/tools/ci-node/playwright/node_modules
           SMOKE_BROWSER: webkit
@@ -173,6 +177,7 @@ jobs:
       # The same client served by a plain web site on another origin than the relay: links by its
       # own code and uses the relay's mailbox across origins (web-client/smoke/site.mjs).
       - name: Browser smoke, served by a web site
+        timeout-minutes: 15
         env:
           NODE_PATH: ${{ github.workspace }}/tools/ci-node/playwright/node_modules
           # Both engines' own logs: the page's are kept and printed only if the run fails.
@@ -182,6 +187,7 @@ jobs:
       # Again in WebKit, Safari's engine: it refuses things Chromium lets through (2.2.1's page
       # never showed a code in Safari).
       - name: Browser smoke, served by a web site, in WebKit
+        timeout-minutes: 15
         env:
           NODE_PATH: ${{ github.workspace }}/tools/ci-node/playwright/node_modules
           SMOKE_BROWSER: webkit
@@ -191,6 +197,7 @@ jobs:
       # And in WebKit through the PUBLIC rendezvous relays, as a page on a real web site meets a
       # phone: the names Safari refuses come from there, not from a relay on this machine.
       - name: Browser smoke, served by a web site, in WebKit, public rendezvous
+        timeout-minutes: 28
         env:
           NODE_PATH: ${{ github.workspace }}/tools/ci-node/playwright/node_modules
           SMOKE_BROWSER: webkit

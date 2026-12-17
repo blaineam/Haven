@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="plus_code_heading">Haven Plus のライセンスコードをお持ちですか？</string>
+    <string name="plus_code_label">ライセンスコード</string>
+    <string name="plus_code_activate">有効にする</string>
+    <string name="plus_code_invalid">このコードは無効か、すでに使用されています。</string>
+    <string name="plus_code_not_entitled">この購入は有効ではなくなりました。</string>
+    <string name="plus_code_install_limit">このコードはデバイス数の上限に達しています。</string>
+    <string name="plus_code_offline">ライセンスサービスに接続できません。接続を確認して、もう一度お試しください。</string>
+    <string name="plus_code_rejected">ライセンスを確認できなかったため、何も変更していません。</string>
+</resources>

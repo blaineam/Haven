@@ -990,16 +990,11 @@
     <string name="plus_video_limit">你附加的视频最长可达 %1$d 分钟。更长的视频是 Haven Plus 功能(付费,可选)。</string>
     <string name="plus_voice_limit">语音留言限制为 %1$d 分钟。更长的语音留言是 Haven Plus 功能(付费,可选)。</string>
     <string name="plus_status_active">此设备上已启用 Haven Plus。</string>
-    <string name="plus_status_grandfathered">此设备已包含 Haven Plus。感谢你在 Plus 出现之前就在使用 Haven。</string>
     <string name="plus_paid_features_heading">付费功能</string>
     <string name="plus_feature_emoji">表情与人物之外的更多表情符号分组(付费)</string>
     <string name="plus_feature_media">最长 15 分钟的视频和语音留言;免费为 3 分钟(付费)</string>
     <string name="plus_feature_palettes">另外六种配色方案(付费)</string>
-    <string name="plus_monthly">按月</string>
-    <string name="plus_yearly">按年</string>
-    <string name="plus_lifetime">终身(一次性)</string>
-    <string name="plus_price_unavailable">不可用</string>
-    <string name="plus_restore">恢复购买</string>
+    <string name="plus_headline">让每条消息都与众不同</string>
     <string name="plus_title">Haven Plus</string>
     <!-- Klipy GIFs (docs/KLIPY-GIFS.md, docs/klipy-gifs.json): optional, tap to load -->
     <string name="klipy_consent_title">从 Klipy 加载 GIF？</string>
@@ -1012,4 +1007,9 @@
     <string name="klipy_picker_button">搜索 GIF（Klipy）</string>
     <string name="klipy_settings_toggle">Klipy GIF</string>
     <string name="klipy_settings_footer">从 Klipy 搜索并加载 GIF。Klipy 能看到你的 IP 地址以及你搜索和查看的内容，Haven 看不到。GIF 只有在你轻点后才会加载。</string>
+    <string name="plus_feature_content">发送自定义表情和 GIF（付费；如果你之前已用过则仍免费）</string>
+    <string name="plus_feature_post_media">每个帖子最多 30 张照片和视频；免费版为 10（付费）</string>
+    <string name="plus_feature_quality">按帖子选择更高画质，并可发送原图（付费）</string>
+    <string name="plus_feature_calls">超过 3 人的通话；免费版最多 3 人（付费）</string>
+    <string name="circle_high_quality_cd">此帖使用更高画质照片</string>
 </resources>

@@ -65,7 +65,7 @@ export default {
       // By UDID, not name: 'name=iPhone 17 Pro' resolves to whichever runtime is installed first —
       // with the OS 27 beta present that was the iOS 27.0 device even under Xcode 26.6.
       // This is the iOS 26.5 iPhone 17 Pro (see `xcrun simctl list devices available`).
-      destination: 'platform=iOS Simulator,id=F8089E83-E5CD-4163-9DF3-2CA6CAA1D0AD',
+      destination: 'platform=iOS Simulator,name=Haven UI iPhone 17 Pro',
       // Release toolchain, explicitly: xcode-select points at the OS 27 beta on this Mac, and its
       // iOS 27 simulator classifies glass buttons as PopUpButton / drops identifiers the UI tests
       // query by, so the gate went red on the runtime the store build does not even use.
@@ -87,7 +87,7 @@ export default {
       project: 'apple/Haven.xcodeproj',
       scheme: 'Haven',
       xcodegen: true,
-      destination: 'platform=iOS Simulator,id=5EC4996F-B4D7-4D1B-8909-665CB6F0F4F3',   // iOS 26.5 iPad Pro 13-inch (M5)
+      destination: 'platform=iOS Simulator,name=Haven UI iPad Pro 13-inch (M5)',   // iOS 26.5 iPad Pro 13-inch (M5)
       env: { DEVELOPER_DIR: '/Applications/Xcode.app/Contents/Developer' },
       signing: { team: '8ZVSPZYSVF' },   // real keychain identity, as for `ios`
       extraArgs: ['-parallel-testing-enabled', 'NO'],

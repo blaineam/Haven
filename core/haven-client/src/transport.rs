@@ -199,12 +199,30 @@ pub mod web {
         /// bind time (`crate::net::apply_derp_urls`) on top of n0's public relays, mirroring the
         /// native "Haven preferred, n0 as the fallback rendezvous" policy.
         pub async fn start(seed: Vec<u8>, listener: Arc<dyn InboundListener>) -> Result<Arc<Self>, HavenError> {
+            Self::start_with(seed, listener, true).await
+        }
+
+        /// A node on n0's public rendezvous relays only: none of the circle's or the page's own DERP.
+        ///
+        /// For a device that is nobody's yet (scan-to-link, before any account has answered). A
+        /// relay's DERP admits only the node ids it serves (docs/RELAY-ACCESS.md, "DERP and call
+        /// hairpin are members only"), so a brand-new key bound to that relay is refused and never
+        /// comes online; the public relays carry the one sealed frame it waits for.
+        pub async fn start_rendezvous(seed: Vec<u8>, listener: Arc<dyn InboundListener>) -> Result<Arc<Self>, HavenError> {
+            Self::start_with(seed, listener, false).await
+        }
+
+        async fn start_with(seed: Vec<u8>, listener: Arc<dyn InboundListener>, circle_relays: bool) -> Result<Arc<Self>, HavenError> {
             let seed: [u8; 32] = seed.try_into().map_err(|_| invalid("seed must be 32 bytes"))?;
             let secret = Identity::from_seed(&seed).node_secret_bytes();
-            let customs: Vec<RelayUrl> = crate::net::active_derp_urls()
-                .iter()
-                .filter_map(|u| super::browser_relay_url(u).parse::<RelayUrl>().ok())
-                .collect();
+            let customs: Vec<RelayUrl> = if circle_relays {
+                crate::net::active_derp_urls()
+                    .iter()
+                    .filter_map(|u| super::browser_relay_url(u).parse::<RelayUrl>().ok())
+                    .collect()
+            } else {
+                Vec::new()
+            };
             // n0's relays are named with a trailing dot, which Safari will not connect to
             // (`browser_relay_url`): the map is rebuilt from the same names without it.
             let map = RelayMap::empty();

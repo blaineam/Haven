@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="plus_code_heading">有 Haven Plus 许可码吗？</string>
+    <string name="plus_code_label">许可码</string>
+    <string name="plus_code_activate">激活</string>
+    <string name="plus_code_invalid">该代码无效或已被使用。</string>
+    <string name="plus_code_not_entitled">该购买已不再有效。</string>
+    <string name="plus_code_install_limit">该代码已达到设备数量上限。</string>
+    <string name="plus_code_offline">无法连接许可服务。请检查网络后重试。</string>
+    <string name="plus_code_rejected">无法验证许可，因此未做任何更改。</string>
+</resources>

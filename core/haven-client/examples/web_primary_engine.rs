@@ -67,6 +67,13 @@ async fn run() -> AnyResult<()> {
         let _ = log::set_logger(&LOGGER);
         log::set_max_level(level);
     }
+    // `HAVEN_SMOKE_DERP_OPEN=1`: this relay plays the rendezvous relay a web site names in its
+    // `haven-rendezvous` tag. Such a relay has to admit a stranger (the page's brand-new key is in no
+    // circle yet), which is `--derp-open` on a real relay. Every other run keeps the members-only
+    // default, so the relay-served page is still tested against the shipped admission.
+    if std::env::var("HAVEN_SMOKE_DERP_OPEN").is_ok_and(|v| v == "1") {
+        haven_net::members::set_open(true);
+    }
     let web_dir = std::env::args().nth(1).ok_or("usage: web_primary_engine <web-client/dist>")?;
     let bundle = haven_client::net::load_web_bundle(Path::new(&web_dir)).map_err(|e| e.to_string())?;
 

@@ -412,7 +412,9 @@
     // stored while it shows; the device key lives in memory until a device answers.
     // A page from a web site names its rendezvous relay instead (empty: whichever public one the
     // node settles on).
-    pair_begin: () => app.pairBegin(SITE_HOSTED ? (RENDEZVOUS[0] || "") : location.origin),
+    // A page served by a relay names none: that relay's DERP admits only node ids it already serves,
+    // and this key is brand new, so the code names a public rendezvous relay the node settles on.
+    pair_begin: () => app.pairBegin(SITE_HOSTED ? (RENDEZVOUS[0] || "") : ""),
     // A device answered (`haven:pair-offer`): NOW the person's "is this your computer?" answer
     // picks the storage, the linking state is written, and the page restarts into the linking
     // engine — the same end as pasting a ticket.

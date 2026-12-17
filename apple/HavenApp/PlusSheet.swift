@@ -1,18 +1,22 @@
 import SwiftUI
 import StoreKit
 
-/// The one place Haven asks for money: what Plus adds, three prices, restore, and the optional note.
+/// The one place Haven asks for money. Hero that shows what Plus adds (live), benefit previews, two plan cards
+/// (prices only from the App Store), one call to action, then restore and the optional-support note.
 struct PlusSheet: View {
     let reason: PlusReason
     @ObservedObject private var store = PlusStore.shared
     @Environment(\.dismiss) private var dismiss
+    @State private var selected = PlusProduct.yearly.rawValue
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         #if os(macOS)
         HavenMacSheet("Haven Plus") { content }
         #else
         NavigationStack {
-            ScrollView { content.padding() }
+            ScrollView { content.padding(.horizontal).padding(.bottom, 24) }
+                .background(HavenBackground())
                 .navigationTitle("Haven Plus")
                 .havenInlineNavTitle()
                 .toolbar { ToolbarItem(placement: .havenConfirmTrailing) { Button("Done") { dismiss() }.havenToolbarPill() } }
@@ -23,78 +27,344 @@ struct PlusSheet: View {
 
     private var headline: LocalizedStringKey {
         switch reason {
-        case .general: return "Haven Plus"
+        case .general: return "Make every message yours"
         case .emoji: return "Every emoji group is part of Haven Plus"
         case .mediaLength: return "Videos and voice notes over 3 minutes are part of Haven Plus"
         case .theme: return "More colors are part of Haven Plus"
+        case .customEmoji: return "Sending custom emoji is part of Haven Plus"
+        case .gif: return "Sending GIFs is part of Haven Plus"
+        case .mediaCount: return "Posts with more than 10 photos and videos are part of Haven Plus"
+        case .quality: return "Higher quality photos are part of Haven Plus"
+        case .callSize: return "Calls with more than 3 people are part of Haven Plus"
         }
     }
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(headline).font(.title2.bold()).accessibilityIdentifier("PlusTitle")
-            VStack(alignment: .leading, spacing: 12) {
-                row("face.smiling", "Every emoji", "All emoji groups, not just Smileys and People. Custom emoji stay free.")
-                row("video", "Longer videos and voice notes", "Up to 15 minutes. Free is up to 3 minutes.")
-                row("paintpalette", "All color palettes", "Six more colors with matching app icons. Sunset and Neutral stay free.")
+            PlusHero(reason: reason)
+            Text(headline).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader).accessibilityIdentifier("PlusTitle")
+            PlusBenefits(focus: reason)
+            if store.isPlus {
+                unlocked("Haven Plus is unlocked", id: "PlusUnlocked")
+            } else if store.legacy {
+                unlocked("You bought Haven while it was paid, so Plus is yours for life", id: "PlusLegacy")
+            } else {
+                plans
             }
             Text("Receiving is always free. You will see every emoji, long video and color your friends send.")
                 .font(.footnote).foregroundStyle(.secondary)
             Text("Haven Plus is completely optional. Haven is one of more than 24 apps maintained by one person in his spare time, and they don't earn enough to live on. Your support funds new features and the fixes each new device and software update requires. If you find Haven useful, it is appreciated, and the free app stays free either way.")
                 .font(.footnote).foregroundStyle(.secondary)
                 .accessibilityIdentifier("PlusSupportNote")
-            if store.isPlus {
-                Label("Haven Plus is unlocked", systemImage: "checkmark.circle.fill")
-                    .font(.headline).foregroundStyle(.green).accessibilityIdentifier("PlusUnlocked")
-            } else if store.legacy {
-                Label("Everything is unlocked because you installed Haven before Plus existed", systemImage: "checkmark.circle.fill")
-                    .font(.headline).foregroundStyle(.green).accessibilityIdentifier("PlusLegacy")
-            } else {
-                ForEach(store.products, id: \.id) { p in
-                    Button { Task { await store.buy(p) } } label: {
-                        HStack {
-                            Text(title(p)).font(.headline)
-                            Spacer()
-                            Text(p.displayPrice).font(.headline.monospacedDigit())
-                        }
-                        .padding(.vertical, 8).padding(.horizontal, 4).frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(store.busy)
-                    .accessibilityIdentifier("PlusBuy.\(p.id)")
-                }
-                if store.products.isEmpty {
-                    Text("Prices are not available right now. Check your connection and try again.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                Text("Monthly and yearly renew until you cancel in your Apple Account settings. Lifetime is one purchase.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
             Button("Restore Purchases") { Task { await store.restore() } }
                 .disabled(store.busy).accessibilityIdentifier("PlusRestore")
+            // Guideline 3.1.2: a subscription paywall links the Terms of Use (Apple's standard EULA) and the Privacy Policy.
+            HStack(spacing: 16) {
+                Link("Terms of Use", destination: TermsPolicy.eulaURL).accessibilityIdentifier("PlusTerms")
+                Link("Privacy Policy", destination: TermsPolicy.privacyPolicyURL).accessibilityIdentifier("PlusPrivacy")
+            }
+            .font(.footnote)
             if let m = store.message { Text(LocalizedStringKey(m)).font(.footnote).foregroundStyle(.secondary) }
         }
         .task { await store.loadProducts() }
         .onChange(of: store.entitled) { _, now in if now { dismiss() } }
     }
 
-    private func title(_ p: Product) -> LocalizedStringKey {
-        switch PlusProduct(rawValue: p.id) {
-        case .monthly: return "Monthly"
-        case .yearly: return "Yearly"
-        case .lifetime: return "Lifetime"
-        case nil: return LocalizedStringKey(p.displayName)
+    private func unlocked(_ text: LocalizedStringKey, id: String) -> some View {
+        Label(text, systemImage: "checkmark.seal.fill")
+            .font(.headline).foregroundStyle(PlusStyle.gradient)
+            .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+            .background(.background, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .accessibilityIdentifier(id)
+    }
+
+    // MARK: plans
+
+    private var options: [PlusPlan] {
+        var list: [PlusPlan] = store.products.compactMap { p in
+            guard let kind = PlusProduct(rawValue: p.id) else { return nil }
+            return PlusPlan(kind: kind, price: p.displayPrice, amount: NSDecimalNumber(decimal: p.price).doubleValue, product: p)
+        }
+        #if DEBUG
+        // App Review screenshots only: the simulator has no StoreKit products, so a UI test pins the two real price
+        // points ($5.99/yr, $14.99 once). DEBUG builds only; never compiled into a release.
+        if list.isEmpty, Self.shotPrices {
+            list = [PlusPlan(kind: .yearly, price: "$5.99", amount: 5.99, product: nil),
+                    PlusPlan(kind: .lifetime, price: "$14.99", amount: 14.99, product: nil)]
+        }
+        #endif
+        return list.sorted { $0.kind.order < $1.kind.order }
+    }
+
+    /// Years of Yearly that one Lifetime costs, from the real prices. Nil unless both are present.
+    private func breakEvenYears(_ plans: [PlusPlan]) -> String? {
+        guard let y = plans.first(where: { $0.kind == .yearly })?.amount, y > 0,
+              let l = plans.first(where: { $0.kind == .lifetime })?.amount, l > 0 else { return nil }
+        let f = NumberFormatter(); f.maximumFractionDigits = 1; f.minimumFractionDigits = 0
+        return f.string(from: NSNumber(value: l / y))
+    }
+
+    @ViewBuilder private var plans: some View {
+        let list = options
+        if list.isEmpty {
+            Text("Prices are not available right now. Check your connection and try again.")
+                .font(.footnote).foregroundStyle(.secondary)
+        } else {
+            let years = breakEvenYears(list)
+            VStack(spacing: 10) { ForEach(list) { planCard($0, years: years) } }
+            Button { buySelected(list) } label: {
+                Text("Unlock Haven Plus").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(PlusCTAStyle())
+            .disabled(store.busy || list.first(where: { $0.kind.rawValue == selected })?.product == nil)
+            .accessibilityIdentifier("PlusCTA")
+            Text("Yearly renews until you cancel in your Apple Account settings. Lifetime is one purchase.")
+                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 
-    private func row(_ icon: String, _ title: LocalizedStringKey, _ detail: LocalizedStringKey) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: icon).font(.title3).frame(width: 28).foregroundStyle(HavenTheme.pink)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.subheadline.weight(.semibold))
-                Text(detail).font(.footnote).foregroundStyle(.secondary)
+    private func planCard(_ plan: PlusPlan, years: String?) -> some View {
+        let on = plan.kind.rawValue == selected
+        let sub: String = plan.kind == .yearly
+            ? String(localized: "Billed every year")
+            : (years.map { String(format: String(localized: "Pays for itself after %@ years of Yearly"), $0) } ?? String(localized: "Pay once, keep it"))
+        return Button { withAnimation(HavenTheme.snappy) { selected = plan.kind.rawValue } } label: {
+            (typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(alignment: .center, spacing: 12))) {
+                Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(on ? AnyShapeStyle(PlusStyle.gradient) : AnyShapeStyle(.secondary))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(plan.kind == .yearly ? "Yearly" : "Lifetime").font(.headline)
+                    Text(sub).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                if !typeSize.isAccessibilitySize { Spacer(minLength: 8) }
+                Text(plan.price).font(.title2.bold().monospacedDigit())
+            }
+            .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+            .background(.background, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(on ? AnyShapeStyle(PlusStyle.gradient) : AnyShapeStyle(Color.primary.opacity(0.12)), lineWidth: on ? 2.5 : 1))
+            .shadow(color: on ? HavenTheme.pink.opacity(0.25) : .clear, radius: 12, y: 6)
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+        .accessibilityIdentifier("PlusBuy.\(plan.kind.rawValue)")
+    }
+
+    private func buySelected(_ list: [PlusPlan]) {
+        guard let p = list.first(where: { $0.kind.rawValue == selected })?.product else { return }
+        Task { await store.buy(p) }
+    }
+
+    /// DEBUG-only App Review screenshot mode (see `options`); always false in release.
+    private static var shotPrices: Bool {
+        #if DEBUG
+        return ProcessInfo.processInfo.environment["HAVEN_PLUS_SHOT_PRICES"] == "1"
+        #else
+        return false
+        #endif
+    }
+}
+
+private struct PlusPlan: Identifiable {
+    let kind: PlusProduct
+    let price: String
+    let amount: Double
+    let product: Product?
+    var id: String { kind.rawValue }
+}
+
+private extension PlusProduct {
+    var order: Int { self == .yearly ? 0 : 1 }
+}
+
+/// Plus's own accent: Haven violet into pink only (never the palette's last stop, which can be amber).
+enum PlusStyle {
+    static var gradient: LinearGradient {
+        LinearGradient(colors: [HavenTheme.violet, HavenTheme.pink], startPoint: .leading, endPoint: .trailing)
+    }
+}
+
+private struct PlusCTAStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.headline).foregroundStyle(.white)
+            .padding(.vertical, 16).frame(maxWidth: .infinity)
+            .background(PlusStyle.gradient, in: Capsule())
+            .opacity(enabled ? (configuration.isPressed ? 0.9 : 1) : 0.45)
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .shadow(color: HavenTheme.pink.opacity(enabled ? 0.35 : 0), radius: 12, y: 6)
+            .animation(HavenTheme.snappy, value: configuration.isPressed)
+    }
+}
+
+// MARK: hero
+
+/// A live demonstration of the three things Plus adds: emoji spring in, a recording bar grows from 3 to 15 minutes,
+/// and the whole card re-tints through the paid palettes. Still (first frame of the focused scene) under Reduce Motion;
+/// a specific reason (locked emoji, long video, colors) pins its own scene instead of cycling.
+private struct PlusHero: View {
+    let reason: PlusReason
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var scene = 0
+    @State private var beat = 0
+    private static let palettes = ["ocean", "grape", "rose", "forest", "sky", "ember"].map { HavenPalette.resolve($0) }
+    private static let emoji = ["🦊", "🌮", "🚀", "🎸", "🪐", "🏔️"]
+
+    private var pinned: Int? {
+        switch reason {
+        case .general: return nil
+        case .emoji, .customEmoji, .gif: return 0
+        case .mediaLength, .mediaCount, .quality, .callSize: return 1
+        case .theme: return 2
+        }
+    }
+    private var tint: Color { HavenPalette.color(Self.palettes[beat % Self.palettes.count].stops[1]) }
+    private var tint2: Color { HavenPalette.color(Self.palettes[beat % Self.palettes.count].stops[0]) }
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .fill(LinearGradient(colors: [tint2.opacity(0.5), tint.opacity(0.32)], startPoint: .topLeading, endPoint: .bottomTrailing))
+            RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
+            ZStack {
+                emojiScene.opacity((pinned ?? scene) == 0 ? 1 : 0)
+                mediaScene.opacity((pinned ?? scene) == 1 ? 1 : 0)
+                themeScene.opacity((pinned ?? scene) == 2 ? 1 : 0)
+            }
+            .padding(18)
+        }
+        .frame(minHeight: 150)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: scene)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.5), value: beat)
+        .accessibilityHidden(true)
+        .task(id: reduceMotion) {
+            guard !reduceMotion else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_400_000_000)
+                if Task.isCancelled { break }
+                beat += 1
+                if pinned == nil, beat % 3 == 0 { scene = (scene + 1) % 3 }
             }
         }
+    }
+
+    private var emojiScene: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
+                ForEach(Array(Self.emoji.enumerated()), id: \.offset) { i, e in
+                    let lit = reduceMotion || (beat % 3 >= 0 && i <= (beat % 6))
+                    Text(e).font(.system(size: 30))
+                        .frame(width: 46, height: 46)
+                        .background(.background.opacity(0.7), in: Circle())
+                        .scaleEffect(lit ? 1 : 0.6).opacity(lit ? 1 : 0.35)
+                }
+            }
+            Text("Every emoji").font(.subheadline.weight(.semibold))
+                .opacity(typeSize.isAccessibilitySize ? 0 : 1).frame(height: typeSize.isAccessibilitySize ? 0 : nil)
+        }
+    }
+
+    private var mediaScene: some View {
+        let long = reduceMotion || beat % 2 == 1
+        return VStack(spacing: 12) {
+            Text(long ? "15:00" : "3:00").font(.system(size: 40, weight: .bold, design: .rounded).monospacedDigit())
+                .contentTransition(.numericText())
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.primary.opacity(0.12))
+                    Capsule().fill(PlusStyle.gradient).frame(width: g.size.width * (long ? 1 : 0.2))
+                    Rectangle().fill(Color.primary.opacity(0.5)).frame(width: 2, height: 16).offset(x: g.size.width * 0.2)
+                }
+            }
+            .frame(height: 10)
+            Text("Longer videos and voice notes").font(.subheadline.weight(.semibold))
+                .opacity(typeSize.isAccessibilitySize ? 0 : 1).frame(height: typeSize.isAccessibilitySize ? 0 : nil)
+        }
+    }
+
+    private var themeScene: some View {
+        VStack(spacing: 14) {
+            HStack(spacing: 12) {
+                ForEach(Array(Self.palettes.enumerated()), id: \.offset) { i, p in
+                    let on = i == beat % Self.palettes.count
+                    Circle()
+                        .fill(LinearGradient(colors: [HavenPalette.color(p.stops[0]), HavenPalette.color(p.stops[1])], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(width: 38, height: 38)
+                        .overlay(Circle().strokeBorder(.white.opacity(on ? 0.9 : 0), lineWidth: 3))
+                        .scaleEffect(on ? 1.18 : 1)
+                }
+            }
+            Text("All color palettes").font(.subheadline.weight(.semibold))
+                .opacity(typeSize.isAccessibilitySize ? 0 : 1).frame(height: typeSize.isAccessibilitySize ? 0 : nil)
+        }
+    }
+}
+
+// MARK: benefits
+
+/// Three previews, not bullets. The card for what the person just tried to use carries a ring so the paywall leads in.
+private struct PlusBenefits: View {
+    let focus: PlusReason
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private let columns = [GridItem(.adaptive(minimum: 300), spacing: 10, alignment: .top)]
+
+    var body: some View {
+        LazyVGrid(columns: columns, spacing: 10) {
+            card(.emoji, "Every emoji, custom emoji and GIFs", "All emoji groups, and sending custom emoji and GIFs. If you already used them, they stay free for you.") {
+                HStack(spacing: 2) { ForEach(["🦊", "🌮", "🚀", "🎸"], id: \.self) { Text($0).font(.body) } }
+            }
+            card(.mediaCount, "More in every post", "Up to 30 photos and videos per post. Free is up to 10.") {
+                HStack(spacing: 3) { ForEach(0..<4, id: \.self) { _ in RoundedRectangle(cornerRadius: 3).fill(PlusStyle.gradient).frame(width: 14, height: 14) } }
+            }
+            card(.quality, "Higher quality photos", "Choose a higher quality for any post, and send the original too.") {
+                Image(systemName: "sparkles").font(.title3).foregroundStyle(PlusStyle.gradient)
+            }
+            card(.callSize, "Bigger group calls", "Calls with more than 3 people. Free calls are up to 3.") {
+                Image(systemName: "person.3.fill").font(.title3).foregroundStyle(PlusStyle.gradient)
+            }
+            card(.mediaLength, "Longer videos and voice notes", "Up to 15 minutes. Free is up to 3 minutes.") {
+                GeometryReader { g in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.primary.opacity(0.12))
+                        Capsule().fill(PlusStyle.gradient)
+                        Capsule().fill(.white.opacity(0.85)).frame(width: 2).offset(x: g.size.width * 0.2)
+                    }
+                }.frame(height: 8)
+            }
+            card(.theme, "All color palettes", "Six more colors with matching app icons. Sunset and Neutral stay free.") {
+                HStack(spacing: 4) {
+                    ForEach(["ocean", "grape", "rose", "forest", "sky", "ember"], id: \.self) { id in
+                        let p = HavenPalette.resolve(id)
+                        Circle().fill(LinearGradient(colors: [HavenPalette.color(p.stops[0]), HavenPalette.color(p.stops[1])], startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .frame(width: 13, height: 13)
+                    }
+                }
+            }
+        }
+    }
+
+    private func card<P: View>(_ r: PlusReason, _ title: LocalizedStringKey, _ detail: LocalizedStringKey,
+                               @ViewBuilder preview: () -> P) -> some View {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(alignment: .center, spacing: 14))
+        return layout {
+            preview().dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: 96, alignment: .leading).clipped().accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.subheadline.weight(.semibold))
+                Text(detail).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+        }
+        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+        .background(.background, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+            .strokeBorder(focus == r ? AnyShapeStyle(PlusStyle.gradient) : AnyShapeStyle(Color.primary.opacity(0.08)), lineWidth: focus == r ? 2 : 1))
+        .accessibilityElement(children: .combine)
     }
 }
 

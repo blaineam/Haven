@@ -1235,7 +1235,7 @@ object LocalMedia {
         }
 
         val wantOriginal = alsoOriginal
-            ?: (runCatching { ProfileStore.get(context).sendOriginal }.getOrDefault(false) || !optimize)
+            ?: ((runCatching { ProfileStore.get(context).sendOriginal }.getOrDefault(false) && Entitlement.canSendOriginal()) || !optimize)
         var originalRef: String? = null
         if (wantOriginal && !forceOptimize) {
             // Camera original via lossless strip-remux (metadata gone); skip if same bytes as optimized.

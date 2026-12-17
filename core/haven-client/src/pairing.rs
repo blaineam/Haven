@@ -76,6 +76,17 @@ impl Pairing {
             ticket: Mutex::new(None),
         });
         let listener: Arc<dyn InboundListener> = Arc::new(Listener(Arc::downgrade(&me)));
+        // No relay named (a page served by a relay, whose DERP admits only the node ids it serves and so
+        // refuses this brand-new key, or a site with no rendezvous relay of its own): the node comes up
+        // on the public rendezvous relays alone and the code names whichever one it settled on.
+        #[cfg(target_arch = "wasm32")]
+        let node = if me.relay.lock().is_empty() {
+            HavenNode::start_rendezvous(device_seed, listener).await
+        } else {
+            HavenNode::start(device_seed, listener).await
+        }
+        .map_err(|e| e.to_string())?;
+        #[cfg(not(target_arch = "wasm32"))]
         let node = HavenNode::start(device_seed, listener).await.map_err(|e| e.to_string())?;
         // A code is only worth showing once this device can actually be reached on the relay.
         #[cfg(target_arch = "wasm32")]

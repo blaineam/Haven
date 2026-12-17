@@ -40,7 +40,6 @@ const STRICT_B64: GeneralPurpose = GeneralPurpose::new(
 pub enum Kind {
     Lifetime,
     Yearly,
-    Monthly,
     Gift,
 }
 
@@ -49,7 +48,6 @@ impl Kind {
         match self {
             Kind::Lifetime => "lifetime",
             Kind::Yearly => "yearly",
-            Kind::Monthly => "monthly",
             Kind::Gift => "gift",
         }
     }
@@ -207,7 +205,7 @@ mod tests {
 
     #[test]
     fn every_kind_roundtrips() {
-        for k in [Kind::Lifetime, Kind::Yearly, Kind::Monthly, Kind::Gift] {
+        for k in [Kind::Lifetime, Kind::Yearly, Kind::Gift] {
             let t = sign(&dev_key(), Claims { kind: k, ..claims() }).unwrap();
             assert_eq!(verify_with(&t, &keys(), 2_000).unwrap().kind, k);
         }
@@ -233,7 +231,7 @@ mod tests {
 
     #[test]
     fn expiry_is_enforced_and_optional() {
-        let t = sign(&dev_key(), Claims { kind: Kind::Monthly, exp: Some(5_000), ..claims() }).unwrap();
+        let t = sign(&dev_key(), Claims { kind: Kind::Yearly, exp: Some(5_000), ..claims() }).unwrap();
         assert!(verify_with(&t, &keys(), 4_999).is_ok());
         assert_eq!(verify_with(&t, &keys(), 5_000), Err(LicenseError::Expired));
         assert_eq!(verify_with(&t, &keys(), 9_999), Err(LicenseError::Expired));

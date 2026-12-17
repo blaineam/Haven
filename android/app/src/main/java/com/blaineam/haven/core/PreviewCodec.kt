@@ -51,7 +51,8 @@ object PreviewCodec {
      * reason to send the full media over a constrained link.
      */
     fun encode(source: Bitmap): ByteArray? {
-        val scaled = downscale(source) ?: return null
+        val scaled = downscale(source) ?: run { note("no AVIF preview: the source could not be scaled (${source.width}x${source.height})"); return null }
+        var smallest = Int.MAX_VALUE
         for (q in QUALITY_LADDER) {
             // AV1 explicitly: the library can also write AV2, which no other Haven client can read.
             val options = AvifEncodingOptions(
@@ -60,10 +61,23 @@ object PreviewCodec {
                 chromaSubsampling = AvifChromaSubsampling.YUV420,
                 avKind = AvKind.AV1,
             )
-            val bytes = runCatching { coder.encodeAvif(scaled, options = options) }.getOrNull() ?: continue
+            val result = runCatching { coder.encodeAvif(scaled, options = options) }
+            val bytes = result.getOrNull()
+            if (bytes == null) {
+                // Say why: a missing native library or an unsupported CPU looks identical to a photo that is too big.
+                note("AVIF encode failed at q$q: ${result.exceptionOrNull()?.let { it::class.java.simpleName + ": " + it.message } ?: "no output"}")
+                continue
+            }
+            smallest = minOf(smallest, bytes.size)
             if (bytes.size <= MAX_BYTES) return bytes
         }
+        note("no AVIF preview: smallest encode was $smallest B, over the $MAX_BYTES B ceiling (abis=${android.os.Build.SUPPORTED_ABIS.joinToString()})")
         return null
+    }
+
+    /** One diagnostic line; never throws (this also runs in JVM unit tests where Log is a stub). */
+    private fun note(message: String) {
+        runCatching { android.util.Log.w("PreviewCodec", message) }
     }
 
     /** Decode a preview. Works on every supported API level because the codec is bundled. */

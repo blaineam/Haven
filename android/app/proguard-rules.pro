@@ -114,7 +114,6 @@
 -keepnames class com.blaineam.haven.core.Entitlement
 -keepnames class com.blaineam.haven.core.PlusToast
 -keepnames class com.blaineam.haven.core.PlusPolicy
--keepnames class com.blaineam.haven.core.PlayBilling
 -keepnames class com.blaineam.haven.core.AnimationHost
 -keepnames class com.blaineam.haven.core.MotionPrefs
 -keepnames class com.blaineam.haven.core.MyGifs

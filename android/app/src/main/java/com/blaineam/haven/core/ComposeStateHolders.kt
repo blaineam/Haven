@@ -20,7 +20,7 @@ object ComposeStateHolders {
         "SyncMetrics", "HavenNet", "MediaProcessing", "MediaWantedStore", "MediaReoptimizer",
         "MediaLimits", "QaDriver", "RelayNudge", "PinnedMediaStore", "ScheduledStore", "ShareInbox",
         "InviteInbox", "PostLinkInbox", "StoryLinkInbox", "CircleLinkInbox", "RelayHistoryResync", "MultiCircleHint",
-        "AssistantLaunch", "HeldPostStore", "IdentityGate", "Entitlement", "PlusToast", "PlusPolicy", "PlayBilling",
+        "AssistantLaunch", "HeldPostStore", "IdentityGate", "Entitlement", "PlusToast", "PlusPolicy",
         // Custom emoji / GIFs / calm animation: each holds Compose state read by the feed.
         "AnimationHost", "MotionPrefs", "MyGifs", "RelayEmojiPacks", "EmojiLibrary", "EmojiImages",
         // Klipy GIFs: the device-local on/off decision, read by every card and the Settings switch.

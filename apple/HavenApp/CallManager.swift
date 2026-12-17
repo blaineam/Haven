@@ -409,6 +409,11 @@ final class CallManager: NSObject, ObservableObject {
             HavenLog.call("startCall IGNORED — no dialable invitees from \(others.count) participant(s)")
             return
         }
+        // Free tier: at most 3 people (counting me) in a call I start. Decided on THIS device only; nothing about Plus is sent.
+        guard PlusTier.callSizeAllowed(participants: Set(invitees).count + 1, entitled: PlusStore.shared.entitled) else {
+            PlusStore.shared.present(.callSize)
+            return
+        }
         self.sessionId = sessionId ?? UUID().uuidString
         self.roster = Set(invitees).union([myHex])
         self.peerName = name; connecting = true; isCaller = true; active = true
@@ -504,6 +509,10 @@ final class CallManager: NSObject, ObservableObject {
     /// them. Existing participants union the new roster on receipt and connect to the new peer.
     func addToCall(_ hex: String) {
         guard active, !hex.isEmpty, hex != myHex, !roster.contains(hex) else { return }
+        guard PlusTier.callSizeAllowed(participants: roster.count + 1, entitled: PlusStore.shared.entitled) else {
+            PlusStore.shared.present(.callSize)
+            return
+        }
         roster.insert(hex)
         refreshParticipants()
         sendInvites()                                                  // updated roster → all invitees + newcomer
@@ -919,6 +928,12 @@ final class CallManager: NSObject, ObservableObject {
         // again a moment later. Without this guard that echo would re-send every ACCEPT frame and
         // restart the mesh mid-setup.
         guard !inCall else { HavenLog.call("reallyAccept ignored — already in the call"); return }
+        // Free tier on THIS device: a call that already has more than 3 people needs Plus to join (local check, nothing sent).
+        guard PlusTier.callSizeAllowed(participants: max(roster.count, 1), entitled: PlusStore.shared.entitled) else {
+            PlusStore.shared.present(.callSize)
+            decline()
+            return
+        }
         ringTimeoutTimer?.invalidate(); ringTimeoutTimer = nil
         ringing = false; stopInAppRinging(); inCall = true
         notifyOwnDevicesHandled()   // stop my OTHER devices ringing before they can join and take the audio

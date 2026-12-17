@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="plus_code_heading">Have a Haven Plus licence code?</string>
+    <string name="plus_code_label">Licence code</string>
+    <string name="plus_code_activate">Activate</string>
+    <string name="plus_code_invalid">That code is not valid, or it was already used.</string>
+    <string name="plus_code_not_entitled">That purchase is no longer active.</string>
+    <string name="plus_code_install_limit">This code has reached its limit of devices.</string>
+    <string name="plus_code_offline">Could not reach the licence service. Check your connection and try again.</string>
+    <string name="plus_code_rejected">The licence could not be verified, so nothing was changed.</string>
+</resources>

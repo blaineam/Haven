@@ -163,6 +163,16 @@ class QaDriverOpsTest {
         assertNotNull(driver.getDeclaredField("qaRelayLink").apply { isAccessible = true }.get(QaDriver))
     }
 
+    @Test fun ice_override_points_call_ice_at_the_named_turn_and_clears_again() {
+        val prefs = env.ctx.getSharedPreferences("haven.fabric", android.content.Context.MODE_PRIVATE)
+        dispatch("""{"op":"ice_override","urls":["turn:10.0.0.10:3479","http://nope","stun:x:1"],"user":"9999999999:haven","pass":"pw"}""")
+        assertEquals(setOf("turn:10.0.0.10:3479"), prefs.getStringSet("turnUrls", emptySet()))
+        assertEquals("9999999999:haven", prefs.getString("turnUser", ""))
+        assertEquals("pw", SecretPrefs.get(prefs, "fabric", "turnPass"))
+        dispatch("""{"op":"ice_override","urls":[]}""")
+        assertTrue(prefs.getStringSet("turnUrls", emptySet()).orEmpty().isEmpty())
+    }
+
     @Test fun heavy_work_can_be_forced_and_lifted_and_perf_counters_zeroed() {
         dispatch("""{"op":"heavy_work_override","suspend":true,"reason":"qa-test"}""")
         assertTrue(HeavyWorkMonitor.current.suspendHeavyIO)

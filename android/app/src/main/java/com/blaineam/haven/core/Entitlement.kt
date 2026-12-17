@@ -16,7 +16,6 @@ enum class Tier { FREE, PLUS }
 
 /** The pure spec table and gate rules. No Android, no state: unit-tested against docs/paid-tier.json. */
 object PlusPolicy {
-    const val PRODUCT_MONTHLY = "haven.plus.monthly"
     const val PRODUCT_YEARLY = "haven.plus.yearly"
     const val PRODUCT_LIFETIME = "haven.plus.lifetime"
 
@@ -47,52 +46,78 @@ object PlusPolicy {
     fun videoAllowed(seconds: Double, tier: Tier): Boolean = seconds <= videoLimitSeconds(tier)
     fun voiceAllowed(seconds: Int, tier: Tier): Boolean = seconds <= voiceLimitSeconds(tier)
 
-    /**
-     * One-time grandfather decision on the first run of the paid-tier release.
-     * [decided] is the stored marker (null = never decided). An install that already held Haven state
-     * (any `haven.*` preferences file other than `haven.install.xml`) predates the paid tier.
-     */
-    fun grandfatherDecision(decided: Boolean?, prefsFileNames: List<String>): Boolean =
-        decided ?: prefsFileNames.any { it.startsWith("haven.") && it != "haven.install.xml" }
+    // Owner decisions 2026-12-13. `gated` is true only in the DIRECT build (it can be unlocked); the Play build has no
+    // unlock path, so these rules never apply there and it stays fully free.
+    const val FREE_MEDIA_PER_POST = 10
+    const val PAID_MEDIA_PER_POST = 30
+    const val FREE_CALL_PARTICIPANTS = 3
+    const val HQ_STILL_LONG_EDGE = 3072
+    const val HQ_STILL_JPEG_QUALITY = 85
 
-    fun tier(purchased: Boolean, grandfathered: Boolean): Tier =
-        if (purchased || grandfathered) Tier.PLUS else Tier.FREE
+    private fun open(tier: Tier, gated: Boolean) = !gated || tier == Tier.PLUS
+    fun mediaPerPostLimit(tier: Tier, gated: Boolean): Int = if (open(tier, gated)) PAID_MEDIA_PER_POST else FREE_MEDIA_PER_POST
+    /** Slots left for ADDING media. A draft already over the limit gets 0 but is never blocked from sending. */
+    fun mediaSlotsLeft(current: Int, pending: Int, tier: Tier, gated: Boolean): Int =
+        maxOf(0, mediaPerPostLimit(tier, gated) - current - pending)
+    fun customEmojiAllowed(tier: Tier, usedBefore: Boolean, gated: Boolean): Boolean = open(tier, gated) || usedBefore
+    fun gifAllowed(tier: Tier, usedBefore: Boolean, gated: Boolean): Boolean = open(tier, gated) || usedBefore
+    fun highQualityAllowed(tier: Tier, gated: Boolean): Boolean = open(tier, gated)
+    fun sendOriginalAllowed(tier: Tier, gated: Boolean): Boolean = open(tier, gated)
+    /** Local only: nothing about anyone's tier is an input or is sent. */
+    fun callSizeAllowed(participants: Int, tier: Tier, gated: Boolean): Boolean = open(tier, gated) || participants <= FREE_CALL_PARTICIPANTS
+
+    /** Plus only with a verified licence (direct build). There is no grandfathering on Android: Haven was never sold there. */
+    fun tier(licensed: Boolean): Tier = if (licensed) Tier.PLUS else Tier.FREE
 }
 
 /** Device-local entitlement state (composer/picker/theme-chooser read this; nothing else may). */
 object Entitlement {
-    private const val PREFS = "plus_entitlement"   // not `haven.*`: must not look like prior Haven state
-    private const val KEY_PURCHASED = "purchased"
-    private const val KEY_GRANDFATHERED = "grandfathered"
-
-    private var prefs: android.content.SharedPreferences? = null
-
-    private var hasPurchase by mutableStateOf(false)
-    private var grandfathered by mutableStateOf(false)
+    private var hasLicence by mutableStateOf(false)
 
     /** Current tier; Compose-observable. */
-    val tier: Tier get() = PlusPolicy.tier(hasPurchase, grandfathered)
+    val tier: Tier get() = PlusPolicy.tier(hasLicence)
     val isPlus: Boolean get() = tier == Tier.PLUS
-    val isGrandfathered: Boolean get() = grandfathered
 
-    /** Call from Application.onCreate right after InstallRecord.ensure, before other stores write state. */
-    fun init(context: Context) {
-        val app = context.applicationContext
-        val p = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        prefs = p
-        val decided = if (p.contains(KEY_GRANDFATHERED)) p.getBoolean(KEY_GRANDFATHERED, false) else null
-        val names = java.io.File(app.applicationInfo.dataDir, "shared_prefs").list()?.toList().orEmpty()
-        val g = PlusPolicy.grandfatherDecision(decided, names)
-        if (decided == null) p.edit().putBoolean(KEY_GRANDFATHERED, g).commit()
-        grandfathered = g
-        hasPurchase = p.getBoolean(KEY_PURCHASED, false)
+    /** Direct distribution: a verified licence is (or is no longer) held. In memory only: DirectUnlock.init re-derives it
+     *  from the stored licence on every start, so nothing here can be forged by editing preferences. The Play build never calls this. */
+    fun setLicensed(value: Boolean) { hasLicence = value }
+
+    /** True only in the direct build; the Play build is never gated by the 2026-12-13 rules. */
+    val gated: Boolean get() = DirectUnlock.AVAILABLE
+
+    private var usedEmoji by mutableStateOf(false)
+    private var usedGifs by mutableStateOf(false)
+
+    private var appContext: Context? = null
+    private var loaded = false
+    private var probe: (() -> Triple<Boolean, Boolean, Boolean>)? = null
+    /** Registered at app start. The probe reads LOCAL stores only (own custom emoji, saved GIFs, Klipy consent). */
+    fun attachUsedBeforeProbe(context: Context, p: () -> Triple<Boolean, Boolean, Boolean>) {
+        appContext = context.applicationContext; probe = p
+    }
+    private fun ensureDecided() {
+        val c = appContext ?: return
+        if (loaded) return
+        loaded = true
+        val (e, g, k) = runCatching { probe?.invoke() }.getOrNull() ?: return
+        decideUsedBefore(c, e, g, k)
     }
 
-    /** Result of a Play query / purchase update. Cached locally only. */
-    fun setPurchased(value: Boolean) {
-        hasPurchase = value
-        prefs?.edit()?.putBoolean(KEY_PURCHASED, value)?.apply()
+    /** Once, from LOCAL data only: did this install already author custom emoji, keep GIFs or opt in to Klipy? */
+    fun decideUsedBefore(context: Context, hasOwnEmoji: Boolean, hasGifs: Boolean, klipyOn: Boolean) {
+        val p = context.getSharedPreferences("plus_used_before", Context.MODE_PRIVATE)
+        if (!p.contains("decided")) {
+            p.edit().putBoolean("emoji", hasOwnEmoji).putBoolean("gif", hasGifs || klipyOn).putBoolean("decided", true).apply()
+        }
+        usedEmoji = p.getBoolean("emoji", false); usedGifs = p.getBoolean("gif", false)
     }
+
+    fun canSendCustomEmoji(): Boolean { ensureDecided(); return PlusPolicy.customEmojiAllowed(tier, usedEmoji, gated) }
+    fun canSendGif(): Boolean { ensureDecided(); return PlusPolicy.gifAllowed(tier, usedGifs, gated) }
+    fun canUseHighQuality() = PlusPolicy.highQualityAllowed(tier, gated)
+    fun canSendOriginal() = PlusPolicy.sendOriginalAllowed(tier, gated)
+    fun mediaSlotsLeft(current: Int, pending: Int) = PlusPolicy.mediaSlotsLeft(current, pending, tier, gated)
+    fun callSizeAllowed(participants: Int) = PlusPolicy.callSizeAllowed(participants, tier, gated)
 }
 
 /** Main-thread toast for a refused send-side clip (the refusal channel itself stays `null`). */

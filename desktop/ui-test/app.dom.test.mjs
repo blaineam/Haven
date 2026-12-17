@@ -1398,11 +1398,23 @@ test('privacy & media: the toggles write through to the backend', async () => {
   await openSettingsRow(app, /Privacy/);
   const boxes = app.qa('#modal-root input[type="checkbox"], #modal-root input[type="radio"], #modal-root select');
   assert.ok(boxes.length >= 2, 'controls are rendered');
+  // The 2nd toggle (super data saver) is free; the 1st (Also send original) is Plus only.
+  const second = app.qa('#modal-root input[type="checkbox"]')[1];
+  second.checked = true;
+  second.dispatchEvent(new app.ctx.Event('change', { bubbles: true }));
+  await app.settle();
+  assert.ok(lastCall(app, 'set_privacy_prefs'), 'a privacy toggle is persisted');
+});
+
+test('privacy & media: Also send original is Plus only; a free device cannot switch it on', async () => {
+  const { app } = await boot();
+  await openSettingsRow(app, /Privacy/);
   const first = app.qa('#modal-root input[type="checkbox"]')[0];
   first.checked = true;
   first.dispatchEvent(new app.ctx.Event('change', { bubbles: true }));
   await app.settle();
-  assert.ok(lastCall(app, 'set_privacy_prefs'), 'a privacy toggle is persisted');
+  assert.equal(first.checked, false, 'the switch snaps back');
+  assert.equal(lastCall(app, 'set_privacy_prefs'), undefined, 'nothing is persisted');
 });
 
 test('scheduled: lists queued sends and cancels one', async () => {
@@ -2347,6 +2359,7 @@ test('calls: three or more people use the tile grid, and adding to a call re-bro
   await click(app, [...app.qa('#modal-root .call-overlay button')].find((b) => /Accept/i.test(b.textContent)));
   assert.ok(app.q('.call-grid'), 'a group call uses the grid');
   assert.match(app.q('.call-title .st').textContent, /3/);
+  await app.ev('plusState.entitled = true');   // a fourth person is a Plus feature (free calls hold three)
   const before = app.calls.filter((c) => c.cmd === 'call_group_invite').length;
   await app.ev('addToCall(["' + HEX('d') + '"])');
   assert.equal(app.calls.filter((c) => c.cmd === 'call_group_invite').length, before + 1);

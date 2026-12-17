@@ -18,9 +18,9 @@ script). Verified on a physical **Nokia 6.1 (Android 15)**.
   `NotificationManager`); **Nearby** transport; and the **DM parity + own-device sync** wave —
   delete-watermark, group-DM sender/timestamp/checkmark rows, pinned + recency-sorted messages
   (`DmPins`), device roster, and self-sync (sync-light).
-- ✅ **Haven Plus (optional paid tier, docs/PAID-TIER.md):** Play Billing (`core/PlayBilling.kt`,
-  INAPP lifetime + SUBS monthly/yearly), pure gate rules (`core/Entitlement.kt`, `PlusPolicy`),
-  paywall `ui/PlusSheet.kt`. Gates are composer/picker/theme-chooser only: emoji groups beyond
+- ✅ **Haven Plus (optional paid tier, docs/PAID-TIER.md):** no purchase path (Google Play Billing was
+  removed 2026-12-12; paid unlock will be a licence code in direct builds), pure gate rules (`core/Entitlement.kt`, `PlusPolicy`),
+  info sheet `ui/PlusSheet.kt`. Gates are composer/picker/theme-chooser only: emoji groups beyond
   Smileys & People, video/voice length (free 3 min, Plus 15), six palettes. Receive is never gated.
   Entitlement cache (`plus_entitlement` prefs) is excluded from backup and device transfer; an
   existing install is grandfathered by a one-time local marker.

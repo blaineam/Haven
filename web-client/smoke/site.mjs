@@ -102,7 +102,15 @@ try {
   const pageLog = [];
   const t0 = Date.now();
   const at = () => `+${((Date.now() - t0) / 1000).toFixed(1)}s`;
-  page.on("console", (m) => { pageLog.push(`${at()} [${m.type()}] ${m.text()}`.slice(0, 300)); });
+  let logCount = 0;
+  const highlights = [];
+  page.on("console", (m) => {
+    const line = `${at()} [${m.type()}] ${m.text()}`.slice(0, 300);
+    logCount++;
+    pageLog.push(line);
+    if (pageLog.length > 800) pageLog.shift();
+    if (/relay |hand-off|enrollment|learned|lookup|pkarr|dial|connect/i.test(line) && highlights.length < 400) highlights.push(line);
+  });
   page.on("crash", () => pageLog.push(`${at()} [PLAYWRIGHT] the page crashed`));
   page.on("close", () => pageLog.push(`${at()} [PLAYWRIGHT] the page closed`));
   // A heartbeat on the page's main thread: when it stops answering, the log says when, between
@@ -114,7 +122,7 @@ try {
   }, 5000);
   cleanup.push(() => clearInterval(heart));
   // Printed in this order so that a page which stopped answering still leaves its console behind.
-  diagnose.push(async () => `page console (last 120):\n  ${pageLog.slice(-120).join("\n  ")}`);
+  diagnose.push(async () => `page console: ${logCount} lines in all; the last 120:\n  ${pageLog.slice(-120).join("\n  ")}`);
   diagnose.push(async () => `page main thread answers: ${(await bounded(page.evaluate(() => 1 + 1).catch(() => "error"), 8000)) ?? "NO (no reply in 8 s)"}`);
   diagnose.push(async () => `page: ${JSON.stringify({
     url: page.url(),
@@ -321,6 +329,7 @@ try {
 
   if (dotted.size) throw new Error(`the page asked for hosts Safari will not connect to: ${[...dotted].join(", ")}`);
   if (crashes.length) throw new Error(`the page crashed: ${crashes.join(" | ")}`);
+  console.log(`page's relay-and-link lines (${highlights.length}):\n  ${highlights.join("\n  ")}`);
   console.log("PASS");
 } catch (e) {
   failed = true;

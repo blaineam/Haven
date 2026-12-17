@@ -181,7 +181,7 @@ jobs:
         env:
           NODE_PATH: ${{ github.workspace }}/tools/ci-node/playwright/node_modules
           # Both engines' own logs: the page's are kept and printed only if the run fails.
-          SMOKE_LOG: info
+          SMOKE_LOG: debug
           HAVEN_SMOKE_LOG: info
         run: node web-client/smoke/site.mjs core/target/debug/examples/web_primary_engine
       # Again in WebKit, Safari's engine: it refuses things Chromium lets through (2.2.1's page
@@ -191,7 +191,7 @@ jobs:
         env:
           NODE_PATH: ${{ github.workspace }}/tools/ci-node/playwright/node_modules
           SMOKE_BROWSER: webkit
-          SMOKE_LOG: debug
+          SMOKE_LOG: trace
           HAVEN_SMOKE_LOG: info
         run: node web-client/smoke/site.mjs core/target/debug/examples/web_primary_engine
       # And in WebKit through the PUBLIC rendezvous relays, as a page on a real web site meets a

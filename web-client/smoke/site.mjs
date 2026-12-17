@@ -100,7 +100,19 @@ try {
   });
   cleanup.push(() => browser.close());
   const pageLog = [];
-  page.on("console", (m) => { pageLog.push(`[${m.type()}] ${m.text()}`.slice(0, 300)); });
+  const t0 = Date.now();
+  const at = () => `+${((Date.now() - t0) / 1000).toFixed(1)}s`;
+  page.on("console", (m) => { pageLog.push(`${at()} [${m.type()}] ${m.text()}`.slice(0, 300)); });
+  page.on("crash", () => pageLog.push(`${at()} [PLAYWRIGHT] the page crashed`));
+  page.on("close", () => pageLog.push(`${at()} [PLAYWRIGHT] the page closed`));
+  // A heartbeat on the page's main thread: when it stops answering, the log says when, between
+  // which of the page's own lines.
+  let beat = true;
+  const heart = setInterval(async () => {
+    const ok = (await bounded(page.evaluate(() => 1).catch(() => 0), 4000)) === 1;
+    if (ok !== beat) { beat = ok; pageLog.push(`${at()} [PROBE] main thread ${ok ? "answers again" : "STOPPED answering"}`); }
+  }, 5000);
+  cleanup.push(() => clearInterval(heart));
   // Printed in this order so that a page which stopped answering still leaves its console behind.
   diagnose.push(async () => `page console (last 120):\n  ${pageLog.slice(-120).join("\n  ")}`);
   diagnose.push(async () => `page main thread answers: ${(await bounded(page.evaluate(() => 1 + 1).catch(() => "error"), 8000)) ?? "NO (no reply in 8 s)"}`);

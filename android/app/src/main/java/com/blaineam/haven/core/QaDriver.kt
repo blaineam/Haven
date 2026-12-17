@@ -298,6 +298,16 @@ object QaDriver {
                 val on = cmd.optBoolean("on", true)
                 handler.post { screenPerturb.value = on }
             }
+            // Point call ICE at a TURN server the harness names ({"urls":[...],"user","pass"}), as a circle
+            // relay's announce would: the e2e's circle has no relay, and the Docker-host emulator and the
+            // guest share no UDP path. Empty `urls` clears it. Same prefs [CallManager.iceServers] reads.
+            "ice_override" -> {
+                val urls = cmd.optJSONArray("urls")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
+                    .filter { it.startsWith("turn:") || it.startsWith("turns:") }.toSet()
+                val prefs = appContext.getSharedPreferences("haven.fabric", android.content.Context.MODE_PRIVATE)
+                prefs.edit().putStringSet("turnUrls", urls).putString("turnUser", cmd.optString("user")).apply()
+                SecretPrefs.put(prefs, "fabric", "turnPass", cmd.optString("pass"))
+            }
             // Force HeavyWorkPolicy's suspendHeavyIO (as a call / Battery Saver / heat would) so the
             // e2e can prove the serve gate without a real call. {"suspend":false} lifts it.
             "heavy_work_override" ->

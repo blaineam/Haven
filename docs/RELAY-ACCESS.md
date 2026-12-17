@@ -22,7 +22,7 @@ relay itself). The call hairpin additionally needs a signed join. Nothing is log
 Operators who really want a public fabric can pass `--derp-open`, set `HAVEN_RELAY_DERP_OPEN=1`,
 or `"derp_open": true` in the config file. Default is off (members only).
 A device the relay does not know yet (a brand-new device before its roster reaches the relay) is
-refused DERP until then; clients keep their other paths.
+refused DERP until then; clients keep their other paths. Scan-to-link is one of them: a browser shows a code before any account has answered it, so its throwaway node comes up on the public rendezvous relays only (never on the relay that served the page) and the code names whichever one it settled on. The code is a locator, not a party, and the relay it names carries one sealed frame.
 
 ## /flag push worker
 

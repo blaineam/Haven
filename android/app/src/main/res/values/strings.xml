@@ -1031,16 +1031,11 @@
     <string name="plus_video_limit">Videos you attach can be up to %1$d minutes. Longer videos are a Haven Plus feature (paid, optional).</string>
     <string name="plus_voice_limit">Voice notes are limited to %1$d minutes. Longer ones are a Haven Plus feature (paid, optional).</string>
     <string name="plus_status_active">Haven Plus is active on this device.</string>
-    <string name="plus_status_grandfathered">Haven Plus is included on this device. Thank you for using Haven since before Plus existed.</string>
     <string name="plus_paid_features_heading">Paid features</string>
     <string name="plus_feature_emoji">Emoji groups beyond Smileys &amp; People (paid)</string>
     <string name="plus_feature_media">Videos and voice notes up to 15 minutes; free is 3 minutes (paid)</string>
     <string name="plus_feature_palettes">Six more color palettes (paid)</string>
-    <string name="plus_monthly">Monthly</string>
-    <string name="plus_yearly">Yearly</string>
-    <string name="plus_lifetime">Lifetime (one time)</string>
-    <string name="plus_price_unavailable">Unavailable</string>
-    <string name="plus_restore">Restore purchases</string>
+    <string name="plus_headline">Make every message yours</string>
     <string name="plus_title">Haven Plus</string>
     <!-- Klipy GIFs (docs/KLIPY-GIFS.md, docs/klipy-gifs.json): optional, tap to load -->
     <string name="klipy_consent_title">Load GIFs from Klipy?</string>
@@ -1053,4 +1048,9 @@
     <string name="klipy_picker_button">GIF search (Klipy)</string>
     <string name="klipy_settings_toggle">Klipy GIFs</string>
     <string name="klipy_settings_footer">Search and load GIFs from Klipy. Klipy sees your IP address and what you search for and view; Haven does not. GIFs only load when you tap them.</string>
+    <string name="plus_feature_content">Sending custom emoji and GIFs (paid; free if you already used them)</string>
+    <string name="plus_feature_post_media">Up to 30 photos and videos per post; free is 10 (paid)</string>
+    <string name="plus_feature_quality">Higher quality photos per post, and sending the original (paid)</string>
+    <string name="plus_feature_calls">Calls with more than 3 people; free is up to 3 (paid)</string>
+    <string name="circle_high_quality_cd">Higher quality photos for this post</string>
 </resources>

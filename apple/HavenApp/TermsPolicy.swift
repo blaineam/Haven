@@ -11,6 +11,8 @@ enum TermsPolicy {
 
     static let fullTermsURL = URL(string: "https://wemiller.com/terms/#haven")!
     static let privacyPolicyURL = URL(string: "https://wemiller.com/privacy/#haven")!
+    /// Apple's standard Licensed Application EULA: the Terms of Use for the auto-renewing Plus subscription.
+    static let eulaURL = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!
 
     /// True when a stored acceptance covers the current terms. Missing or older versions do not.
     static func isAccepted(storedVersion: Int, current: Int = currentVersion) -> Bool {

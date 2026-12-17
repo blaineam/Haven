@@ -4134,6 +4134,15 @@ final class FeedStore: ObservableObject {
             HeavyWorkMonitor.shared.qaOverride(suspend: suspend, reason: str("reason"))
             qaWriteDump()
             return
+        case "ice_override":
+            // QA: point this client's call ICE at a TURN server the harness names ({"urls":[...],"user","pass"}),
+            // the way a circle relay's announce would. The e2e's circle has no relay of its own, and the
+            // Docker-host emulator and the guest share no UDP path, so a TURN both can reach is the only route
+            // for call media between them. Empty `urls` clears it. DEBUG qa op, like every other one here.
+            let urls = (obj["urls"] as? [String]) ?? []
+            HavenFabric.shared.updateTurn(urls: urls, user: str("user"), pass: str("pass"))
+            qaWriteDump()
+            return
         case "media_ask":
             // QA: send a DIRECT peer ask (frame 3/33) for `ref`, bypassing the relay-first requester
             // path — the only way to make a friend's serve gate decide something on demand.

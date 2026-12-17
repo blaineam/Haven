@@ -9,7 +9,39 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Fixed
+- **Web: scan-to-link from a page served by a relay works again.** The browser's code is made before any account has answered it, so its throwaway node is in no circle or roster, and since the 12-08 members-only DERP a relay refuses such a node: it never came online and the page showed "could not reach the relay" (the browser smoke's last step failed this way once the earlier fix let it get that far). That node now comes up on the public rendezvous relays only and the code names the one it settled on, as a page on an ordinary web site already did. The relay's members-only admission is unchanged.
+- **Web: a browser served by a relay on a loopback or LAN front door can read its circle again.** Since the 12-09 relay-address hardening a browser refused every loopback address a relay document or the account's own devices taught it, including the front door that served its own page, so it linked (that rides DERP) but never learned the relay's HTTP mailbox address and never saw a new post. The browser engine now also accepts the exact address that served its page (scheme, host and port; nothing else), and native engines still refuse loopback from any document. This is what the browser smoke (`web-client.yml`) had timed out on since 12-13: "timed out waiting for that post in the browser".
+- **Relay:** a relay bound to loopback (behind its own proxy or tunnel) no longer advertises a LAN URL nothing listens on. Peers adopt a relay's published URLs as its new set, so the unreachable address replaced the working one the owner had added. The LAN address is advertised only when the http door is bound to a wildcard or to that address.
+- **Android:** when a photo gets no AVIF preview, the log now says why (the encoder's exception, the smallest size reached, the device ABIs) instead of a bare "no preview".
+
+### QA
+- **The Docker-host emulator's screenshare steps get a UDP route.** A second, isolated `haven-relay` container on the Docker host (UDP 3479 only; the production relay is untouched) is the TURN server both the emulator and the QA guest can reach. The harness mints time-limited credentials on the host (`Scripts/lib/turn-creds.mjs`, format pinned against `haven_net::mint_credentials` in both languages), and the `screenshare` step points both clients' call ICE at it through a new DEBUG `ice_override` qa op (iOS/Mac and Android) and clears it after. See [`docs/QA.md`](docs/QA.md).
+- The guest e2e gives the Android launch step a 22 s bound when the emulator runs on the Docker host (software-drawn, 10.6-17.6 s measured) and keeps 8 s for a native emulator; `E2E_BUDGET_LAUNCH_ANDROID` still overrides. The three Android-authored satellite preview checks are SKIPPED, with the encoder's own log line as the reason, on an x86_64 emulator (the AV1 encoder is arm64/armv7 only).
+
+### Security
+- CodeQL cleanups in repo scripts: the npx-pin check regex in `Scripts/check-floating-installs.rb` no longer backtracks super-linearly, and
+  `Scripts/verify-web-site.mjs` replaces every `*` in a redirect probe, not just the first. Tooling only; no app change.
+
 ### Added
+- **Haven Plus gates on desktop (owner decisions 2026-12-13).** Custom-emoji sending and GIF sending (My GIFs, Klipy) need Plus unless
+  this install already used them (a local flag decided once from local data); 10 photos or videos per post free, 30 with Plus, counted
+  only when adding, so a draft already over the cap still sends; a per-post opt-in higher-quality photo mode and "Also send original"
+  are Plus only; a free device holds calls of up to three people and declines larger ones, with nothing about Plus sent to anyone.
+  Receiving, seeing and joining stay free. Strings in the six desktop languages; tests added to `ui.test.mjs` and the DOM suites.
+- **Google Play Billing removed from Haven (owner decision 2026-12-12).** The Android app no longer includes the billing library,
+  products, purchase buttons or Restore; the Plus sheet on Android is informational and sells nothing. Play-distributed builds keep
+  the free limits and cannot be unlocked.
+- **Android Play and direct distributions.** The default build is the Play build and contains no unlock path at all (no licence code,
+  claim client, signature library or strings; CI scans the bundle with `Scripts/check-play-artifact.mjs`). The direct (sideload) build,
+  `-PhavenDistribution=direct`, unlocks Plus with a licence code from the Licensing service, verified offline against pinned keys
+  (`docs/licensing-endpoints.json`, test or live) and refreshed in the background. Strings in 9 languages.
+- **Grandfathering is now ONLY Apple buyers** (owner decision 2026-12-13). Plus for life goes to an Apple Account whose original purchase
+  predates 2026-08-23. The "installed before Plus" version rule, the `firstPaidBuild`/`firstPaidMacVersion` placeholders and the Android
+  and desktop local markers are removed; free-era installers get the free tier. Haven was never sold on Android, Windows or desktop.
+- **Haven Plus pricing is $5.99 a year or $14.99 once, on every platform; the monthly plan is gone** (Apple product, Android and desktop
+  constants, desktop licence kind, strings and the CI guard updated). Apple also grandfathers anyone whose original purchase predates
+  the free switch (2026-08-23).
 - **Klipy GIFs (opt-in, tap to load; Apple first, other platforms follow).** A GIF search backed by Klipy. A picked GIF is sent as a plain
   Klipy link in the message text; the recipient sees a placeholder and the GIF loads from Klipy only when they tap it. The first search
   or tap on a device asks for a one-time consent that says Klipy can see the device's IP address and what it searches for and views
@@ -30,8 +62,8 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   People & Body groups, custom emoji and relay packs stay free), videos and voice notes up to 15 minutes
   (free: 3 minutes), and the six extra colour palettes (Sunset and Neutral stay free). Receiving is never
   gated: a free user sees a 15-minute video, every emoji and every palette their friends use. Monthly,
-  yearly and lifetime. Entitlement is decided on the device from the store (StoreKit 2, Play Billing, or a
-  signed offline license on direct desktop builds), is never sent anywhere and never reaches a relay,
+  yearly and lifetime. Entitlement is decided on the device from the store (StoreKit 2 on Apple, or a
+  signed offline license on direct and desktop builds; Google Play Billing is not used, 2026-12-12), is never sent anywhere and never reaches a relay,
   push call, profile or backup. People who installed before Plus keep everything they have today
   (Apple: verified against the original install; Android and desktop: a local marker). Every paywall
   says plainly that Plus is optional. See `docs/PAID-TIER.md`. New CI guard `Scripts/check-paid-tier.mjs`.

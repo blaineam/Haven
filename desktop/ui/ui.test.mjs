@@ -293,7 +293,9 @@ function loadGates(entitled, HOST_WEB = false) {
   const ctx = vm.createContext({ HOST_WEB });
   vm.runInContext(appSrc.slice(a, b) + '\n' + (entitled === null ? '' : 'plusState.entitled = ' + entitled + ';') + '\n' +
     'globalThis.o = { PLUS_BUY_URL, PLUS_FREE_EMOJI_GROUPS, PLUS_FREE_PALETTES, PLUS_FREE_MEDIA_SEC, PLUS_PAID_MEDIA_SEC, ' +
-    'plusEntitled, emojiGroupLocked, paletteLocked, mediaCapSec, splitEmojiGroups, plusState };', ctx);
+    'plusEntitled, emojiGroupLocked, paletteLocked, mediaCapSec, splitEmojiGroups, plusState, plusUsed, ' +
+    'PLUS_FREE_MEDIA_PER_POST, PLUS_PAID_MEDIA_PER_POST, PLUS_FREE_CALL_PARTICIPANTS, PLUS_HQ_STILL_LONG_EDGE, ' +
+    'mediaPerPostLimit, mediaSlotsLeft, mediaCountBlocksSend, customEmojiSendAllowed, gifSendAllowed, highQualityAllowed, sendOriginalAllowed, callSizeAllowed };', ctx);
   return ctx.o;
 }
 
@@ -343,11 +345,63 @@ test('plus: a browser build (no license host) is not gated; entitlement is only 
   assert.equal(g.plusEntitled(), false);
 });
 
-test('plus: custom and relay emoji are never gated (picker custom tab has no entitlement check)', () => {
-  const a = appSrc.indexOf('const drawCustom = async');
-  const b = appSrc.indexOf('// -- GIF tab');
+test('plus: limits for media per post, calls and quality match docs/paid-tier.json', () => {
+  const g = loadGates(false);
+  assert.equal(g.PLUS_FREE_MEDIA_PER_POST, tierSpec.limits.freeMediaPerPost);
+  assert.equal(g.PLUS_PAID_MEDIA_PER_POST, tierSpec.limits.paidMediaPerPost);
+  assert.equal(g.PLUS_FREE_CALL_PARTICIPANTS, tierSpec.limits.freeCallParticipants);
+  assert.equal(g.PLUS_HQ_STILL_LONG_EDGE, tierSpec.limits.highQualityImageMaxDimension);
+});
+
+test('plus: media per post is 10 free / 30 Plus, counted only when ADDING, and an over-cap draft still sends', () => {
+  const free = loadGates(false), paid = loadGates(true);
+  assert.equal(free.mediaPerPostLimit(), 10);
+  assert.equal(paid.mediaPerPostLimit(), 30);
+  assert.equal(free.mediaSlotsLeft(0), 10);
+  assert.equal(free.mediaSlotsLeft(9), 1);
+  assert.equal(free.mediaSlotsLeft(10), 0);
+  assert.equal(free.mediaSlotsLeft(25), 0);          // an existing over-cap draft: no negative slots, nothing trimmed
+  assert.equal(free.mediaCountBlocksSend(25), false); // and it is never a reason to refuse sending
+  assert.equal(paid.mediaSlotsLeft(29), 1);
+  assert.equal(paid.mediaCountBlocksSend(60), false);
+});
+
+test('plus: custom emoji and GIF sending need Plus unless this install already used them (local flag only)', () => {
+  const g = loadGates(false);
+  assert.equal(g.customEmojiSendAllowed(), false);
+  assert.equal(g.gifSendAllowed(), false);
+  g.plusUsed.emoji = true;
+  assert.equal(g.customEmojiSendAllowed(), true);
+  assert.equal(g.gifSendAllowed(), false);
+  g.plusUsed.gif = true;
+  assert.equal(g.gifSendAllowed(), true);
+  const p = loadGates(true);
+  assert.equal(p.customEmojiSendAllowed(), true);
+  assert.equal(p.gifSendAllowed(), true);
+});
+
+test('plus: higher-quality photos and Also send original are Plus only', () => {
+  const free = loadGates(false), paid = loadGates(true);
+  assert.equal(free.highQualityAllowed(), false);
+  assert.equal(free.sendOriginalAllowed(), false);
+  assert.equal(paid.highQualityAllowed(), true);
+  assert.equal(paid.sendOriginalAllowed(), true);
+});
+
+test('plus: a free device holds up to three people in a call; Plus holds more; nothing is sent about it', () => {
+  const free = loadGates(false), paid = loadGates(true);
+  assert.equal(free.callSizeAllowed(3), true);
+  assert.equal(free.callSizeAllowed(4), false);
+  assert.equal(paid.callSizeAllowed(12), true);
+  const a = appSrc.indexOf('async function callStart'), b = appSrc.indexOf('async function callHangup');
   assert.ok(a > 0 && b > a);
-  assert.doesNotMatch(appSrc.slice(a, b), /plusEntitled|emojiGroupLocked|plusSheet/);
+  // The check reads the local entitlement only; no call frame or invite carries a Plus field.
+  assert.doesNotMatch(appSrc.slice(a, b), /plus_status|entitled:/);
+});
+
+test('plus: receiving is never gated (rendering custom emoji and Klipy cards has no entitlement check)', () => {
+  const a = appSrc.indexOf('function emojiImage'), b = appSrc.indexOf('const EmojiSets');
+  if (a > 0 && b > a) assert.doesNotMatch(appSrc.slice(a, b), /plusEntitled|customEmojiSendAllowed|gifSendAllowed|plusGate/);
 });
 
 test('plus: entitlement is read only by composer/picker/chooser code, never by receive or display code', () => {

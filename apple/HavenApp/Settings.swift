@@ -258,6 +258,7 @@ struct SettingsView: View {
     let accountStore: AccountStore
     var onReset: () -> Void
     @ObservedObject private var settings = SettingsStore.shared
+    @ObservedObject private var plus = PlusStore.shared
     @ObservedObject private var rescan = ShazamRescan.shared
     @ObservedObject private var pinnedStore = PinnedMediaStore.shared
     @State private var storageText = "…"
@@ -308,8 +309,17 @@ struct SettingsView: View {
                     Toggle("Auto-optimize media", isOn: $settings.autoOptimize)
                         .accessibilityIdentifier("settings.autoOptimize")
                         .tint(HavenTheme.pink)
-                    Toggle("Also send original", isOn: $settings.sendOriginal)
-                        .tint(HavenTheme.pink)
+                    Toggle(isOn: Binding(
+                        get: { settings.sendOriginal && plus.entitled },
+                        set: { on in if !on || plus.entitled { settings.sendOriginal = on } else { plus.present(.quality) } }
+                    )) {
+                        HStack(spacing: 6) {
+                            Text("Also send original")
+                            if !plus.entitled { Image(systemName: "lock.fill").font(.caption).foregroundStyle(.secondary) }
+                        }
+                    }
+                    .accessibilityIdentifier("settings.sendOriginal")
+                    .tint(HavenTheme.pink)
                     Toggle("Super data saver", isOn: $settings.superDataSaver)
                         .accessibilityIdentifier("settings.superDataSaver")
                         .tint(HavenTheme.pink)

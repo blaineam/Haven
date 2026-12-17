@@ -717,6 +717,15 @@ pub fn parse_turn_urls(v: &serde_json::Value) -> Vec<String> {
 mod tests {
     use super::*;
 
+    /// The e2e harness mints these in Node (`Scripts/lib/turn-creds.mjs`, same vector) to use the QA TURN
+    /// server; a change to the credential format must fail here, not on a screenshare run.
+    #[test]
+    fn mint_credentials_known_vector() {
+        let (user, pass) = mint_credentials_at("s3cret-for-vector", "haven", 3600, 1_000_000_000);
+        assert_eq!(user, "1000003600:haven");
+        assert_eq!(pass, "P6Qz1RGOJEjVptTeHxtLQSHO0ks0sRovS7aN3bWu7HE=");
+    }
+
     fn policy(public: &str) -> PeerPolicy {
         PeerPolicy { public_ip: public.parse().unwrap(), own_ports: Arc::new(Mutex::new(HashSet::new())) }
     }

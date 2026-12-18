@@ -1362,6 +1362,12 @@ async function main() {
     while (Date.now() - t0 < budgetMs) {
       const nodes = uiNodes();
       seen = nodes.filter((n) => n.text || n.desc).map((n) => n.text || n.desc).slice(0, 25);
+      // A slow guest can make the system raise "isn't responding" over the chooser (2026-12-18: ~1 fps
+      // UI, no ANR record in logcat). Tap "Wait" so the chooser can finish instead of burning the budget.
+      if (nodes.some((n) => /isn't responding/.test(n.text || n.desc || ''))) {
+        const w = findNode(nodes, /^Wait$/);
+        if (w) { tap(w); await sleep(1500); continue; }
+      }
       if (confirmed && choice === 'single') {
         // "Next" on a single-app share opens an app picker: share Haven itself.
         const app = findNode(nodes, /^Haven$/);
@@ -1880,10 +1886,16 @@ async function main() {
       return { hit: null, nodes: n };
     };
     const lowest = (hits) => hits.sort((p, q) => q.bounds[1] - p.bounds[1])[0];
-    const you = (await waitNode(/^You$/, { pick: lowest })).hit;
-    if (you) tap(you);
-    const gear = (await waitNode(/^Settings$/)).hit;
+    // A loaded emulator (4 s frames, 4-5 s uiautomator dumps) can miss the first You composition:
+    // re-tap the tab and give the gear a long window instead of one 12 s attempt.
+    let you = null, gear = null;
+    for (let attempt = 0; attempt < 3 && !gear; attempt++) {
+      you = (await waitNode(/^You$/, { pick: lowest, ms: 20_000 })).hit || you;
+      if (you) tap(you);
+      gear = (await waitNode(/^Settings$/, { ms: 25_000 })).hit;
+    }
     if (gear) tap(gear);
+    else { try { writeFileSync(join(OUT, 'terms-fail-ui.xml'), adbText(['exec-out', 'cat', '/sdcard/haven-ui.xml'])); } catch { /* best effort */ } }
     // The licenses row sits under About; depending on scroll position and layout the row, the
     // About header or both are on screen. Go for the row; open About only when it is not there.
     const licRe = /open-source software|Open source licenses/i;
@@ -2759,6 +2771,12 @@ async function main() {
     if (backfilled < 0) log(`multirelay: R_B still lacks ${keyDiff(offKeysOnRA, eventKeys(storeKeys.rb(), cS)).onlyA.length} C_S event(s) R_A holds`);
     score('multirelay: no duplicate of the while-down post on B',
       ((await freshDump(stub))?.posts || []).filter((p) => p.body === offBody).length === 1);
+
+    // Android parks a relay's HTTP door for 120 s (markHttpUrlBad) after the toggle's refused connections.
+    // Killing R_A inside that window leaves it no reachable survivor (iroh to R_B is unreachable from the
+    // emulator, R_C's iroh head fetch is too slow) and the failover reads "never". Wait the cooldown out so
+    // the leg tests relay failover, not the previous step.
+    if (devices.android) await sleep(Math.max(0, 125_000 - (Date.now() - tBack)));
 
     // (b) R_A dies MID-TRANSFER. Its door is throttled so a reader downloading from it is caught in
     //     the act; readers must finish via another relay holding the blob (or after the restart),

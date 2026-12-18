@@ -10,6 +10,7 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 ## Unreleased
 
 ### Changed
+- **E2E harness: three Android flakes from the 2026-12-18 full guest run (555 pass / 3 fail, no product bug found).** The single-app screenshare step taps "Wait" on a system "isn't responding" dialog instead of burning its budget; the Terms step retries the You tab and gear with longer windows and saves the UI dump when it still fails; the multirelay failover leg waits out Android's 120 s HTTP-door cooldown left by the previous relay toggle.
 - Dependencies (core and desktop, both lockfiles together): iroh, iroh-relay, iroh-base, iroh-dns and the noq QUIC crates 1.5.0 to 1.6.0, `rustls` 0.23.49, `rcgen` 0.14.12, `rand` 0.10.5, `tokio-rustls-acme` 0.11.0. iroh 1.7 is held back: its QUIC engine needs `ml-kem` 0.3, and Haven's post-quantum key exchange is still on `ml-kem` 0.2. Third-party notices regenerated. No app, store or version change.
 
 ### Fixed

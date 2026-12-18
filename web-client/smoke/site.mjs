@@ -131,7 +131,8 @@ try {
     me: await invoke(page, "my_node_hex"),
     calls: calls.slice(-10),
     callsSeen: calls.length,
-    requestsFailed: netFails.slice(-15),
+    requestsFailed: netFails.filter((f) => !/iroh\.link/.test(f)).slice(0, 25),
+    requestsFailedTotal: netFails.length,
     crashes,
   })}`);
   const crashes = [];

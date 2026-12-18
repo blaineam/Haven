@@ -7515,6 +7515,11 @@ impl Engine {
         }
         let node = self.node.lock().clone()?;
         let short: String = relay_hex.chars().take(8).collect();
+        // EXPERIMENT (CI only, to be removed): is the freeze this dial?
+        if true {
+            log::info!("relay {short}: EXPERIMENT not dialing its node");
+            return None;
+        }
         log::info!("relay {short}: no address of it answers; asking its node where it is now");
         match node.relay_get(relay_hex.to_string(), crate::net::blobstore::RELAY_INTERFACE_KEY.to_string()).await {
             Ok(Some(doc)) => Some(doc),

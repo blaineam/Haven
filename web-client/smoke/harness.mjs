@@ -164,7 +164,9 @@ export async function openPage(url, { ready = () => window.havenReady === true, 
   // Playwright would download.
   const executablePath = process.env.SMOKE_EXECUTABLE || undefined;
   const browser = await chromium.launch({ executablePath });
-  const page = await browser.newPage();
+  // An explicit context (not browser.newPage's implicit one) so a smoke can open a second tab in it.
+  const context = await browser.newContext();
+  const page = await context.newPage();
   page.on("console", (m) => { if (process.env.SMOKE_CONSOLE || m.type() === "error") console.log(`   [page ${m.type()}] ${m.text()}`); });
   page.on("pageerror", (e) => console.log(`   [page error] ${e.message}`));
   if (process.env.SMOKE_HTTP) {

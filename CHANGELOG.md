@@ -9,6 +9,9 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Changed
+- Dependencies (core and desktop, both lockfiles together): iroh, iroh-relay, iroh-base, iroh-dns and the noq QUIC crates 1.5.0 to 1.6.0, `rustls` 0.23.49, `rcgen` 0.14.12, `rand` 0.10.5, `tokio-rustls-acme` 0.11.0. iroh 1.7 is held back: its QUIC engine needs `ml-kem` 0.3, and Haven's post-quantum key exchange is still on `ml-kem` 0.2. Third-party notices regenerated. No app, store or version change.
+
 ### Fixed
 - **Android: echo on speaker in calls is fixed.** The phone's own echo canceller is weak or missing on many Android devices, so the far end heard themselves. Calls now use WebRTC's built-in software echo cancellation and noise suppression, the same canceller iOS runs. Version 2.4.1.
 - **Apple: the backup-exclusion check reads the flag from disk, not from a URL's cached copy.** `BackupPolicy.isExcluded` could answer with the value a URL had read before the flag was changed (seen once as a failed `testSetExcludedRoundTrips` in CI, run 50242729908). It now asks through a URL with no cached values.

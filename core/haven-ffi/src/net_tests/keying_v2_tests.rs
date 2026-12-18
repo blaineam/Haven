@@ -2027,11 +2027,12 @@ fn a_commit_with_a_bad_confirmation_mac_is_void_and_strands_nobody() {
     make_due(&f, honest);
     let honest_bundle = f.devs[honest].s.sync_envelopes(f.cid.clone());
     let honest_hash = treekem::commit_hash(&new_commit_wires(&before, &honest_bundle)[0][1..]);
-    // The bad commit, re-drawn until the fork rule prefers it to the honest one.
-    let bad = (0..200)
-        .map(|_| craft_commit(&f, &f.devs[m], Craft { bad_mac: true, ..Default::default() }))
+    // The bad commit, re-drawn until the fork rule prefers it to the honest one. Each draw has
+    // fresh keys, so its hash is uniform; a fixed number of draws (it was 200) loses to an honest
+    // hash near the top of the range about once in that many runs, so the draw has no bound.
+    let bad = std::iter::repeat_with(|| craft_commit(&f, &f.devs[m], Craft { bad_mac: true, ..Default::default() }))
         .find(|c| treekem::commit_hash(c) > honest_hash)
-        .expect("a bad commit that out-hashes the honest one");
+        .expect("an endless iterator ends only on a match");
     let bad_hash = treekem::commit_hash(&bad);
     let victims: Vec<usize> = (0..f.devs.len()).filter(|i| *i != m).collect();
     for i in &victims {

@@ -28,7 +28,7 @@ webrtc-util = { version = "0.17", default-features = false, features = ["conn", 
 # The TURN relay-address generator trait is an async-trait object (`turn::relay`).
 async-trait = "0.1"
 # WebSocket accept key (RFC 6455) for the path-proxy call hairpin.
-sha1 = "0.10"
+sha1 = "0.11"
 # Pinned SHA-256 of the downloaded cloudflared helper (`cfquicktunnel`).
 sha2 = "0.11"
 # Pre-compressing the web client once, when a host hands it over (`webbundle`): pure Rust.

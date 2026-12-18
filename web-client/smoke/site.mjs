@@ -57,17 +57,31 @@ const watchdog = setTimeout(async () => {
   process.exit(1);
 }, WATCHDOG_MIN * 60000);
 watchdog.unref?.();
-const peer = startPeer(bin, [join(root, "dist")], PUBLIC ? {} : { HAVEN_SMOKE_DERP_OPEN: "1" });
+const startPrimary = () => startPeer(bin, [join(root, "dist")], PUBLIC ? {} : { HAVEN_SMOKE_DERP_OPEN: "1" });
+let peer = startPrimary();
 const cleanup = [() => peer.kill()];
 const diagnose = [];
 let failed = false;
 try {
-  const relay = await peer.line("ORIGIN=", 180000);
-  const account = await peer.line("ACCOUNT=");
-  if (relay.startsWith("https://")) {
-    await until("the tunnel's hostname to resolve and answer", async () => {
-      try { return (await fetch(`${relay}/_haven`)).ok; } catch { return false; }
-    }, 180000);
+  let relay = await peer.line("ORIGIN=", 180000);
+  let account = await peer.line("ACCOUNT=");
+  // A free quick tunnel sometimes never comes up (a hostname that never answers is the tunnel
+  // provider's, not Haven's): give each one 75 s, then start the primary again for a fresh tunnel,
+  // up to three times, before calling it a failure.
+  for (let attempt = 1; relay.startsWith("https://"); attempt++) {
+    try {
+      await until("the tunnel's hostname to resolve and answer", async () => {
+        try { return (await fetch(`${relay}/_haven`)).ok; } catch { return false; }
+      }, 75000);
+      break;
+    } catch (err) {
+      if (attempt >= 3) throw err;
+      console.log(`    (the tunnel ${relay} never answered; starting the primary again for a new one, ${attempt + 1} of 3)`);
+      peer.kill();
+      peer = startPrimary();
+      relay = await peer.line("ORIGIN=", 180000);
+      account = await peer.line("ACCOUNT=");
+    }
   }
   const site = await serveSite(PUBLIC ? "" : relay, relay);
   cleanup.push(() => site.close());

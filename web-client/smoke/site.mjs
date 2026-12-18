@@ -230,8 +230,8 @@ try {
       try {
         const old = page;
         const ctx = old.context();
-        await bounded(old.close({ runBeforeUnload: false }).catch(() => {}), 8000);
         const np = await ctx.newPage();
+        bounded(old.close({ runBeforeUnload: false }).catch(() => {}), 8000);
         await prepare(np);
         wireLog(np);
         wireErr(np);
@@ -296,7 +296,7 @@ try {
   if (/new to haven/i.test(await page.evaluate(() => document.body.innerText))) throw new Error("a browser was offered account creation");
   step("the link screen names the site it was served by as something the person is trusting");
 
-  const code = await until("the page's own code", () => page.evaluate(() => document.querySelector("#pair-copy")?.dataset.code || null), 90000);
+  let code = await until("the page's own code", () => page.evaluate(() => document.querySelector("#pair-copy")?.dataset.code || null), 90000);
   if (!code.startsWith("haven-pair:")) throw new Error(`not a device code: ${code.slice(0, 40)}`);
   if (!(await page.evaluate(() => !!document.querySelector("#pair-qr svg")))) throw new Error("the code is not shown as a QR");
   // Shown is not the same as scannable: an icon-sized code passes the line above.
@@ -327,7 +327,12 @@ try {
       seen = fails.length;
       if (!/offline|could not reach/.test(fails[seen - 1]) || /dial backoff/.test(fails[seen - 1]) || seen > 20) { refusal = fails[seen - 1]; break; }
     }
-    if (asked === seen) { peer.write(`!pair ${code}\n`); asked++; }
+    if (asked === seen) {
+      // The code of the tab that is open now: a tab that was replaced has a new one.
+      const now = await bounded(page.evaluate(() => document.querySelector("#pair-copy")?.dataset.code || null).catch(() => null), 10000);
+      if (now && now !== code) { console.log("   (the page was replaced; answering its new code)"); code = now; }
+      peer.write(`!pair ${code}\n`); asked++;
+    }
     await new Promise((r) => setTimeout(r, 1000));
   }
   if (refusal) throw new Error(`the primary could not answer the code: ${refusal}`);

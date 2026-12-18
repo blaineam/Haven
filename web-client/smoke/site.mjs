@@ -216,7 +216,7 @@ try {
     if (process.env.SMOKE_GDB) {
       // The web process that holds the page: where each of its threads is, natively.
       const pid = run("ps -eo pid,rss,args --sort=-rss | grep WPEWebProcess | grep -v grep | head -1 | awk '{print $1}'").trim();
-      if (pid) console.error(`native stacks of the page's web process ${pid}:\n${run(`sudo gdb -p ${pid} -batch -ex 'set pagination off' -ex 'thread apply all bt 14' 2>&1 | grep -v '^\\[New\\|^warning\\|^Reading\\|^Using\\|^\\[Thread' | cut -c1-220 | head -150`)}`);
+      if (pid) console.error(`native stacks of the page's web process ${pid}:\n${run(`sudo gdb -p ${pid} -batch -ex 'set pagination off' -ex 'thread 1' -ex 'bt 45' 2>&1 | grep -v '^\\[New\\|^warning\\|^Reading\\|^Using\\|^\\[Thread' | cut -c1-220 | head -70`)}`);
     }
     return `busiest threads on the machine:\n${run("top -H -b -n 2 -d 2 | awk '/^top -/{n++} n==2' | head -25")}\nweb processes:\n${run("ps -eo pid,pcpu,rss,stat,wchan:20,args --sort=-pcpu | grep -i 'webkit\\|MiniBrowser\\|web_primary' | grep -v grep | cut -c1-200 | head -12")}`;
   });

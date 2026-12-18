@@ -68,6 +68,10 @@ enum BackupPolicy {
     }
 
     static func isExcluded(_ url: URL) -> Bool {
-        (try? url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup) ?? false
+        // A URL keeps the resource values it has read, so a caller's URL can answer with the flag
+        // as it was before `setExcluded` changed it. Ask through a URL that has no cache.
+        var fresh = URL(fileURLWithPath: url.path)
+        fresh.removeAllCachedResourceValues()
+        return (try? fresh.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup) ?? false
     }
 }

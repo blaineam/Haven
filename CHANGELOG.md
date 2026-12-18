@@ -9,6 +9,9 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Changed
+- Dependencies (core and desktop, both lockfiles together): iroh, iroh-relay, iroh-base, iroh-dns and the noq QUIC crates 1.5.0 to 1.6.0, `rustls` 0.23.49, `rcgen` 0.14.12, `rand` 0.10.5, `tokio-rustls-acme` 0.11.0. iroh 1.7 is held back: its QUIC engine needs `ml-kem` 0.3, and Haven's post-quantum key exchange is still on `ml-kem` 0.2. Third-party notices regenerated. No app, store or version change.
+
 ### Fixed
 - **Apple: the backup-exclusion check reads the flag from disk, not from a URL's cached copy.** `BackupPolicy.isExcluded` could answer with the value a URL had read before the flag was changed (seen once as a failed `testSetExcludedRoundTrips` in CI, run 50242729908). It now asks through a URL with no cached values.
 - **Web: scan-to-link from a page served by a relay works again.** The browser's code is made before any account has answered it, so its throwaway node is in no circle or roster, and since the 12-08 members-only DERP a relay refuses such a node: it never came online and the page showed "could not reach the relay" (the browser smoke's last step failed this way once the earlier fix let it get that far). That node now comes up on the public rendezvous relays only and the code names the one it settled on, as a page on an ordinary web site already did. The relay's members-only admission is unchanged.

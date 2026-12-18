@@ -47,10 +47,7 @@ Free to use. Haven Plus is an optional in-app purchase: custom emoji and GIFs, 3
 • Anyone who bought Haven before it went free keeps Plus for life.
 
 ## whats_new_macos
-2.4.0 — Haven Plus, an optional upgrade.
-• Haven Plus (optional in-app purchase) adds custom emoji and GIF sending, 30 photos or videos per post, an opt-in higher-quality mode for photos, calls with more than three people, and more.
-• Haven stays free: everyone can still receive, read, reply, join calls and post up to 10 photos or videos.
-• Anyone who bought Haven before it went free keeps Plus for life.
+2.4.1 — A maintenance update with small fixes and polish.
 
 ## whats_new_windows
 2.3.2 — Stronger privacy protections.

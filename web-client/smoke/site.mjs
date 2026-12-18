@@ -115,6 +115,32 @@ try {
           });
           let t = 0;
           setInterval(() => say(`tick ${++t}`), 1000);
+          // Hot-loop detectors: a counter is reset by a timer (a macrotask), so a count this high
+          // means the page went round without letting the event loop turn. Logged with a stack
+          // from inside the loop, once per name.
+          const hits = {};
+          const said = {};
+          const hot = (name) => {
+            hits[name] = (hits[name] || 0) + 1;
+            if (hits[name] >= 30000 && !said[name]) {
+              said[name] = 1;
+              say(`HOT ${name} x${hits[name]} without the event loop turning: ${new Error().stack.split("\n").slice(0, 14).join(" <- ")}`);
+            }
+          };
+          setInterval(() => { for (const k in hits) hits[k] = 0; }, 50);
+          const wrap = (obj, key, name) => {
+            const o = obj[key];
+            if (typeof o !== "function") return;
+            obj[key] = function () { hot(name); return o.apply(this, arguments); };
+          };
+          wrap(performance, "now", "performance.now");
+          wrap(Date, "now", "Date.now");
+          wrap(window, "queueMicrotask", "queueMicrotask");
+          wrap(crypto, "getRandomValues", "getRandomValues");
+          const then = Promise.prototype.then;
+          Promise.prototype.then = function (a, b) {
+            return then.call(this, typeof a === "function" ? function () { hot("promise.then"); return a.apply(this, arguments); } : a, b);
+          };
         });
       }
       // Safari refuses TLS to a host written with a trailing dot ("relay.example.com."), which

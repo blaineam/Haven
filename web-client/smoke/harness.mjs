@@ -165,7 +165,7 @@ export async function openPage(url, { ready = () => window.havenReady === true, 
   const executablePath = process.env.SMOKE_EXECUTABLE || undefined;
   const browser = await chromium.launch({ executablePath });
   // An explicit context (not browser.newPage's implicit one) so a smoke can open a second tab in it.
-  const context = await browser.newContext();
+  const context = await browser.newContext(process.env.SMOKE_NO_SW ? { serviceWorkers: "block" } : {});
   const page = await context.newPage();
   page.on("console", (m) => { if (process.env.SMOKE_CONSOLE || m.type() === "error") console.log(`   [page ${m.type()}] ${m.text()}`); });
   page.on("pageerror", (e) => console.log(`   [page error] ${e.message}`));

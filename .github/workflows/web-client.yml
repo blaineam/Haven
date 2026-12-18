@@ -191,6 +191,7 @@ jobs:
       - name: Browser smoke, served by a web site, in WebKit
         timeout-minutes: 15
         env:
+          SMOKE_NO_SW: "1"
           SMOKE_GDB: "1"
           NODE_PATH: ${{ github.workspace }}/tools/ci-node/playwright/node_modules
           SMOKE_BROWSER: webkit

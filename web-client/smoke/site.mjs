@@ -183,6 +183,13 @@ try {
     if (ok !== beat) { beat = ok; pageLog.push(`${at()} [PROBE] main thread ${ok ? "answers again" : "STOPPED answering"}`); }
   }, 5000);
   cleanup.push(() => clearInterval(heart));
+  // Where the machine's time is going at the moment the page stops: a web process burning a core is
+  // computing; one that is idle is waiting on something.
+  diagnose.push(async () => {
+    const { execSync } = await import("node:child_process");
+    const run = (c) => { try { return execSync(c, { encoding: "utf8", timeout: 15000 }); } catch (e) { return `(${c} failed: ${e.message})`; } };
+    return `busiest threads on the machine:\n${run("top -H -b -n 2 -d 2 | awk '/^top -/{n++} n==2' | head -25")}\nweb processes:\n${run("ps -eo pid,pcpu,rss,stat,wchan:20,args --sort=-pcpu | grep -i 'webkit\\|MiniBrowser\\|web_primary' | grep -v grep | cut -c1-200 | head -12")}`;
+  });
   // Printed in this order so that a page which stopped answering still leaves its console behind.
   diagnose.push(async () => `page console: ${logCount} lines in all; the last 150:\n  ${pageLog.slice(-150).join("\n  ")}`);
   diagnose.push(async () => `page main thread answers: ${(await bounded(page.evaluate(() => 1 + 1).catch(() => "error"), 8000)) ?? "NO (no reply in 8 s)"}`);

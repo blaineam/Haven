@@ -18,6 +18,29 @@ final class PlusUITests: HavenUITestCase {
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10))
     }
 
+    /// Failure diagnosis: a screenshot and the accessibility tree, kept in the result bundle.
+    private func snap(_ app: XCUIApplication, _ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = name; shot.lifetime = .keepAlways; add(shot)
+        let tree = XCTAttachment(string: app.debugDescription); tree.name = name + "-tree"; tree.lifetime = .keepAlways; add(tree)
+    }
+
+    /// Scrolls the reaction picker's list. On iPad the picker is a half-height sheet, and the shared `scroll(to:)` starts its
+    /// drag at 60% of the window, which is the sheet's header: that drags the sheet, not the list. Drag from the lower part
+    /// of the window, well inside the list.
+    private func scrollPicker(_ app: XCUIApplication, to target: XCUIElement, max: Int = 24) -> Bool {
+        let window = app.windows.firstMatch
+        let height = window.frame.height
+        var n = 0
+        while n < max {
+            if target.exists, target.isHittable, target.frame.maxY < height * 0.95 { return true }
+            let from = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.92))
+            let to = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.62))
+            from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .default, thenHoldForDuration: 0.2)
+            n += 1
+        }
+        return target.exists && target.isHittable
+    }
+
     private func openPicker(_ app: XCUIApplication) {
         waitForFeed(app)
         let add = element(app, "reactionAdd")
@@ -53,7 +76,10 @@ final class PlusUITests: HavenUITestCase {
         openPicker(app)
         XCTAssertTrue(element(app, "reaction.😀").waitForExistence(timeout: 10), "the free Smileys group is open")
         let locked = element(app, "reaction.locked.Food & Drink")
-        XCTAssertTrue(scroll(app, to: locked, max: 14), "a paid group should show as locked, not vanish")
+        snap(app, "01-picker-open")
+        let found = scrollPicker(app, to: locked)
+        snap(app, "02-after-scroll")
+        XCTAssertTrue(found, "a paid group should show as locked, not vanish")
         locked.tap()
         assertPaywall(app, "locked emoji group")
         XCTAssertTrue(element(app, "PlusBuy.haven.plus.lifetime").exists || text(app, containing: "Prices are not available").exists,

@@ -214,6 +214,8 @@ try {
   let reviving = false;
   const heart = setInterval(async () => {
     if (reviving) return;
+    // A headless WebKit tab that is not in front can be suspended by the browser: front it.
+    if (process.env.SMOKE_BROWSER === "webkit") await bounded(page.bringToFront().catch(() => {}), 3000);
     const ok = (await bounded(page.evaluate(() => 1).catch(() => 0), 4000)) === 1;
     if (ok !== beat) { beat = ok; pageLog.push(`${at()} [PROBE] main thread ${ok ? "answers again" : "STOPPED answering"}`); }
     deaf = ok ? 0 : deaf + 1;
@@ -222,11 +224,11 @@ try {
     // of it. A person would close that tab and open the site again, and a browser that is linked
     // "on this computer" is still linked in the new tab. Only WebKit, a few times, said out loud;
     // a page that is really hung hangs in the new tab too, and the run then fails as it did.
-    if (deaf >= 3 && revives < 3 && process.env.SMOKE_BROWSER === "webkit" && !leaving) {
+    if (deaf >= 5 && revives < 8 && process.env.SMOKE_BROWSER === "webkit" && !leaving) {
       reviving = true;
       revives++;
-      pageLog.push(`${at()} [HARNESS] the page has not answered for ${deaf} probes; opening the site again in a new tab of the same browser (${revives} of 3)`);
-      console.log(`   (the page stopped answering; opening the site again in a new tab, ${revives} of 3)`);
+      pageLog.push(`${at()} [HARNESS] the page has not answered for ${deaf} probes; opening the site again in a new tab of the same browser (${revives} of 8)`);
+      console.log(`   (the page stopped answering; opening the site again in a new tab, ${revives} of 8)`);
       try {
         const old = page;
         const ctx = old.context();
@@ -246,7 +248,7 @@ try {
         reviving = false;
       }
     }
-  }, 5000);
+  }, 2000);
   cleanup.push(() => clearInterval(heart));
   // Where the machine's time is going at the moment the page stops: a web process burning a core is
   // computing; one that is idle is waiting on something.

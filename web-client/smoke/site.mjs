@@ -113,6 +113,31 @@ try {
               return ws;
             },
           });
+          // Synchronous things that wait on another process: the page's storage.
+          for (const [proto, name] of [[Storage.prototype, "storage"]]) {
+            for (const m of ["getItem", "setItem", "removeItem", "key", "clear"]) {
+              const o = proto[m];
+              proto[m] = function (k) { say(`${this === localStorage ? "local" : "session"}Storage.${m} ${String(k).slice(0, 40)}`); return o.apply(this, arguments); };
+            }
+          }
+          const idb = indexedDB;
+          for (const m of ["open", "deleteDatabase", "databases"]) {
+            const o = idb[m].bind(idb);
+            idb[m] = function (n) {
+              say(`indexedDB.${m} ${n || ""}`);
+              const r = o.apply(null, arguments);
+              if (r && r.addEventListener) for (const ev of ["success", "error", "blocked", "upgradeneeded"]) r.addEventListener(ev, () => say(`indexedDB.${m} ${n || ""} ${ev}`));
+              return r;
+            };
+          }
+          if (navigator.locks) {
+            const lr = navigator.locks.request.bind(navigator.locks);
+            navigator.locks.request = function (n) { say(`locks.request ${n}`); return lr.apply(null, arguments); };
+          }
+          window.addEventListener("pagehide", () => say("pagehide"));
+          window.addEventListener("pageshow", () => say("pageshow"));
+          window.addEventListener("beforeunload", () => say("beforeunload"));
+          document.addEventListener("readystatechange", () => say(`readyState ${document.readyState}`));
           let t = 0;
           setInterval(() => say(`tick ${++t}`), 1000);
           // Hot-loop detectors: a counter is reset by a timer (a macrotask), so a count this high

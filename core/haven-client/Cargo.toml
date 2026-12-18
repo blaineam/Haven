@@ -52,7 +52,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png"]
 haven-net = { path = "../haven-net" }
 # The 512px AVIF preview tier (docs/PREVIEW-TIER-DESIGN.md). asm OFF (pure-Rust rav1e) on every
 # target: the assembly cannot assemble under the MSVC arm64 cross toolchain.
-ravif = { version = "0.11", default-features = false, features = ["threading"] }
+ravif = { version = "0.13", default-features = false, features = ["threading"] }
 tokio = { version = "1", features = ["full"] }
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
@@ -63,7 +63,7 @@ dirs = "7"
 reqwest = { version = "0.12", default-features = false }
 tokio = { version = "1", features = ["sync"] }
 # The AVIF preview encoder without its thread pool — a tab has one thread.
-ravif = { version = "0.11", default-features = false }
+ravif = { version = "0.13", default-features = false }
 # The page's event loop as a runtime: spawn + timers.
 n0-future = "0.3"
 # The relay-only node (`transport::web`): no UDP, no listener — every path rides a relay's WebSocket.
@@ -73,7 +73,7 @@ iroh = { version = "1", default-features = false, features = ["tls-ring"] }
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.101", features = ["Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt"] }

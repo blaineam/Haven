@@ -103,4 +103,19 @@ final class RelayAnnounceParkingTests: XCTestCase {
         XCTAssertFalse(NoRelayMediaPolicy.introNudgeDue(hasRelay: false, lastNudgeMs: now - 1_000, nowMs: now))
         XCTAssertTrue(NoRelayMediaPolicy.introNudgeDue(hasRelay: false, lastNudgeMs: now - NoRelayMediaPolicy.introNudgeEveryMs, nowMs: now))
     }
+
+    func testAMissThatWasOnlyUnreachabilityIsRetriedAfterTheParkedDoorIsForgiven() {
+        let d = NoRelayMediaPolicy.unreachableRetryDelayMs(onlyUnreachable: true, priorRetries: 0)
+        XCTAssertNotNil(d)
+        XCTAssertGreaterThan(d ?? 0, NoRelayMediaPolicy.httpDoorCooldownMs)
+    }
+
+    func testARealMissIsLeftToTheSweep() {
+        XCTAssertNil(NoRelayMediaPolicy.unreachableRetryDelayMs(onlyUnreachable: false, priorRetries: 0))
+    }
+
+    func testTheTargetedRetriesAreCapped() {
+        XCTAssertNil(NoRelayMediaPolicy.unreachableRetryDelayMs(onlyUnreachable: true, priorRetries: NoRelayMediaPolicy.maxUnreachableRetries))
+        XCTAssertNotNil(NoRelayMediaPolicy.unreachableRetryDelayMs(onlyUnreachable: true, priorRetries: NoRelayMediaPolicy.maxUnreachableRetries - 1))
+    }
 }

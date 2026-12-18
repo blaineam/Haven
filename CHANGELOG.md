@@ -10,6 +10,7 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 ## Unreleased
 
 ### Changed
+- **iOS and macOS: the same targeted retry.** A relay restore that missed only because every relay was unreachable or parked (and none said "not here") is requested again 65 s later (the doors are parked 25-60 s), up to 3 times per ref.
 - **Android: media whose relays were only unreachable is retried in ~2 minutes, not at the next sweep.** When a relay restore misses because every relay was unreachable (a front door the phone parked for 120 s, an iroh dial that timed out) and none answered "not here", the restore is queued again once the parked door is forgiven (up to 3 times per ref). Found by the 2026-12-18 full guest run: a video stayed "waiting for the sender" for 4 minutes while a surviving relay held it.
 - **Web smoke: a quick tunnel that never comes up is retried.** The public-rendezvous WebKit run restarts the primary for a fresh Cloudflare quick tunnel (up to 3 tries, 75 s each) instead of failing when the provider's hostname never answers.
 - **E2E harness: three Android flakes from the 2026-12-18 full guest run (555 pass / 3 fail, no product bug found).** The single-app screenshare step taps "Wait" on a system "isn't responding" dialog instead of burning its budget; the Terms step retries the You tab and gear with longer windows and saves the UI dump when it still fails; the multirelay failover leg waits out Android's 120 s HTTP-door cooldown left by the previous relay toggle.

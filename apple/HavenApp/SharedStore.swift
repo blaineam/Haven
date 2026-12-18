@@ -2704,7 +2704,29 @@ enum SharedStore {
     }
     private static let restoreFlights = SingleFlight<Data?>()
 
+    // Why the last restore of a ref missed: a relay that could not be REACHED is not a relay that said "not
+    // here" (see `NoRelayMediaPolicy.unreachableRetryDelayMs`).
+    private static let restoreOutcomeLock = NSLock()
+    private static var restoreUnreachable = Set<String>()
+    private static var restoreRealMiss = Set<String>()
+    private static func noteRestore(_ ref: String, unreachable: Bool) {
+        restoreOutcomeLock.lock(); defer { restoreOutcomeLock.unlock() }
+        if unreachable { restoreUnreachable.insert(ref) } else { restoreRealMiss.insert(ref) }
+    }
+    private static func resetRestoreOutcome(_ ref: String) {
+        restoreOutcomeLock.lock(); defer { restoreOutcomeLock.unlock() }
+        restoreUnreachable.remove(ref); restoreRealMiss.remove(ref)
+    }
+    /// True once, when the last restore of `ref` met unreachable relays and none answered a real miss.
+    static func takeRestoreOnlyUnreachable(_ ref: String) -> Bool {
+        restoreOutcomeLock.lock(); defer { restoreOutcomeLock.unlock() }
+        let only = restoreUnreachable.contains(ref) && !restoreRealMiss.contains(ref)
+        restoreUnreachable.remove(ref); restoreRealMiss.remove(ref)
+        return only
+    }
+
     private static func restoreOnce(ref: String, circleIds: [String], engine: Engine) async -> Data? {
+        resetRestoreOutcome(ref)
         var chosen: MediaSource?
         var head: Data?
         var src = "none"
@@ -2743,6 +2765,7 @@ enum SharedStore {
                                 break httpOuter
                             }
                             httpMissed.insert(node)   // reachable, doesn't hold it
+                            noteRestore(ref, unreachable: false)
                         case .failure(is RelayForbidden):
                             nodeFailedAll = false
                             // NOT a miss: never add to `httpMissed`, or the iroh fallback below is
@@ -2751,6 +2774,7 @@ enum SharedStore {
                             continue
                         case .failure:
                             markHttpUrlBad(base)
+                            noteRestore(ref, unreachable: true)
                             continue
                         }
                         break   // reached the relay (miss) → don't try its other URLs
@@ -2760,6 +2784,8 @@ enum SharedStore {
                     if anyBase && nodeFailedAll {
                         RelayHealth.shared.recordFailure(node)
                     }
+                    // Every front door of this relay is parked from an earlier failure: not looked at, not a miss.
+                    if !anyBase && !http.urls.isEmpty { noteRestore(ref, unreachable: true) }
                 }
             }
         }
@@ -2772,8 +2798,10 @@ enum SharedStore {
                     // Our own hosted relay was already consulted above; never dial ourselves.
                     if RelayHost.shared.serving, node == RelayHost.shared.nodeId { continue }
                     if httpMissed.contains(node) { continue }   // same store already said MISS over HTTP
-                    guard let c = await RelayClients.client(node) else { continue }
-                    if let s = RelayMediaBody.usable(await c.get(key: key(ref))) { RelayHealth.shared.recordSuccess(node); RelayMailboxStore.shared.markSeen(node); head = s; chosen = .relay(c, node); src = "dial:\(node.prefix(8))"; break outer }
+                    guard let c = await RelayClients.client(node) else { noteRestore(ref, unreachable: true); continue }
+                    let raw = await c.get(key: key(ref))
+                    if raw == nil { noteRestore(ref, unreachable: true) } else if RelayMediaBody.usable(raw) == nil { noteRestore(ref, unreachable: false) }
+                    if let s = RelayMediaBody.usable(raw) { RelayHealth.shared.recordSuccess(node); RelayMailboxStore.shared.markSeen(node); head = s; chosen = .relay(c, node); src = "dial:\(node.prefix(8))"; break outer }
                 }
             }
         }

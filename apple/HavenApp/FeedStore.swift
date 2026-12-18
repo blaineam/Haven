@@ -2810,6 +2810,7 @@ final class FeedStore: ObservableObject {
     }
     /// The bytes for `ref` just landed — clear every transient placeholder state it held.
     private func mediaArrived(_ ref: String) {
+        unreachableRetries[ref] = nil
         // If someone reacted or replied to this post while this blob was still missing, tell them
         // it is here now (docs/PREVIEW-TIER-DESIGN.md §4.4). No-op unless they actually engaged.
         IncompleteInterestStore.shared.mediaArrived(ref)
@@ -10592,6 +10593,7 @@ final class FeedStore: ObservableObject {
                         self.transferWatch[ref] = nil
                         self.downloadingMedia.remove(ref)
                     }
+                    if !MediaStore.shared.has(ref) { self.scheduleUnreachableRetry(ref, circleId: circleId) }
                 }
             } else if self.mayDirectAsk(ref, circleHasRelay: false) {
                 HavenLog.relay("MEDIA-FETCH ref=\(ref.prefix(10)) no-mailbox → peer-only")
@@ -10693,6 +10695,23 @@ final class FeedStore: ObservableObject {
             fetch(t, circleId: cid)
         }
         if thumbReqAt.count > 2000 { thumbReqAt.removeAll() }
+    }
+
+    /// A relay restore that missed only because no relay could be REACHED is looked at again once the parked
+    /// front door is forgiven, instead of waiting for the next sweep (minutes later).
+    private var unreachableRetries: [String: Int] = [:]
+    private func scheduleUnreachableRetry(_ ref: String, circleId: String) {
+        let only = SharedStore.takeRestoreOnlyUnreachable(ref)
+        let prior = unreachableRetries[ref] ?? 0
+        guard let delayMs = NoRelayMediaPolicy.unreachableRetryDelayMs(onlyUnreachable: only, priorRetries: prior) else { return }
+        unreachableRetries[ref] = prior + 1
+        if unreachableRetries.count > 2000 { unreachableRetries.removeAll() }
+        HavenLog.relay("MEDIA-FETCH ref=\(ref.prefix(10)): only unreachable relays — trying again in \(delayMs / 1000)s (\(prior + 1) of \(NoRelayMediaPolicy.maxUnreachableRetries))")
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: delayMs * 1_000_000)
+            guard let self, !MediaStore.shared.has(ref) else { return }
+            self.requestMedia(ref, circleId: circleId)
+        }
     }
 
     private func handleMediaRequest(_ payload: Data) {

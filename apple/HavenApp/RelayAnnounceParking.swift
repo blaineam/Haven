@@ -87,6 +87,20 @@ enum NoRelayMediaPolicy {
     /// One relay-introduction nudge per (author, circle) at most this often.
     static let introNudgeEveryMs: UInt64 = 10 * 60_000
 
+    /// A relay front door that failed is skipped for 25 s (a trycloudflare name) or 60 s (anything else), see
+    /// `SharedStore.markHttpUrlBad`; a targeted retry waits that out plus a margin.
+    static let httpDoorCooldownMs: UInt64 = 60_000
+    /// Targeted retries one ref gets before it is left to the ordinary sweep.
+    static let maxUnreachableRetries = 3
+
+    /// A miss where no relay actually answered "not here" (every one unreachable, parked or timed out) is not
+    /// evidence of absence, and waiting for the next sweep leaves the blob on a relay that is back within
+    /// seconds. Delay in ms before the targeted retry; nil = none (a real miss, or the budget is spent).
+    static func unreachableRetryDelayMs(onlyUnreachable: Bool, priorRetries: Int) -> UInt64? {
+        guard onlyUnreachable, priorRetries < maxUnreachableRetries else { return nil }
+        return httpDoorCooldownMs + 5_000
+    }
+
     /// Only a fetch that actually asked at least one relay may claim "the relays answered and none holds it".
     static func relaysAnsweredEmpty(relaysAsked: Int) -> Bool { relaysAsked > 0 }
 

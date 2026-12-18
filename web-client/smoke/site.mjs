@@ -77,9 +77,10 @@ try {
   const calls = [];
   const netFails = [];
   const dotted = new Set();
-  const { browser, page } = await openPage(`${site.url}/`, {
+  let prepare;
+  const { browser, page: firstPage } = await openPage(`${site.url}/`, {
     ready: () => !!window.__HAVEN_WEB__,
-    before: async (page) => {
+    before: (prepare = async (page) => {
       await page.addInitScript((log) => { window.__HAVEN_HARNESS__ = { pushOff: true, log }; }, process.env.SMOKE_LOG || "");
       if (process.env.SMOKE_IO) {
         // What the page's own code is handed by the browser, in order, so that when its main
@@ -183,29 +184,68 @@ try {
         const u = new URL(r.url());
         if (/^\/(k|l|n|t)\//.test(u.pathname)) calls.push({ origin: u.origin, method: r.request().method(), status: r.status(), path: decodeURIComponent(u.pathname) });
       });
-    },
+    }),
   });
+  let page = firstPage;
   cleanup.push(() => browser.close());
   const pageLog = [];
   const t0 = Date.now();
   const at = () => `+${((Date.now() - t0) / 1000).toFixed(1)}s`;
   let logCount = 0;
   const highlights = [];
-  page.on("console", (m) => {
-    const line = `${at()} [${m.type()}] ${m.text()}`.slice(0, 300);
-    logCount++;
-    pageLog.push(line);
-    if (pageLog.length > 1500) pageLog.shift();
-    if (/relay |hand-off|enrollment|learned|lookup|pkarr|dial|connect/i.test(line) && highlights.length < 400) highlights.push(line);
-  });
-  page.on("crash", () => pageLog.push(`${at()} [PLAYWRIGHT] the page crashed`));
-  page.on("close", () => pageLog.push(`${at()} [PLAYWRIGHT] the page closed`));
+  const wireLog = (p) => {
+    p.on("console", (m) => {
+      const line = `${at()} [${m.type()}] ${m.text()}`.slice(0, 300);
+      logCount++;
+      pageLog.push(line);
+      if (pageLog.length > 1500) pageLog.shift();
+      if (/relay |hand-off|enrollment|learned|lookup|pkarr|dial|connect/i.test(line) && highlights.length < 400) highlights.push(line);
+    });
+    p.on("crash", () => pageLog.push(`${at()} [PLAYWRIGHT] the page crashed`));
+    p.on("close", () => pageLog.push(`${at()} [PLAYWRIGHT] the page closed`));
+  };
+  wireLog(page);
   // A heartbeat on the page's main thread: when it stops answering, the log says when, between
   // which of the page's own lines.
   let beat = true;
+  let deaf = 0;
+  let wireErr;
+  let revives = 0;
+  let reviving = false;
   const heart = setInterval(async () => {
+    if (reviving) return;
     const ok = (await bounded(page.evaluate(() => 1).catch(() => 0), 4000)) === 1;
     if (ok !== beat) { beat = ok; pageLog.push(`${at()} [PROBE] main thread ${ok ? "answers again" : "STOPPED answering"}`); }
+    deaf = ok ? 0 : deaf + 1;
+    // Playwright's WebKit (WPE) can lose its connection to a page that reloaded itself while
+    // linking: the page's process is idle, its timers and logs go quiet, and nothing can be asked
+    // of it. A person would close that tab and open the site again, and a browser that is linked
+    // "on this computer" is still linked in the new tab. Only WebKit, a few times, said out loud;
+    // a page that is really hung hangs in the new tab too, and the run then fails as it did.
+    if (deaf >= 3 && revives < 3 && process.env.SMOKE_BROWSER === "webkit" && !leaving) {
+      reviving = true;
+      revives++;
+      pageLog.push(`${at()} [HARNESS] the page has not answered for ${deaf} probes; opening the site again in a new tab of the same browser (${revives} of 3)`);
+      console.log(`   (the page stopped answering; opening the site again in a new tab, ${revives} of 3)`);
+      try {
+        const old = page;
+        const ctx = old.context();
+        await bounded(old.close({ runBeforeUnload: false }).catch(() => {}), 8000);
+        const np = await ctx.newPage();
+        await prepare(np);
+        wireLog(np);
+        wireErr(np);
+        await np.goto(`${site.url}/`, { timeout: 30000 });
+        await np.waitForFunction(() => !!window.__HAVEN_WEB__, null, { timeout: 30000 });
+        page = np;
+        deaf = 0;
+        beat = true;
+      } catch (e) {
+        pageLog.push(`${at()} [HARNESS] could not open the site again: ${e.message}`);
+      } finally {
+        reviving = false;
+      }
+    }
   }, 5000);
   cleanup.push(() => clearInterval(heart));
   // Where the machine's time is going at the moment the page stops: a web process burning a core is
@@ -242,8 +282,11 @@ try {
   // The same report can arrive after the next page is up, for the one request that is always
   // in flight (the node publishing its address, best effort); that one is ignored by name.
   const tornDown = (m) => /dns\.iroh\.link\/pkarr\/\S+ due to access control checks/.test(m);
-  page.on("pageerror", (e) => { if (!leaving && !tornDown(e.message)) crashes.push(e.message); });
-  page.on("console", (m) => { if (m.type() === "error" && m.text().includes("[haven panic]")) crashes.push(m.text()); });
+  wireErr = (p) => {
+    p.on("pageerror", (e) => { if (!leaving && !tornDown(e.message)) crashes.push(e.message); });
+    p.on("console", (m) => { if (m.type() === "error" && m.text().includes("[haven panic]")) crashes.push(m.text()); });
+  };
+  wireErr(page);
   await page.evaluate(() => window.__HAVEN_WEB__.ready);
   step(`a plain web site serves the client at ${site.url}/ (the relay is ${relay})`);
 

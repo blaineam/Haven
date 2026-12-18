@@ -201,6 +201,9 @@ try {
       if (pageLog.length > 1500) pageLog.shift();
       if (/relay |hand-off|enrollment|learned|lookup|pkarr|dial|connect/i.test(line) && highlights.length < 400) highlights.push(line);
     });
+    p.on("framenavigated", (f) => { if (f === p.mainFrame()) pageLog.push(`${at()} [PLAYWRIGHT] navigated to ${f.url()}`); });
+    p.on("domcontentloaded", () => pageLog.push(`${at()} [PLAYWRIGHT] domcontentloaded`));
+    p.on("load", () => pageLog.push(`${at()} [PLAYWRIGHT] load`));
     p.on("crash", () => pageLog.push(`${at()} [PLAYWRIGHT] the page crashed`));
     p.on("close", () => pageLog.push(`${at()} [PLAYWRIGHT] the page closed`));
   };
@@ -218,6 +221,7 @@ try {
     if (process.env.SMOKE_BROWSER === "webkit") await bounded(page.bringToFront().catch(() => {}), 3000);
     const ok = (await bounded(page.evaluate(() => 1).catch(() => 0), 4000)) === 1;
     if (ok !== beat) { beat = ok; pageLog.push(`${at()} [PROBE] main thread ${ok ? "answers again" : "STOPPED answering"}`); }
+    if (reviving) return;
     deaf = ok ? 0 : deaf + 1;
     // Playwright's WebKit (WPE) can lose its connection to a page that reloaded itself while
     // linking: the page's process is idle, its timers and logs go quiet, and nothing can be asked

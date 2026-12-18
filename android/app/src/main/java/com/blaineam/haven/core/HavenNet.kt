@@ -7652,12 +7652,30 @@ object HavenNet : InboundListener {
                                 withContext(Dispatchers.Main) { feedVersion.value++ }
                             } else if (!LocalMedia.has(job.ref)) {
                                 job.onMiss?.invoke()
+                                scheduleUnreachableRetry(job.circleId, job.ref)
                             }
                         }
                     }
                 }
                 synchronized(mediaQueueLock) { mediaQueueKeys.remove(key) }
             }
+        }
+    }
+
+    /** A relay restore that missed only because no relay could be REACHED is looked at again once the parked
+     *  front door is forgiven, instead of waiting for the next sweep (minutes later; the full-guest e2e of
+     *  2026-12-18 saw a video stay "waiting for the sender" for 4 minutes while a surviving relay was fine). */
+    private fun scheduleUnreachableRetry(circleId: String, ref: String) {
+        val onlyUnreachable = fetchUnreachable.remove(ref) && !fetchRealMiss.remove(ref)
+        fetchRealMiss.remove(ref)
+        val prior = unreachableRetries[ref] ?: 0
+        val delayMs = NoRelayMediaPolicy.unreachableRetryDelayMs(onlyUnreachable, prior) ?: return
+        unreachableRetries[ref] = prior + 1
+        if (unreachableRetries.size > 2000) unreachableRetries.clear()
+        Log.i("MediaSync", "fetch ${ref.take(10)}: only unreachable relays — trying again in ${delayMs / 1000}s (${prior + 1} of ${NoRelayMediaPolicy.MAX_UNREACHABLE_RETRIES})")
+        scope.launch {
+            delay(delayMs)
+            if (!LocalMedia.has(ref)) enqueueRestore(circleId, ref)
         }
     }
 
@@ -8104,6 +8122,7 @@ object HavenNet : InboundListener {
             countedArrivals.add(ref)
         }
         if (first) scope.launch(Dispatchers.Main) { SyncMetrics.incIn() }
+        unreachableRetries.remove(ref)
         if (wantedMedia.arrived(ref)) SyncMetrics.setPending(wantedMedia.count)
     }
 
@@ -10130,6 +10149,12 @@ object HavenNet : InboundListener {
         }
     }
 
+    /** Refs whose last relay fetch ended with at least one relay UNREACHABLE (parked door, dial timeout) and none
+     *  answering a real "not here" — see [NoRelayMediaPolicy.unreachableRetryDelayMs]. */
+    private val fetchUnreachable = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
+    private val fetchRealMiss = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
+    private val unreachableRetries = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
     /** The relay (node hex / `s3:` id) whose COMPLETE copy [fetchMediaFromRelay] just reassembled, per ref. */
     private val fetchedFrom = java.util.concurrent.ConcurrentHashMap<String, String>()
 
@@ -10165,6 +10190,7 @@ object HavenNet : InboundListener {
         val relays = mediaRelaysFor(circleId)   // S3/HTTP first (default), iroh blob = fast-path
         val mineId = runCatching { node?.nodeIdHex() ?: social.myNodeHex() }.getOrNull()?.take(12)
         android.util.Log.i("MediaSync", "fetch ref=$ref circle=$circleId relays=${relays.map { it.take(12) }} mine=$mineId")
+        fetchUnreachable.remove(ref); fetchRealMiss.remove(ref)
         // Try each relay in turn; the first that has the (manifest or) blob wins (graceful fallback).
         for (nodeHex in relays) {
             // S3-BUCKET relay: fetch via the S3 FFI. relayClientFor can't dial an "s3:" pseudo-node, so
@@ -10206,6 +10232,7 @@ object HavenNet : InboundListener {
                 if (r.isFailure) {
                     android.util.Log.i("MediaSync", "  http $base unreachable (${r.exceptionOrNull()?.message})")
                     markHttpUrlBad(base)
+                    fetchUnreachable.add(ref)
                     // Unreachable front door == unreachable DERP: it is the same hostname. Let the
                     // fabric fall back to n0 rather than staying pinned to a host that is gone.
                     noteFabricBaseDead(base)
@@ -10226,7 +10253,7 @@ object HavenNet : InboundListener {
                         else if (iface.exceptionOrNull() !is RelayForbidden) { baseAliveProbes.forget(base); noteFabricBaseDead(base) }
                     }
                     refreshRelayInterfaceIfNeeded(nodeHex, force = true)
-                    httpMiss = true; break
+                    httpMiss = true; fetchRealMiss.add(ref); break
                 }
                 val ok = reassembleInto(ref, head) { i -> relayHttpGet(base, entry.httpToken, mediaChunkKey(ref, i)).getOrNull() }
                 if (!ok) continue
@@ -10241,11 +10268,11 @@ object HavenNet : InboundListener {
             // BOUNDED: this runs on the serialized media lane, so an unbounded dial/GET stalls every
             // restore AND upload behind it (RelayDialBound).
             val client = RelayDialBound.bounded { relayClientFor(nodeHex) }
-            if (client == null) { android.util.Log.i("MediaSync", "  node=${nodeHex.take(12)} client=NULL (self-dial guard / backoff / connect-fail / timeout)"); continue }
+            if (client == null) { android.util.Log.i("MediaSync", "  node=${nodeHex.take(12)} client=NULL (self-dial guard / backoff / connect-fail / timeout)"); fetchUnreachable.add(ref); continue }
             val head = RelayDialBound.bounded { client.get(key) }
             android.util.Log.i("MediaSync", "  node=${nodeHex.take(12)} got=${head?.size ?: -1}")
-            if (head == null) { relayFailed(nodeHex); continue }
-            if (head.isEmpty()) continue   // an empty body is a miss, not a stored copy (and not an outage)
+            if (head == null) { relayFailed(nodeHex); fetchUnreachable.add(ref); continue }
+            if (head.isEmpty()) { fetchRealMiss.add(ref); continue }   // an empty body is a miss, not a stored copy (and not an outage)
             val ok = reassembleInto(ref, head) { i -> runCatching { client.get(mediaChunkKey(ref, i)) }.getOrNull() }
             if (!ok) { relayFailed(nodeHex); continue }
             markRelayOk(nodeHex)

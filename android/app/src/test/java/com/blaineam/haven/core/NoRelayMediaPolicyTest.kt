@@ -42,4 +42,18 @@ class NoRelayMediaPolicyTest {
         assertFalse(NoRelayMediaPolicy.introNudgeDue(false, now - 1_000, now))
         assertTrue(NoRelayMediaPolicy.introNudgeDue(false, now - NoRelayMediaPolicy.INTRO_NUDGE_EVERY_MS, now))
     }
+
+    @Test fun aMissThatWasOnlyUnreachabilityIsRetriedAfterTheParkedDoorIsForgiven() {
+        val d = NoRelayMediaPolicy.unreachableRetryDelayMs(onlyUnreachable = true, priorRetries = 0)
+        assertTrue(d != null && d > NoRelayMediaPolicy.HTTP_DOOR_COOLDOWN_MS)
+    }
+
+    @Test fun aRealMissIsLeftToTheSweep() {
+        assertEquals(null, NoRelayMediaPolicy.unreachableRetryDelayMs(onlyUnreachable = false, priorRetries = 0))
+    }
+
+    @Test fun theTargetedRetriesAreCapped() {
+        assertEquals(null, NoRelayMediaPolicy.unreachableRetryDelayMs(true, NoRelayMediaPolicy.MAX_UNREACHABLE_RETRIES))
+        assertTrue(NoRelayMediaPolicy.unreachableRetryDelayMs(true, NoRelayMediaPolicy.MAX_UNREACHABLE_RETRIES - 1) != null)
+    }
 }

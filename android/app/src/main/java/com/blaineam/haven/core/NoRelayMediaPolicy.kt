@@ -26,6 +26,23 @@ object NoRelayMediaPolicy {
     /** One relay-introduction nudge per (author, circle) at most this often. */
     const val INTRO_NUDGE_EVERY_MS = 10 * 60_000L
 
+    /** How long to wait before the restore of a ref is tried again after a miss that was only unreachability
+     *  (a front door the device itself parked for [HTTP_DOOR_COOLDOWN_MS], an iroh dial that timed out). */
+    const val HTTP_DOOR_COOLDOWN_MS = 120_000L
+    /** How many such targeted retries one ref gets before it is left to the ordinary sweep. */
+    const val MAX_UNREACHABLE_RETRIES = 3
+
+    /**
+     * A miss where no relay actually answered "not here" (every one was unreachable or timed out) is not
+     * evidence of absence, and waiting for the next sweep (minutes) to look again leaves the blob sitting
+     * on a relay that is back within seconds. Retry once the parked front door has been forgiven.
+     * Null = no targeted retry (a real miss, or the budget is spent).
+     */
+    fun unreachableRetryDelayMs(onlyUnreachable: Boolean, priorRetries: Int): Long? {
+        if (!onlyUnreachable || priorRetries >= MAX_UNREACHABLE_RETRIES) return null
+        return HTTP_DOOR_COOLDOWN_MS + 5_000L
+    }
+
     /** Only a fetch that actually asked at least one relay may claim "the relays answered and none holds it". */
     fun relaysAnsweredEmpty(relaysAsked: Int): Boolean = relaysAsked > 0
 

@@ -211,48 +211,11 @@ try {
   // A heartbeat on the page's main thread: when it stops answering, the log says when, between
   // which of the page's own lines.
   let beat = true;
-  let deaf = 0;
   let wireErr;
-  let revives = 0;
-  let reviving = false;
   const heart = setInterval(async () => {
-    if (reviving) return;
-    // A headless WebKit tab that is not in front can be suspended by the browser: front it.
-    if (process.env.SMOKE_BROWSER === "webkit") await bounded(page.bringToFront().catch(() => {}), 3000);
     const ok = (await bounded(page.evaluate(() => 1).catch(() => 0), 4000)) === 1;
     if (ok !== beat) { beat = ok; pageLog.push(`${at()} [PROBE] main thread ${ok ? "answers again" : "STOPPED answering"}`); }
-    if (reviving) return;
-    deaf = ok ? 0 : deaf + 1;
-    // Playwright's WebKit (WPE) can lose its connection to a page that reloaded itself while
-    // linking: the page's process is idle, its timers and logs go quiet, and nothing can be asked
-    // of it. A person would close that tab and open the site again, and a browser that is linked
-    // "on this computer" is still linked in the new tab. Only WebKit, a few times, said out loud;
-    // a page that is really hung hangs in the new tab too, and the run then fails as it did.
-    if (deaf >= 5 && revives < 8 && process.env.SMOKE_BROWSER === "webkit" && !leaving) {
-      reviving = true;
-      revives++;
-      pageLog.push(`${at()} [HARNESS] the page has not answered for ${deaf} probes; opening the site again in a new tab of the same browser (${revives} of 8)`);
-      console.log(`   (the page stopped answering; opening the site again in a new tab, ${revives} of 8)`);
-      try {
-        const old = page;
-        const ctx = old.context();
-        const np = await ctx.newPage();
-        bounded(old.close({ runBeforeUnload: false }).catch(() => {}), 8000);
-        await prepare(np);
-        wireLog(np);
-        wireErr(np);
-        await np.goto(`${site.url}/`, { timeout: 30000 });
-        await np.waitForFunction(() => !!window.__HAVEN_WEB__, null, { timeout: 30000 });
-        page = np;
-        deaf = 0;
-        beat = true;
-      } catch (e) {
-        pageLog.push(`${at()} [HARNESS] could not open the site again: ${e.message}`);
-      } finally {
-        reviving = false;
-      }
-    }
-  }, 2000);
+  }, 5000);
   cleanup.push(() => clearInterval(heart));
   // Where the machine's time is going at the moment the page stops: a web process burning a core is
   // computing; one that is idle is waiting on something.
@@ -286,8 +249,8 @@ try {
   // page, so errors are not counted between `leaving = true` and the next page being ready.
   let leaving = false;
   // The same report can arrive after the next page is up, for the one request that is always
-  // in flight (the node publishing its address, best effort); that one is ignored by name.
-  const tornDown = (m) => /dns\.iroh\.link\/pkarr\/\S+ due to access control checks/.test(m);
+  // in flight (the node publishing its address, best effort); that one is ignored by name, and so is the address-probe (`/ping`) of the relays it is dialing.
+  const tornDown = (m) => /(dns\.iroh\.link\/pkarr\/\S+|\/ping) due to access control checks/.test(m);
   wireErr = (p) => {
     p.on("pageerror", (e) => { if (!leaving && !tornDown(e.message)) crashes.push(e.message); });
     p.on("console", (m) => { if (m.type() === "error" && m.text().includes("[haven panic]")) crashes.push(m.text()); });

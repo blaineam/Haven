@@ -199,6 +199,14 @@ jobs:
           SMOKE_LOG: info
           HAVEN_SMOKE_LOG: info
         run: node web-client/smoke/site.mjs core/target/debug/examples/web_primary_engine
+      # The public-rendezvous run reaches the primary's relay the way a page on a real site does,
+      # over https: through a Cloudflare quick tunnel, started by the primary itself. The helper is
+      # the repo's pinned, checksummed one (tools/fetch-cloudflared.sh).
+      - name: Fetch cloudflared for the tunnelled smoke
+        run: |
+          tools/fetch-cloudflared.sh --out "$RUNNER_TEMP/cloudflared-bin"
+          cp "$RUNNER_TEMP/cloudflared-bin/cloudflared-x86_64-unknown-linux-gnu" "$RUNNER_TEMP/cloudflared-bin/cloudflared"
+          echo "$RUNNER_TEMP/cloudflared-bin" >> "$GITHUB_PATH"
       # And in WebKit through the PUBLIC rendezvous relays, as a page on a real web site meets a
       # phone: the names Safari refuses come from there, not from a relay on this machine.
       - name: Browser smoke, served by a web site, in WebKit, public rendezvous
@@ -207,6 +215,7 @@ jobs:
           NODE_PATH: ${{ github.workspace }}/tools/ci-node/playwright/node_modules
           SMOKE_NO_SW: "1"
           SMOKE_BROWSER: webkit
+          HAVEN_SMOKE_TUNNEL: "1"
           SMOKE_RENDEZVOUS: public
           SMOKE_LOG: info
           HAVEN_SMOKE_LOG: info

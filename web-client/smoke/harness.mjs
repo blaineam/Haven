@@ -144,7 +144,9 @@ function retryStalledLoads(page, tries = 4, timeout = 15000) {
   const waiting = new Map();
   let reloads = 0;
   page.on("request", (r) => {
-    if (!["document", "script", "stylesheet"].includes(r.resourceType())) return;
+    // The client's own wasm is fetched by script, and is as much a file of the page as the rest.
+    const wasm = r.resourceType() === "fetch" && /\.wasm(\?|$)/.test(r.url());
+    if (!wasm && !["document", "script", "stylesheet"].includes(r.resourceType())) return;
     waiting.set(r, setTimeout(() => {
       if (going || page.isClosed() || ++reloads > 5) return;
       console.log(`   (a file of the page never arrived: ${new URL(r.url()).pathname}; reloading)`);

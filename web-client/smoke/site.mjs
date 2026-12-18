@@ -81,6 +81,42 @@ try {
     ready: () => !!window.__HAVEN_WEB__,
     before: async (page) => {
       await page.addInitScript((log) => { window.__HAVEN_HARNESS__ = { pushOff: true, log }; }, process.env.SMOKE_LOG || "");
+      if (process.env.SMOKE_IO) {
+        // What the page's own code is handed by the browser, in order, so that when its main
+        // thread stops, the last line says which handler it was inside.
+        await page.addInitScript(() => {
+          const say = (m) => console.log(`[io] ${m}`);
+          const f = window.fetch;
+          let n = 0;
+          window.fetch = function (input, init) {
+            const id = ++n;
+            let u = "";
+            try { const x = new URL(typeof input === "string" ? input : input.url, location.href); u = x.host + x.pathname.slice(0, 50); } catch {}
+            say(`fetch#${id} ${(init && init.method) || "GET"} ${u}`);
+            return f.apply(this, arguments).then((r) => { say(`fetch#${id} -> ${r.status}`); return r; }, (e) => { say(`fetch#${id} failed ${e && e.message}`); throw e; });
+          };
+          const W = window.WebSocket;
+          let w = 0;
+          window.WebSocket = new Proxy(W, {
+            construct(t, a) {
+              const ws = new t(...a);
+              const id = ++w;
+              let host = "";
+              try { host = new URL(a[0]).host; } catch {}
+              say(`ws#${id} open ${host}`);
+              ws.addEventListener("open", () => say(`ws#${id} opened`));
+              ws.addEventListener("message", (e) => say(`ws#${id} message ${e.data && (e.data.byteLength ?? e.data.size ?? e.data.length)}`));
+              ws.addEventListener("close", (e) => say(`ws#${id} close ${e.code}`));
+              ws.addEventListener("error", () => say(`ws#${id} error`));
+              const send = ws.send.bind(ws);
+              ws.send = (d) => { say(`ws#${id} send ${d && (d.byteLength ?? d.size ?? d.length)}`); return send(d); };
+              return ws;
+            },
+          });
+          let t = 0;
+          setInterval(() => say(`tick ${++t}`), 1000);
+        });
+      }
       // Safari refuses TLS to a host written with a trailing dot ("relay.example.com."), which
       // is how the public relays are named. Chromium does not mind, so check the names here.
       page.on("request", (r) => {
@@ -108,7 +144,7 @@ try {
     const line = `${at()} [${m.type()}] ${m.text()}`.slice(0, 300);
     logCount++;
     pageLog.push(line);
-    if (pageLog.length > 800) pageLog.shift();
+    if (pageLog.length > 1500) pageLog.shift();
     if (/relay |hand-off|enrollment|learned|lookup|pkarr|dial|connect/i.test(line) && highlights.length < 400) highlights.push(line);
   });
   page.on("crash", () => pageLog.push(`${at()} [PLAYWRIGHT] the page crashed`));
@@ -122,7 +158,7 @@ try {
   }, 5000);
   cleanup.push(() => clearInterval(heart));
   // Printed in this order so that a page which stopped answering still leaves its console behind.
-  diagnose.push(async () => `page console: ${logCount} lines in all; the last 120:\n  ${pageLog.slice(-120).join("\n  ")}`);
+  diagnose.push(async () => `page console: ${logCount} lines in all; the last 150:\n  ${pageLog.slice(-150).join("\n  ")}`);
   diagnose.push(async () => `page main thread answers: ${(await bounded(page.evaluate(() => 1 + 1).catch(() => "error"), 8000)) ?? "NO (no reply in 8 s)"}`);
   diagnose.push(async () => `page: ${JSON.stringify({
     url: page.url(),

@@ -33,7 +33,7 @@ haven_ffi = { path = "../haven-ffi" }
 haven-p2p = { path = "../haven-p2p" }
 haven-s3 = { path = "../haven-s3" }
 anyhow = "1"
-thiserror = "1"
+thiserror = "2"
 sha2 = "0.11"
 hkdf = "0.13"
 rand = "0.10"

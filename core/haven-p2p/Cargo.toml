@@ -6,10 +6,9 @@ description = "Haven P2P core: hybrid post-quantum identity, encryption, and (la
 license = "AGPL-3.0-or-later"
 
 [dependencies]
-zeroize = "1"
 # Classical primitives
 ed25519-dalek = { version = "3", features = ["rand_core"] }
-x25519-dalek = { version = "2", features = ["static_secrets"] }
+x25519-dalek = { version = "3", features = ["static_secrets"] }
 
 # Post-quantum primitives (RustCrypto, FIPS 203/204)
 ml-kem = "0.2"
@@ -28,6 +27,7 @@ ml-dsa = { version = "0.1.1", features = ["rand_core"] }
 rand_chacha = "0.3"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.150", features = ["raw_value"] }
+zeroize = "1"
 # Compact binary envelope container. serde_json renders `Vec<u8>` as a JSON array of decimal
 # numbers — ~3.6 bytes of text per byte of ciphertext, which turned a 48 MB video into a 167 MB
 # blob that no mid-range phone can parse. postcard is length-prefixed binary: 1:1 plus a few bytes.

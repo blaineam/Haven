@@ -1523,7 +1523,10 @@ pub fn seal_path_secret(
     seed: &[u8; 32],
 ) -> Result<PathSecretCiphertext> {
     let mut rng = ChaCha20Rng::from_seed(*seed);
-    let eph = XStaticSecret::random_from_rng(&mut rng);
+    let mut eph_bytes = [0u8; 32];
+    rand_core::RngCore::fill_bytes(&mut rng, &mut eph_bytes);
+    let eph = XStaticSecret::from(eph_bytes);
+    zeroize::Zeroize::zeroize(&mut eph_bytes);
     let eph_x = XPublicKey::from(&eph).to_bytes();
     let dh = eph.diffie_hellman(&XPublicKey::from(*recipient_x));
     if !dh.was_contributory() {

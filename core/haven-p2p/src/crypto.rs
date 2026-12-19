@@ -27,7 +27,7 @@ use ml_kem::EncodedSizeUser;
 use rand_core::OsRng;
 use rand_core::RngCore;
 use sha2::Sha256;
-use x25519_dalek::{EphemeralSecret, PublicKey as XPublicKey};
+use x25519_dalek::{PublicKey as XPublicKey, StaticSecret as XStaticSecret};
 
 use crate::identity::{Identity, HavenId};
 use crate::{CoreError, Result};
@@ -50,7 +50,12 @@ pub fn encapsulate_to(recipient: &HavenId) -> Result<(Encapsulation, [u8; 32])> 
     let mut rng = OsRng;
 
     // Classical: ephemeral ECDH against the recipient's static X25519 key.
-    let eph = EphemeralSecret::random_from_rng(&mut rng);
+    // x25519-dalek 3 uses rand_core 0.10; draw the 32 bytes from our own rand_core 0.6 RNG
+    // (identical to what random_from_rng does) and zeroize the copy.
+    let mut eph_bytes = [0u8; 32];
+    rand_core::RngCore::fill_bytes(&mut rng, &mut eph_bytes);
+    let eph = XStaticSecret::from(eph_bytes);
+    zeroize::Zeroize::zeroize(&mut eph_bytes);
     let eph_pub = XPublicKey::from(&eph);
     let dh = eph.diffie_hellman(&recipient.kem_x);
     // A low-order recipient key makes the classical half all-zero (no contribution from either side).

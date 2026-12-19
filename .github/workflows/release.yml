@@ -828,7 +828,7 @@ jobs:
         with:
           subject-path: dist/*
       - name: Publish
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           # A tag push publishes to THAT tag verbatim — which for an rc is `vX.Y.Z-rc.N`, so a
           # candidate can never overwrite the stable `vX.Y.Z` release's assets. A workflow_dispatch

@@ -178,7 +178,7 @@ android {
 dependencies {
     // Direct (sideload) distribution only: Ed25519 verification of Licensing-service licences. minSdk 29 has no
     // platform Ed25519 (API 33+). Not in the Play build.
-    if (haven_direct) implementation("org.bouncycastle:bcprov-jdk18on:1.80.2")
+    if (haven_direct) implementation("org.bouncycastle:bcprov-jdk18on:1.87")
     val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
     implementation(composeBom)
 
@@ -266,7 +266,7 @@ dependencies {
     // Optional FCM wake-up: messaging ONLY (no analytics / no google-services plugin). The app initialises
     // Firebase itself from BuildConfig values and only when the user opts in AND Play services exist; the
     // payload is a content-free wake, the real message is pulled from the relay. See FcmPush.
-    implementation("com.google.firebase:firebase-messaging:26.0.2")
+    implementation("com.google.firebase:firebase-messaging:26.0.3")
 
     // WebRTC (maintained libwebrtc fork, prebuilt .so) for mesh group calls — Android side of
     // the same DTLS-SRTP media + SDP/ICE-over-sealed-channel design as iOS.

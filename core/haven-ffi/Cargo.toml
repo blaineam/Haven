@@ -14,7 +14,7 @@ blake3 = "1"
 data-encoding = "2.11.0"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"
-thiserror = "1"
+thiserror = "2"
 # Diagnostic: capture iroh/noq connection-level tracing to a file so a relay dial can be watched
 # step-by-step (path selection, DERP fallback, connect, serve). Version pinned to iroh's.
 tracing = "0.1"

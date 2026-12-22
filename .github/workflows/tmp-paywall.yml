@@ -10,7 +10,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: { persist-credentials: false }
       - run: best="$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"; sudo xcode-select -s "$best/Contents/Developer"; brew install xcodegen
-      - run: bash apple/build-rust-xcframework.sh 2>&1 | tail -20
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+      - shell: bash
+        run: |
+          set -o pipefail
+          export RUSTUP="$(command -v rustup)"; export CARGO="$(rustup which cargo)" RUSTC="$(rustup which rustc)"
+          mkdir -p "$HOME/.cargo/bin"
+          bash apple/build-rust-xcframework.sh 2>&1 | tail -20
       - name: Project
         working-directory: apple
         run: xcodegen generate

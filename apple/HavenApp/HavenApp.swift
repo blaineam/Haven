@@ -426,7 +426,7 @@ struct HavenApp: App {
             .onChange(of: FeedStore.shared.publishedPostCount) { _, _ in
                 rating.recordSignificantAction()
             }
-            .requestReviewAfterSuccess(rating, when: FeedStore.shared.publishedPostCount > 0)
+            .requestReviewAfterSuccess(rating, when: FeedStore.shared.publishedPostCount > 0 && PlansOffer.center.mayAskForReview)
             .onAppear {
                 #if os(macOS)
                 // Screenshot harness: force a 1440×900pt window (Retina 2× = 2880×1800 — the exact
@@ -569,6 +569,7 @@ struct RootView: View {
         // Shared links open inside Haven (in-app browser) from anywhere — posts, comments, bios.
         // (No macSheetFrame — the browser sets its own wide frame; adding both fights over size.)
         .plusPaywall()
+        .modifier(PlansOfferHost(tab: tab))
         .sheet(item: $linkPresenter.presented) { presented in
             InAppBrowserView(url: presented.url)
         }

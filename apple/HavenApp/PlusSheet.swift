@@ -10,7 +10,9 @@ struct PlusSheet: View {
     @State private var selected = PlusProduct.yearly.rawValue
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    var body: some View {
+    var body: some View { sheet.onAppear { PlansOffer.center.plansOpened() } }
+
+    @ViewBuilder private var sheet: some View {
         #if os(macOS)
         HavenMacSheet("Haven Plus") { content }
         #else

@@ -1,0 +1,29 @@
+name: tmp-paywall
+on:
+  push: { branches: [tmp/paywall-ci] }
+permissions: { contents: read }
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - run: best="$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"; sudo xcode-select -s "$best/Contents/Developer"; brew install xcodegen
+      - run: bash apple/build-rust-xcframework.sh 2>&1 | tail -20
+      - name: Project
+        working-directory: apple
+        run: xcodegen generate
+      - name: iOS
+        working-directory: apple
+        shell: bash
+        run: |
+          set -o pipefail
+          xcodebuild -scheme Haven -configuration Debug -destination 'generic/platform=iOS Simulator' ARCHS=arm64 -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error:|BUILD " | sort -u | head -40
+      - name: macOS
+        if: always()
+        working-directory: apple
+        shell: bash
+        run: |
+          set -o pipefail
+          xcodebuild -scheme HavenMac -configuration Debug -destination 'generic/platform=macOS' ARCHS=arm64 -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error:|BUILD " | sort -u | head -40

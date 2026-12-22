@@ -6,7 +6,9 @@ import SwiftUI
 /// The one moment it may appear is a change of tab with nothing else on screen, never during a call or while typing.
 @MainActor
 enum PlansOffer {
-    static let center: SuiteOfferCenter = {
+    static let center = makeCenter()
+
+    private static func makeCenter() -> SuiteOfferCenter {
         let center = SuiteOfferCenter(
             policy: SuiteOfferPolicy(appID: "com.blaineam.kith", rules: .utility),
             productIDs: PlusProduct.allCases.map(\.rawValue),
@@ -17,7 +19,7 @@ enum PlansOffer {
             })
         center.isEnabled = !DemoEnv.isDemo && !UITestMode.isOn
         return center
-    }()
+    }
 }
 
 /// On the root screen: counts published posts and offers Plus when the person moves to another tab.

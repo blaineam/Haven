@@ -7,7 +7,7 @@
       "layers" : [
         {
           "glass" : true,
-          "image-name" : "people.svg",
+          "image-name" : "people.png",
           "name" : "People"
         }
       ],
@@ -25,7 +25,7 @@
       "layers" : [
         {
           "glass" : false,
-          "image-name" : "links.svg",
+          "image-name" : "links.png",
           "name" : "Links"
         }
       ],

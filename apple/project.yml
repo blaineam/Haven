@@ -211,6 +211,8 @@ targets:
           - "Info*.plist"
           # Siri example phrases (App Store Connect ITMS-90626) are an iOS requirement only.
           - "*.lproj/AppIntentVocabulary.plist"
+          # The per-palette alternate icons are an iPhone feature; the Mac swaps its Dock icon at run time.
+          - "AppIcon-*.icon"
           - HavenAVComposition.swift
           - "* 2.swift"
           - "* 2.entitlements"

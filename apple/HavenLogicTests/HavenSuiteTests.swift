@@ -113,7 +113,8 @@ final class HavenSuiteLifetimeTests: XCTestCase {
 
     func testALifetimeBoughtInHavenCoversHavenForever() async throws {
         let a = access(own: [transaction()])
-        let e = try await XCTUnwrapAsync(await a.refresh())
+        let refreshed = await a.refresh()
+        let e = try XCTUnwrap(refreshed)
         XCTAssertTrue(e.isLifetime)
         XCTAssertEqual(e.tier, .ultimate)
         XCTAssertEqual(e.expiresAt, SuiteEntitlement.neverExpires)
@@ -186,8 +187,4 @@ final class HavenSuiteLifetimeTests: XCTestCase {
         let covers = await a.covers(bundleID: "com.blaineam.ScriptureAlone")
         XCTAssertFalse(covers)
     }
-}
-
-private func XCTUnwrapAsync<T>(_ value: @autoclosure () async throws -> T?, file: StaticString = #filePath, line: UInt = #line) async throws -> T {
-    try XCTUnwrap(try await value(), file: file, line: line)
 }

@@ -1,6 +1,7 @@
 import Foundation
 import StoreKit
 import Security
+import MillerSuite
 
 /// Haven Plus entitlement, decided ON THIS DEVICE from the App Store only (StoreKit 2). There is no Haven
 /// account, server or relay involvement: the answer is cached in a this-device-only Keychain item
@@ -12,6 +13,8 @@ final class PlusStore: ObservableObject {
     @Published private(set) var isPlus = false
     /// Why (for the settings row): purchased vs. an install that predates Plus.
     @Published private(set) var legacy = false
+    /// Miller Suite, Ultimate or the Ultimate Lifetime covers Haven (bought here or in another app of the Suite). Decided by `HavenSuite`.
+    @Published private(set) var suite = false
     @Published private(set) var products: [Product] = []
     @Published var paywall: PlusReason?
     @Published private(set) var busy = false
@@ -30,7 +33,7 @@ final class PlusStore: ObservableObject {
 
     #if DEBUG
     /// UI-test pin (compiled out of Release). Under `-UITestMode` StoreKit has no sandbox account, so the tier is
-    /// set by `HAVEN_PLUS=free|plus|legacy`; unset means `plus`, because the older screen tests assume every
+    /// set by `HAVEN_PLUS=free|plus|legacy|suite`; unset means `plus`, because the older screen tests assume every
     /// emoji group and palette is open. The Plus UI suite (`PlusUITests`) launches with `HAVEN_PLUS=free`.
     private static let pinned: String? = UITestMode.isOn
         ? (ProcessInfo.processInfo.environment["HAVEN_PLUS"] ?? "plus") : nil
@@ -45,18 +48,25 @@ final class PlusStore: ObservableObject {
         }
         #if DEBUG
         if let tier = Self.pinned {
-            isPlus = tier == "plus"; legacy = tier == "legacy"
-            Self.snapshot = isPlus || legacy
+            isPlus = tier == "plus"; legacy = tier == "legacy"; suite = tier == "suite"
+            Self.snapshot = entitled
             return
         }
         #endif
         updates = Task { [weak self] in
-            for await _ in Transaction.updates { await self?.refresh() }
+            for await update in Transaction.updates {
+                // A Miller Suite purchase (or renewal) made here: finish it, then re-read everything.
+                if case .verified(let t) = update, SuiteProductID.parse(t.productID) != nil { await t.finish() }
+                await self?.refresh()
+            }
         }
         // Keychain I/O stays off the main thread (see AccountStore's watchdog notes): seed from the cache, then ask StoreKit.
         Task {
             let cached = await Task.detached { Self.readCache() }.value
             if !self.isPlus { self.isPlus = cached }
+            // Same for the Suite answer: keep what was known until the App Store has been asked, so a cold start never locks out a Suite holder.
+            let suiteCached = await Task.detached { Self.readFlag("haven.plus.suite") }.value
+            if !self.suite { self.suite = suiteCached }
             self.usedCustomEmoji = await Task.detached { Self.readFlag("haven.plus.usedEmoji") }.value
             self.usedGif = await Task.detached { Self.readFlag("haven.plus.usedGif") }.value
             self.usedDecided = await Task.detached { Self.readFlag("haven.plus.usedDecided") }.value
@@ -66,7 +76,7 @@ final class PlusStore: ObservableObject {
     }
 
     /// The composer-side gate. Everything that asks "may I send / pick this" goes through here.
-    var entitled: Bool { isPlus || legacy }
+    var entitled: Bool { HavenSuiteRules.entitled(purchased: isPlus, earlierBuyer: legacy, suite: suite) }
 
     private func syncSnapshot() { Self.snapshot = entitled }
 
@@ -123,6 +133,15 @@ final class PlusStore: ObservableObject {
         #if DEBUG
         if Self.pinned != nil { return }
         #endif
+        // Miller Suite, Ultimate and Ultimate Lifetime. Read first and on its own: it does not depend on Haven's own Plus record,
+        // and the answer survives an unreadable App Store (the verified record is kept in the shared keychain on this device).
+        if !DemoEnv.isDemo {
+            if let covered = await HavenSuite.shared.covers() {
+                if covered != suite { suite = covered }
+                syncSnapshot()
+                Task.detached { Self.writeFlag("haven.plus.suite", covered) }
+            }
+        }
         var found = false
         var failed = false
         for await result in Transaction.currentEntitlements {

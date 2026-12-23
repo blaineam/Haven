@@ -26,6 +26,8 @@
 	<array>
 		<string>$(AppIdentifierPrefix)com.blaineam.kith</string>
 		<string>$(AppIdentifierPrefix)com.blaineam.kith.shared</string>
+		<!-- Miller Suite: the Apple-signed Suite purchase record, shared with the owner's other apps. Holds no Haven data. -->
+		<string>$(AppIdentifierPrefix)com.blainemiller.suite.entitlement</string>
 	</array>
 </dict>
 </plist>

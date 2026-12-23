@@ -26,6 +26,7 @@ limit. Emoji packs and custom emoji are never gated and stay signed and verified
 - Microsoft Store builds: Store licensing (add-on) on the packaged build. (Not in this branch; needs the Partner Center add-ons.)
 - Direct/Linux/Flatpak builds: no store, so Plus is a signed offline license (Ed25519, public key in the client,
   same `HVN1.<claims>.<sig>` scheme as Enter Space Light) purchased outside the app. The app only verifies.
+- Apple also accepts the **Miller Suite** (owner decision 2026-12-18, Haven is in Suite and Ultimate): a Suite, Ultimate or one-time Ultimate Lifetime covers Haven Plus, bought in Haven (`com.blaineam.kith.suite.*`) or in another Suite app. It ORs with Haven's own Plus and the grandfather rule. Decided on the device by MillerSuite from Apple-signed records; the verified record sits in the shared keychain group `com.blainemiller.suite.entitlement` on this device only (Haven does not use iCloud/CloudKit for it, so a Suite bought in another app reaches Haven on the same device, and a Suite bought in Haven itself reaches every device through StoreKit). Nothing about it is sent anywhere.
 - The result is cached in local storage only (Keychain on Apple, app-private prefs on Android, desktop app config). It is never
   in a frame, relay request, push call, signed profile, backup or sync.
 - Product ids: `haven.plus.yearly` (auto-renewing subscription, $5.99/yr) and `haven.plus.lifetime` ($14.99 once). Same prices on every platform; there is no monthly plan.

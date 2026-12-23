@@ -1,4 +1,5 @@
 import SwiftUI
+import MillerSuite
 
 /// Shows Haven Plus on its own, rarely, to someone who posts often and has bought nothing. The rule is the one the owner's other apps
 /// use (SuiteOffer.swift, a copy): five published posts on three different days, three offers in all, weeks apart, a quiet week around

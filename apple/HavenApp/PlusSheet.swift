@@ -1,13 +1,17 @@
 import SwiftUI
 import StoreKit
+import MillerSuite
 
 /// The one place Haven asks for money. Hero that shows what Plus adds (live), benefit previews, two plan cards
 /// (prices only from the App Store), one call to action, then restore and the optional-support note.
+@MainActor
 struct PlusSheet: View {
     let reason: PlusReason
     @ObservedObject private var store = PlusStore.shared
     @Environment(\.dismiss) private var dismiss
     @State private var selected = PlusProduct.yearly.rawValue
+    /// Miller Suite plans sold next to Plus. Prices come from the App Store only.
+    @State private var suiteModel = SuitePaywallModel(bundleID: HavenSuiteConfig.bundleID, family: .utility)
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View { sheet.onAppear { PlansOffer.center.plansOpened() } }
@@ -51,8 +55,11 @@ struct PlusSheet: View {
                 unlocked("Haven Plus is unlocked", id: "PlusUnlocked")
             } else if store.legacy {
                 unlocked("You bought Haven while it was paid, so Plus is yours for life", id: "PlusLegacy")
+            } else if store.suite {
+                unlocked("Haven Plus is included with your Miller Suite", id: "PlusSuite")
             } else {
                 plans
+                suitePlans
             }
             Text("Receiving is always free. You will see every emoji, long video and color your friends send.")
                 .font(.footnote).foregroundStyle(.secondary)
@@ -69,7 +76,11 @@ struct PlusSheet: View {
             .font(.footnote)
             if let m = store.message { Text(LocalizedStringKey(m)).font(.footnote).foregroundStyle(.secondary) }
         }
-        .task { await store.loadProducts() }
+        .task {
+            suiteModel.onPurchased = { await store.refresh() }
+            await store.loadProducts()
+            await suiteModel.load()
+        }
         .onChange(of: store.entitled) { _, now in if now { dismiss() } }
     }
 
@@ -124,6 +135,113 @@ struct PlusSheet: View {
             Text("Yearly renews until you cancel in your Apple Account settings. Lifetime is one purchase.")
                 .font(.footnote).foregroundStyle(.secondary)
         }
+    }
+
+    // MARK: Miller Suite
+
+    private var suiteSubscriptions: [SuitePaywallModel.Plan] { suiteModel.plans.filter { $0.kind != .lifetime } }
+    private var suiteLifetime: SuitePaywallModel.Plan? { suiteModel.plans.first { $0.kind == .lifetime } }
+    /// The subscription picked in the list (the yearly one until the person chooses); never the lifetime, which has its own button.
+    private var suiteChoice: SuitePaywallModel.Plan? {
+        let subs = suiteSubscriptions
+        return subs.first { $0.id == suiteModel.selected } ?? subs.first { $0.kind == .yearly } ?? subs.first
+    }
+
+    private func suiteTitle(_ plan: SuitePaywallModel.Plan) -> String {
+        switch (plan.tier, plan.kind) {
+        case (.ultimate?, .lifetime): return String(localized: "Ultimate Lifetime")
+        case (.ultimate?, .yearly): return String(localized: "Ultimate Yearly")
+        case (.ultimate?, _): return String(localized: "Ultimate Monthly")
+        case (_, .yearly): return String(localized: "Suite Yearly")
+        default: return String(localized: "Suite Monthly")
+        }
+    }
+
+    @ViewBuilder private var suitePlans: some View {
+        if !suiteSubscriptions.isEmpty || suiteLifetime != nil {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Or get Haven Plus with the Miller Suite").font(.title3.bold())
+                    .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                Text("Haven Plus is included in Suite and Ultimate, which also unlock the paid features of the other apps by the same developer.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                ForEach(suiteSubscriptions) { suiteCard($0) }
+                if let choice = suiteChoice {
+                    Button {
+                        suiteModel.selected = choice.id
+                        Task { await suiteModel.buySelected() }
+                    } label: { Text("Subscribe to Miller Suite").frame(maxWidth: .infinity) }
+                    .buttonStyle(PlusCTAStyle())
+                    .disabled(suiteModel.busy || store.busy)
+                    .accessibilityIdentifier("SuiteSubscribe")
+                    Text(SuiteCopy.renewalLine(period: choice.kind == .yearly ? .year : .month, trialDays: choice.trialDays, price: choice.displayPrice))
+                        .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("SuiteRenewalLine")
+                }
+                if let life = suiteLifetime { lifetimeCard(life) }
+                if let m = suiteModel.message, !suiteModel.busy, suiteModel.plans.isEmpty {
+                    Text(LocalizedStringKey(m)).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.top, 8)
+        }
+    }
+
+    private func suiteCard(_ plan: SuitePaywallModel.Plan) -> some View {
+        let on = plan.id == suiteChoice?.id
+        return Button { withAnimation(HavenTheme.snappy) { suiteModel.selected = plan.id } } label: {
+            (typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(alignment: .center, spacing: 12))) {
+                Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(on ? AnyShapeStyle(PlusStyle.gradient) : AnyShapeStyle(.secondary))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(suiteTitle(plan)).font(.headline)
+                    Text(plan.kind == .yearly ? String(localized: "Billed every year") : String(localized: "Billed every month"))
+                        .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    if let save = suiteModel.savings(for: plan) {
+                        Text(String(format: String(localized: "Save %lld%%"), save)).font(.caption.weight(.semibold)).foregroundStyle(HavenTheme.violet)
+                    }
+                }
+                if !typeSize.isAccessibilitySize { Spacer(minLength: 8) }
+                Text(plan.displayPrice).font(.title2.bold().monospacedDigit())
+            }
+            .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+            .background(.background, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(on ? AnyShapeStyle(PlusStyle.gradient) : AnyShapeStyle(Color.primary.opacity(0.12)), lineWidth: on ? 2.5 : 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+        .accessibilityIdentifier("SuiteBuy.\(plan.id)")
+    }
+
+    /// The one-time purchase: its own card with its own button, apart from the subscriptions.
+    private func lifetimeCard(_ plan: SuitePaywallModel.Plan) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(suiteTitle(plan)).font(.headline)
+                    Text("One payment. Every app and game, for good.").font(.footnote).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                Text(plan.displayPrice).font(.title2.bold().monospacedDigit())
+            }
+            Text("One payment, no subscription and nothing to cancel. It unlocks every app and game in the Miller Suite, including ones added later.")
+                .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Button {
+                suiteModel.selected = plan.id
+                Task { await suiteModel.buySelected() }
+            } label: { Text("Unlock for good").frame(maxWidth: .infinity) }
+            .buttonStyle(PlusCTAStyle())
+            .disabled(suiteModel.busy || store.busy)
+            .accessibilityIdentifier("SuiteLifetimeBuy")
+        }
+        .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+        .background(.background, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.primary.opacity(0.12), lineWidth: 1))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("SuiteLifetimeCard")
     }
 
     private func planCard(_ plan: PlusPlan, years: String?) -> some View {
@@ -378,7 +496,7 @@ struct PlusRow: View {
             HStack {
                 Label("Haven Plus", systemImage: "sparkles")
                 Spacer()
-                Text(store.isPlus ? "On" : (store.legacy ? "Included" : "Optional")).foregroundStyle(.secondary)
+                Text(store.isPlus ? "On" : (store.legacy || store.suite ? "Included" : "Optional")).foregroundStyle(.secondary)
             }
         }
         .accessibilityIdentifier("settings.plus")

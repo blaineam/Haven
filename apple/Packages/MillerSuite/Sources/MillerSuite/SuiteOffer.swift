@@ -1,6 +1,3 @@
-// Copy of the plans-offer rule from github.com/blaineam/ark (MillerSuite/Sources/MillerSuite/SuiteOffer.swift); its tests run there.
-// Refresh with MillerSuite/scripts/export-offer.sh in that repository; do not edit here.
-
 import Foundation
 import Observation
 
@@ -302,21 +299,3 @@ public extension View {
     }
 }
 #endif
-
-/// Where a nudge's progress is kept.
-public protocol SuiteNudgeStore: AnyObject, Sendable {
-    func int(_ key: String) -> Int
-    func set(_ value: Int, for key: String)
-    func bool(_ key: String) -> Bool
-    func set(_ value: Bool, for key: String)
-}
-
-public final class SuiteDefaultsNudgeStore: SuiteNudgeStore, @unchecked Sendable {
-    private let defaults: UserDefaults
-    public init(defaults: UserDefaults = .standard) { self.defaults = defaults }
-    public func int(_ key: String) -> Int { defaults.integer(forKey: key) }
-    public func set(_ value: Int, for key: String) { defaults.set(value, forKey: key) }
-    public func bool(_ key: String) -> Bool { defaults.bool(forKey: key) }
-    public func set(_ value: Bool, for key: String) { defaults.set(value, forKey: key) }
-}
-

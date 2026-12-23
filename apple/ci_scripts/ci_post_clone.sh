@@ -210,6 +210,21 @@ if [ "$CACHE_HIT" -eq 0 ]; then
 fi
 
 # ---------------------------------------------------------------------------
+# 2b. Miller Suite registry. HavenApp/Suite/MillerSuiteRegistry.json is git-ignored (private: it lists the owner's other apps),
+#     and XcodeGen bundles it only when it exists, so it must be written BEFORE `xcodegen generate`. Xcode Cloud takes it from the
+#     secret environment variable MILLER_SUITE_REGISTRY_B64 (base64 of the file). Without the secret the build still succeeds and
+#     Haven's own Plus works, but a Suite / Ultimate / Ultimate Lifetime holder is NOT recognised: such a build must not be submitted.
+# ---------------------------------------------------------------------------
+SUITE_REGISTRY="$APPLE_DIR/HavenApp/Suite/MillerSuiteRegistry.json"
+if [ -n "${MILLER_SUITE_REGISTRY_B64:-}" ]; then
+  printf '%s' "$MILLER_SUITE_REGISTRY_B64" | base64 -D > "$SUITE_REGISTRY"
+  plutil -convert json -o /dev/null "$SUITE_REGISTRY" || { echo "❌ MILLER_SUITE_REGISTRY_B64 does not decode to JSON"; exit 1; }
+  echo "  Miller Suite registry provided from the environment ✅"
+elif [ ! -f "$SUITE_REGISTRY" ]; then
+  echo "⚠️  MILLER_SUITE_REGISTRY_B64 is not set: this build recognises NO Miller Suite purchase. Do NOT submit it."
+fi
+
+# ---------------------------------------------------------------------------
 # 3. Generate the Xcode project — MUST come after the xcframework exists, since project.yml
 #    references it as a target dependency.
 # ---------------------------------------------------------------------------

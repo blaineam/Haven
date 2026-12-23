@@ -94,3 +94,6 @@ web-client/dist-site/
 desktop/src-tauri/web-client/
 __pycache__/
 *.pyc
+
+# Miller Suite private registry (never commit; Xcode Cloud writes it from MILLER_SUITE_REGISTRY_B64)
+apple/HavenApp/Suite/MillerSuiteRegistry.json

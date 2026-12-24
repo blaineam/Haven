@@ -221,28 +221,29 @@ fn parse_list_keys(xml: &str) -> Vec<String> {
     let mut reader = Reader::from_str(xml);
     reader.config_mut().trim_text(true);
     let mut keys = vec![];
-    // quick-xml 0.41 emits an entity ref as its own `GeneralRef` event, splitting the text
+    // quick-xml emits an entity ref as its own `GeneralRef` event, splitting the text
     // around it, and `BytesText::unescape()` is gone. So a key is accumulated across events
     // and flushed at `</Key>` — pushing per Text event would shatter `a&amp;b` into two keys.
     let mut cur: Option<String> = None;
     let mut buf = Vec::new();
     loop {
         match reader.read_event_into(&mut buf) {
-            Ok(Event::Start(e)) if e.name().as_ref() == b"Key" => cur = Some(String::new()),
-            Ok(Event::End(e)) if e.name().as_ref() == b"Key" => {
+            Ok(Event::Start(e)) if e.name().as_ref() == "Key" => cur = Some(String::new()),
+            Ok(Event::End(e)) if e.name().as_ref() == "Key" => {
                 if let Some(k) = cur.take() {
                     keys.push(k);
                 }
             }
             Ok(Event::Text(t)) => {
-                if let (Some(k), Ok(s)) = (cur.as_mut(), t.xml10_content()) {
-                    k.push_str(&s);
+                if let Some(k) = cur.as_mut() {
+                    k.push_str(&t.xml10_content());
                 }
             }
             // `&amp;` arrives as GeneralRef("amp"). Re-wrap and let quick-xml resolve it, so
             // named and numeric (`&#38;`) refs both go through the crate's own table.
             Ok(Event::GeneralRef(r)) => {
-                if let (Some(k), Ok(name)) = (cur.as_mut(), r.decode()) {
+                if let Some(k) = cur.as_mut() {
+                    let name: &str = &r;
                     match quick_xml::escape::unescape(&format!("&{name};")) {
                         Ok(s) => k.push_str(&s),
                         Err(_) => return keys, // malformed entity: stop, don't emit a corrupt key

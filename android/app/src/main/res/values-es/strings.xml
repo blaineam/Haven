@@ -989,7 +989,7 @@ Se configura para arrancar en cada reinicio y luego muestra un id de nodo. Añá
     <string name="relay_unsure_keep">Seguir usándolo</string>
     <string name="relay_unsure_leave">Dejarlo como está</string>
     <string name="plus_settings_row">Haven Plus (opcional)</string>
-    <string name="plus_support_note">Haven Plus es totalmente opcional. Haven es una de más de 24 apps que mantiene una sola persona en su tiempo libre, y no generan lo suficiente para vivir de ellas. Tu apoyo financia nuevas funciones y los arreglos que exige cada dispositivo y cada actualización de software. Si Haven te resulta útil, se agradece, y la app gratuita seguirá siendo gratuita de todos modos.</string>
+    <string name="plus_support_note">Haven Plus es totalmente opcional. Haven es una de las más de 24 apps que una sola persona hace como proyecto por afición, no como trabajo a tiempo completo. Tu apoyo financia nuevas funciones y los arreglos que exige cada dispositivo y cada actualización de software. Si Haven te resulta útil, se agradece, y la app gratuita seguirá siendo gratuita de todos modos.</string>
     <string name="plus_badge">Plus</string>
     <string name="plus_locked_cd">%1$s (Haven Plus, de pago)</string>
     <string name="plus_learn_more">Conoce Haven Plus</string>

@@ -31,7 +31,7 @@ Haven ist ein sicherer Hafen für die Menschen, die du liebst. Alles ist zwische
 HAVEN PLUS (OPTIONALER IN-APP-KAUF)
 Haven ist kostenlos nutzbar. Haven Plus ist ein optionales Upgrade, als Jahresabo oder Einmalkauf, wobei der Preis vor dem Kauf in der App angezeigt wird. Es bietet alle Emoji-Gruppen, eigene Emojis und das Senden von GIFs, bis zu 30 Fotos oder Videos pro Beitrag (10 ohne Plus), Fotos in höherer Qualität, Anrufe mit mehr als drei Personen, längere Video- und Sprachnachrichten und sechs weitere Farbpaletten. Empfangen, Lesen und Antworten ist immer für alle möglich. Wer Haven gekauft hat, bevor es kostenlos wurde, behält Plus für immer.
 
-Haven Plus ist völlig optional. Haven ist eine von mehr als 24 Apps, die eine einzelne Person in ihrer Freizeit pflegt, und davon lässt sich nicht leben. Deine Unterstützung finanziert neue Funktionen und die Korrekturen, die jedes neue Gerät und jedes Software-Update erfordert. Wenn dir Haven nützt, freut das sehr. Die kostenlose App bleibt in jedem Fall kostenlos.
+Haven Plus ist völlig optional. Haven ist eine von mehr als 24 Apps, die eine einzelne Person als Hobbyprojekt entwickelt, nicht als Vollzeitjob. Deine Unterstützung finanziert neue Funktionen und die Korrekturen, die jedes neue Gerät und jedes Software-Update erfordert. Wenn dir Haven nützt, freut das sehr. Die kostenlose App bleibt in jedem Fall kostenlos.
 
 Nutzungsbedingungen: https://www.apple.com/legal/internet-services/itunes/dev/stdeula/
 Datenschutzerklärung: https://wemiller.com/privacy/

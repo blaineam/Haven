@@ -1024,7 +1024,7 @@
     <string name="relay_unsure_keep">Keep using it</string>
     <string name="relay_unsure_leave">Leave it as it is</string>
     <string name="plus_settings_row">Haven Plus (optional)</string>
-    <string name="plus_support_note">Haven Plus is completely optional. Haven is one of more than 24 apps maintained by one person in his spare time, and they don\'t earn enough to live on. Your support funds new features and the fixes each new device and software update requires. If you find Haven useful, it is appreciated, and the free app stays free either way.</string>
+    <string name="plus_support_note">Haven Plus is completely optional. Haven is one of more than 24 apps that one person makes as a hobby project, not as a full-time job. Your support funds new features and the fixes each new device and software update requires. If you find Haven useful, it is appreciated, and the free app stays free either way.</string>
     <string name="plus_badge">Plus</string>
     <string name="plus_locked_cd">%1$s (Haven Plus, paid)</string>
     <string name="plus_learn_more">Learn about Haven Plus</string>

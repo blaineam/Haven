@@ -983,7 +983,7 @@
     <string name="relay_unsure_keep">引き続き使う</string>
     <string name="relay_unsure_leave">そのままにする</string>
     <string name="plus_settings_row">Haven Plus(任意)</string>
-    <string name="plus_support_note">Haven Plus はまったく任意です。Haven は、1人が空き時間に保守している24以上のアプリのひとつで、生活できるほどの収益はありません。いただく支援は、新機能や、新しい端末やソフトウェアアップデートごとに必要になる修正の費用になります。Haven がお役に立てたなら、それはとてもありがたいことです。無料版はこれからも無料のままです。</string>
+    <string name="plus_support_note">Haven Plus はまったく任意です。Haven は、1人が本業ではなく趣味のプロジェクトとして作っている24以上のアプリのひとつです。いただく支援は、新機能や、新しい端末やソフトウェアアップデートごとに必要になる修正の費用になります。Haven がお役に立てたなら、それはとてもありがたいことです。無料版はこれからも無料のままです。</string>
     <string name="plus_badge">Plus</string>
     <string name="plus_locked_cd">%1$s(Haven Plus、有料)</string>
     <string name="plus_learn_more">Haven Plus について</string>

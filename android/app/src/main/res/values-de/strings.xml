@@ -983,7 +983,7 @@
     <string name="relay_unsure_keep">Weiter verwenden</string>
     <string name="relay_unsure_leave">So lassen</string>
     <string name="plus_settings_row">Haven Plus (optional)</string>
-    <string name="plus_support_note">Haven Plus ist völlig freiwillig. Haven ist eine von mehr als 24 Apps, die eine einzelne Person in ihrer Freizeit pflegt, und sie werfen nicht genug ab, um davon zu leben. Deine Unterstützung finanziert neue Funktionen und die Anpassungen, die jedes neue Gerät und jedes Software-Update erfordern. Wenn Haven dir nützt, freue ich mich darüber, und die kostenlose App bleibt in jedem Fall kostenlos.</string>
+    <string name="plus_support_note">Haven Plus ist völlig freiwillig. Haven ist eine von mehr als 24 Apps, die eine einzelne Person als Hobbyprojekt entwickelt, nicht als Vollzeitjob. Deine Unterstützung finanziert neue Funktionen und die Anpassungen, die jedes neue Gerät und jedes Software-Update erfordern. Wenn Haven dir nützt, freue ich mich darüber, und die kostenlose App bleibt in jedem Fall kostenlos.</string>
     <string name="plus_badge">Plus</string>
     <string name="plus_locked_cd">%1$s (Haven Plus, kostenpflichtig)</string>
     <string name="plus_learn_more">Mehr über Haven Plus</string>

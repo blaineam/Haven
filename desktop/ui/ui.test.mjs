@@ -417,7 +417,7 @@ test('plus: entitlement is read only by composer/picker/chooser code, never by r
 test('plus: the optional-support note exists, in English and in every locale the file ships', () => {
   const w = loadStrings();
   const en = w.HAVEN_STRINGS_EN.paywall_support_note;
-  assert.match(en, /^Haven Plus is completely optional\. Haven is one of more than 24 apps maintained by one person in his spare time, and they don't earn enough to live on\. Your support funds new features and the fixes each new device and software update requires\. If you find Haven useful, it is appreciated, and the free app stays free either way\.$/);
+  assert.match(en, /^Haven Plus is completely optional\. Haven is one of more than 24 apps that one person makes as a hobby project, not as a full-time job\. Your support funds new features and the fixes each new device and software update requires\. If you find Haven useful, it is appreciated, and the free app stays free either way\.$/);
   const langs = Object.keys(w.__T);
   assert.equal(langs.length, 6, 'the file ships six translations plus English (export compliance: never fr/zh)');
   for (const lang of langs) assert.ok(w.__T[lang].paywall_support_note && w.__T[lang].paywall_support_note !== en, `${lang} note translated`);

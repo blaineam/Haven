@@ -4,7 +4,7 @@ Haven is free software under its own licence (see the `LICENSE` file). It is bui
 Each component is used under its own licence; the copyright notices and licence texts that those licences ask to be reproduced are below.
 This file is generated from the project's lockfiles by `Scripts/gen-third-party-notices.mjs` and is shown in the apps under Settings > About > Open source licenses.
 
-Input digest: 291ce52142e2653ed646ad6310330690f611dacffab09a339bfd8a95db338717
+Input digest: 50f83bf9b733ef9a1d4f0aaeffc6c6f4855bbde1ce6981f27ee4cb0943c3260f
 
 ## Source code
 
@@ -807,7 +807,7 @@ Haven's complete source code, including the build scripts, is public at https://
 | [zvariant_utils](https://github.com/z-galaxy/zbus/) | 4.2.0 | MIT |
 | [zvariant](https://github.com/z-galaxy/zbus/) | 5.15.1 | MIT |
 
-### Android libraries (Gradle release runtime classpath) (218)
+### Android libraries (Gradle release runtime classpath) (231)
 
 | Component | Version | Licence |
 |---|---|---|
@@ -822,7 +822,7 @@ Haven's complete source code, including the build scripts, is public at https://
 | [androidx.arch.core:core-common](https://developer.android.com/jetpack/androidx/releases/arch-core#2.2.0) | 2.2.0 | The Apache Software License, Version 2.0 |
 | [androidx.arch.core:core-runtime](https://developer.android.com/jetpack/androidx/releases/arch-core#2.2.0) | 2.2.0 | The Apache Software License, Version 2.0 |
 | [androidx.autofill:autofill](https://developer.android.com/jetpack/androidx) | 1.0.0 | The Apache Software License, Version 2.0 |
-| [androidx.biometric:biometric](https://developer.android.com/jetpack/androidx/releases/biometric#1.1.0) | 1.1.0 | The Apache Software License, Version 2.0 |
+| [androidx.biometric:biometric](https://developer.android.com/jetpack/androidx/releases/biometric#1.4.0) | 1.4.0 | The Apache Software License, Version 2.0 |
 | [androidx.browser:browser](https://developer.android.com/jetpack/androidx/releases/browser#1.10.0) | 1.10.0 | The Apache Software License, Version 2.0 |
 | [androidx.camera.featurecombinationquery:featurecombinationquery](https://developer.android.com/jetpack/androidx/releases/camera-featurecombinationquery#1.7.0) | 1.7.0 | The Apache Software License, Version 2.0 |
 | [androidx.camera.viewfinder:viewfinder-core](https://developer.android.com/jetpack/androidx/releases/camera-viewfinder#1.5.1) | 1.5.1 | The Apache Software License, Version 2.0 |
@@ -837,14 +837,14 @@ Haven's complete source code, including the build scripts, is public at https://
 | [androidx.collection:collection-jvm](https://developer.android.com/jetpack/androidx/releases/collection#1.6.0) | 1.6.0 | The Apache Software License, Version 2.0 |
 | [androidx.collection:collection-ktx](https://developer.android.com/jetpack/androidx/releases/collection#1.6.0) | 1.6.0 | The Apache Software License, Version 2.0 |
 | [androidx.collection:collection](https://developer.android.com/jetpack/androidx/releases/collection#1.6.0) | 1.6.0 | The Apache Software License, Version 2.0 |
-| [androidx.compose.animation:animation-android](https://developer.android.com/jetpack/androidx/releases/compose-animation#1.13.0) | 1.13.0 | The Apache Software License, Version 2.0 |
-| [androidx.compose.animation:animation-core-android](https://developer.android.com/jetpack/androidx/releases/compose-animation#1.13.0) | 1.13.0 | The Apache Software License, Version 2.0 |
-| [androidx.compose.animation:animation-core](https://developer.android.com/jetpack/androidx/releases/compose-animation#1.13.0) | 1.13.0 | The Apache Software License, Version 2.0 |
-| [androidx.compose.animation:animation](https://developer.android.com/jetpack/androidx/releases/compose-animation#1.13.0) | 1.13.0 | The Apache Software License, Version 2.0 |
-| [androidx.compose.foundation:foundation-android](https://developer.android.com/jetpack/androidx/releases/compose-foundation#1.13.0) | 1.13.0 | The Apache Software License, Version 2.0 |
-| [androidx.compose.foundation:foundation-layout-android](https://developer.android.com/jetpack/androidx/releases/compose-foundation#1.13.0) | 1.13.0 | The Apache Software License, Version 2.0 |
-| [androidx.compose.foundation:foundation-layout](https://developer.android.com/jetpack/androidx/releases/compose-foundation#1.13.0) | 1.13.0 | The Apache Software License, Version 2.0 |
-| [androidx.compose.foundation:foundation](https://developer.android.com/jetpack/androidx/releases/compose-foundation#1.13.0) | 1.13.0 | The Apache Software License, Version 2.0 |
+| [androidx.compose.animation:animation-android](https://developer.android.com/jetpack/androidx/releases/compose-animation#1.13.1) | 1.13.1 | The Apache Software License, Version 2.0 |
+| [androidx.compose.animation:animation-core-android](https://developer.android.com/jetpack/androidx/releases/compose-animation#1.13.1) | 1.13.1 | The Apache Software License, Version 2.0 |
+| [androidx.compose.animation:animation-core](https://developer.android.com/jetpack/androidx/releases/compose-animation#1.13.1) | 1.13.1 | The Apache Software License, Version 2.0 |
+| [androidx.compose.animation:animation](https://developer.android.com/jetpack/androidx/releases/compose-animation#1.13.1) | 1.13.1 | The Apache Software License, Version 2.0 |
+| [androidx.compose.foundation:foundation-android](https://developer.android.com/jetpack/androidx/releases/compose-foundation#1.13.1) | 1.13.1 | The Apache Software License, Version 2.0 |
+| [androidx.compose.foundation:foundation-layout-android](https://developer.android.com/jetpack/androidx/releases/compose-foundation#1.13.1) | 1.13.1 | The Apache Software License, Version 2.0 |
+| [androidx.compose.foundation:foundation-layout](https://developer.android.com/jetpack/androidx/releases/compose-foundation#1.13.1) | 1.13.1 | The Apache Software License, Version 2.0 |
+| [androidx.compose.foundation:foundation](https://developer.android.com/jetpack/androidx/releases/compose-foundation#1.13.1) | 1.13.1 | The Apache Software License, Version 2.0 |
 | [androidx.compose.material3:material3-android](https://developer.android.com/jetpack/androidx/releases/compose-material3#1.5.0) | 1.5.0 | The Apache Software License, Version 2.0 |
 | [androidx.compose.material3:material3-ripple-android](https://developer.android.com/jetpack/androidx/releases/compose-material3#1.5.0) | 1.5.0 | The Apache Software License, Version 2.0 |
 | [androidx.compose.material3:material3-ripple](https://developer.android.com/jetpack/androidx/releases/compose-material3#1.5.0) | 1.5.0 | The Apache Software License, Version 2.0 |
@@ -853,31 +853,31 @@ Haven's complete source code, including the build scripts, is public at https://
 | [androidx.compose.material:material-icons-core](https://developer.android.com/jetpack/androidx/releases/compose-material#1.7.8) | 1.7.8 | The Apache Software License, Version 2.0 |
 | [androidx.compose.material:material-icons-extended-android](https://developer.android.com/jetpack/androidx/releases/compose-material#1.7.8) | 1.7.8 | The Apache Software License, Version 2.0 |
 | [androidx.compose.material:material-icons-extended](https://developer.android.com/jetpack/androidx/releases/compose-material#1.7.8) | 1.7.8 | The Apache Software License, Version 2.0 |
-| [androidx.compose.material:material-ripple-android](https://developer.android.com/jetpack/androidx/releases/compose-material#1.13.0) | 1.13.0 | The Apache Software License, Version 2.0 |
-| [androidx.compose.material:material-ripple](https://developer.android.com/jetpack/androidx/releases/compose-material#1.13.0) | 1.13.0 | The Apache Software License, Version 2.0 |
-| [androidx.compose.runtime:runtime-android](https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.13.0) | 1.13.0 | The Apache Software License, Version 2.0 |
-| [androidx.compose.runtime:runtime-annotation-android](https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.13.0) | 1.13.0 | The Apache Software License, Version 2.0 |
-| [androidx.compose.runtime:runtime-annotation](https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.13.0) | 1.13.0 | The Apache Software License, Version 2.0 |
-| [androidx.compose.runtime:runtime-retain-android](https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.13.0) | 1.13.0 | The Apache Software License, Version 2.0 |
-| [androidx.compose.runtime:runtime-retain](https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.13.0) | 1.13.0 | The Apache Software License, Version 2.0 |
-| [androidx.compose.runtime:runtime-saveable-android](https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.13.0) | 1.13.0 | The Apache Software License, Version 2.0 |
-| [androidx.compose.runtime:runtime-saveable](https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.13.0) | 1.13.0 | The Apache Software License, Version 2.0 |
-| [androidx.compose.runtime:runtime](https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.13.0) | 1.13.0 | The Apache Software License, Version 2.0 |
-| [androidx.compose.ui:ui-android](https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.0) | 1.13.0 | The Apache Software License, Version 2.0 |
-| [androidx.compose.ui:ui-geometry-android](https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.0) | 1.13.0 | The Apache Software License, Version 2.0 |
-| [androidx.compose.ui:ui-geometry](https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.0) | 1.13.0 | The Apache Software License, Version 2.0 |
-| [androidx.compose.ui:ui-graphics-android](https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.0) | 1.13.0 | The Apache Software License, Version 2.0 |
-| [androidx.compose.ui:ui-graphics](https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.0) | 1.13.0 | The Apache Software License, Version 2.0 |
-| [androidx.compose.ui:ui-text-android](https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.0) | 1.13.0 | The Apache Software License, Version 2.0 |
-| [androidx.compose.ui:ui-text](https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.0) | 1.13.0 | The Apache Software License, Version 2.0 |
-| [androidx.compose.ui:ui-tooling-preview-android](https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.0) | 1.13.0 | The Apache Software License, Version 2.0 |
-| [androidx.compose.ui:ui-tooling-preview](https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.0) | 1.13.0 | The Apache Software License, Version 2.0 |
-| [androidx.compose.ui:ui-unit-android](https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.0) | 1.13.0 | The Apache Software License, Version 2.0 |
-| [androidx.compose.ui:ui-unit](https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.0) | 1.13.0 | The Apache Software License, Version 2.0 |
-| [androidx.compose.ui:ui-util-android](https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.0) | 1.13.0 | The Apache Software License, Version 2.0 |
-| [androidx.compose.ui:ui-util](https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.0) | 1.13.0 | The Apache Software License, Version 2.0 |
-| [androidx.compose.ui:ui](https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.0) | 1.13.0 | The Apache Software License, Version 2.0 |
-| [androidx.compose:compose-bom](https://developer.android.com/jetpack) | 2026.11.01 | The Apache Software License, Version 2.0 |
+| [androidx.compose.material:material-ripple-android](https://developer.android.com/jetpack/androidx/releases/compose-material#1.13.1) | 1.13.1 | The Apache Software License, Version 2.0 |
+| [androidx.compose.material:material-ripple](https://developer.android.com/jetpack/androidx/releases/compose-material#1.13.1) | 1.13.1 | The Apache Software License, Version 2.0 |
+| [androidx.compose.runtime:runtime-android](https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.13.1) | 1.13.1 | The Apache Software License, Version 2.0 |
+| [androidx.compose.runtime:runtime-annotation-android](https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.13.1) | 1.13.1 | The Apache Software License, Version 2.0 |
+| [androidx.compose.runtime:runtime-annotation](https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.13.1) | 1.13.1 | The Apache Software License, Version 2.0 |
+| [androidx.compose.runtime:runtime-retain-android](https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.13.1) | 1.13.1 | The Apache Software License, Version 2.0 |
+| [androidx.compose.runtime:runtime-retain](https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.13.1) | 1.13.1 | The Apache Software License, Version 2.0 |
+| [androidx.compose.runtime:runtime-saveable-android](https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.13.1) | 1.13.1 | The Apache Software License, Version 2.0 |
+| [androidx.compose.runtime:runtime-saveable](https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.13.1) | 1.13.1 | The Apache Software License, Version 2.0 |
+| [androidx.compose.runtime:runtime](https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.13.1) | 1.13.1 | The Apache Software License, Version 2.0 |
+| [androidx.compose.ui:ui-android](https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.1) | 1.13.1 | The Apache Software License, Version 2.0 |
+| [androidx.compose.ui:ui-geometry-android](https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.1) | 1.13.1 | The Apache Software License, Version 2.0 |
+| [androidx.compose.ui:ui-geometry](https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.1) | 1.13.1 | The Apache Software License, Version 2.0 |
+| [androidx.compose.ui:ui-graphics-android](https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.1) | 1.13.1 | The Apache Software License, Version 2.0 |
+| [androidx.compose.ui:ui-graphics](https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.1) | 1.13.1 | The Apache Software License, Version 2.0 |
+| [androidx.compose.ui:ui-text-android](https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.1) | 1.13.1 | The Apache Software License, Version 2.0 |
+| [androidx.compose.ui:ui-text](https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.1) | 1.13.1 | The Apache Software License, Version 2.0 |
+| [androidx.compose.ui:ui-tooling-preview-android](https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.1) | 1.13.1 | The Apache Software License, Version 2.0 |
+| [androidx.compose.ui:ui-tooling-preview](https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.1) | 1.13.1 | The Apache Software License, Version 2.0 |
+| [androidx.compose.ui:ui-unit-android](https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.1) | 1.13.1 | The Apache Software License, Version 2.0 |
+| [androidx.compose.ui:ui-unit](https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.1) | 1.13.1 | The Apache Software License, Version 2.0 |
+| [androidx.compose.ui:ui-util-android](https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.1) | 1.13.1 | The Apache Software License, Version 2.0 |
+| [androidx.compose.ui:ui-util](https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.1) | 1.13.1 | The Apache Software License, Version 2.0 |
+| [androidx.compose.ui:ui](https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.1) | 1.13.1 | The Apache Software License, Version 2.0 |
+| [androidx.compose:compose-bom](https://developer.android.com/jetpack) | 2026.12.00 | The Apache Software License, Version 2.0 |
 | [androidx.concurrent:concurrent-futures-ktx](https://developer.android.com/topic/libraries/architecture/index.html) | 1.1.0 | The Apache Software License, Version 2.0 |
 | [androidx.concurrent:concurrent-futures](https://developer.android.com/topic/libraries/architecture/index.html) | 1.1.0 | The Apache Software License, Version 2.0 |
 | [androidx.core:core-backported-fixes](https://developer.android.com/jetpack/androidx/releases/core#1.0.0) | 1.0.0 | The Apache Software License, Version 2.0 |
@@ -888,6 +888,18 @@ Haven's complete source code, including the build scripts, is public at https://
 | [androidx.cursoradapter:cursoradapter](http://developer.android.com/tools/extras/support-library.html) | 1.0.0 | The Apache Software License, Version 2.0 |
 | [androidx.customview:customview-poolingcontainer](https://developer.android.com/jetpack/androidx/releases/customview#1.0.0) | 1.0.0 | The Apache Software License, Version 2.0 |
 | [androidx.customview:customview](http://developer.android.com/tools/extras/support-library.html) | 1.0.0 | The Apache Software License, Version 2.0 |
+| [androidx.datastore:datastore-android](https://developer.android.com/jetpack/androidx/releases/datastore#1.1.7) | 1.1.7 | The Apache Software License, Version 2.0 |
+| [androidx.datastore:datastore-core-android](https://developer.android.com/jetpack/androidx/releases/datastore#1.1.7) | 1.1.7 | The Apache Software License, Version 2.0 |
+| [androidx.datastore:datastore-core-okio-jvm](https://developer.android.com/jetpack/androidx/releases/datastore#1.1.7) | 1.1.7 | The Apache Software License, Version 2.0 |
+| [androidx.datastore:datastore-core-okio](https://developer.android.com/jetpack/androidx/releases/datastore#1.1.7) | 1.1.7 | The Apache Software License, Version 2.0 |
+| [androidx.datastore:datastore-core](https://developer.android.com/jetpack/androidx/releases/datastore#1.1.7) | 1.1.7 | The Apache Software License, Version 2.0 |
+| [androidx.datastore:datastore-preferences-android](https://developer.android.com/jetpack/androidx/releases/datastore#1.1.7) | 1.1.7 | The Apache Software License, Version 2.0 |
+| [androidx.datastore:datastore-preferences-core-android](https://developer.android.com/jetpack/androidx/releases/datastore#1.1.7) | 1.1.7 | The Apache Software License, Version 2.0 |
+| [androidx.datastore:datastore-preferences-core](https://developer.android.com/jetpack/androidx/releases/datastore#1.1.7) | 1.1.7 | The Apache Software License, Version 2.0 |
+| [androidx.datastore:datastore-preferences-external-protobuf](https://developer.android.com/jetpack/androidx/releases/datastore#1.1.7) | 1.1.7 | BSD-3-Clause |
+| [androidx.datastore:datastore-preferences-proto](https://developer.android.com/jetpack/androidx/releases/datastore#1.1.7) | 1.1.7 | The Apache Software License, Version 2.0 |
+| [androidx.datastore:datastore-preferences](https://developer.android.com/jetpack/androidx/releases/datastore#1.1.7) | 1.1.7 | The Apache Software License, Version 2.0 |
+| [androidx.datastore:datastore](https://developer.android.com/jetpack/androidx/releases/datastore#1.1.7) | 1.1.7 | The Apache Software License, Version 2.0 |
 | [androidx.documentfile:documentfile](http://developer.android.com/tools/extras/support-library.html) | 1.0.0 | The Apache Software License, Version 2.0 |
 | [androidx.drawerlayout:drawerlayout](http://developer.android.com/tools/extras/support-library.html) | 1.0.0 | The Apache Software License, Version 2.0 |
 | [androidx.emoji2:emoji2](https://developer.android.com/jetpack/androidx/releases/emoji2#1.7.0) | 1.7.0 | The Apache Software License, Version 2.0 |
@@ -966,15 +978,15 @@ Haven's complete source code, including the build scripts, is public at https://
 | [androidx.work:work-runtime-ktx](https://developer.android.com/jetpack/androidx/releases/work#2.12.0) | 2.12.0 | The Apache Software License, Version 2.0 |
 | [androidx.work:work-runtime](https://developer.android.com/jetpack/androidx/releases/work#2.12.0) | 2.12.0 | The Apache Software License, Version 2.0 |
 | [com.github.MasayukiSuda:Mp4Composer-android](https://github.com/MasayukiSuda/Mp4Composer-android) | v0.4.1 | MIT License |
-| [com.google.android.datatransport:transport-api](https://github.com/firebase/firebase-android-sdk) | 3.1.0 | The Apache Software License, Version 2.0 |
-| [com.google.android.datatransport:transport-backend-cct](https://github.com/firebase/firebase-android-sdk) | 3.1.9 | The Apache Software License, Version 2.0 |
-| [com.google.android.datatransport:transport-runtime](https://github.com/firebase/firebase-android-sdk) | 3.1.9 | The Apache Software License, Version 2.0 |
-| com.google.android.gms:play-services-base | 18.5.0 | Android Software Development Kit License |
-| com.google.android.gms:play-services-basement | 18.9.0 | Android Software Development Kit License |
-| com.google.android.gms:play-services-cloud-messaging | 17.2.0 | Android Software Development Kit License |
+| [com.google.android.datatransport:transport-api](https://github.com/firebase/firebase-android-sdk) | 5.0.0 | The Apache Software License, Version 2.0 |
+| [com.google.android.datatransport:transport-backend-cct](https://github.com/firebase/firebase-android-sdk) | 5.0.0 | The Apache Software License, Version 2.0 |
+| [com.google.android.datatransport:transport-runtime](https://github.com/firebase/firebase-android-sdk) | 5.0.0 | The Apache Software License, Version 2.0 |
+| com.google.android.gms:play-services-base | 18.9.0 | Android Software Development Kit License |
+| com.google.android.gms:play-services-basement | 18.10.0 | Android Software Development Kit License |
+| com.google.android.gms:play-services-cloud-messaging | 17.4.0 | Android Software Development Kit License |
 | com.google.android.gms:play-services-nearby | 19.5.1 | Android Software Development Kit License |
 | com.google.android.gms:play-services-stats | 17.0.2 | Android Software Development Kit License |
-| com.google.android.gms:play-services-tasks | 18.2.0 | Android Software Development Kit License |
+| com.google.android.gms:play-services-tasks | 18.4.1 | Android Software Development Kit License |
 | com.google.android.play:core-common | 2.0.4 | Play Core Software Development Kit Terms of Service |
 | com.google.android.play:review-ktx | 2.0.2 | Play Core Software Development Kit Terms of Service |
 | com.google.android.play:review | 2.0.2 | Play Core Software Development Kit Terms of Service |
@@ -984,19 +996,18 @@ Haven's complete source code, including the build scripts, is public at https://
 | [com.google.crypto.tink:tink-android](http://github.com/tink-crypto/tink-java) | 1.8.0 | Apache License, Version 2.0 |
 | [com.google.dagger:dagger](https://github.com/google/dagger) | 2.59 | Apache 2.0 |
 | com.google.errorprone:error_prone_annotations | 2.28.0 | Apache 2.0 |
-| com.google.firebase:firebase-annotations | 16.2.0 | The Apache Software License, Version 2.0 |
-| [com.google.firebase:firebase-common-ktx](https://github.com/firebase/firebase-android-sdk) | 21.0.0 | The Apache Software License, Version 2.0 |
-| [com.google.firebase:firebase-common](https://github.com/firebase/firebase-android-sdk) | 21.0.0 | The Apache Software License, Version 2.0 |
-| [com.google.firebase:firebase-components](https://github.com/firebase/firebase-android-sdk) | 18.0.0 | The Apache Software License, Version 2.0 |
-| [com.google.firebase:firebase-datatransport](https://github.com/firebase/firebase-android-sdk) | 18.2.0 | The Apache Software License, Version 2.0 |
-| com.google.firebase:firebase-encoders-json | 18.0.0 | The Apache Software License, Version 2.0 |
-| com.google.firebase:firebase-encoders-proto | 16.0.0 | The Apache Software License, Version 2.0 |
-| com.google.firebase:firebase-encoders | 17.0.0 | The Apache Software License, Version 2.0 |
+| [com.google.firebase:firebase-annotations](https://github.com/firebase/firebase-android-sdk) | 18.0.0 | The Apache Software License, Version 2.0 |
+| [com.google.firebase:firebase-common](https://github.com/firebase/firebase-android-sdk) | 23.0.0 | The Apache Software License, Version 2.0 |
+| [com.google.firebase:firebase-components](https://github.com/firebase/firebase-android-sdk) | 20.0.0 | The Apache Software License, Version 2.0 |
+| [com.google.firebase:firebase-datatransport](https://github.com/firebase/firebase-android-sdk) | 21.0.0 | The Apache Software License, Version 2.0 |
+| [com.google.firebase:firebase-encoders-json](https://github.com/firebase/firebase-android-sdk) | 19.0.0 | The Apache Software License, Version 2.0 |
+| [com.google.firebase:firebase-encoders-proto](https://github.com/firebase/firebase-android-sdk) | 17.0.0 | The Apache Software License, Version 2.0 |
+| [com.google.firebase:firebase-encoders](https://github.com/firebase/firebase-android-sdk) | 18.0.0 | The Apache Software License, Version 2.0 |
 | com.google.firebase:firebase-iid-interop | 17.1.0 | Android Software Development Kit License |
-| [com.google.firebase:firebase-installations-interop](https://github.com/firebase/firebase-android-sdk) | 17.1.1 | The Apache Software License, Version 2.0 |
-| [com.google.firebase:firebase-installations](https://github.com/firebase/firebase-android-sdk) | 17.2.0 | The Apache Software License, Version 2.0 |
+| [com.google.firebase:firebase-installations-interop](https://github.com/firebase/firebase-android-sdk) | 18.0.0 | The Apache Software License, Version 2.0 |
+| [com.google.firebase:firebase-installations](https://github.com/firebase/firebase-android-sdk) | 20.0.0 | The Apache Software License, Version 2.0 |
 | com.google.firebase:firebase-measurement-connector | 19.0.0 | Android Software Development Kit License |
-| [com.google.firebase:firebase-messaging](https://github.com/firebase/firebase-android-sdk) | 24.1.0 | The Apache Software License, Version 2.0 |
+| [com.google.firebase:firebase-messaging](https://github.com/firebase/firebase-android-sdk) | 26.0.3 | The Apache Software License, Version 2.0 |
 | [com.google.guava:failureaccess](https://github.com/google/guava) | 1.0.2 | The Apache Software License, Version 2.0 |
 | [com.google.guava:guava](https://github.com/google/guava) | 33.3.1-android | Apache License, Version 2.0 |
 | [com.google.guava:listenablefuture](https://github.com/google/guava) | 9999.0-empty-to-avoid-conflict-with-guava | The Apache Software License, Version 2.0 |
@@ -1012,10 +1023,12 @@ Haven's complete source code, including the build scripts, is public at https://
 | [javax.inject:javax.inject](http://code.google.com/p/atinject/) | 1 | The Apache Software License, Version 2.0 |
 | [net.java.dev.jna:jna](https://github.com/java-native-access/jna) | 5.19.1 | LGPL-2.1-or-later / Apache-2.0 |
 | [org.checkerframework:checker-qual](https://checkerframework.org/) | 3.43.0 | The MIT License |
+| [org.jetbrains.kotlin:kotlin-android-extensions-runtime](https://kotlinlang.org/) | 1.9.22 | The Apache License, Version 2.0 |
 | [org.jetbrains.kotlin:kotlin-bom](https://kotlinlang.org/) | 1.8.0 | The Apache Software License, Version 2.0 |
+| [org.jetbrains.kotlin:kotlin-parcelize-runtime](https://kotlinlang.org/) | 1.9.22 | The Apache License, Version 2.0 |
 | [org.jetbrains.kotlin:kotlin-stdlib-common](https://kotlinlang.org/) | 2.5.0 | Apache-2.0 |
-| [org.jetbrains.kotlin:kotlin-stdlib-jdk7](https://kotlinlang.org/) | 1.8.22 | The Apache License, Version 2.0 |
-| [org.jetbrains.kotlin:kotlin-stdlib-jdk8](https://kotlinlang.org/) | 1.8.22 | The Apache License, Version 2.0 |
+| [org.jetbrains.kotlin:kotlin-stdlib-jdk7](https://kotlinlang.org/) | 2.1.21 | The Apache License, Version 2.0 |
+| [org.jetbrains.kotlin:kotlin-stdlib-jdk8](https://kotlinlang.org/) | 2.1.21 | The Apache License, Version 2.0 |
 | [org.jetbrains.kotlin:kotlin-stdlib](https://kotlinlang.org/) | 2.5.0 | Apache-2.0 |
 | [org.jetbrains.kotlinx:atomicfu-jvm](https://github.com/Kotlin/kotlinx.atomicfu) | 0.28.0 | Apache-2.0 |
 | [org.jetbrains.kotlinx:atomicfu](https://github.com/Kotlin/kotlinx.atomicfu) | 0.28.0 | Apache-2.0 |
@@ -23353,9 +23366,9 @@ The following crates: zune-inflate 0.2.54
 
 ### Android libraries
 
-Licence: The Apache Software License, Version 2.0 (183 libraries)
+Licence: The Apache Software License, Version 2.0 (193 libraries)
 
-androidx.activity:activity-compose, androidx.activity:activity-ktx, androidx.activity:activity, androidx.annotation:annotation-experimental, androidx.annotation:annotation-jvm, androidx.annotation:annotation, androidx.appcompat:appcompat-resources, androidx.appcompat:appcompat, androidx.arch.core:core-common, androidx.arch.core:core-runtime, androidx.autofill:autofill, androidx.biometric:biometric, androidx.browser:browser, androidx.camera.featurecombinationquery:featurecombinationquery, androidx.camera.viewfinder:viewfinder-core, androidx.camera:camera-camera2-pipe, androidx.camera:camera-camera2, androidx.camera:camera-common, androidx.camera:camera-lifecycle, androidx.camera:camera-video, androidx.camera:camera-view, androidx.car.app:app, androidx.collection:collection-jvm, androidx.collection:collection-ktx, androidx.collection:collection, androidx.compose.animation:animation-android, androidx.compose.animation:animation-core-android, androidx.compose.animation:animation-core, androidx.compose.animation:animation, androidx.compose.foundation:foundation-android, androidx.compose.foundation:foundation-layout-android, androidx.compose.foundation:foundation-layout, androidx.compose.foundation:foundation, androidx.compose.material3:material3-android, androidx.compose.material3:material3-ripple-android, androidx.compose.material3:material3-ripple, androidx.compose.material3:material3, androidx.compose.material:material-icons-core-android, androidx.compose.material:material-icons-core, androidx.compose.material:material-icons-extended-android, androidx.compose.material:material-icons-extended, androidx.compose.material:material-ripple-android, androidx.compose.material:material-ripple, androidx.compose.runtime:runtime-android, androidx.compose.runtime:runtime-annotation-android, androidx.compose.runtime:runtime-annotation, androidx.compose.runtime:runtime-retain-android, androidx.compose.runtime:runtime-retain, androidx.compose.runtime:runtime-saveable-android, androidx.compose.runtime:runtime-saveable, androidx.compose.runtime:runtime, androidx.compose.ui:ui-android, androidx.compose.ui:ui-geometry-android, androidx.compose.ui:ui-geometry, androidx.compose.ui:ui-graphics-android, androidx.compose.ui:ui-graphics, androidx.compose.ui:ui-text-android, androidx.compose.ui:ui-text, androidx.compose.ui:ui-tooling-preview-android, androidx.compose.ui:ui-tooling-preview, androidx.compose.ui:ui-unit-android, androidx.compose.ui:ui-unit, androidx.compose.ui:ui-util-android, androidx.compose.ui:ui-util, androidx.compose.ui:ui, androidx.compose:compose-bom, androidx.concurrent:concurrent-futures-ktx, androidx.concurrent:concurrent-futures, androidx.core:core-backported-fixes, androidx.core:core-ktx, androidx.core:core-telecom, androidx.core:core-viewtree, androidx.core:core, androidx.cursoradapter:cursoradapter, androidx.customview:customview-poolingcontainer, androidx.customview:customview, androidx.documentfile:documentfile, androidx.drawerlayout:drawerlayout, androidx.emoji2:emoji2, androidx.exifinterface:exifinterface, androidx.fragment:fragment-ktx, androidx.fragment:fragment, androidx.graphics:graphics-path, androidx.graphics:graphics-shapes-android, androidx.graphics:graphics-shapes, androidx.interpolator:interpolator, androidx.legacy:legacy-support-core-utils, androidx.lifecycle:lifecycle-common-java8, androidx.lifecycle:lifecycle-common-jvm, androidx.lifecycle:lifecycle-common, androidx.lifecycle:lifecycle-livedata-core-ktx, androidx.lifecycle:lifecycle-livedata-core, androidx.lifecycle:lifecycle-livedata, androidx.lifecycle:lifecycle-process, androidx.lifecycle:lifecycle-runtime-android, androidx.lifecycle:lifecycle-runtime-compose-android, androidx.lifecycle:lifecycle-runtime-compose, androidx.lifecycle:lifecycle-runtime-ktx-android, androidx.lifecycle:lifecycle-runtime-ktx, androidx.lifecycle:lifecycle-runtime, androidx.lifecycle:lifecycle-service, androidx.lifecycle:lifecycle-viewmodel-android, androidx.lifecycle:lifecycle-viewmodel-compose-android, androidx.lifecycle:lifecycle-viewmodel-compose, androidx.lifecycle:lifecycle-viewmodel-ktx, androidx.lifecycle:lifecycle-viewmodel-savedstate-android, androidx.lifecycle:lifecycle-viewmodel-savedstate, androidx.lifecycle:lifecycle-viewmodel, androidx.loader:loader, androidx.localbroadcastmanager:localbroadcastmanager, androidx.media3:media3-common, androidx.media3:media3-container, androidx.media3:media3-muxer, androidx.media:media, androidx.navigation:navigation-common-android, androidx.navigation:navigation-common, androidx.navigation:navigation-compose-android, androidx.navigation:navigation-compose, androidx.navigation:navigation-runtime-android, androidx.navigation:navigation-runtime, androidx.navigationevent:navigationevent-android, androidx.navigationevent:navigationevent-compose-android, androidx.navigationevent:navigationevent-compose, androidx.navigationevent:navigationevent, androidx.print:print, androidx.profileinstaller:profileinstaller, androidx.room:room-common-jvm, androidx.room:room-common, androidx.room:room-runtime-android, androidx.room:room-runtime, androidx.savedstate:savedstate-android, androidx.savedstate:savedstate-compose-android, androidx.savedstate:savedstate-compose, androidx.savedstate:savedstate-ktx, androidx.savedstate:savedstate, androidx.security:security-crypto, androidx.sqlite:sqlite-android, androidx.sqlite:sqlite-framework-android, androidx.sqlite:sqlite-framework, androidx.sqlite:sqlite, androidx.startup:startup-runtime, androidx.tracing:tracing-android, androidx.tracing:tracing-ktx, androidx.tracing:tracing, androidx.vectordrawable:vectordrawable-animated, androidx.vectordrawable:vectordrawable, androidx.versionedparcelable:versionedparcelable, androidx.viewpager:viewpager, androidx.window:window-core-android, androidx.window:window-core, androidx.window:window, androidx.work:work-runtime-ktx, androidx.work:work-runtime, com.google.android.datatransport:transport-api, com.google.android.datatransport:transport-backend-cct, com.google.android.datatransport:transport-runtime, com.google.code.findbugs:jsr305, com.google.firebase:firebase-annotations, com.google.firebase:firebase-common-ktx, com.google.firebase:firebase-common, com.google.firebase:firebase-components, com.google.firebase:firebase-datatransport, com.google.firebase:firebase-encoders-json, com.google.firebase:firebase-encoders-proto, com.google.firebase:firebase-encoders, com.google.firebase:firebase-installations-interop, com.google.firebase:firebase-installations, com.google.firebase:firebase-messaging, com.google.guava:failureaccess, com.google.guava:listenablefuture, com.google.zxing:core, com.squareup.okhttp3:okhttp-android, com.squareup.okhttp3:okhttp, com.squareup.okio:okio-jvm, com.squareup.okio:okio, io.getstream:stream-webrtc-android, jakarta.inject:jakarta.inject-api, javax.inject:javax.inject, org.jetbrains.kotlin:kotlin-bom, org.jetbrains.kotlinx:kotlinx-serialization-bom, org.jetbrains.kotlinx:kotlinx-serialization-core-jvm, org.jetbrains.kotlinx:kotlinx-serialization-core, org.jetbrains:annotations
+androidx.activity:activity-compose, androidx.activity:activity-ktx, androidx.activity:activity, androidx.annotation:annotation-experimental, androidx.annotation:annotation-jvm, androidx.annotation:annotation, androidx.appcompat:appcompat-resources, androidx.appcompat:appcompat, androidx.arch.core:core-common, androidx.arch.core:core-runtime, androidx.autofill:autofill, androidx.biometric:biometric, androidx.browser:browser, androidx.camera.featurecombinationquery:featurecombinationquery, androidx.camera.viewfinder:viewfinder-core, androidx.camera:camera-camera2-pipe, androidx.camera:camera-camera2, androidx.camera:camera-common, androidx.camera:camera-lifecycle, androidx.camera:camera-video, androidx.camera:camera-view, androidx.car.app:app, androidx.collection:collection-jvm, androidx.collection:collection-ktx, androidx.collection:collection, androidx.compose.animation:animation-android, androidx.compose.animation:animation-core-android, androidx.compose.animation:animation-core, androidx.compose.animation:animation, androidx.compose.foundation:foundation-android, androidx.compose.foundation:foundation-layout-android, androidx.compose.foundation:foundation-layout, androidx.compose.foundation:foundation, androidx.compose.material3:material3-android, androidx.compose.material3:material3-ripple-android, androidx.compose.material3:material3-ripple, androidx.compose.material3:material3, androidx.compose.material:material-icons-core-android, androidx.compose.material:material-icons-core, androidx.compose.material:material-icons-extended-android, androidx.compose.material:material-icons-extended, androidx.compose.material:material-ripple-android, androidx.compose.material:material-ripple, androidx.compose.runtime:runtime-android, androidx.compose.runtime:runtime-annotation-android, androidx.compose.runtime:runtime-annotation, androidx.compose.runtime:runtime-retain-android, androidx.compose.runtime:runtime-retain, androidx.compose.runtime:runtime-saveable-android, androidx.compose.runtime:runtime-saveable, androidx.compose.runtime:runtime, androidx.compose.ui:ui-android, androidx.compose.ui:ui-geometry-android, androidx.compose.ui:ui-geometry, androidx.compose.ui:ui-graphics-android, androidx.compose.ui:ui-graphics, androidx.compose.ui:ui-text-android, androidx.compose.ui:ui-text, androidx.compose.ui:ui-tooling-preview-android, androidx.compose.ui:ui-tooling-preview, androidx.compose.ui:ui-unit-android, androidx.compose.ui:ui-unit, androidx.compose.ui:ui-util-android, androidx.compose.ui:ui-util, androidx.compose.ui:ui, androidx.compose:compose-bom, androidx.concurrent:concurrent-futures-ktx, androidx.concurrent:concurrent-futures, androidx.core:core-backported-fixes, androidx.core:core-ktx, androidx.core:core-telecom, androidx.core:core-viewtree, androidx.core:core, androidx.cursoradapter:cursoradapter, androidx.customview:customview-poolingcontainer, androidx.customview:customview, androidx.datastore:datastore-android, androidx.datastore:datastore-core-android, androidx.datastore:datastore-core-okio-jvm, androidx.datastore:datastore-core-okio, androidx.datastore:datastore-core, androidx.datastore:datastore-preferences-android, androidx.datastore:datastore-preferences-core-android, androidx.datastore:datastore-preferences-core, androidx.datastore:datastore-preferences-proto, androidx.datastore:datastore-preferences, androidx.datastore:datastore, androidx.documentfile:documentfile, androidx.drawerlayout:drawerlayout, androidx.emoji2:emoji2, androidx.exifinterface:exifinterface, androidx.fragment:fragment-ktx, androidx.fragment:fragment, androidx.graphics:graphics-path, androidx.graphics:graphics-shapes-android, androidx.graphics:graphics-shapes, androidx.interpolator:interpolator, androidx.legacy:legacy-support-core-utils, androidx.lifecycle:lifecycle-common-java8, androidx.lifecycle:lifecycle-common-jvm, androidx.lifecycle:lifecycle-common, androidx.lifecycle:lifecycle-livedata-core-ktx, androidx.lifecycle:lifecycle-livedata-core, androidx.lifecycle:lifecycle-livedata, androidx.lifecycle:lifecycle-process, androidx.lifecycle:lifecycle-runtime-android, androidx.lifecycle:lifecycle-runtime-compose-android, androidx.lifecycle:lifecycle-runtime-compose, androidx.lifecycle:lifecycle-runtime-ktx-android, androidx.lifecycle:lifecycle-runtime-ktx, androidx.lifecycle:lifecycle-runtime, androidx.lifecycle:lifecycle-service, androidx.lifecycle:lifecycle-viewmodel-android, androidx.lifecycle:lifecycle-viewmodel-compose-android, androidx.lifecycle:lifecycle-viewmodel-compose, androidx.lifecycle:lifecycle-viewmodel-ktx, androidx.lifecycle:lifecycle-viewmodel-savedstate-android, androidx.lifecycle:lifecycle-viewmodel-savedstate, androidx.lifecycle:lifecycle-viewmodel, androidx.loader:loader, androidx.localbroadcastmanager:localbroadcastmanager, androidx.media3:media3-common, androidx.media3:media3-container, androidx.media3:media3-muxer, androidx.media:media, androidx.navigation:navigation-common-android, androidx.navigation:navigation-common, androidx.navigation:navigation-compose-android, androidx.navigation:navigation-compose, androidx.navigation:navigation-runtime-android, androidx.navigation:navigation-runtime, androidx.navigationevent:navigationevent-android, androidx.navigationevent:navigationevent-compose-android, androidx.navigationevent:navigationevent-compose, androidx.navigationevent:navigationevent, androidx.print:print, androidx.profileinstaller:profileinstaller, androidx.room:room-common-jvm, androidx.room:room-common, androidx.room:room-runtime-android, androidx.room:room-runtime, androidx.savedstate:savedstate-android, androidx.savedstate:savedstate-compose-android, androidx.savedstate:savedstate-compose, androidx.savedstate:savedstate-ktx, androidx.savedstate:savedstate, androidx.security:security-crypto, androidx.sqlite:sqlite-android, androidx.sqlite:sqlite-framework-android, androidx.sqlite:sqlite-framework, androidx.sqlite:sqlite, androidx.startup:startup-runtime, androidx.tracing:tracing-android, androidx.tracing:tracing-ktx, androidx.tracing:tracing, androidx.vectordrawable:vectordrawable-animated, androidx.vectordrawable:vectordrawable, androidx.versionedparcelable:versionedparcelable, androidx.viewpager:viewpager, androidx.window:window-core-android, androidx.window:window-core, androidx.window:window, androidx.work:work-runtime-ktx, androidx.work:work-runtime, com.google.android.datatransport:transport-api, com.google.android.datatransport:transport-backend-cct, com.google.android.datatransport:transport-runtime, com.google.code.findbugs:jsr305, com.google.firebase:firebase-annotations, com.google.firebase:firebase-common, com.google.firebase:firebase-components, com.google.firebase:firebase-datatransport, com.google.firebase:firebase-encoders-json, com.google.firebase:firebase-encoders-proto, com.google.firebase:firebase-encoders, com.google.firebase:firebase-installations-interop, com.google.firebase:firebase-installations, com.google.firebase:firebase-messaging, com.google.guava:failureaccess, com.google.guava:listenablefuture, com.google.zxing:core, com.squareup.okhttp3:okhttp-android, com.squareup.okhttp3:okhttp, com.squareup.okio:okio-jvm, com.squareup.okio:okio, io.getstream:stream-webrtc-android, jakarta.inject:jakarta.inject-api, javax.inject:javax.inject, org.jetbrains.kotlin:kotlin-bom, org.jetbrains.kotlinx:kotlinx-serialization-bom, org.jetbrains.kotlinx:kotlinx-serialization-core-jvm, org.jetbrains.kotlinx:kotlinx-serialization-core, org.jetbrains:annotations
 
 Licence: Apache-2.0 (10 libraries)
 
@@ -23364,6 +23377,10 @@ com.google.code.gson:gson, org.jetbrains.kotlin:kotlin-stdlib-common, org.jetbra
 Licence: Android Software Development Kit License (8 libraries)
 
 com.google.android.gms:play-services-base, com.google.android.gms:play-services-basement, com.google.android.gms:play-services-cloud-messaging, com.google.android.gms:play-services-nearby, com.google.android.gms:play-services-stats, com.google.android.gms:play-services-tasks, com.google.firebase:firebase-iid-interop, com.google.firebase:firebase-measurement-connector
+
+Licence: The Apache License, Version 2.0 (5 libraries)
+
+org.jetbrains.kotlin:kotlin-android-extensions-runtime, org.jetbrains.kotlin:kotlin-parcelize-runtime, org.jetbrains.kotlin:kotlin-stdlib-jdk7, org.jetbrains.kotlin:kotlin-stdlib-jdk8, org.jspecify:jspecify
 
 Licence: Play Core Software Development Kit Terms of Service (3 libraries)
 
@@ -23377,13 +23394,13 @@ Licence: Apache License, Version 2.0 (3 libraries)
 
 com.google.crypto.tink:tink-android, com.google.guava:guava, com.google.j2objc:j2objc-annotations
 
-Licence: The Apache License, Version 2.0 (3 libraries)
-
-org.jetbrains.kotlin:kotlin-stdlib-jdk7, org.jetbrains.kotlin:kotlin-stdlib-jdk8, org.jspecify:jspecify
-
 Licence: The Apache Software License, Version 2.0 / BSD-3-Clause (1 libraries)
 
 androidx.camera:camera-core
+
+Licence: BSD-3-Clause (1 libraries)
+
+androidx.datastore:datastore-preferences-external-protobuf
 
 Licence: MIT License (1 libraries)
 

@@ -30,6 +30,8 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
     marked as fetched only once it is saved, so an app that is closed in between fetches it again. Saves past an hourly amount are spaced
     out, up to 8 minutes apart.
   - A piece of a video that can't be written because the storage is full is asked for again; it used to close the app.
+  - A post fetched because of a push was marked as fetched before it was saved, so an app closed right after could skip it for good. It is
+    marked once it is saved, like every other post.
 - **iPhone, iPad and Mac: animated custom emoji move again on their own and on reaction chips.** They drew their first frame and stayed
   there. Each image reported where it is on screen through a SwiftUI preference whose combine step kept the last value, so a part of the
   same view that set none overwrote it with an empty frame, and the image counted as off screen for good. The frame is now read directly

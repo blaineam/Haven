@@ -1226,7 +1226,7 @@ final class FeedStore: ObservableObject {
                 let heads: [(String, [Data])] = await engine.run { s in
                     cids.map { ($0, s.exportEpochHead(circleId: $0)) }
                 }
-                await self.durableKeyState(engine, within: Self.keyStateBackground)   // a head can carry a freshly rotated key commit
+                guard await self.durableKeyState(engine, within: Self.keyStateBackground) else { return }   // a head can carry a freshly rotated key commit
                 for (cid, envs) in heads {
                     for head in envs { BackgroundUploader.shared.enqueue(circleId: cid, env: head, maintenance: true) }
                 }
@@ -5942,7 +5942,7 @@ final class FeedStore: ObservableObject {
                     toSeal.map { ($0.cid, $0.gen, s.syncEnvelopes(circleId: $0.cid)) }
                 }
                 guard let self, self.engine === engine else { return }
-                await self.durableKeyState(engine, within: Self.keyStateBackground)
+                guard await self.durableKeyState(engine, within: Self.keyStateBackground) else { return }
                 for s in freshSealed {
                     // Cache only if the circle didn't change while sealing, and keep it bounded
                     // (history envelopes are small event JSON, but a huge circle stays uncached).
@@ -6186,7 +6186,7 @@ final class FeedStore: ObservableObject {
                     return work
                 }
                 guard let self, self.engine === engine else { return }
-                await self.durableKeyState(engine, within: Self.keyStateBackground)
+                guard await self.durableKeyState(engine, within: Self.keyStateBackground) else { return }
                 var pushed = 0
                 for (cid, envs) in workFinal {
                     self.liveDeliverManyToMyDevices(1, envs.suffix(catchupLimit).map { self.eventPayload(cid, $0) })
@@ -6470,7 +6470,7 @@ final class FeedStore: ObservableObject {
                 circleSnap.map { ($0.id, s.exportRecentEnvelopes(circleId: $0.id, limit: nearbyCatchupLimit)) }
             }
             guard let self, self.engine === engine else { return }
-            await self.durableKeyState(engine, within: Self.keyStateSoon)
+            guard await self.durableKeyState(engine, within: Self.keyStateSoon) else { return }
             if let slot { self.nearbyBroadcast(23, slot, class: .control) }
             for circle in circleSnap {
                 guard let hello = self.helloPayload(circleId: circle.id, circleName: circle.name) else { continue }
@@ -6645,17 +6645,24 @@ final class FeedStore: ObservableObject {
     /// accepts a wait, and shares the export that is due anyway. These used to export the WHOLE history
     /// each, past `PersistCadence`, and a new friend sets off many of them: their devices' key commits
     /// change the key state again and again while hellos, history pages and backfills go out.
-    func durableKeyState(_ engine: Engine, within: TimeInterval = 0) async {
-        guard !DemoEnv.isDemo else { return }
-        guard await engine.run(readOnly: true, { $0.keyStateUnsaved() }) else { return }
+    ///
+    /// False when another identity has taken over meanwhile: what was produced is not to be sent.
+    @discardableResult
+    func durableKeyState(_ engine: Engine, within: TimeInterval = 0) async -> Bool {
+        guard !DemoEnv.isDemo else { return true }
+        // "Saved" is what the engine says from the moment the bytes are handed over: a write still
+        // running is waited for, and one that failed is done again.
+        let unsaved = await engine.run(readOnly: true, { $0.keyStateUnsaved() })
+        if !unsaved, await StatePersister.shared.settled(engine) { return self.engine === engine }
         if within > 0, !PersistCadence.stateIsSmall, self.engine === engine {
             await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
                 persist(then: { _ in done.resume() }, "key-state", within: within)
             }
-            return
+            return self.engine === engine
         }
         let destination: @Sendable () async -> URL? = { [weak self] in await self?.persistDestination(for: engine) }
         _ = await StatePersister.shared.persist(engine: engine, reason: "key-state", to: destination)
+        return self.engine === engine
     }
 
     /// How long after the last export a sync's own sends may wait for the next one: `soon` when a
@@ -7110,10 +7117,22 @@ final class FeedStore: ObservableObject {
         guard self.engine === engine else { return }
         notePushLanded(batch.map(\.key))
         guard !ingested.isEmpty else { return }
-        for item in ingested { SharedStore.markSeenPublic(item.key) }
+        // Marked seen only once the state holding them is on disk, as in `pullMailbox`: a push wake is
+        // often killed before the export, and a key marked by then was never fetched again.
+        let keys = ingested.map(\.key)
+        SharedStore.holdAwaitingPersist(keys)
+        let marks: @MainActor (Bool) -> Void = { saved in
+            if saved { for k in keys { SharedStore.markSeenPublic(k) } }
+            SharedStore.releaseAwaitingPersist(keys)
+        }
         if results.contains(where: { $0.outcome == .changed }) {
             HavenPerf.shared.noteInboundChange("hinted")
-            persist()
+            persist(then: marks)
+        } else if deferredMarkKeys + keys.count > Self.maxDeferredMarkKeys {
+            persist(then: marks)
+        } else {
+            deferredMarkKeys += keys.count
+            afterNextPersist(marks)
         }
         bumpActivity()
         for r in results where r.outcome.applied {
@@ -8276,7 +8295,7 @@ final class FeedStore: ObservableObject {
             // The page re-seals what I authored — a signature per event, on the engine actor.
             let page = await engine.run { $0.syncEnvelopesPage(circleId: cid, beforeMs: before, limit: Self.historyPageSize) }
             guard let self, self.engine === engine else { return }
-            await self.durableKeyState(engine, within: Self.keyStateSoon)
+            guard await self.durableKeyState(engine, within: Self.keyStateSoon) else { return }
             HavenLog.sync("history: serving \(page.count) envelopes before \(before) in \(cid) to \(requesterHex.prefix(8))")
             for env in page { self.sendIroh(1, self.eventPayload(cid, env), to: requesterHex) }
         }
@@ -8866,7 +8885,7 @@ final class FeedStore: ObservableObject {
                 circleIds.map { ($0, s.syncEnvelopes(circleId: $0)) }
             }
             guard let self, self.engine === engine else { return }
-            await self.durableKeyState(engine, within: Self.keyStateSoon)
+            guard await self.durableKeyState(engine, within: Self.keyStateSoon) else { return }
             if let slot { self.sendToMyDevices(23, slot) }
             let myHex = self.myNodeHex
             for (cid, envs) in history {
@@ -9092,7 +9111,7 @@ final class FeedStore: ObservableObject {
         Task.detached(priority: .utility) {
             for cid in ids {
                 let envs = await engine.run { $0.exportMyEnvelopes(circleId: cid) }
-                await FeedStore.shared.durableKeyState(engine, within: FeedStore.keyStateBackground)
+                guard await FeedStore.shared.durableKeyState(engine, within: FeedStore.keyStateBackground) else { return }
                 for env in envs {
                     await SharedStore.uploadEvent(circleId: cid, env: env)
                 }
@@ -9133,7 +9152,7 @@ final class FeedStore: ObservableObject {
         Task.detached(priority: .utility) {
             for cid in cids {
                 let envs = await engine.run { $0.exportMyEnvelopes(circleId: cid) }
-                await FeedStore.shared.durableKeyState(engine, within: FeedStore.keyStateBackground)
+                guard await FeedStore.shared.durableKeyState(engine, within: FeedStore.keyStateBackground) else { return }
                 for env in envs { _ = await SharedStore.uploadEvent(circleId: cid, env: env) }
             }
         }
@@ -10399,7 +10418,7 @@ final class FeedStore: ObservableObject {
         // lowers it if the bytes stop coming.
         watchTransfer(ref, markUnavailableOnStall: false)
         Task { @MainActor in
-            defer { self.relayRestoreInFlight.remove(ref) }
+            defer { self.relayRestoreInFlight.remove(ref); self.sweepHeldBackMedia() }
             if await SharedStore.restore(ref: ref, circleIds: circleIds, engine: engine) != nil {
                 mediaArrived(ref); MediaFetchBackoff.clear(ref)
                 QaMediaStats.bump("received_via_relay")
@@ -10550,7 +10569,7 @@ final class FeedStore: ObservableObject {
         // `&-` here and wherever the wall clock is subtracted: it can step BACKWARDS (a time
         // correction), and an unsigned `-` then traps and takes the app down. Wrapped, the gap
         // reads as "long ago".
-        guard nowMs &- lastMediaScanMs > 2_000 else { return }
+        guard nowMs &- lastMediaScanMs > 2_000 else { sweepHeldBackMedia(); return }
         lastMediaScanMs = nowMs
         // held != readable — a blob we hold but cannot open is invisible to the scan below. Runs
         // off-main now, and rides this 2s cap instead of walking every circle's feed per call.

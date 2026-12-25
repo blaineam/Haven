@@ -4,7 +4,7 @@ permissions: { contents: read }
 jobs:
   sim:
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: { persist-credentials: false }
@@ -12,7 +12,7 @@ jobs:
       - working-directory: h
         shell: bash
         run: |
-          set -o pipefail
+          set -o pipefail; set -m
           xcodegen generate
           xcodebuild -scheme Harness -destination 'generic/platform=iOS Simulator' ARCHS=arm64 -derivedDataPath dd build 2>&1 | grep -E "error:|BUILD " | sort -u
           APP=$(find dd/Build/Products -name Harness.app | head -1)
@@ -24,7 +24,7 @@ jobs:
           sleep 3
           xcrun simctl launch --console-pty $UD test.harness.Harness > out/log.txt 2>&1 & 
           for i in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 0.7; xcrun simctl io $UD screenshot out/s$i.png >/dev/null 2>&1; done
-          sleep 6; kill -INT $V; wait $V || true
+          sleep 6; kill -INT $V; (sleep 10; kill -9 $V 2>/dev/null) & wait $V || true; pkill -f console-pty || true
           grep QA out/log.txt | head -40
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()

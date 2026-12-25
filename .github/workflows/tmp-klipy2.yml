@@ -1,0 +1,124 @@
+name: tmp-klipy2
+on: { push: { branches: [tmp/klipy-ci2] } }
+permissions: { contents: read }
+concurrency: { group: tmp-klipy2, cancel-in-progress: true }
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          # The action's default is "tools platform-tools". The runner's cmdline-tools 16.0 repo no
+          # longer carries the long-deprecated `tools` package, so sdkmanager exits 1 and EVERY
+          # build died here (2026-09-21: every rc tag and every android-touching main push). The
+          # step below installs what the build actually needs.
+          packages: platform-tools
+
+      - name: Install NDK + platform + build-tools
+        run: |
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.1.12297006"
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.1.12297006" >> "$GITHUB_ENV"
+
+      - name: Rust toolchain (Android targets)
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: 1.100.1
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: core
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --version 4.1.2 --locked
+
+      - name: Build Rust core (.so per ABI) + UniFFI Kotlin bindings
+        env:
+          ABIS: "x86_64"
+        run: ./android/build-rust.sh
+
+
+      - name: Unit tests and debug APKs
+        working-directory: android
+        env: { KLIPY_APP_KEY: ci-compile-only }
+        shell: bash
+        run: |
+          set -o pipefail
+          ./gradlew testDebugUnitTest assembleDebug assembleDebugAndroidTest --continue 2>&1 | grep -E "^e: |FAILED|BUILD|tests completed" | head -60
+      - name: The card on an emulator
+        working-directory: android
+        shell: bash
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules; sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+          IMG="system-images;android-34;google_apis;x86_64"; export ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME"
+          yes | sdkmanager --install "emulator" "$IMG" >/dev/null; echo no | avdmanager create avd -n t -k "$IMG" -d pixel_6
+          "$ANDROID_SDK_ROOT/emulator/emulator" -avd t -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect >/dev/null 2>&1 &
+          adb wait-for-device; for i in $(seq 120); do [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break; sleep 3; done
+          for f in $(find app/build/outputs/apk -name "*.apk"); do adb install -r -t "$f"; done
+          PKG=$(adb shell pm list instrumentation | grep -i haven | sed 's/instrumentation:\([^ ]*\) .*/\1/' | head -1 | tr -d '\r'); echo "$PKG"
+          adb shell am instrument -w -e class com.blaineam.haven.KlipyCardInstrumentedTest "$PKG" | tail -40 | tee out.txt; grep -q "^OK" out.txt
+  logic:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - run: brew install xcodegen; cd apple; mkdir -p Generated; [ -f Generated/haven_ffi.swift ] || echo "//" > Generated/haven_ffi.swift; xcodegen generate
+      - working-directory: apple
+        shell: bash
+        run: set -o pipefail; xcodebuild test -scheme HavenLogicTests -destination 'platform=macOS,arch=arm64' CODE_SIGNING_ALLOWED=NO 2>&1 | grep -E "error:|failed|Executed|TEST " | tail -30
+  apple:
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - run: best="$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"; sudo xcode-select -s "$best/Contents/Developer"; brew install xcodegen
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with: { toolchain: 1.100.1 }
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with: { workspaces: core, cache-on-failure: true, shared-key: klipy2 }
+      - shell: bash
+        run: |
+          set -o pipefail
+          export RUSTUP="$(command -v rustup)"; export CARGO="$(rustup which cargo)" RUSTC="$(rustup which rustc)"
+          mkdir -p "$HOME/.cargo/bin"
+          bash apple/build-rust-xcframework.sh 2>&1 | tail -20
+          cd apple && xcodegen generate
+      - name: iPhone UI tests
+        working-directory: apple
+        shell: bash
+        run: |
+          set -o pipefail
+          UD=$(xcrun simctl list devices available -j | python3 -c 'import json,sys;d=json.load(sys.stdin)["devices"];r=sorted(k for k in d if "iOS" in k)[-1];print([x["udid"] for x in d[r] if "iPhone" in x["name"] and "Pro" in x["name"]][0])')
+          xcodebuild test -scheme Haven -destination "id=$UD" ARCHS=arm64 -derivedDataPath "$RUNNER_TEMP/dd" -resultBundlePath "$RUNNER_TEMP/ui.xcresult" CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= -only-testing:HavenUITests/KlipyUITests -only-testing:HavenUITests/FeedUITests/testReactFromPickerAndSeeWhoReacted 2>&1 | grep -E "error:|Test Case.*(passed|failed|skipped)|Executed|BUILD |TEST " | sort -u | tail -80
+      - name: Pictures
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/att"; xcrun xcresulttool export attachments --path "$RUNNER_TEMP/ui.xcresult" --output-path "$RUNNER_TEMP/att" || exit 0
+          cd "$RUNNER_TEMP/att"; python3 - <<'P'
+          import json,base64,subprocess,textwrap
+          for t in json.load(open("manifest.json")):
+              for a in t["attachments"]:
+                  n=a.get("suggestedHumanReadableName","")
+                  if n.startswith("klipy-") or t.get("testIdentifier","").startswith("Klipy") and n.lower().endswith(("png","jpg")) and a.get("isAssociatedWithFailure"):
+                      subprocess.run(["sips","-Z","1100","-s","format","jpeg",a["exportedFileName"],"--out","x.jpg"],capture_output=True)
+                      print("B64",n.replace(" ","_")); print("\n".join(textwrap.wrap(base64.b64encode(open("x.jpg","rb").read()).decode(),200))); print("END")
+          P
+      - name: Mac tests compile
+        if: always()
+        working-directory: apple
+        shell: bash
+        run: |
+          xcodebuild build-for-testing -scheme HavenMacUnitTests -destination 'platform=macOS,arch=arm64' ARCHS=arm64 -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= 2>&1 | grep -E "error:|BUILD " | sort -u | head -40

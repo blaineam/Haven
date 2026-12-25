@@ -530,7 +530,8 @@ final class MediaStore: ObservableObject {
     /// mark evicted (keyed by on-disk stem → last-known size). `nonisolated static` — runs off-main.
     nonisolated static func performLimitSweep(maxDays: Int, maxGB: Int,
                                               pinnedStems: Set<String>, inUse: Set<String>,
-                                              graceSeconds: TimeInterval = 48 * 3600) -> (bytes: Int64, files: Int, evict: [String: Int64]) {
+                                              graceSeconds: TimeInterval = 48 * 3600,
+                                              keepUnreferenced: Bool = false) -> (bytes: Int64, files: Int, evict: [String: Int64]) {
         guard maxDays > 0 || maxGB > 0 else { return (0, 0, [:]) }
         let fm = FileManager.default
         guard let items = try? fm.contentsOfDirectory(
@@ -551,6 +552,9 @@ final class MediaStore: ObservableObject {
             let mtime = vals?.contentModificationDate ?? Date()
             if pinnedStems.contains(stem) { pinnedBytes += bytes; continue }   // device-pinned: never evict
             if mtime > freshCutoff { continue }                               // too fresh to judge
+            // History missing: what no post names may be a missing post's only copy. The caps go on
+            // working on media a post names, which can be downloaded again.
+            if keepUnreferenced, storedStems(for: stem).isDisjoint(with: inUse) { continue }
             cands.append(Cand(url: url, stem: stem, bytes: bytes, mtime: mtime))
         }
         var freed: Int64 = 0, files = 0
@@ -626,13 +630,23 @@ final class MediaStore: ObservableObject {
         return freed
     }
 
+    /// How many media files the store holds, scratch excluded. Directory names only, no stat.
+    nonisolated static func storedFileCount() -> Int {
+        ((try? FileManager.default.contentsOfDirectory(atPath: storageDir.path)) ?? [])
+            .reduce(0) { $0 + (MediaSweepGuard.isScratch($1) ? 0 : 1) }
+    }
+
     /// Delete every file whose stem no live event references (the caller passes the in-use stem set
     /// built from every circle's feed + comments + scheduled posts). A GRACE window skips anything
     /// modified recently: media staged in a composer but not yet posted, an in-flight `incoming_*.part`
     /// reassembly, and a `mint_*` scratch mid-produce all have fresh mtimes and no referencing event
     /// yet — age, not referencedness, is what makes those safe to judge. Static + nonisolated so the
     /// walk runs off the main actor; the caller clears the in-memory caches afterwards.
-    nonisolated static func performOrphanSweep(inUse: Set<String>, graceSeconds: TimeInterval = 48 * 3600) -> (bytes: Int64, files: Int) {
+    ///
+    /// `unasked`: nobody pressed anything (the weekly sweep). Then `MediaSweepGuard` decides what may go:
+    /// nothing but scratch while this device's history is missing, or when most of the library would go.
+    nonisolated static func performOrphanSweep(inUse: Set<String>, graceSeconds: TimeInterval = 48 * 3600,
+                                               unasked: Bool = false, historyMissing: Bool = false) -> (bytes: Int64, files: Int) {
         let fm = FileManager.default
         guard let items = try? fm.contentsOfDirectory(
             at: storageDir,
@@ -646,18 +660,32 @@ final class MediaStore: ObservableObject {
         var bytes: Int64 = 0
         var files = 0
         var skippedFresh = 0
+        var stored = 0
+        // Past the grace window with no referencing event anywhere: an orphan. This also retires
+        // stale mint_/incoming_ scratch a crash left behind (their stems are never in a feed).
+        // Collected first, deleted second: how MANY there are is part of whether any may go.
+        var orphans: [String: (url: URL, size: Int64)] = [:]
         for url in items {
             let vals = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey, .isDirectoryKey])
             if vals?.isDirectory == true { continue }
+            let name = url.lastPathComponent
+            if !MediaSweepGuard.isScratch(name) { stored += 1 }
             if let m = vals?.contentModificationDate, m > cutoff { skippedFresh += 1; continue }   // too fresh to judge
-            let stem = url.deletingPathExtension().lastPathComponent
-            if inUse.contains(stem) { continue }
-            // Past the grace window with no referencing event anywhere: an orphan. This also retires
-            // stale mint_/incoming_ scratch a crash left behind (their stems are never in a feed).
-            bytes += Int64(vals?.fileSize ?? 0)
+            if inUse.contains(url.deletingPathExtension().lastPathComponent) { continue }
+            orphans[name] = (url, Int64(vals?.fileSize ?? 0))
+        }
+        let going = MediaSweepGuard.deletable(orphans: Array(orphans.keys), stored: stored,
+                                              unasked: unasked, historyMissing: historyMissing)
+        if going.count < orphans.count {
+            HavenLog.sync("media GC: kept \(orphans.count - going.count) of \(stored) that no post names "
+                + (historyMissing ? "(this device's history is missing)" : "(too many at once to be housekeeping)"))
+        }
+        for name in going {
+            guard let o = orphans[name] else { continue }
+            bytes += o.size
             files += 1
-            HeldMediaIndex.shared.remove(url.lastPathComponent)
-            try? fm.removeItem(at: url)
+            HeldMediaIndex.shared.remove(name)
+            try? fm.removeItem(at: o.url)
         }
         // SAY WHY A SWEEP FOUND NOTHING. A zero result was indistinguishable from a sweep that never
         // looked, which is exactly how a 48h grace hid gigabytes of orphans behind "Nothing to clean

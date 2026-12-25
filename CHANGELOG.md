@@ -18,6 +18,16 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - Dependencies (core and desktop, both lockfiles together): iroh, iroh-relay, iroh-base, iroh-dns and the noq QUIC crates 1.5.0 to 1.6.0, `rustls` 0.23.49, `rcgen` 0.14.12, `rand` 0.10.5, `tokio-rustls-acme` 0.11.0. iroh 1.7 is held back: its QUIC engine needs `ml-kem` 0.3, and Haven's post-quantum key exchange is still on `ml-kem` 0.2. Third-party notices regenerated. No app, store or version change.
 
 ### Fixed
+- **iPhone, iPad and Mac: photos and videos are never cleared away while posts are missing.** Installing an older App Store version over a
+  newer one left a phone with no posts (the old version can't read the sealed history, starts empty and saves over it), and every stored
+  photo and video then counted as unused. The weekly cleanup deletes unused media without asking.
+  - A launch that finds the history missing or set aside beside stored media stops every deletion nobody asked for: the weekly cleanup, the
+    clean-up after expired posts, and the age and size limits for media no post names. That lasts until the person cleans up themselves, and
+    Settings first says that posts may be missing.
+  - Whatever the reason, a cleanup nobody asked for never takes more than a quarter of the library.
+- **iPhone, iPad and Mac: a device that lost its history no longer tells the account's other devices that its circles were removed.** It held
+  only the default circle that the launch had just made, and published every other circle as gone, and its own empty copy of the default
+  circle as the newest. Only circles and contacts the person deleted are published as removed now.
 - **iPhone, iPad and Mac: a new friend's posts no longer fill the memory or rewrite the whole history again and again.** Found in the code
   from a disk-writes report (1.1 GB written in 55 minutes, memory over 1 GB); that this is what closed the app is likely, not proven.
   - *Opening a video from a relay held it about four times over*: sealed, parsed, opened, and copied between Swift and the core. Large media

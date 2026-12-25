@@ -146,18 +146,21 @@ class HavenNetHeldPostTest {
     // ---- the alert waits for the content ----------------------------------------------------------------
 
     @Test fun a_reaction_wakes_nobody_until_it_is_in_the_mailbox_and_the_banner_says_where() {
-        env.social.sealCall = { _, _, d -> d }
+        env.social.sealNotification = { _, d -> d }
         val key = HavenKeys.mailboxKey("default", envelope)
         env.relay.putStatus[key] = 500
         HavenNet.react("default", "post-9", "\u2764")
         until { env.relay.hits.any { it.method == "PUT" && it.path.contains(key.substringAfterLast('/')) } }
-        Thread.sleep(500)
-        assertTrue("the relay does not have it: no alert", pushesTo(peer).isEmpty())
+        val refused = env.relay.hits.size
         // The relay takes it on the next try (the retry timer is 5 s; the door is parked, so forgive it).
         env.relay.putStatus.clear()
         (NetEnv.field("httpUrlBad").get(HavenNet) as MutableMap<*, *>).clear()
         (NetEnv.field("relayHealth").get(HavenNet) as MutableMap<*, *>).clear()
         until { pushesTo(peer).isNotEmpty() }
+        val hits = env.relay.hits.toList()
+        val stored = hits.indices.first { it >= refused && hits[it].method == "PUT" && hits[it].path.contains(key.substringAfterLast('/')) }
+        val alert = hits.indexOfFirst { it.path == "/notify" && JSONObject(String(it.body)).optString("nodeId") == peer }
+        assertTrue("the alert left after the relay took the reaction", alert > stored)
         assertTrue(landed(envelope))
         val banner = JSONObject(String(java.util.Base64.getDecoder().decode(pushesTo(peer).single().getString("ciphertext"))))
         assertEquals("react", banner.getString("k"))
@@ -167,7 +170,7 @@ class HavenNetHeldPostTest {
 
     @Test fun an_event_no_relay_ever_takes_still_alerts_once_the_wait_is_spent() {
         AlertHold.holdMs = 1_500
-        env.social.sealCall = { _, _, d -> d }
+        env.social.sealNotification = { _, d -> d }
         env.relay.putStatus[HavenKeys.mailboxKey("default", envelope)] = 500
         val t0 = System.currentTimeMillis()
         HavenNet.react("default", "post-9", "\u2764")

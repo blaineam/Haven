@@ -117,6 +117,10 @@ class FakeSocial : HavenSocial(NoHandle) {
     var openCall: ((UByte, ByteArray) -> SignedCallFrame?)? = null
     var sealCall: ((String, UByte, ByteArray) -> ByteArray)? = null
     val sealedCalls = java.util.concurrent.CopyOnWriteArrayList<Triple<String, UByte, ByteArray>>()
+    /** Seals a push banner to its recipient; unscripted = it cannot be sealed. */
+    var sealNotification: ((String, ByteArray) -> ByteArray)? = null
+    override fun `sealSignedNotification`(`recipientNodeHex`: String, `data`: ByteArray): ByteArray =
+        sealNotification?.invoke(recipientNodeHex, data) ?: super.`sealSignedNotification`(recipientNodeHex, data)
 
     /** Opens a sealed media blob (the engine's `open_circle_media`); unscripted = it cannot be opened. */
     var openMedia: ((String, ByteArray) -> ByteArray?)? = null

@@ -1,5 +1,9 @@
 import SwiftUI
 import Security
+#if DEBUG
+import ImageIO
+import UniformTypeIdentifiers
+#endif
 
 // Klipy GIFs (docs/KLIPY-GIFS.md). Opt-in, tap to load: a Klipy GIF is a plain link in message text, and
 // nothing contacts Klipy until the person accepts a one-time consent and then taps. Haven never relays,
@@ -17,6 +21,9 @@ final class KlipyStore: ObservableObject {
     /// Klipy app key: build setting `HAVEN_KLIPY_APP_KEY` -> Info.plist `HavenKlipyAppKey`. Empty means no search UI.
     /// Receiving Klipy cards never needs it.
     nonisolated static var appKey: String? {
+        #if DEBUG
+        if KlipyFixture.isOn { return "ui-test-fixture" }
+        #endif
         guard let k = Bundle.main.object(forInfoDictionaryKey: "HavenKlipyAppKey") as? String,
               !k.isEmpty, !k.contains("$("), k.range(of: "^[A-Za-z0-9_-]{8,128}$", options: .regularExpression) != nil else { return nil }
         return k
@@ -95,6 +102,9 @@ enum KlipyNet {
 
     /// The GIF's bytes for a link that passed `KlipyLink.parse`; in memory only.
     static func gif(_ link: KlipyLink.Parsed) async throws -> Data {
+        #if DEBUG
+        if KlipyFixture.isOn { return KlipyFixture.gif(link) }
+        #endif
         var req = URLRequest(url: link.url); req.httpMethod = "GET"
         let (data, resp) = try await session.data(for: req)
         guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else { throw Failure.badResponse }
@@ -104,6 +114,9 @@ enum KlipyNet {
 
     /// Trending (empty query) or search, one page of 24. No customer id, no locale, no share trigger.
     static func page(query: String, page: Int) async throws -> KlipyResponse.Page {
+        #if DEBUG
+        if KlipyFixture.isOn { return KlipyFixture.page() }
+        #endif
         guard let key = KlipyStore.appKey else { throw Failure.notAllowed }
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         var c = URLComponents()
@@ -119,6 +132,46 @@ enum KlipyNet {
         return p
     }
 }
+
+#if DEBUG
+/// UI tests only (`HAVEN_KLIPY_FIXTURE=1` in UI-test mode): results and GIFs made on the device, so the whole
+/// search, pick and send path runs with no Klipy key and no network. Never compiled into a release.
+enum KlipyFixture {
+    static var isOn: Bool { UITestMode.isOn && ProcessInfo.processInfo.environment["HAVEN_KLIPY_FIXTURE"] == "1" }
+
+    /// Widths from a tall sliver to a banner: the wide ones are what used to cover their neighbours.
+    private static let widths = [120, 300, 90, 480, 160, 640, 120, 200, 360]
+
+    static func page() -> KlipyResponse.Page {
+        let items = widths.enumerated().compactMap { i, w -> KlipyItem? in
+            guard let url = URL(string: "https://static.klipy.com/ii/qa/fixture\(i).gif"),
+                  let send = KlipyLink.message(url: url.absoluteString, width: w, height: 120) else { return nil }
+            return KlipyItem(id: "fixture\(i)", title: "Fixture \(i)", thumb: url, send: send)
+        }
+        return KlipyResponse.Page(items: items, hasNext: false)
+    }
+
+    static func gif(_ link: KlipyLink.Parsed) -> Data {
+        let i = Int(link.url.lastPathComponent.filter(\.isNumber)) ?? 0
+        let w = widths[i % widths.count], h = 120, frames = 8
+        let out = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(out, UTType.gif.identifier as CFString, frames, nil) else { return Data() }
+        for f in 0..<frames {
+            guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { continue }
+            c.setFillColor(CGColor(red: CGFloat(i * 53 % 255) / 255, green: 0.45, blue: CGFloat(255 - i * 37 % 255) / 255, alpha: 1))
+            c.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            c.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+            c.fillEllipse(in: CGRect(x: (w - 40) * f / frames, y: 40, width: 40, height: 40))
+            if let img = c.makeImage() {
+                CGImageDestinationAddImage(dest, img, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: 0.1]] as CFDictionary)
+            }
+        }
+        CGImageDestinationFinalize(dest)
+        return out as Data
+    }
+}
+#endif
 
 // MARK: - The card (what a received link looks like)
 

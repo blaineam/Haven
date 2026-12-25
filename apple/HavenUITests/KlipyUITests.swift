@@ -51,6 +51,66 @@ final class KlipyUITests: HavenUITestCase {
         XCTAssertEqual(toggle.value as? String, "0", "off until the person accepts")
     }
 
+    private let fixture = ["HAVEN_KLIPY": "accepted", "HAVEN_KLIPY_FIXTURE": "1"]
+
+    private func openSearch(_ app: XCUIApplication, menu: String) {
+        element(app, menu).tap()
+        let item = app.buttons["attach.klipy"].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 10), "the attach menu offers the GIF search")
+        item.tap()
+        XCTAssertTrue(element(app, "klipy.search").waitForExistence(timeout: 10))
+        XCTAssertEqual(app.textFields["klipy.search"].placeholderValue, "Search KLIPY", "Klipy's required attribution")
+        XCTAssertTrue(app.staticTexts["Powered by KLIPY"].exists)
+    }
+
+    /// Every result can be picked, the ones beside a very wide GIF too; the pick is sent, and a half-typed message stays.
+    func testPickInAMessageIsSentAndKeepsTheDraft() {
+        let app = launch(tab: "messages", env: fixture)
+        XCTAssertTrue(text(app, containing: "Theo").waitForExistence(timeout: 40))
+        text(app, containing: "Theo").tap()
+        let field = app.textFields["dmComposeField"]
+        type("half a thought", into: field)
+        openSearch(app, menu: "dmAttach")
+        let results = app.buttons.matching(identifier: "klipy.result")
+        XCTAssertTrue(results.element(boundBy: 4).waitForExistence(timeout: 20))
+        let grid = (0..<6).map { results.element(boundBy: $0).frame }
+        for (a, b) in zip(grid, grid.dropFirst()) { XCTAssertTrue(a.intersection(b).isEmpty, "cells never overlap: \(a) \(b)") }
+        sleep(2)
+        let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "klipy-search"; shot.lifetime = .keepAlways; add(shot)
+        results.element(boundBy: 4).tap()
+        let card = element(app, "klipy.card")
+        XCTAssertTrue(card.waitForExistence(timeout: 20), "the pick is sent at once, as a tap-to-load card")
+        XCTAssertEqual(field.value as? String, "half a thought", "what was typed is still there, with no link in it")
+        card.tap()
+        XCTAssertTrue(element(app, "klipy.gif").waitForExistence(timeout: 20))
+        let sent = XCTAttachment(screenshot: app.screenshot()); sent.name = "klipy-sent"; sent.lifetime = .keepAlways; add(sent)
+    }
+
+    /// In the post composer a pick waits as a tile: it can be taken back, and nothing is posted before Post.
+    func testPickInThePostComposerWaitsForPost() {
+        let app = launch(env: fixture)
+        XCTAssertTrue(element(app, "composeField").waitForExistence(timeout: 40))
+        for keep in [false, true] {
+            openSearch(app, menu: "attachMenu")
+            let result = app.buttons.matching(identifier: "klipy.result").firstMatch
+            XCTAssertTrue(result.waitForExistence(timeout: 20)); result.tap()
+            let remove = app.buttons["klipy.unstage"].firstMatch
+            XCTAssertTrue(remove.waitForExistence(timeout: 10), "the pick waits above the composer")
+            XCTAssertFalse(element(app, "klipy.card").exists, "nothing is posted by picking")
+            if keep { element(app, "composeSend").tap() } else { remove.tap() }
+            XCTAssertTrue(wait(remove, until: "exists == false", timeout: 10))
+        }
+        XCTAssertTrue(element(app, "klipy.card").waitForExistence(timeout: 20), "Post posts the GIF")
+    }
+
+    /// With the switch on, Settings says where to pick a GIF.
+    func testSettingsSaysWhereToPick() {
+        let app = launch(tab: "you", env: fixture)
+        let gear = element(app, "settingsButton")
+        XCTAssertTrue(gear.waitForExistence(timeout: 40)); gear.tap()
+        XCTAssertTrue(scroll(app, to: text(app, containing: "open the attach menu"), max: 14))
+    }
+
     /// LIVE (needs a build made with HAVEN_KLIPY_APP_KEY and a network): search, pick, the sent link becomes a card, a tap loads the GIF.
     func testLiveSearchPickAndLoad() throws {
         let app = launch(tab: "messages", env: ["HAVEN_KLIPY": "accepted"])

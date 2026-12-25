@@ -57,10 +57,13 @@ enum EmojiCatalog {
     static let lockedGlyphs: Set<String> = Set(groups.filter { !PlusTier.freeEmojiGroups.contains($0.name) }.flatMap { $0.items.map(\.glyph) })
 
     /// Whether this device can draw an emoji it was given (a friend's reaction, one you used on another system). Only
-    /// the blocks still being filled are asked about; everything older every supported system draws.
+    /// code points from the blocks still being filled are asked about, one by one: everything older every supported
+    /// system draws, and a sequence of known ones never shows the box (at worst it is drawn as its parts).
     static func canShow(_ s: String) -> Bool {
-        let recent = s.unicodeScalars.contains { (0x1FA70...0x1FAFF).contains($0.value) || (0x1F6D5...0x1F6DF).contains($0.value) || (0x1F900...0x1F9FF).contains($0.value) }
-        return !recent || EmojiDrawProbe.canDraw(s)
+        s.unicodeScalars.allSatisfy { u in
+            let recent = (0x1FA70...0x1FAFF).contains(u.value) || (0x1F6D5...0x1F6DF).contains(u.value) || (0x1F900...0x1F9FF).contains(u.value)
+            return !recent || EmojiDrawProbe.canDraw(String(u))
+        }
     }
 
     /// `s` for a line of text: an emoji this device cannot draw is its name.

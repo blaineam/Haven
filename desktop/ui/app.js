@@ -5324,8 +5324,9 @@ const EmojiProbe = {
     this.cache.set(s, ok); return ok;
   },
   /** Whether an emoji that did not come from the catalog (a friend's reaction, one used on another system) can be
-   *  shown. Only scalars from the blocks still being filled are probed; everything older is drawn everywhere. */
-  canShow(s) { return !/[\u{1FA70}-\u{1FAFF}\u{1F6D5}-\u{1F6DF}\u{1F900}-\u{1F9FF}]/u.test(s) || this.canDraw(s); },
+   *  shown. Only scalars from the blocks still being filled are probed, one by one: everything older is drawn
+   *  everywhere, and a sequence of known ones never shows the box (at worst it is drawn as its parts). */
+  canShow(s) { return (s.match(/[\u{1FA70}-\u{1FAFF}\u{1F6D5}-\u{1F6DF}\u{1F900}-\u{1F9FF}]/gu) || []).every((c) => this.canDraw(c)); },
 };
 const IS_WINDOWS = /Windows/i.test(navigator.userAgent || "");
 let emojiCatalogPromise = null;

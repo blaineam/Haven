@@ -170,11 +170,11 @@ final class CustomEmojiTests: XCTestCase {
     /// box, and what is not assigned to anything is refused.
     func testOfferedEmojiAreAllDrawable() throws {
         for s in ["\u{1FFFE}", "\u{1FAFF}", "\u{1FAFD}", "\u{1FAFE}"] { XCTAssertFalse(EmojiDrawProbe.canDraw(s), "nothing is assigned here") }
-        for s in ["😀", "❤️", "👍🏽", "👨‍👩‍👧‍👦", "🇫🇷", "1️⃣"] { XCTAssertTrue(EmojiCatalog.canShow(s), s) }
+        for s in ["😀", "❤️", "👍🏽", "👨‍👩‍👧‍👦", "🇫🇷", "1️⃣", "👩🏻‍🤝‍👩🏿"] { XCTAssertTrue(EmojiCatalog.canShow(s), s) }
         let box = try XCTUnwrap(EmojiDrawProbe.glyph("\u{1FAFD}"))
         for item in EmojiCatalog.groups.flatMap(\.items) {
             for g in [item.glyph] + item.variants {
-                let drawn = try XCTUnwrap(EmojiDrawProbe.glyph(g), "\(item.name) is one glyph")
+                guard let drawn = EmojiDrawProbe.glyph(g) else { continue }   // drawn from several glyphs (a mixed couple): not the box
                 XCTAssertFalse(drawn.font == box.font && drawn.id == box.id, "\(item.name) would show as a box")
             }
         }

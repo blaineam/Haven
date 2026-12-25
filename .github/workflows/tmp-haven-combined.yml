@@ -1,0 +1,93 @@
+name: tmp-haven-combined
+on:
+  push: { branches: [tmp/haven-combined-ci] }
+permissions: { contents: read }
+concurrency: { group: tmp-haven-combined, cancel-in-progress: true }
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with: { toolchain: 1.100.1 }
+      - shell: bash
+        working-directory: core
+        run: set -o pipefail; cargo test -p haven-net -p haven-client 2>&1 | grep -E "^test result|FAILED|failed|panicked|error" | head -60
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with: { distribution: temurin, java-version: "17" }
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+        with: { packages: platform-tools }
+      - run: |
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.1.12297006" >/dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.1.12297006" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with: { toolchain: 1.100.1, targets: x86_64-linux-android }
+      - run: cargo install cargo-ndk --version 4.1.2 --locked
+      - run: ./android/build-rust.sh
+        env: { ABIS: x86_64 }
+      - name: Unit tests
+        working-directory: android
+        shell: bash
+        run: |
+          set -o pipefail
+          ./gradlew tasks --all 2>/dev/null | grep -i "unittest" | head -20 || true
+          ./gradlew testDebugUnitTest --continue 2>&1 | tail -5; true
+      - if: always()
+        shell: bash
+        run: |
+          python3 - <<'P'
+          import glob, xml.etree.ElementTree as E
+          t=f=0
+          for p in glob.glob('android/app/build/test-results/**/*.xml', recursive=True):
+              r=E.parse(p).getroot(); t+=int(r.get('tests')); n=int(r.get('failures'))+int(r.get('errors')); f+=n
+              if n or 'HeavyWork' in p or 'RelayHttp' in p: print(r.get('name'), r.get('tests'), 'failed', n)
+              for c in r.iter('testcase'):
+                  for x in list(c.findall('failure'))+list(c.findall('error')): print('  ', c.get('name'), (x.text or '')[:700])
+          print('TOTAL', t, 'FAILED', f)
+          P
+  apple:
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - run: best="$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"; sudo xcode-select -s "$best/Contents/Developer"; Scripts/install-xcodegen.sh | tail -1 >> "$GITHUB_PATH"
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with: { toolchain: 1.100.1 }
+      - shell: bash
+        run: |
+          set -o pipefail
+          export RUSTUP="$(command -v rustup)"; export CARGO="$(rustup which cargo)" RUSTC="$(rustup which rustc)"
+          mkdir -p "$HOME/.cargo/bin"
+          bash apple/build-rust-xcframework.sh 2>&1 | tail -20
+      - working-directory: apple
+        run: xcodegen generate
+      - name: Logic tests
+        if: always()
+        working-directory: apple
+        shell: bash
+        run: |
+          set -o pipefail
+          xcodebuild test -scheme HavenLogicTests -destination 'platform=macOS' -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO 2>&1 | grep -E "error:|failed|Executed|TEST " | sort -u | head -60
+      - name: iPhone app + extension
+        if: always()
+        working-directory: apple
+        shell: bash
+        run: |
+          set -o pipefail
+          xcodebuild -scheme Haven -configuration Debug -destination 'generic/platform=iOS Simulator' ARCHS=arm64 -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error:|BUILD |(FeedStore|HeavyWorkPolicy|NearbyTransport).swift.*warning" | sort -u | head -40
+      - name: Mac hosted unit tests
+        if: always()
+        working-directory: apple
+        shell: bash
+        run: |
+          set -o pipefail
+          xcodebuild test -scheme HavenMacUnitTests -destination 'platform=macOS' ARCHS=arm64 -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO 2>&1 | grep -E "error:|failed|Executed|TEST |CustomEmoji|AlertHold|PushWake" | sort -u | head -90

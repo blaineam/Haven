@@ -25,6 +25,13 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
     clean-up after expired posts, and the age and size limits for media no post names. That lasts until the person cleans up themselves, and
     Settings first says that posts may be missing.
   - Whatever the reason, a cleanup nobody asked for never takes more than a quarter of the library.
+- **iPhone, iPad and Mac: installing an older version no longer costs the posts, and lost posts are reloaded without asking.**
+  - The history is kept under a second name that older versions don't touch (a clone: no extra writing, and no space while the two match). When
+    the main file was overwritten or is gone, the next launch goes on from the second one. It is held to the same checks as the main file.
+  - A launch that finds the history missing takes in what an unfinished save left on the device, then reads every circle's relays and asks
+    the account's other devices, until each relay has answered. It only downloads and merges.
+  - Deleting the app and installing it again kept the account but no relay address, so there was nowhere to ask. The addresses' public ids now
+    stay in the Keychain beside the account, on this device only; a factory reset removes them.
 - **iPhone, iPad and Mac: a device that lost its history no longer tells the account's other devices that its circles were removed.** It held
   only the default circle that the launch had just made, and published every other circle as gone, and its own empty copy of the default
   circle as the newest. Only circles and contacts the person deleted are published as removed now.

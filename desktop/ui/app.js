@@ -5020,7 +5020,8 @@ const KlipyGif = {
     this.live.delete(box);
     box._klipy = link;
     const auto = this.automatic();
-    box.replaceChildren(el("button", { class: "klipy-card", type: "button", style: "--ar:" + HavenKlipy.aspect(link),
+    // A banner is too low for the icon and the words.
+    box.replaceChildren(el("button", { class: "klipy-card" + (link.w > 2.4 * link.h ? " wide" : ""), type: "button", style: "--ar:" + HavenKlipy.aspect(link),
       "aria-label": t("klipy_card_label") + (auto ? "" : " — " + t("klipy_card_tap")), onclick: () => this.tap(box, link) },
       icon("play.rectangle"),
       el("span", { class: "klipy-label" }, t("klipy_card_label")),

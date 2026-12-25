@@ -2669,7 +2669,7 @@ fun PostCard(
             // own, so stripping it would lose it. A post that was only a link becomes just its card.
             val klipyCard = remember(item.body) { com.blaineam.haven.core.KlipyLink.parse(item.body) }
             if (klipyCard != null) {
-                // A post that is exactly one Klipy link: the tap-to-load card, never a link-preview fetch.
+                // A post that is exactly one Klipy link: the Klipy card, never a link-preview fetch.
                 KlipyCard(klipyCard)
             } else {
                 val shown = remember(item.body) { bodyWithoutPreviewedUrl(item.body) }

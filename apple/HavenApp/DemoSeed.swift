@@ -117,6 +117,13 @@ enum DemoSeeder {
 
         await feed.reloadCircles()
         feed.refresh()
+        #if DEBUG
+        if KlipyFixture.seeds, let gif = KlipyLink.parse(KlipyFixture.link(0)).map(KlipyFixture.gif) {
+            _ = await feed.addCustomEmoji(circleId: "default", name: "charm", imageData: gif, autoFit: false)
+            let token = CustomEmojiStore.shared.circleSet("default").first { $0.name == "charm" }?.token
+            for e in [KlipyFixture.undrawable, ":gone#00000000:", token].compactMap({ $0 }) { for _ in 0..<5 { EmojiStore.shared.record(e) } }
+        }
+        #endif
         feed.demoPersist()
     }
 
@@ -221,6 +228,14 @@ enum DemoSeedEngine {
         comment(main, valid: valid, target: p4, by: 0, body: "the FLOOF 😭🐾", at: mins(24))
 
         react(main, valid: valid, targets: p5, emoji: "🤤", by: [0, 2])
+        #if DEBUG
+        if KlipyFixture.seeds {
+            _ = friendPost(main, valid: valid, by: 0, body: KlipyFixture.link(3), at: mins(3))
+            let mine = myPost(main, body: KlipyFixture.link(1), media: [], at: mins(2))
+            react(main, valid: valid, targets: mine, emoji: KlipyFixture.undrawable, by: [1])
+            comment(main, valid: valid, target: mine, by: 2, body: KlipyFixture.link(5), at: mins(1))
+        }
+        #endif
 
         // ── A second circle, so the switcher is populated ───────────────────────────
         let crew = "demo-weekend-crew"
@@ -251,11 +266,17 @@ enum DemoSeedEngine {
             (false, "you're the best. coffee after?", mins(295), nil),
             (true,  "always ☕️", mins(292), track("Slow Morning", "Wax & Wane")),
         ]) }
-        if valid.count >= 2 { seedDM(main: main, mainHex: mainHex, friend: valid[1], lines: [
-            (false, "trail conditions look perfect for sunday", mins(500), nil),
-            (true,  "sending the gpx now 🗺️", mins(496), nil),
-            (false, "🙌", mins(495), nil),
-        ]) }
+        if valid.count >= 2 {
+            var lines: [(mine: Bool, body: String, mins: Int, music: TrackRefFfi?)] = [
+                (false, "trail conditions look perfect for sunday", mins(500), nil),
+                (true,  "sending the gpx now 🗺️", mins(496), nil),
+                (false, "🙌", mins(495), nil),
+            ]
+            #if DEBUG
+            if KlipyFixture.seeds { lines += [(false, KlipyFixture.link(5), mins(4), nil), (true, KlipyFixture.link(2), mins(3), nil), (false, KlipyFixture.link(4), mins(2), nil)] }
+            #endif
+            seedDM(main: main, mainHex: mainHex, friend: valid[1], lines: lines)
+        }
         return valid
     }
 

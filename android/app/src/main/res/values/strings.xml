@@ -1039,7 +1039,7 @@
     <string name="plus_title">Haven Plus</string>
     <!-- Klipy GIFs (docs/KLIPY-GIFS.md, docs/klipy-gifs.json): optional, tap to load -->
     <string name="klipy_consent_title">Load GIFs from Klipy?</string>
-    <string name="klipy_consent_body">Klipy GIFs load from Klipy, not through Haven. Klipy can see your IP address and which GIFs you search for and view. Haven keeps no record of this. You can turn this off any time in Settings.</string>
+    <string name="klipy_consent_body">Klipy GIFs load from Klipy, not through Haven, as they come on screen (or when you tap them, if Play GIFs in Settings is not on Automatically). Klipy can see your IP address and which GIFs you search for and view. Haven keeps no record of this. You can turn this off any time in Settings.</string>
     <string name="klipy_consent_accept">Accept and continue</string>
     <string name="klipy_consent_decline">Not now</string>
     <string name="klipy_card_label">GIF from Klipy</string>
@@ -1047,7 +1047,7 @@
     <string name="klipy_load_failed">Couldn’t load this GIF</string>
     <string name="klipy_picker_button">GIF search (Klipy)</string>
     <string name="klipy_settings_toggle">Klipy GIFs</string>
-    <string name="klipy_settings_footer">Search and load GIFs from Klipy. Klipy sees your IP address and what you search for and view; Haven does not. GIFs only load when you tap them.</string>
+    <string name="klipy_settings_footer">Search and load GIFs from Klipy. Klipy sees your IP address and what you search for and view; Haven does not. GIFs load as they come on screen when Play GIFs is set to Automatically, and otherwise when you tap them.</string>
     <string name="klipy_settings_where">To send one, open the attach menu in a post, reply or message and choose GIF search (Klipy).</string>
     <string name="plus_feature_content">Sending custom emoji and GIFs (paid; free if you already used them)</string>
     <string name="plus_feature_post_media">Up to 30 photos and videos per post; free is 10 (paid)</string>

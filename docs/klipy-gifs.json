@@ -29,15 +29,15 @@
       "zh-Hans": "从 Klipy 加载 GIF？"
     },
     "consentBody": {
-      "en": "Klipy GIFs load from Klipy, not through Haven. Klipy can see your IP address and which GIFs you search for and view. Haven keeps no record of this. You can turn this off any time in Settings.",
-      "de": "Klipy-GIFs werden von Klipy geladen, nicht über Haven. Klipy kann deine IP-Adresse sehen und welche GIFs du suchst und ansiehst. Haven speichert dazu nichts. Du kannst das jederzeit in den Einstellungen ausschalten.",
-      "es": "Los GIF de Klipy se cargan desde Klipy, no a través de Haven. Klipy puede ver tu dirección IP y qué GIF buscas y ves. Haven no guarda ningún registro de esto. Puedes desactivarlo cuando quieras en Ajustes.",
-      "fr": "Les GIF Klipy se chargent depuis Klipy, pas via Haven. Klipy peut voir votre adresse IP et les GIF que vous recherchez et consultez. Haven n’en garde aucune trace. Vous pouvez le désactiver à tout moment dans les Réglages.",
-      "it": "Le GIF di Klipy vengono caricate da Klipy, non tramite Haven. Klipy può vedere il tuo indirizzo IP e quali GIF cerchi e guardi. Haven non conserva alcuna traccia di questo. Puoi disattivarlo in qualsiasi momento nelle Impostazioni.",
-      "ja": "KlipyのGIFはHavenを経由せず、Klipyから直接読み込まれます。Klipyには、あなたのIPアドレスと、検索したGIFや表示したGIFが見えます。Havenはこれを一切記録しません。この設定は「設定」でいつでもオフにできます。",
-      "ko": "Klipy GIF는 Haven을 거치지 않고 Klipy에서 직접 불러옵니다. Klipy는 내 IP 주소와 검색하거나 본 GIF를 볼 수 있습니다. Haven은 이를 기록하지 않습니다. 설정에서 언제든 끌 수 있습니다.",
-      "pt-BR": "Os GIFs do Klipy são carregados do Klipy, não pelo Haven. O Klipy pode ver seu endereço IP e quais GIFs você busca e visualiza. O Haven não guarda nenhum registro disso. Você pode desativar isso quando quiser em Ajustes.",
-      "zh-Hans": "Klipy 的 GIF 直接从 Klipy 加载，不经过 Haven。Klipy 可以看到你的 IP 地址，以及你搜索和查看了哪些 GIF。Haven 不会记录这些信息。你可以随时在“设置”中关闭。"
+      "en": "Klipy GIFs load from Klipy, not through Haven, as they come on screen (or when you tap them, if Play GIFs in Settings is not on Automatically). Klipy can see your IP address and which GIFs you search for and view. Haven keeps no record of this. You can turn this off any time in Settings.",
+      "de": "Klipy-GIFs werden von Klipy geladen, nicht über Haven, sobald sie auf dem Bildschirm erscheinen (oder wenn du sie antippst, falls „GIFs abspielen“ in den Einstellungen nicht auf „Automatisch“ steht). Klipy kann deine IP-Adresse sehen und welche GIFs du suchst und ansiehst. Haven speichert dazu nichts. Du kannst das jederzeit in den Einstellungen ausschalten.",
+      "es": "Los GIF de Klipy se cargan desde Klipy, no a través de Haven, cuando aparecen en pantalla (o cuando los tocas, si «Reproducir GIF» no está en Automáticamente en Ajustes). Klipy puede ver tu dirección IP y qué GIF buscas y ves. Haven no guarda ningún registro de esto. Puedes desactivarlo cuando quieras en Ajustes.",
+      "fr": "Les GIF Klipy se chargent depuis Klipy, pas via Haven, dès qu’ils apparaissent à l’écran (ou quand vous les touchez, si « Lire les GIF » n’est pas réglé sur Automatiquement dans les Réglages). Klipy peut voir votre adresse IP et les GIF que vous recherchez et consultez. Haven n’en garde aucune trace. Vous pouvez le désactiver à tout moment dans les Réglages.",
+      "it": "Le GIF di Klipy vengono caricate da Klipy, non tramite Haven, quando appaiono sullo schermo (o quando le tocchi, se nelle Impostazioni la riproduzione delle GIF non è su Automaticamente). Klipy può vedere il tuo indirizzo IP e quali GIF cerchi e guardi. Haven non conserva alcuna traccia di questo. Puoi disattivarlo in qualsiasi momento nelle Impostazioni.",
+      "ja": "KlipyのGIFはHavenを経由せず、画面に表示されたときにKlipyから直接読み込まれます（「設定」のGIFの再生が「自動」以外の場合は、タップしたとき）。Klipyには、あなたのIPアドレスと、検索したGIFや表示したGIFが見えます。Havenはこれを一切記録しません。この設定は「設定」でいつでもオフにできます。",
+      "ko": "Klipy GIF는 Haven을 거치지 않고 화면에 나타날 때 Klipy에서 직접 불러옵니다(설정의 GIF 재생이 ‘자동’이 아니면 탭할 때). Klipy는 내 IP 주소와 검색하거나 본 GIF를 볼 수 있습니다. Haven은 이를 기록하지 않습니다. 설정에서 언제든 끌 수 있습니다.",
+      "pt-BR": "Os GIFs do Klipy são carregados do Klipy, não pelo Haven, quando aparecem na tela (ou quando você toca neles, se “Reproduzir GIFs” não estiver em Automaticamente nos Ajustes). O Klipy pode ver seu endereço IP e quais GIFs você busca e visualiza. O Haven não guarda nenhum registro disso. Você pode desativar isso quando quiser em Ajustes.",
+      "zh-Hans": "Klipy 的 GIF 在出现在屏幕上时直接从 Klipy 加载，不经过 Haven（如果“设置”中的播放 GIF 不是“自动”，则在你轻点时加载）。Klipy 可以看到你的 IP 地址，以及你搜索和查看了哪些 GIF。Haven 不会记录这些信息。你可以随时在“设置”中关闭。"
     },
     "consentAccept": {
       "en": "Accept and continue", "de": "Akzeptieren und fortfahren", "es": "Aceptar y continuar", "fr": "Accepter et continuer",
@@ -68,15 +68,15 @@
       "it": "GIF di Klipy", "ja": "Klipy GIF", "ko": "Klipy GIF", "pt-BR": "GIFs do Klipy", "zh-Hans": "Klipy GIF"
     },
     "settingsFooter": {
-      "en": "Search and load GIFs from Klipy. Klipy sees your IP address and what you search for and view; Haven does not. GIFs only load when you tap them.",
-      "de": "GIFs von Klipy suchen und laden. Klipy sieht deine IP-Adresse und was du suchst und ansiehst, Haven nicht. GIFs werden erst geladen, wenn du sie antippst.",
-      "es": "Busca y carga GIF de Klipy. Klipy ve tu dirección IP y lo que buscas y ves; Haven no. Los GIF solo se cargan cuando los tocas.",
-      "fr": "Recherchez et chargez des GIF depuis Klipy. Klipy voit votre adresse IP et ce que vous recherchez et consultez ; pas Haven. Les GIF ne se chargent que lorsque vous les touchez.",
-      "it": "Cerca e carica GIF da Klipy. Klipy vede il tuo indirizzo IP e ciò che cerchi e guardi; Haven no. Le GIF si caricano solo quando le tocchi.",
-      "ja": "KlipyのGIFを検索して読み込みます。KlipyにはあなたのIPアドレスと検索・表示した内容が見えますが、Havenには見えません。GIFはタップしたときだけ読み込まれます。",
-      "ko": "Klipy에서 GIF를 검색하고 불러옵니다. Klipy는 내 IP 주소와 검색하거나 본 내용을 볼 수 있지만 Haven은 볼 수 없습니다. GIF는 탭할 때만 불러옵니다.",
-      "pt-BR": "Busque e carregue GIFs do Klipy. O Klipy vê seu endereço IP e o que você busca e visualiza; o Haven não. Os GIFs só são carregados quando você toca neles.",
-      "zh-Hans": "从 Klipy 搜索并加载 GIF。Klipy 能看到你的 IP 地址以及你搜索和查看的内容，Haven 看不到。GIF 只有在你轻点后才会加载。"
+      "en": "Search and load GIFs from Klipy. Klipy sees your IP address and what you search for and view; Haven does not. GIFs load as they come on screen when Play GIFs is set to Automatically, and otherwise when you tap them.",
+      "de": "GIFs von Klipy suchen und laden. Klipy sieht deine IP-Adresse und was du suchst und ansiehst, Haven nicht. GIFs werden geladen, sobald sie auf dem Bildschirm erscheinen, wenn „GIFs abspielen“ auf „Automatisch“ steht, sonst erst, wenn du sie antippst.",
+      "es": "Busca y carga GIF de Klipy. Klipy ve tu dirección IP y lo que buscas y ves; Haven no. Los GIF se cargan al aparecer en pantalla si «Reproducir GIF» está en Automáticamente; si no, cuando los tocas.",
+      "fr": "Recherchez et chargez des GIF depuis Klipy. Klipy voit votre adresse IP et ce que vous recherchez et consultez ; pas Haven. Les GIF se chargent dès qu’ils apparaissent à l’écran si « Lire les GIF » est réglé sur Automatiquement, sinon quand vous les touchez.",
+      "it": "Cerca e carica GIF da Klipy. Klipy vede il tuo indirizzo IP e ciò che cerchi e guardi; Haven no. Le GIF si caricano quando appaiono sullo schermo se la riproduzione delle GIF è su Automaticamente, altrimenti quando le tocchi.",
+      "ja": "KlipyのGIFを検索して読み込みます。KlipyにはあなたのIPアドレスと検索・表示した内容が見えますが、Havenには見えません。GIFの再生が「自動」のときは画面に表示されると読み込まれ、それ以外のときはタップすると読み込まれます。",
+      "ko": "Klipy에서 GIF를 검색하고 불러옵니다. Klipy는 내 IP 주소와 검색하거나 본 내용을 볼 수 있지만 Haven은 볼 수 없습니다. GIF 재생이 ‘자동’이면 화면에 나타날 때, 아니면 탭할 때 GIF를 불러옵니다.",
+      "pt-BR": "Busque e carregue GIFs do Klipy. O Klipy vê seu endereço IP e o que você busca e visualiza; o Haven não. Os GIFs são carregados quando aparecem na tela se “Reproduzir GIFs” estiver em Automaticamente; caso contrário, quando você toca neles.",
+      "zh-Hans": "从 Klipy 搜索并加载 GIF。Klipy 能看到你的 IP 地址以及你搜索和查看的内容，Haven 看不到。播放 GIF 设为“自动”时，GIF 会在出现在屏幕上时加载，否则在你轻点时加载。"
     },
     "settingsWhere": {
       "en": "To send one, open the attach menu in a post, reply or message and choose GIF search (Klipy).",
@@ -90,5 +90,5 @@
       "zh-Hans": "要发送 GIF，请在帖子、回复或消息中打开附件菜单，然后选择“搜索 GIF（Klipy）”。"
     }
   },
-  "literalStrings": { "searchPlaceholder": "Search KLIPY", "poweredBy": "Powered by KLIPY", "watermark": "KLIPY" }
+  "literalStrings": { "searchPlaceholder": "Search KLIPY", "poweredBy": "Powered by KLIPY" }
 }

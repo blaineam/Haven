@@ -226,7 +226,6 @@ class KlipyLinkTest {
         val lit = c.getJSONObject("literalStrings")
         assertEquals(lit.getString("searchPlaceholder"), KlipyLink.SEARCH_PLACEHOLDER)
         assertEquals(lit.getString("poweredBy"), KlipyLink.POWERED_BY)
-        assertEquals(lit.getString("watermark"), KlipyLink.WATERMARK)
     }
 
     /** Folder name per locale in the contract. */

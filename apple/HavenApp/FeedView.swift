@@ -1391,8 +1391,9 @@ struct PostReactionsRow: View {
                     .transition(.scale.combined(with: .opacity))
             }
             Spacer(minLength: 8)
-            ForEach(EmojiStore.shared.frequent(3), id: \.self) { e in
-                Button(e) { react(e) }.font(.body).buttonStyle(PressableStyle())
+            ForEach(EmojiStore.shared.frequent(3, circleId: FeedStore.shared.activeCircleId), id: \.self) { e in
+                Button { react(e) } label: { ReactionLabel(emoji: e, circleId: FeedStore.shared.activeCircleId, font: .body, height: 18) }
+                    .buttonStyle(PressableStyle())
             }
             Button { showPicker = true } label: {
                 Image(systemName: "plus.circle").font(.body).foregroundStyle(.secondary)
@@ -1432,7 +1433,7 @@ struct PostCommentField: View {
     var body: some View {
         VStack(spacing: 6) {
             EmojiSuggestionStrip(text: $text, circleId: FeedStore.shared.activeCircleId)
-            PasteImageChip { media.append($0) }
+            PasteImageChip(focused: focused) { media.append($0) }
             if !media.isEmpty || pendingMedia > 0 {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
@@ -1504,6 +1505,7 @@ struct PostCommentField: View {
             Button { media.removeAll { $0 == ref } } label: {
                 Image(systemName: "xmark.circle.fill").foregroundStyle(.white).background(Circle().fill(.black.opacity(0.5)))
             }
+            .accessibilityIdentifier("reply.attachment")
         }
     }
 
@@ -1811,7 +1813,6 @@ struct PostCommentsList: View {
                     Text("unsent").font(.caption).italic().foregroundStyle(.secondary)
                 } else if !c.body.isEmpty {
                     LinkedText(text: c.body, font: .caption)
-                    if let url = LinkScanner.urls(in: c.body).first { LinkPreviewCard(url: url).padding(.top, 6) }
                 }
                 if !c.unsent && !c.media.isEmpty { commentMediaRow(c.media) }
                 if !c.unsent { commentReactionsRow(c) }
@@ -1831,7 +1832,7 @@ struct PostCommentsList: View {
                 // Flat rows, each reacting on TAP. A ControlGroup here collapsed into a
                 // "❤️ 😎 👍 ›" SUBMENU on macOS: it showed the emoji, then made you open a
                 // second menu to actually pick one.
-                ForEach(EmojiStore.shared.frequent(3), id: \.self) { e in
+                ForEach(EmojiStore.shared.frequentForMenu(3), id: \.self) { e in
                     Button("React \(e)") { EmojiStore.shared.record(e); FeedStore.shared.react(c.id, e) }
                 }
                 Button { commentReactTarget = PostCard.CommentReactTarget(id: c.id) } label: { Label("More reactions…", systemImage: "face.smiling") }
@@ -2347,14 +2348,8 @@ struct PostCard: View {
                 Label("Message unsent", systemImage: "minus.circle")
                     .font(.subheadline).italic().foregroundStyle(.secondary)
             } else {
+                // Includes the card for the first link in the text (a link preview, or a Klipy GIF).
                 if !item.body.isEmpty { LinkedText(text: item.body) }
-                // Rich Open Graph preview for the first link in a text post (no media of its own).
-                if item.media.isEmpty, let url = LinkScanner.urls(in: item.body).first {
-                    LinkPreviewCard(url: url)
-                        .frame(maxWidth: .infinity)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .padding(.top, 8).padding(.horizontal, 2)
-                }
                 if !item.media.isEmpty {
                     // For a single-video post the GestureVideoPlayer owns tap/double-tap/hold/
                     // scrub itself (so its hold-to-pause and drag-to-scrub aren't stolen). For

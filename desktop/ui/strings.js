@@ -1028,7 +1028,7 @@
     "motion_row": "Motion & GIFs",
     // Klipy GIFs (docs/KLIPY-GIFS.md; text from docs/klipy-gifs.json)
     "klipy_consent_title": "Load GIFs from Klipy?",
-    "klipy_consent_body": "Klipy GIFs load from Klipy, not through Haven. Klipy can see your IP address and which GIFs you search for and view. Haven keeps no record of this. You can turn this off any time in Settings.",
+    "klipy_consent_body": "Klipy GIFs load from Klipy, not through Haven, as they come on screen (or when you tap them, if Play GIFs in Settings is not on Automatically). Klipy can see your IP address and which GIFs you search for and view. Haven keeps no record of this. You can turn this off any time in Settings.",
     "klipy_consent_accept": "Accept and continue",
     "klipy_consent_decline": "Not now",
     "klipy_card_label": "GIF from Klipy",
@@ -1036,7 +1036,7 @@
     "klipy_load_failed": "Couldn’t load this GIF",
     "klipy_picker_button": "GIF search (Klipy)",
     "klipy_settings_toggle": "Klipy GIFs",
-    "klipy_settings_footer": "Search and load GIFs from Klipy. Klipy sees your IP address and what you search for and view; Haven does not. GIFs only load when you tap them.",
+    "klipy_settings_footer": "Search and load GIFs from Klipy. Klipy sees your IP address and what you search for and view; Haven does not. GIFs load as they come on screen when Play GIFs is set to Automatically, and otherwise when you tap them.",
     "klipy_settings_where": "To send one, open the attach menu in a post, reply or message and choose GIF search (Klipy).",
   };
 
@@ -1971,7 +1971,7 @@
       "motion_row": "モーションとGIF",
       // Klipy GIFs (docs/KLIPY-GIFS.md; text from docs/klipy-gifs.json)
       "klipy_consent_title": "KlipyからGIFを読み込みますか？",
-      "klipy_consent_body": "KlipyのGIFはHavenを経由せず、Klipyから直接読み込まれます。Klipyには、あなたのIPアドレスと、検索したGIFや表示したGIFが見えます。Havenはこれを一切記録しません。この設定は「設定」でいつでもオフにできます。",
+      "klipy_consent_body": "KlipyのGIFはHavenを経由せず、画面に表示されたときにKlipyから直接読み込まれます（「設定」のGIFの再生が「自動」以外の場合は、タップしたとき）。Klipyには、あなたのIPアドレスと、検索したGIFや表示したGIFが見えます。Havenはこれを一切記録しません。この設定は「設定」でいつでもオフにできます。",
       "klipy_consent_accept": "同意して続ける",
       "klipy_consent_decline": "今はしない",
       "klipy_card_label": "KlipyのGIF",
@@ -1979,7 +1979,7 @@
       "klipy_load_failed": "このGIFを読み込めませんでした",
       "klipy_picker_button": "GIF検索（Klipy）",
       "klipy_settings_toggle": "Klipy GIF",
-      "klipy_settings_footer": "KlipyのGIFを検索して読み込みます。KlipyにはあなたのIPアドレスと検索・表示した内容が見えますが、Havenには見えません。GIFはタップしたときだけ読み込まれます。",
+      "klipy_settings_footer": "KlipyのGIFを検索して読み込みます。KlipyにはあなたのIPアドレスと検索・表示した内容が見えますが、Havenには見えません。GIFの再生が「自動」のときは画面に表示されると読み込まれ、それ以外のときはタップすると読み込まれます。",
       "klipy_settings_where": "送るには、投稿・返信・メッセージの添付メニューを開いて「GIF検索（Klipy）」を選びます。",
     },
     "de": {
@@ -2912,7 +2912,7 @@
       "motion_row": "Bewegung & GIFs",
       // Klipy GIFs (docs/KLIPY-GIFS.md; text from docs/klipy-gifs.json)
       "klipy_consent_title": "GIFs von Klipy laden?",
-      "klipy_consent_body": "Klipy-GIFs werden von Klipy geladen, nicht über Haven. Klipy kann deine IP-Adresse sehen und welche GIFs du suchst und ansiehst. Haven speichert dazu nichts. Du kannst das jederzeit in den Einstellungen ausschalten.",
+      "klipy_consent_body": "Klipy-GIFs werden von Klipy geladen, nicht über Haven, sobald sie auf dem Bildschirm erscheinen (oder wenn du sie antippst, falls „GIFs abspielen“ in den Einstellungen nicht auf „Automatisch“ steht). Klipy kann deine IP-Adresse sehen und welche GIFs du suchst und ansiehst. Haven speichert dazu nichts. Du kannst das jederzeit in den Einstellungen ausschalten.",
       "klipy_consent_accept": "Akzeptieren und fortfahren",
       "klipy_consent_decline": "Nicht jetzt",
       "klipy_card_label": "GIF von Klipy",
@@ -2920,7 +2920,7 @@
       "klipy_load_failed": "Dieses GIF konnte nicht geladen werden",
       "klipy_picker_button": "GIF-Suche (Klipy)",
       "klipy_settings_toggle": "Klipy-GIFs",
-      "klipy_settings_footer": "GIFs von Klipy suchen und laden. Klipy sieht deine IP-Adresse und was du suchst und ansiehst, Haven nicht. GIFs werden erst geladen, wenn du sie antippst.",
+      "klipy_settings_footer": "GIFs von Klipy suchen und laden. Klipy sieht deine IP-Adresse und was du suchst und ansiehst, Haven nicht. GIFs werden geladen, sobald sie auf dem Bildschirm erscheinen, wenn „GIFs abspielen“ auf „Automatisch“ steht, sonst erst, wenn du sie antippst.",
       "klipy_settings_where": "Zum Senden öffne das Anhang-Menü in einem Beitrag, einer Antwort oder einer Nachricht und wähle GIF-Suche (Klipy).",
     },
     "es": {
@@ -3853,7 +3853,7 @@
       "motion_row": "Movimiento y GIF",
       // Klipy GIFs (docs/KLIPY-GIFS.md; text from docs/klipy-gifs.json)
       "klipy_consent_title": "¿Cargar GIF de Klipy?",
-      "klipy_consent_body": "Los GIF de Klipy se cargan desde Klipy, no a través de Haven. Klipy puede ver tu dirección IP y qué GIF buscas y ves. Haven no guarda ningún registro de esto. Puedes desactivarlo cuando quieras en Ajustes.",
+      "klipy_consent_body": "Los GIF de Klipy se cargan desde Klipy, no a través de Haven, cuando aparecen en pantalla (o cuando los tocas, si «Reproducir GIF» no está en Automáticamente en Ajustes). Klipy puede ver tu dirección IP y qué GIF buscas y ves. Haven no guarda ningún registro de esto. Puedes desactivarlo cuando quieras en Ajustes.",
       "klipy_consent_accept": "Aceptar y continuar",
       "klipy_consent_decline": "Ahora no",
       "klipy_card_label": "GIF de Klipy",
@@ -3861,7 +3861,7 @@
       "klipy_load_failed": "No se pudo cargar este GIF",
       "klipy_picker_button": "Buscar GIF (Klipy)",
       "klipy_settings_toggle": "GIF de Klipy",
-      "klipy_settings_footer": "Busca y carga GIF de Klipy. Klipy ve tu dirección IP y lo que buscas y ves; Haven no. Los GIF solo se cargan cuando los tocas.",
+      "klipy_settings_footer": "Busca y carga GIF de Klipy. Klipy ve tu dirección IP y lo que buscas y ves; Haven no. Los GIF se cargan al aparecer en pantalla si «Reproducir GIF» está en Automáticamente; si no, cuando los tocas.",
       "klipy_settings_where": "Para enviar uno, abre el menú de adjuntar en una publicación, respuesta o mensaje y elige Buscar GIF (Klipy).",
     },
     "ko": {
@@ -4794,7 +4794,7 @@
       "motion_row": "모션 및 GIF",
       // Klipy GIFs (docs/KLIPY-GIFS.md; text from docs/klipy-gifs.json)
       "klipy_consent_title": "Klipy에서 GIF를 불러올까요?",
-      "klipy_consent_body": "Klipy GIF는 Haven을 거치지 않고 Klipy에서 직접 불러옵니다. Klipy는 내 IP 주소와 검색하거나 본 GIF를 볼 수 있습니다. Haven은 이를 기록하지 않습니다. 설정에서 언제든 끌 수 있습니다.",
+      "klipy_consent_body": "Klipy GIF는 Haven을 거치지 않고 화면에 나타날 때 Klipy에서 직접 불러옵니다(설정의 GIF 재생이 ‘자동’이 아니면 탭할 때). Klipy는 내 IP 주소와 검색하거나 본 GIF를 볼 수 있습니다. Haven은 이를 기록하지 않습니다. 설정에서 언제든 끌 수 있습니다.",
       "klipy_consent_accept": "동의하고 계속",
       "klipy_consent_decline": "나중에",
       "klipy_card_label": "Klipy GIF",
@@ -4802,7 +4802,7 @@
       "klipy_load_failed": "이 GIF를 불러오지 못했습니다",
       "klipy_picker_button": "GIF 검색(Klipy)",
       "klipy_settings_toggle": "Klipy GIF",
-      "klipy_settings_footer": "Klipy에서 GIF를 검색하고 불러옵니다. Klipy는 내 IP 주소와 검색하거나 본 내용을 볼 수 있지만 Haven은 볼 수 없습니다. GIF는 탭할 때만 불러옵니다.",
+      "klipy_settings_footer": "Klipy에서 GIF를 검색하고 불러옵니다. Klipy는 내 IP 주소와 검색하거나 본 내용을 볼 수 있지만 Haven은 볼 수 없습니다. GIF 재생이 ‘자동’이면 화면에 나타날 때, 아니면 탭할 때 GIF를 불러옵니다.",
       "klipy_settings_where": "보내려면 게시물, 답글 또는 메시지의 첨부 메뉴를 열고 ‘GIF 검색(Klipy)’을(를) 선택하세요.",
     },
     "pt-BR": {
@@ -5735,7 +5735,7 @@
       "motion_row": "Movimento e GIFs",
       // Klipy GIFs (docs/KLIPY-GIFS.md; text from docs/klipy-gifs.json)
       "klipy_consent_title": "Carregar GIFs do Klipy?",
-      "klipy_consent_body": "Os GIFs do Klipy são carregados do Klipy, não pelo Haven. O Klipy pode ver seu endereço IP e quais GIFs você busca e visualiza. O Haven não guarda nenhum registro disso. Você pode desativar isso quando quiser em Ajustes.",
+      "klipy_consent_body": "Os GIFs do Klipy são carregados do Klipy, não pelo Haven, quando aparecem na tela (ou quando você toca neles, se “Reproduzir GIFs” não estiver em Automaticamente nos Ajustes). O Klipy pode ver seu endereço IP e quais GIFs você busca e visualiza. O Haven não guarda nenhum registro disso. Você pode desativar isso quando quiser em Ajustes.",
       "klipy_consent_accept": "Aceitar e continuar",
       "klipy_consent_decline": "Agora não",
       "klipy_card_label": "GIF do Klipy",
@@ -5743,7 +5743,7 @@
       "klipy_load_failed": "Não foi possível carregar este GIF",
       "klipy_picker_button": "Buscar GIF (Klipy)",
       "klipy_settings_toggle": "GIFs do Klipy",
-      "klipy_settings_footer": "Busque e carregue GIFs do Klipy. O Klipy vê seu endereço IP e o que você busca e visualiza; o Haven não. Os GIFs só são carregados quando você toca neles.",
+      "klipy_settings_footer": "Busque e carregue GIFs do Klipy. O Klipy vê seu endereço IP e o que você busca e visualiza; o Haven não. Os GIFs são carregados quando aparecem na tela se “Reproduzir GIFs” estiver em Automaticamente; caso contrário, quando você toca neles.",
       "klipy_settings_where": "Para enviar um, abra o menu de anexos em uma publicação, resposta ou mensagem e escolha Buscar GIF (Klipy).",
     },
     "it": {
@@ -6676,7 +6676,7 @@
       "motion_row": "Movimento e GIF",
       // Klipy GIFs (docs/KLIPY-GIFS.md; text from docs/klipy-gifs.json)
       "klipy_consent_title": "Caricare le GIF da Klipy?",
-      "klipy_consent_body": "Le GIF di Klipy vengono caricate da Klipy, non tramite Haven. Klipy può vedere il tuo indirizzo IP e quali GIF cerchi e guardi. Haven non conserva alcuna traccia di questo. Puoi disattivarlo in qualsiasi momento nelle Impostazioni.",
+      "klipy_consent_body": "Le GIF di Klipy vengono caricate da Klipy, non tramite Haven, quando appaiono sullo schermo (o quando le tocchi, se nelle Impostazioni la riproduzione delle GIF non è su Automaticamente). Klipy può vedere il tuo indirizzo IP e quali GIF cerchi e guardi. Haven non conserva alcuna traccia di questo. Puoi disattivarlo in qualsiasi momento nelle Impostazioni.",
       "klipy_consent_accept": "Accetta e continua",
       "klipy_consent_decline": "Non ora",
       "klipy_card_label": "GIF da Klipy",
@@ -6684,7 +6684,7 @@
       "klipy_load_failed": "Impossibile caricare questa GIF",
       "klipy_picker_button": "Cerca GIF (Klipy)",
       "klipy_settings_toggle": "GIF di Klipy",
-      "klipy_settings_footer": "Cerca e carica GIF da Klipy. Klipy vede il tuo indirizzo IP e ciò che cerchi e guardi; Haven no. Le GIF si caricano solo quando le tocchi.",
+      "klipy_settings_footer": "Cerca e carica GIF da Klipy. Klipy vede il tuo indirizzo IP e ciò che cerchi e guardi; Haven no. Le GIF si caricano quando appaiono sullo schermo se la riproduzione delle GIF è su Automaticamente, altrimenti quando le tocchi.",
       "klipy_settings_where": "Per inviarne una, apri il menu degli allegati in un post, una risposta o un messaggio e scegli Cerca GIF (Klipy).",
     },
   };

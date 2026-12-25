@@ -946,7 +946,7 @@ struct DMThreadView: View {
                     // Flat rows, each reacting on TAP. A ControlGroup here collapsed into a
                     // "❤️ 😎 👍 ›" SUBMENU on macOS: it showed the emoji, then made you open a
                     // second menu to actually pick one.
-                    ForEach(EmojiStore.shared.frequent(3), id: \.self) { e in
+                    ForEach(EmojiStore.shared.frequentForMenu(3), id: \.self) { e in
                         Button("React \(e)") { EmojiStore.shared.record(e); store.reactMessage(in: circleId, m.id, e) }
                     }
                     Button { reactTarget = ReactTarget(id: m.id) } label: {

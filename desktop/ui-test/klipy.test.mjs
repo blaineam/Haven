@@ -151,6 +151,12 @@ const TEXT = OK + '#w=480&h=270';
 const cards = (app) => app.qa('.klipy-card');
 const imgs = (app) => app.qa('.klipy-img');
 const feedWith = (body, over = {}) => ({ state: { feeds: { default: [post({ id: 'g1', body })] } }, ...over });
+/** Everything on the page counts as on screen from here on (the harness has no layout). */
+const show = async (app) => {
+  app.ctx.IntersectionObserver = class { constructor(cb) { this.cb = cb; } observe(b) { this.cb([{ isIntersecting: true, target: b }]); } unobserve() {} disconnect() {} };
+  app.ev('KlipyGif.io = null; KlipyGif.wake()');
+  await app.settle();
+};
 const dlg = (app, re) => app.qa('#modal-root button').find((b) => re.test(b.textContent));
 
 test('a received Klipy link is a placeholder card and loads nothing', async () => {
@@ -160,7 +166,7 @@ test('a received Klipy link is a placeholder card and loads nothing', async () =
   assert.match(app.q('.post-body').textContent, /GIF from Klipy/);
   assert.match(app.q('.post-body').textContent, /Tap to load/);
   assert.doesNotMatch(app.q('.post-body').textContent, /static\.klipy\.com/);
-  assert.equal(app.q('.klipy-card').getAttribute('style'), 'aspect-ratio:480 / 270');
+  assert.equal(app.q('.klipy-card').getAttribute('style'), '--ar:480 / 270');
 });
 
 test('not a card: other hosts, extra text and lookalikes render as ordinary text', async () => {
@@ -194,9 +200,41 @@ test('accepting loads that GIF, from the validated address only, and is remember
   assert.equal(app.calls.filter((c) => c.cmd !== 'klipy_app_key' && /klipy/i.test(JSON.stringify(c.args))).length, 0, 'nothing about it goes to the engine or a relay');
 });
 
-test('once accepted, every card is still tap to load, and Settings off puts loaded ones back', async () => {
+test('once accepted, a GIF loads by itself when GIFs play automatically, with nothing drawn over it', async () => {
   const { app } = await boot(feedWith(TEXT, { local: { 'haven-klipy-gifs': 'on' } }));
+  assert.doesNotMatch(app.q('.post-body').textContent, /Tap to load/, 'it does not ask for a tap it does not need');
+  await show(app);
+  assert.equal(imgs(app).length, 1, 'no tap');
+  assert.equal(imgs(app)[0].src ?? imgs(app)[0].getAttribute('src'), OK);
+  assert.equal(app.q('.post-body').textContent, '', 'no mark, no words over the GIF');
+});
+
+test('it waits until the card is on screen', async () => {
+  const { app } = await boot(feedWith('hi', { local: { 'haven-klipy-gifs': 'on' } }));
+  app.ev(`globalThis.__io = []; globalThis.IntersectionObserver = class { constructor(cb) { this.cb = cb; __io.push(this); } observe(b) { this.box = b; } unobserve() {} disconnect() {} };
+    KlipyGif.io = null; globalThis.__box = el('div', { class: 'klipy-block' }); KlipyGif.placeholder(__box, HavenKlipy.parseLink(${JSON.stringify(TEXT)}));`);
+  assert.equal(app.ev(`__box.querySelectorAll('.klipy-img').length`), 0, 'off screen: nothing requested');
+  app.ev('__io[0].cb([{ isIntersecting: false, target: __box }])');
+  assert.equal(app.ev(`__box.querySelectorAll('.klipy-img').length`), 0);
+  app.ev('__io[0].cb([{ isIntersecting: true, target: __box }])');
+  assert.equal(app.ev(`__box.querySelectorAll('.klipy-img').length`), 1);
+});
+
+test('set to tap, every card waits for its tap; Automatically then loads the ones already in the conversation; off puts them back', async () => {
+  const { app } = await boot(feedWith(TEXT, { local: { 'haven-klipy-gifs': 'on' }, be: { motion_mode: 'tap' } }));
+  assert.equal(app.ev('Anim.effective()'), 'tap');
+  await show(app);
   assert.equal(imgs(app).length, 0, 'nothing loads on render, even after consent');
+  assert.match(app.q('.post-body').textContent, /Tap to load/);
+  app.ev('Anim.setMode("auto", false)');
+  await app.settle();
+  assert.equal(imgs(app).length, 1, 'the one already there loads');
+  app.ev('KlipyGif.set(false)');
+  await app.settle();
+  assert.equal(imgs(app).length, 0);
+  app.ev('Anim.setMode("tap", false); KlipyGif.set(true)');
+  await app.settle();
+  assert.equal(imgs(app).length, 0);
   await click(app, cards(app)[0]);
   assert.equal(app.q('#modal-root').children.length, 0, 'no second consent');
   assert.equal(imgs(app).length, 1);

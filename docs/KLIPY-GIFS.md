@@ -1,11 +1,11 @@
-# Klipy GIFs (opt-in, tap to load)
+# Klipy GIFs (opt-in)
 
-Decided by the owner 2026-12-11. Machine-readable contract: `docs/klipy-gifs.json` (hosts, API shape, the nine-locale strings).
+Decided by the owner 2026-12-11; loading by itself and no mark on GIFs, 2026-12-25. Machine-readable contract: `docs/klipy-gifs.json` (hosts, API shape, the nine-locale strings).
 Every platform has a test that compares its constants to that file.
 
 ## What it is
 A GIF search backed by Klipy. A picked GIF is sent as a plain Klipy **link** in the ordinary text of a message, comment or post.
-A recipient sees a placeholder card and loads the GIF from Klipy only when they tap it. Nothing is relayed, proxied, cached or
+A recipient sees a placeholder card, and once they have accepted Klipy their device loads the GIF from Klipy itself. Nothing is relayed, proxied, cached or
 stored by Haven: Klipy's integration rules forbid re-hosting and caching its media, and a link is what they allow.
 
 ## Why it is mutual opt-in
@@ -14,7 +14,10 @@ policy also lists ad identifiers). So:
 1. A device-local switch **Klipy GIFs** (Settings) is **off until the person accepts a one-time consent** ("Load GIFs from Klipy?").
    The consent appears the first time they open the GIF search or tap a Klipy card. Declining leaves cards unloaded and the search closed.
    The setting is stored on this device only (never synced, never in a backup, never sent to a relay).
-2. Every card is tap to load, every time. Nothing loads on scroll, on receipt, or in a notification.
+2. Once accepted, a card follows **Settings > Motion > Play GIFs**: on Automatically (the default) it loads as it comes on screen,
+   the ones already in a conversation too; on Tap to play or Never, and whenever Reduce Motion, a battery saver or a data saver
+   quiets animation, it loads when it is tapped. Nothing loads off screen, on receipt, or in a notification. The consequence, which
+   the consent text says: with it on Automatically, Klipy sees which GIFs scroll by, not only the tapped ones.
 3. Turning the setting off puts every card back to its placeholder and hides the search.
 
 ## The link (what travels in the message)
@@ -31,9 +34,9 @@ Older Haven versions show the URL as text. Receiving never needs the app key and
 and `/gifs/trending` with the same paging. Response `{"result":true,"data":{"data":[ITEM],"current_page":1,"per_page":24,"has_next":true}}`;
 `ITEM.file` is `{hd|md|sm|xs: {gif|webp|jpg|mp4|webm: {url,width,height,size}}}`; `ITEM.id` can exceed 2^53 (read it as a string or int64, or ignore it).
 Haven sends the **`md` `gif`** URL (falling back to `md` `webp`, then `sm`), with its width and height as the fragment, after checking it against the link rules above.
-Not sent, by design: `customer_id`, `locale`, the share-trigger call. No response or media is written to disk (ephemeral session, no URL cache).
+Not sent, by design: `customer_id`, `locale`, the share-trigger call. No response or media is written to disk (ephemeral session, no URL cache); the last few GIFs stay in memory so scrolling back does not refetch them.
 The search field's placeholder is the literal "Search KLIPY" (Klipy's one required attribution); "Powered by KLIPY" sits under the results
-and a small "KLIPY" mark sits on a loaded GIF (both optional in Klipy's attribution page, both kept).
+(optional). Klipy's optional mark on a loaded GIF is not drawn.
 Results show in the order and set Klipy returned, in a grid of their own, never mixed with My GIFs. Previews move for a moment as they
 come on screen (Settings > Motion applies). A pick is never dropped into the text box as a raw link: in a message or a reply it is sent at
 once, in the post composer it waits as a removable tile until Post; anything half-typed stays where it was.

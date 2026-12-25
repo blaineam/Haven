@@ -20,14 +20,14 @@ final class EmojiStore: ObservableObject {
         UserDefaults.standard.set(counts, forKey: key)
     }
 
-    /// Most-used first, topped up with sensible defaults so it's never empty.
-    func frequent(_ n: Int = 6) -> [String] {
-        var result = counts.sorted { $0.value > $1.value }.map(\.key)
-        for d in ["❤️", "😂", "🎉", "👍", "🔥", "🥹", "😮", "😢", "🙏", "💯"] where !result.contains(d) {
-            result.append(d)
-        }
-        return Array(result.prefix(n))
+    /// Most-used first, topped up with sensible defaults so it's never empty. A custom emoji is in it only for a
+    /// circle it can be used in, and only once its picture is on this device; draw the result with `ReactionLabel`.
+    func frequent(_ n: Int = 6, circleId: String?) -> [String] {
+        FrequentEmoji.rank(counts, limit: n, canDraw: EmojiCatalog.canShow) { CustomEmojiStore.shared.hasPicture(name: $0, ref8: $1, circleId: circleId) }
     }
+
+    /// The same list for a menu, whose rows are words: Unicode emoji only.
+    func frequentForMenu(_ n: Int) -> [String] { FrequentEmoji.rank(counts, limit: n, canDraw: EmojiCatalog.canShow) { _, _ in false } }
 }
 
 /// Every emoji Unicode defines, from the generated `EmojiData`, minus any this OS cannot draw yet.
@@ -56,6 +56,17 @@ enum EmojiCatalog {
     /// Every glyph in a group outside the free set (composer-side gate input only).
     static let lockedGlyphs: Set<String> = Set(groups.filter { !PlusTier.freeEmojiGroups.contains($0.name) }.flatMap { $0.items.map(\.glyph) })
 
+    private static let shown: Set<String> = Set(groups.flatMap { $0.items.flatMap { [$0.glyph] + $0.variants } })
+
+    /// Whether this device can draw an emoji it was given (a friend's reaction, one you used on another system).
+    static func canShow(_ s: String) -> Bool { shown.contains(s) || EmojiDrawProbe.canDraw(s) }
+
+    /// The name of an emoji, also of one this device cannot draw yet.
+    static func name(of s: String) -> String? {
+        for g in EmojiData.groups { for e in g.entries where e.count >= 3 && (e[0] == s || e.dropFirst(3).contains(s)) { return e[1] } }
+        return nil
+    }
+
     static func search(_ q: String) -> [Item] {
         let needle = q.trimmingCharacters(in: .whitespaces).lowercased()
         guard !needle.isEmpty else { return [] }
@@ -68,18 +79,48 @@ enum EmojiCatalog {
 }
 
 /// Asks CoreText whether Apple Color Emoji has ONE glyph for the whole sequence (an unsupported
-/// ZWJ sequence falls apart into several, an unsupported scalar has no glyph at all).
+/// ZWJ sequence falls apart into several). An unsupported scalar still gets one glyph, the boxed
+/// question mark, drawn by a fallback font or by the emoji font itself: both count as "cannot".
 enum EmojiDrawProbe {
     private static let font = CTFontCreateWithName("AppleColorEmoji" as CFString, 20, nil)
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var known: [String: Bool] = [:]
+
+    /// What draws a code point nothing is assigned to (one that never will be, one still free in the emoji block): the box.
+    private static let missing = ["\u{1FFFE}", "\u{1FAFF}"].compactMap(glyph)
 
     static func canDraw(_ s: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if let k = known[s] { return k }
+        let g = glyph(s)
+        let ok = g.map { g in g.font.contains("AppleColorEmoji") && !missing.contains { $0.font == g.font && $0.id == g.id } } ?? false
+        known[s] = ok
+        return ok
+    }
+
+    /// The font and glyph `s` is drawn with, when it is a single glyph.
+    static func glyph(_ s: String) -> (font: String, id: CGGlyph)? {
         let attr = NSAttributedString(string: s, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font])
         let line = CTLineCreateWithAttributedString(attr)
         let runs = CTLineGetGlyphRuns(line) as? [CTRun] ?? []
-        guard runs.count == 1, let run = runs.first, CTRunGetGlyphCount(run) == 1 else { return false }
+        guard runs.count == 1, let run = runs.first, CTRunGetGlyphCount(run) == 1 else { return nil }
         var g: CGGlyph = 0
         CTRunGetGlyphs(run, CFRange(location: 0, length: 1), &g)
-        return g != 0
+        guard g != 0 else { return nil }
+        let used = (CTRunGetAttributes(run) as NSDictionary)[kCTFontAttributeName as String]
+        return (used.map { CTFontCopyPostScriptName($0 as! CTFont) as String } ?? "", g)
+    }
+}
+
+/// One cell of the picker's grid. Always the same size, whatever it holds: a custom emoji is its picture.
+struct EmojiCell: View {
+    static let side: CGFloat = 40
+    let glyph: String
+    var circleId: String?
+    var body: some View {
+        ReactionLabel(emoji: glyph, circleId: circleId, font: .system(size: 30), height: 32)
+            .lineLimit(1).minimumScaleFactor(0.3)
+            .frame(width: Self.side, height: Self.side)
     }
 }
 
@@ -136,9 +177,9 @@ struct ReactionPicker: View {
             switch tab {
             case .emoji:
                 TextField("Search emoji", text: $query)
-                    .textFieldStyle(.roundedBorder)
                     .autocorrectionDisabled()
                     .accessibilityIdentifier("reaction.search")
+                    .havenPillField()
                 grid
             case .custom: customTab
             case .gif: gifTab
@@ -154,7 +195,7 @@ struct ReactionPicker: View {
     private var grid: some View {
         LazyVStack(alignment: .leading, spacing: 18, pinnedViews: []) {
             if query.trimmingCharacters(in: .whitespaces).isEmpty {
-                section("Frequently used", store.frequent(16).map { EmojiCatalog.Item(glyph: $0, name: "", variants: []) })
+                section("Frequently used", store.frequent(16, circleId: cid).map { EmojiCatalog.Item(glyph: $0, name: "", variants: []) })
                 ForEach(EmojiCatalog.groups, id: \.name) { g in
                     if PlusTier.emojiGroupLocked(g.name, entitled: plus.entitled) { lockedSection(g.name, g.items.prefix(8)) }
                     else { section(g.name, g.items) }
@@ -204,7 +245,7 @@ struct ReactionPicker: View {
             Text(LocalizedStringKey(title)).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             LazyVGrid(columns: cols, spacing: 8) {
                 ForEach(items) { item in
-                    Button { pick(item.glyph) } label: { Text(item.glyph).font(.system(size: 30)) }
+                    Button { pick(item.glyph) } label: { EmojiCell(glyph: item.glyph, circleId: cid) }
                         .accessibilityIdentifier("reaction.\(item.glyph)")
                         .accessibilityLabel(item.name.isEmpty ? item.glyph : item.name)
                         // The glyph IS the button — without a style macOS bezels every emoji.

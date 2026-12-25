@@ -22,7 +22,7 @@
     formatFilter: "gif,webp",
   };
   // Klipy's attribution rules: these two are literal (never translated).
-  const LITERALS = { searchPlaceholder: "Search KLIPY", poweredBy: "Powered by KLIPY", watermark: "KLIPY" };
+  const LITERALS = { searchPlaceholder: "Search KLIPY", poweredBy: "Powered by KLIPY" };
 
   // https only; host exactly one of HOSTS (no userinfo, no port, no wildcard); path chars
   // [A-Za-z0-9/_.-] ending in .gif / .webp; optional #w=<int>&h=<int> fragment and nothing else.

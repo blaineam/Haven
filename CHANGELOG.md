@@ -10,6 +10,13 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 ## Unreleased
 
 ### Changed
+- **Klipy GIFs load by themselves, on every platform.** Once a device has accepted Klipy, a GIF follows Settings > Motion > Play GIFs: on
+  Automatically it loads as it comes on screen, the ones already in a conversation too; on Tap to play or Never, with Reduce Motion, and
+  while a battery or data saver is on, it waits for a tap. The consent and the setting now say so, and that Klipy sees which GIFs you view.
+- **No "KLIPY" mark on a loaded GIF** (optional in Klipy's attribution rules). "Search KLIPY", the one required, and "Powered by KLIPY" stay.
+- **The GIF search and emoji search boxes are capsules**, of the same glass as the composer on iPhone, iPad, Mac and desktop.
+- **iPhone, iPad and Mac: the Paste button under a post shows only while you write a reply to it.** With an image on the clipboard it sat under
+  every post in the feed. The post and message composers keep theirs.
 - **Core: x25519-dalek 3.** Moves the classical key-agreement crate to 3.0.0 (one curve25519-dalek in the tree instead of two). Ephemeral X25519 keys are still drawn as 32 bytes from the same RNG, so the deterministic TreeKEM output is unchanged; all haven-p2p tests pass.
 - **iOS and macOS: the same targeted retry.** A relay restore that missed only because every relay was unreachable or parked (and none said "not here") is requested again 65 s later (the doors are parked 25-60 s), up to 3 times per ref.
 - **Android: media whose relays were only unreachable is retried in ~2 minutes, not at the next sweep.** When a relay restore misses because every relay was unreachable (a front door the phone parked for 120 s, an iroh dial that timed out) and none answered "not here", the restore is queued again once the parked door is forgiven (up to 3 times per ref). Found by the 2026-12-18 full guest run: a video stayed "waiting for the sender" for 4 minutes while a surviving relay held it.
@@ -18,6 +25,13 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - Dependencies (core and desktop, both lockfiles together): iroh, iroh-relay, iroh-base, iroh-dns and the noq QUIC crates 1.5.0 to 1.6.0, `rustls` 0.23.49, `rcgen` 0.14.12, `rand` 0.10.5, `tokio-rustls-acme` 0.11.0. iroh 1.7 is held back: its QUIC engine needs `ml-kem` 0.3, and Haven's post-quantum key exchange is still on `ml-kem` 0.2. Third-party notices regenerated. No app, store or version change.
 
 ### Fixed
+- **"Frequently used" and the one-tap reactions showed a custom emoji as its code** (`:name#1b87c20b:`) on iPhone, iPad, Mac and desktop. They
+  draw its picture, in a cell the size of every other. One whose picture is not on the device, or that the circle does not have, is left out.
+- **Emoji the device cannot draw showed as boxed question marks** on iPhone, iPad and Mac. The check asked only whether the font had a glyph,
+  and the box is one. It now compares with what the device draws for a code point nothing is assigned to, so newer emoji appear by
+  themselves after a system update. A friend's reaction with one shows a quiet dashed stand-in, on every platform.
+- **The Klipy card's words touched its edges, and a post or comment drew the card twice** (iPhone, iPad, Mac). The card and the GIF that
+  replaces it now share one size, with room for the words whatever the GIF's shape, on every platform.
 - **iPhone, iPad and Mac: a new friend's posts no longer fill the memory or rewrite the whole history again and again.** Found in the code
   from a disk-writes report (1.1 GB written in 55 minutes, memory over 1 GB); that this is what closed the app is likely, not proven.
   - *Opening a video from a relay held it about four times over*: sealed, parsed, opened, and copied between Swift and the core. Large media

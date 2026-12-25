@@ -1004,7 +1004,7 @@ Se configura para arrancar en cada reinicio y luego muestra un id de nodo. Añá
     <string name="plus_title">Haven Plus</string>
     <!-- Klipy GIFs (docs/KLIPY-GIFS.md, docs/klipy-gifs.json): optional, tap to load -->
     <string name="klipy_consent_title">¿Cargar GIF de Klipy?</string>
-    <string name="klipy_consent_body">Los GIF de Klipy se cargan desde Klipy, no a través de Haven. Klipy puede ver tu dirección IP y qué GIF buscas y ves. Haven no guarda ningún registro de esto. Puedes desactivarlo cuando quieras en Ajustes.</string>
+    <string name="klipy_consent_body">Los GIF de Klipy se cargan desde Klipy, no a través de Haven, cuando aparecen en pantalla (o cuando los tocas, si «Reproducir GIF» no está en Automáticamente en Ajustes). Klipy puede ver tu dirección IP y qué GIF buscas y ves. Haven no guarda ningún registro de esto. Puedes desactivarlo cuando quieras en Ajustes.</string>
     <string name="klipy_consent_accept">Aceptar y continuar</string>
     <string name="klipy_consent_decline">Ahora no</string>
     <string name="klipy_card_label">GIF de Klipy</string>
@@ -1012,7 +1012,7 @@ Se configura para arrancar en cada reinicio y luego muestra un id de nodo. Añá
     <string name="klipy_load_failed">No se pudo cargar este GIF</string>
     <string name="klipy_picker_button">Buscar GIF (Klipy)</string>
     <string name="klipy_settings_toggle">GIF de Klipy</string>
-    <string name="klipy_settings_footer">Busca y carga GIF de Klipy. Klipy ve tu dirección IP y lo que buscas y ves; Haven no. Los GIF solo se cargan cuando los tocas.</string>
+    <string name="klipy_settings_footer">Busca y carga GIF de Klipy. Klipy ve tu dirección IP y lo que buscas y ves; Haven no. Los GIF se cargan al aparecer en pantalla si «Reproducir GIF» está en Automáticamente; si no, cuando los tocas.</string>
     <string name="klipy_settings_where">Para enviar uno, abre el menú de adjuntar en una publicación, respuesta o mensaje y elige Buscar GIF (Klipy).</string>
     <string name="plus_feature_content">Enviar emojis personalizados y GIF (de pago; gratis si ya los usabas)</string>
     <string name="plus_feature_post_media">Hasta 30 fotos y vídeos por publicación; en gratis, 10 (de pago)</string>

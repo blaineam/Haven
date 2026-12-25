@@ -32,7 +32,6 @@ object KlipyLink {
     /** Klipy's attribution rules: the search field's placeholder and the line under the results. */
     const val SEARCH_PLACEHOLDER = "Search KLIPY"
     const val POWERED_BY = "Powered by KLIPY"
-    const val WATERMARK = "KLIPY"
 
     /** Debounce between the last keystroke and a search request (testing keys allow 100 requests an hour). */
     const val SEARCH_DEBOUNCE_MS = 400L

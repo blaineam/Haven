@@ -140,6 +140,58 @@ final class CustomEmojiTests: XCTestCase {
         XCTAssertFalse(setNames(removed).contains(name))
     }
 
+    // MARK: most used, undrawable emoji, the Klipy card's box
+
+    /// "Frequently used" draws a custom emoji, animated or not, as its picture in a cell the size of every other; without
+    /// the picture on this device it leaves it out.
+    func testFrequentlyUsedDrawsCustomEmojiAsPictures() async {
+        let store = await Harness.feed()
+        store.setActiveCircle("default")
+        EmojiStore.shared.wipe(); defer { EmojiStore.shared.wipe() }
+        let t = tag()
+        let still = Self.gif(frames: 1, seed: 31), moving = Self.gif(seed: 77)
+        for (name, data) in [("st-\(t)", still), ("mv-\(t)", moving)] {
+            if case .failure(let e) = await store.addCustomEmoji(circleId: "default", name: name, imageData: data, autoFit: false) { return XCTFail(e.message) }
+        }
+        let set = CustomEmojiStore.shared.circleSet("default")
+        let tokens = ["mv-\(t)", "st-\(t)"].compactMap { n in set.first { $0.name == n }?.token }
+        XCTAssertEqual(tokens.count, 2)
+        for (i, e) in ([":gone#00000000:"] + tokens + ["🎉"]).enumerated() { for _ in 0..<(9 - i) { EmojiStore.shared.record(e) } }
+        XCTAssertEqual(EmojiStore.shared.frequent(4, circleId: "default"), tokens + ["🎉", "❤️"], "the one with no picture here is left out")
+        XCTAssertFalse(EmojiStore.shared.frequent(16, circleId: "some-other-circle").contains { $0.contains("#") }, "nor in a circle that does not have it")
+        XCTAssertFalse(EmojiStore.shared.frequentForMenu(16).contains { $0.contains("#") }, "a menu of words offers none")
+        for e in tokens + ["🎉", "❤️", "\u{1FAFD}"] {
+            let host = NSHostingView(rootView: EmojiCell(glyph: e, circleId: "default"))
+            XCTAssertEqual(host.fittingSize, CGSize(width: EmojiCell.side, height: EmojiCell.side), "\(e): every cell is the same size")
+        }
+    }
+
+    /// Everything the picker offers is really drawn on this device: no two offered emoji can both be the missing-glyph
+    /// box, and what is not assigned to anything is refused.
+    func testOfferedEmojiAreAllDrawable() throws {
+        for s in ["\u{1FFFE}", "\u{1FAFF}", "\u{1FAFD}", "\u{1FAFE}"] { XCTAssertFalse(EmojiDrawProbe.canDraw(s), "nothing is assigned here") }
+        for s in ["😀", "❤️", "👍🏽", "👨‍👩‍👧‍👦", "🇫🇷", "1️⃣"] { XCTAssertTrue(EmojiCatalog.canShow(s), s) }
+        let box = try XCTUnwrap(EmojiDrawProbe.glyph("\u{1FAFD}"))
+        for item in EmojiCatalog.groups.flatMap(\.items) {
+            for g in [item.glyph] + item.variants {
+                let drawn = try XCTUnwrap(EmojiDrawProbe.glyph(g), "\(item.name) is one glyph")
+                XCTAssertFalse(drawn.font == box.font && drawn.id == box.id, "\(item.name) would show as a box")
+            }
+        }
+    }
+
+    /// The card and the GIF that replaces it share one size, inside the limits whatever the link claims.
+    func testKlipyBoxSizes() {
+        XCTAssertEqual(KlipyBox.size(ratio: 16.0 / 9, available: 1000), CGSize(width: 320, height: 180))
+        XCTAssertEqual(KlipyBox.size(ratio: 1, available: 200), CGSize(width: 200, height: 200))
+        for r in [0.01, 0.3, 1, 5.3, 400, 0, -1, .nan, .infinity] as [CGFloat] {
+            for w in [nil, 0, 100, 240, 5000, .infinity] as [CGFloat?] {
+                let s = KlipyBox.size(ratio: r, available: w)
+                XCTAssertTrue(s.width > 0 && s.width <= KlipyBox.maxSide && s.height >= KlipyBox.minHeight && s.height <= KlipyBox.maxSide, "\(r) in \(String(describing: w)): \(s)")
+            }
+        }
+    }
+
     // MARK: pieces
 
     func testCustomEmojiStoreRewriteResolveAndWipe() {

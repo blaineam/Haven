@@ -54,7 +54,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          ./gradlew testDebugUnitTest --tests "*Klipy*" --tests "*Emoji*" assembleDebug assembleDebugAndroidTest --continue 2>&1 | grep -E "^e: |FAILED|BUILD|tests completed" | head -60 || true
+          for t in "assembleDebug assembleDebugAndroidTest" testDebugUnitTest; do ./gradlew $t --continue > g.txt 2>&1 || grep -A12 "went wrong" g.txt | head -40; grep -E "^e: |FAILED|BUILD|tests completed" g.txt | head -40; done || true
           python3 - <<'P'
           import glob, xml.etree.ElementTree as E
           for p in glob.glob('app/build/test-results/**/*.xml', recursive=True):

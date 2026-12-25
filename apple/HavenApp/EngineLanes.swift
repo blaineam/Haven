@@ -168,6 +168,14 @@ final class SaveThenSendChain {
 actor SaveCoalescer {
     private var waiting: [ObjectIdentifier: Task<Bool, Never>] = [:]
     private var last: Task<Bool, Never>?
+    /// Owners whose latest save did not reach the disk.
+    private var failed: Set<ObjectIdentifier> = []
+
+    /// Waits for the saves already asked for. False when this owner's latest one failed.
+    func settled(_ owner: ObjectIdentifier) async -> Bool {
+        if let last { _ = await last.value }
+        return !failed.contains(owner)
+    }
 
     /// `owner` tells apart what is saved (one engine from the next). Returns what the save that covers
     /// this ask returned.
@@ -177,7 +185,9 @@ actor SaveCoalescer {
         let task = Task {
             _ = await before?.value
             self.waiting[owner] = nil   // from here on an ask needs the save after this one
-            return await save()
+            let saved = await save()
+            if saved { self.failed.remove(owner) } else { self.failed.insert(owner) }
+            return saved
         }
         waiting[owner] = task
         last = task

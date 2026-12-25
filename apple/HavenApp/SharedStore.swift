@@ -2017,6 +2017,14 @@ enum SharedStore {
         saveRestorePart(ref, chunks: chunks, got: got, fp: fp)
         return true
     }
+    /// Room for the opened copy of a sealed file while both exist, with a little to spare.
+    nonisolated private static func hasRoom(forOpening bytes: Int, beside file: URL) async -> Bool {
+        let dir = file.deletingLastPathComponent()
+        guard let free = (try? dir.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
+            .volumeAvailableCapacityForImportantUsage else { return true }   // unknown: try
+        return free > Int64(bytes) + 64 * 1_048_576
+    }
+
     /// The sealed file has been opened (or can't be): delete it and its sidecar, off the main actor.
     nonisolated private static func dropRestorePart(_ ref: String) async { clearRestorePart(ref) }
 
@@ -2961,6 +2969,12 @@ enum SharedStore {
             // of a new friend's posts. The core now decrypts it in the one buffer it is read into, and
             // tries the circle named first, then every other circle of mine.
             sealedBytes = (try? sealed.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+            // No room for the opened copy says nothing about the relay's: keep what was downloaded, and
+            // finish when there is room.
+            guard await hasRoom(forOpening: sealedBytes, beside: sealed) else {
+                HavenLog.relay("media restore \(ref.prefix(12)): downloaded, but no room to open \(sealedBytes)B")
+                return nil
+            }
             let out = MediaStore.shared.makeTempFile()
             let cid = circleIds.first ?? ""
             let ok = await engine.run(readOnly: true) {

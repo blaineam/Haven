@@ -33,6 +33,9 @@ actor StatePersister {
         }
     }
 
+    /// Every save asked for so far has ended, and this engine's latest one reached the disk (or none ran).
+    nonisolated func settled(_ engine: Engine) async -> Bool { await saves.settled(ObjectIdentifier(engine)) }
+
     private func export(engine: Engine, reason: String, to destination: @Sendable () async -> URL?) async -> Bool {
         // exportState() holds the engine mutex for 100s of ms on a large account — it runs on the
         // engine actor like every other call, so it can't race a mailbox receive / feed rebuild storm.

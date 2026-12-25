@@ -140,4 +140,33 @@ final class EngineLanesTests: XCTestCase {
         XCTAssertTrue(x)
         XCTAssertFalse(y)
     }
+
+    /// Asking whether everything is saved waits for a write that is still running, and a failed one
+    /// keeps answering no until a later one succeeds.
+    func testSettledWaitsForTheRunningSaveAndRemembersAFailure() async {
+        let saves = SaveCoalescer()
+        let log = SaveLog(), owner = Log()
+        let fresh = await saves.settled(ObjectIdentifier(owner))
+        XCTAssertTrue(fresh, "nothing asked for yet")
+        let running = Task {
+            await saves.run(ObjectIdentifier(owner)) {
+                let captured = log.begin()
+                try? await Task.sleep(nanoseconds: 50_000_000)
+                log.end(captured)
+                return true
+            }
+        }
+        while log.most == 0 { try? await Task.sleep(nanoseconds: 1_000_000) }
+        let settled = await saves.settled(ObjectIdentifier(owner))
+        XCTAssertTrue(settled)
+        XCTAssertEqual(log.saved.count, 1, "answered only after the write ended")
+        _ = await running.value
+
+        _ = await saves.run(ObjectIdentifier(owner)) { false }
+        let afterFailure = await saves.settled(ObjectIdentifier(owner))
+        XCTAssertFalse(afterFailure)
+        _ = await saves.run(ObjectIdentifier(owner)) { true }
+        let afterRetry = await saves.settled(ObjectIdentifier(owner))
+        XCTAssertTrue(afterRetry)
+    }
 }

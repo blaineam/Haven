@@ -87,7 +87,7 @@ final class RelayHistoryResync: ObservableObject {
     private func run() async {
         let store = FeedStore.shared
         guard let engine = store.relayHistoryEngine else { progress.phase = .cancelled; return }
-        let startedAtReset = resets
+        runResets = resets
         let circleIds = store.circles.map(\.id).filter { !SharedStore.historyRelayNodes($0).isEmpty }
         progress.circlesTotal = circleIds.count
         let before = await store.historyEventCount(circleIds: circleIds)
@@ -137,7 +137,7 @@ final class RelayHistoryResync: ObservableObject {
             progress.waiting = still
         }
         // Also after a cancel: what was ingested is kept. Not after a reset: it was another identity's.
-        if resets == startedAtReset { await saveIfDue(finished: true) } else { unsaved = []; planner.discardStaged() }
+        if resets == runResets { await saveIfDue(finished: true) } else { unsaved = []; planner.discardStaged() }
         let after = await store.historyEventCount(circleIds: circleIds)
         progress.postsAdded = max(0, after - before)
         if !landed.isEmpty { store.relayHistoryLanded(circleIds: landed) }
@@ -179,7 +179,7 @@ final class RelayHistoryResync: ObservableObject {
             processed += r.processed
         }
         if counting { progress.entriesChecked += batch.count }
-        unsaved += processed
+        if resets == runResets { unsaved += processed }
         return (retry, changed)
     }
 
@@ -187,16 +187,18 @@ final class RelayHistoryResync: ObservableObject {
     private var unsaved: [String] = []
     /// How many times the journal was reset (an identity change can land while a run is winding down).
     private var resets = 0
+    /// `resets` when the run in progress began: once they differ, its keys are another identity's.
+    private var runResets = 0
     /// Save what has been ingested, no more often than the state's size allows (`PersistCadence`): a
     /// save writes the WHOLE history, and one per batch of 24 wrote 55 MB forty times for a thousand posts.
     ///
     /// Mark-after-persist: the journal and the seen-set only learn a key once the engine state
     /// holding its event is on disk. A failed save drops the staged keys — the next run re-fetches.
     private func saveIfDue(finished: Bool = false) async {
-        guard !unsaved.isEmpty, finished || PersistCadence.due else { return }
+        guard resets == runResets, !unsaved.isEmpty, finished || PersistCadence.due else { return }
         let keys = unsaved
         unsaved = []
-        if await FeedStore.shared.relayHistorySave() {
+        if await FeedStore.shared.relayHistorySave(), resets == runResets {
             if !planner.commitStaged() { planner.discardStaged() }
             for k in keys { SharedStore.markSeenPublic(k) }
         } else {

@@ -87,4 +87,57 @@ final class EngineLanesTests: XCTestCase {
         let stillDirty = await exec.runIfDirty { _ in "export" }
         XCTAssertNotNil(stillDirty)
     }
+
+    // MARK: - SaveCoalescer
+
+    /// What the saves saw: how many ran, the most at once, and the "state" each one captured.
+    private final class SaveLog: @unchecked Sendable {
+        private let lock = NSLock()
+        private var running = 0
+        private var _most = 0, _saved: [Int] = [], _state = 0
+        var most: Int { lock.withLock { _most } }
+        var saved: [Int] { lock.withLock { _saved } }
+        func mutate() -> Int { lock.withLock { _state += 1; return _state } }
+        func begin() -> Int { lock.withLock { running += 1; _most = max(_most, running); return _state } }
+        func end(_ captured: Int) { lock.withLock { running -= 1; _saved.append(captured) } }
+    }
+
+    /// A burst of asks: never two saves at once, never one per ask, in order, and nobody is told
+    /// "saved" by a save that captured the state from before they asked.
+    func testABurstOfSavesSharesThemAndNeverOverlaps() async {
+        let saves = SaveCoalescer()
+        let log = SaveLog()
+        let owner = Log()
+        let ok = await withTaskGroup(of: Bool.self) { group in
+            for i in 0..<60 {
+                group.addTask {
+                    try? await Task.sleep(nanoseconds: UInt64(i) * 1_000_000)
+                    let mine = log.mutate()
+                    let saved = await saves.run(ObjectIdentifier(owner)) {
+                        let captured = log.begin()
+                        try? await Task.sleep(nanoseconds: 20_000_000)   // where the old one let the next in
+                        log.end(captured)
+                        return true
+                    }
+                    return saved && (log.saved.max() ?? 0) >= mine
+                }
+            }
+            return await group.reduce(true) { $0 && $1 }
+        }
+        XCTAssertTrue(ok, "every ask is covered by a save that read the state after it")
+        XCTAssertEqual(log.most, 1)
+        XCTAssertLessThan(log.saved.count, 30)
+        XCTAssertEqual(log.saved, log.saved.sorted(), "an older state never lands after a newer one")
+    }
+
+    /// Two owners (an identity switch) are saved separately, and a failed save says so.
+    func testEachOwnerGetsItsOwnSave() async {
+        let saves = SaveCoalescer()
+        let a = Log(), b = Log()
+        async let first = saves.run(ObjectIdentifier(a)) { try? await Task.sleep(nanoseconds: 10_000_000); return true }
+        async let second = saves.run(ObjectIdentifier(b)) { false }
+        let (x, y) = await (first, second)
+        XCTAssertTrue(x)
+        XCTAssertFalse(y)
+    }
 }

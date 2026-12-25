@@ -14,10 +14,11 @@ final class InboundBridge: InboundListener {
 /// Serializes engine-state exports + writes OFF the main actor. The exported state holds DECRYPTED
 /// content + contacts + derived key material, so it stays protected at rest (readable only after
 /// first unlock — the NSE/background can still reach it), never in a locked-device forensic image
-/// or unencrypted backup. Being an actor, a burst of persist() calls runs one export at a time and
-/// in order — an older export can never land after (and clobber) a newer one.
+/// or unencrypted backup. A burst of persist() calls runs one export at a time and in order
+/// (`SaveCoalescer`) — an older export can never land after (and clobber) a newer one.
 actor StatePersister {
     static let shared = StatePersister()
+    private let saves = SaveCoalescer()
     /// `destination` is asked AFTER the export: an identity switch can retire this engine while
     /// it runs, and its state then belongs on that identity's shelf, not in the live file the next
     /// identity imports (nil = drop).
@@ -25,7 +26,14 @@ actor StatePersister {
     /// written by an earlier export (nothing changed since). False = dropped (retired engine) or the
     /// write failed; callers that order work after the save (seen-marks) must then not do it.
     @discardableResult
-    func persist(engine: Engine, reason: String = "", to destination: @Sendable () async -> URL?) async -> Bool {
+    nonisolated func persist(engine: Engine, reason: String = "",
+                             to destination: @escaping @Sendable () async -> URL?) async -> Bool {
+        await saves.run(ObjectIdentifier(engine)) {
+            await self.export(engine: engine, reason: reason, to: destination)
+        }
+    }
+
+    private func export(engine: Engine, reason: String, to destination: @Sendable () async -> URL?) async -> Bool {
         // exportState() holds the engine mutex for 100s of ms on a large account — it runs on the
         // engine actor like every other call, so it can't race a mailbox receive / feed rebuild storm.
         //

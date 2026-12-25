@@ -1952,8 +1952,8 @@ enum SharedStore {
     /// "my own video never loads on my Mac" report: the Mac's own hosted relay held the manifest and
     /// chunks 0–2 of 5, and being checked FIRST it won the source race on every single attempt.
     /// Reassemble one chunked blob from a SINGLE source, streaming each window to a persistent .part
-    /// file (bounded RAM: one 8 MB window at a time). Returns the sealed bytes, or nil if this source
-    /// cannot complete it — in which case the partial is kept so a later attempt against the SAME
+    /// file (bounded RAM: one 8 MB window at a time). Returns that file, now the whole sealed blob (the
+    /// caller drops it with `dropRestorePart` once opened), or nil if this source cannot complete it — in which case the partial is kept so a later attempt against the SAME
     /// seal resumes rather than restarting a multi-hundred-MB pull.
     ///
     /// Every window comes from `source`, and the partial is stamped with `head`'s fingerprint. Both
@@ -1962,7 +1962,7 @@ enum SharedStore {
     /// the same "manifest + last window" completeness bar `holdsCompleteBlob` applies, so the caller
     /// may credit the source in the backup ledger.
     private static func reassemble(ref: String, head: Data, source: MediaSource, src: String,
-                                   servedTail: inout Bool) async -> Data? {
+                                   servedTail: inout Bool) async -> URL? {
         servedTail = false
         guard let chunkCount = parseManifest(head) else { return nil }
         sweepRestorePartsOnce()
@@ -2004,8 +2004,8 @@ enum SharedStore {
             HavenLog.relay("media restore \(ref.prefix(12)): reassemble STALLED at \(have)/\(chunkCount) via \(src) — partial kept for resume")
             return nil
         }
-        FeedStore.shared.clearRestoreProgress(ref)   // on main, before the off-main read
-        return await readAndClearRestorePart(ref, temp: temp)
+        FeedStore.shared.clearRestoreProgress(ref)
+        return temp
     }
 
     /// One reassembled window onto the .part file plus its resume sidecar — off the main actor
@@ -2017,13 +2017,8 @@ enum SharedStore {
         saveRestorePart(ref, chunks: chunks, got: got, fp: fp)
         return true
     }
-    /// The finished blob read back whole (bounded by the manifest), off the main actor.
-    nonisolated private static func readAndClearRestorePart(_ ref: String, temp: URL) async -> Data? {
-        HavenPerf.shared.checkMediaStoreOffMain()
-        let bytes = try? Data(contentsOf: temp)
-        clearRestorePart(ref)
-        return bytes
-    }
+    /// The sealed file has been opened (or can't be): delete it and its sidecar, off the main actor.
+    nonisolated private static func dropRestorePart(_ ref: String) async { clearRestorePart(ref) }
 
     /// Identity of the exact sealed bytes a manifest describes.
     ///
@@ -2702,10 +2697,39 @@ enum SharedStore {
     /// per-ref resume `.part` — one run's fresh start truncated the file the other was appending to,
     /// the reassembled blob failed to open, and the ref was blacklisted for the session (desktop
     /// 85dd646b is the same race on its raw-blob file).
-    static func restore(ref: String, circleIds: [String], engine: Engine) async -> Data? {
-        await restoreFlights.run(ref) { await restoreOnce(ref: ref, circleIds: circleIds, engine: engine) }
+    ///
+    /// The blob is STORED (verified against its content address) before this returns, inside the one
+    /// run, so callers that share a run don't each hash and write the file again. Returns its size, or
+    /// nil when it is not on this device now. Large media never passes through `Data`: its pieces
+    /// collect in a file, and the core opens that file into another.
+    static func restore(ref: String, circleIds: [String], engine: Engine) async -> Int? {
+        await restoreFlights.run(ref) {
+            guard let opened = await restoreOnce(ref: ref, circleIds: circleIds, engine: engine) else { return nil }
+            let bytes: Int
+            let stored: Bool
+            switch opened {
+            case .bytes(let data):
+                bytes = data.count
+                stored = await MediaStore.shared.storeAsync(ref, data)
+            case .file(let url):
+                bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+                stored = await MediaStore.shared.adoptAsync(ref, from: url)
+            }
+            guard stored else {
+                // It opened but is not what the ref names (or could not be written). Asking the same
+                // relay again gives the same bytes: leave its copy alone until the next launch.
+                FeedStore.shared.noteUnopenableMedia(ref)
+                return nil
+            }
+            return bytes
+        }
     }
-    private static let restoreFlights = SingleFlight<Data?>()
+    private static let restoreFlights = SingleFlight<Int?>()
+
+    /// A media blob opened from a relay: small ones in memory, large ones as a temp file.
+    private enum OpenedMedia { case bytes(Data), file(URL) }
+    /// A complete sealed blob: whole when it came as one piece, a file when it came in several.
+    private enum SealedMedia { case bytes(Data), file(URL) }
 
     // Why the last restore of a ref missed: a relay that could not be REACHED is not a relay that said "not
     // here" (see `NoRelayMediaPolicy.unreachableRetryDelayMs`).
@@ -2728,7 +2752,7 @@ enum SharedStore {
         return only
     }
 
-    private static func restoreOnce(ref: String, circleIds: [String], engine: Engine) async -> Data? {
+    private static func restoreOnce(ref: String, circleIds: [String], engine: Engine) async -> OpenedMedia? {
         resetRestoreOutcome(ref)
         var chosen: MediaSource?
         var head: Data?
@@ -2848,7 +2872,7 @@ enum SharedStore {
         // sealed blob (legacy/small). RESUMABLE: chunks append in order and the sidecar records how
         // many landed, so a retry after a mid-download failure fetches only the missing chunks
         // (mirror of the frame-33 peer resume) instead of restarting a multi-hundred-MB pull.
-        var sealed: Data?
+        var sealed: SealedMedia?
         // The source that served the COMPLETE sealed blob — credited in the backup ledger once it opens.
         var servedBy: MediaSource?
         if parseManifest(head) != nil {
@@ -2874,9 +2898,9 @@ enum SharedStore {
             while i < attempts.count {
                 let attempt = attempts[i]; i += 1
                 var tail = false
-                if let bytes = await reassemble(ref: ref, head: attempt.head, source: attempt.source,
-                                                src: attempt.label, servedTail: &tail) {
-                    sealed = bytes
+                if let file = await reassemble(ref: ref, head: attempt.head, source: attempt.source,
+                                               src: attempt.label, servedTail: &tail) {
+                    sealed = .file(file)
                     servedBy = tail ? attempt.source : nil
                     break
                 }
@@ -2911,7 +2935,7 @@ enum SharedStore {
                 return nil
             }
         } else {
-            sealed = head
+            sealed = .bytes(head)
             servedBy = source   // unchunked: the head IS the whole blob
         }
         guard let blob = sealed else {
@@ -2919,14 +2943,35 @@ enum SharedStore {
         }
         // The open is real crypto over the whole blob and used to run on main per restore
         // (@MainActor enum). On the engine actor; same first-circle-that-opens semantics.
-        let opened: Data? = await engine.run { s in
-            for cid in circleIds {
-                if let data = s.openCircleMedia(circleId: cid, sealed: blob) { return data }
+        let opened: OpenedMedia?
+        let sealedBytes: Int
+        switch blob {
+        case .bytes(let sealed):
+            sealedBytes = sealed.count
+            let plain: Data? = await engine.run(readOnly: true) { s in
+                for cid in circleIds {
+                    if let data = s.openCircleMedia(circleId: cid, sealed: sealed) { return data }
+                }
+                return nil
             }
-            return nil
+            opened = plain.map { .bytes($0) }
+        case .file(let sealed):
+            // File to file. As `Data` this was the sealed video, its parsed copy, the plaintext and a
+            // copy at each side of the language boundary: about four times the video, for every video
+            // of a new friend's posts. The core now decrypts it in the one buffer it is read into, and
+            // tries the circle named first, then every other circle of mine.
+            sealedBytes = (try? sealed.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+            let out = MediaStore.shared.makeTempFile()
+            let cid = circleIds.first ?? ""
+            let ok = await engine.run(readOnly: true) {
+                $0.openCircleMediaFile(circleId: cid, sealedPath: sealed.path, outPath: out.path)
+            }
+            await dropRestorePart(ref)
+            if !ok { try? FileManager.default.removeItem(at: out) }
+            opened = ok ? .file(out) : nil
         }
-        if let data = opened {
-            HavenLog.relay("media restore \(ref.prefix(12)): OK via \(src), \(data.count)B")
+        if let opened {
+            HavenLog.relay("media restore \(ref.prefix(12)): OK via \(src), \(sealedBytes)B sealed")
             // The relay we just downloaded a complete, openable copy from HOLDS it. Record that, or
             // the 2-minute backfill treats this freshly downloaded blob as unbacked and probes — and
             // used to re-download — it from that very relay, then re-seals it for the others (the
@@ -2936,15 +2981,15 @@ enum SharedStore {
                                                       opened: true) {
                 MediaBackupLedger.mark(dest, ref)
             }
-            return data
+            return opened
         }
-        guard RelayMediaBody.mayCondemn(blob) else {
+        guard sealedBytes > 0 else {
             // Nothing to judge: an empty blob is a MISS, never "found but corrupt" — blacklisting it
             // would stop every retry this session for a ref that may be fine on the relay.
             HavenLog.relay("media restore \(ref.prefix(12)): \(src) served an EMPTY blob — treating as a miss")
             return nil
         }
-        HavenLog.relay("media restore \(ref.prefix(12)): found via \(src) (\(blob.count)B) but OPEN FAILED for all \(circleIds.count) circles")
+        HavenLog.relay("media restore \(ref.prefix(12)): found via \(src) (\(sealedBytes)B) but OPEN FAILED for all \(circleIds.count) circles")
         // Present-but-undecryptable: remember it for this session so the missing-media sweeps stop
         // re-downloading the same bad blob every cycle (Android/desktop parity — unopenableMedia).
         FeedStore.shared.noteUnopenableMedia(ref)

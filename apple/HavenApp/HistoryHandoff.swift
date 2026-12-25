@@ -851,7 +851,10 @@ final class HistoryHandoff: ObservableObject {
                 try? fh.close()
                 return .missingChunk
             }
-            fh.write(d)
+            do { try fh.write(contentsOf: d) } catch {   // the non-throwing call takes the app down on a full disk
+                try? fh.close()
+                return .missingChunk
+            }
         }
         try? fh.close()
         guard await FeedStore.shared.openHandoffMedia(circleId: circle, sealed: tmp, ref: ref) else { return .unopenable }

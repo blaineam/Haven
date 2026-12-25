@@ -186,4 +186,13 @@ final class MediaReassemblyTests: XCTestCase {
         XCTAssertNil(store.record("r7"))
         XCTAssertNotNil(store.record("r8"))
     }
+
+    /// The numbers in a piece's header come from the sender, and size a bitmap and a file offset.
+    func testImplausiblePiecesAreRefused() {
+        XCTAssertTrue(ReassemblyRecord.plausible(index: 0, total: 1))
+        XCTAssertTrue(ReassemblyRecord.plausible(index: 1_599, total: 1_600))
+        XCTAssertFalse(ReassemblyRecord.plausible(index: 1_600, total: 1_600))
+        XCTAssertFalse(ReassemblyRecord.plausible(index: 0, total: 0))
+        XCTAssertFalse(ReassemblyRecord.plausible(index: 5, total: Int(UInt32.max)))
+    }
 }

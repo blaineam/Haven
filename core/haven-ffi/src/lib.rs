@@ -33,7 +33,7 @@ use haven_p2p::social::{
     content_key_from_tail, open_bytes_with_content_key, open_item_key_grant, seal_item_key_grant, sealed_blob_id,
     open_bytes_with_epoch, seal_bytes_with_epochs,
     build_activity, build_feed, is_expired, open_bytes, open_event, seal_bytes, seal_event, Event,
-    EventKind, FeedPoll, Group, SealedEnvelope, TrackRef,
+    EventKind, FeedPoll, Group, SealedEnvelope, SealedParts, TrackRef,
 };
 use haven_p2p::groupkey::{
     mailbox_prefix, new_circle_secret, new_epoch_key, open_event_in_epoch_authored, open_key_commit,
@@ -9590,9 +9590,10 @@ have_seed={} have_device={} members={}",
             st.circles[idx].members.len())
     }
 
-    pub fn open_circle_media(&self, circle_id: String, sealed: Vec<u8>) -> Option<Vec<u8>> {
-        let env = SealedEnvelope::from_bytes(&sealed).ok()?;
-        circle_media_keys(self, &circle_id, &sealed, &env)?.open(&env)
+    pub fn open_circle_media(&self, circle_id: String, mut sealed: Vec<u8>) -> Option<Vec<u8>> {
+        let keys = circle_media_keys(self, &circle_id, &sealed, &sealed_sender_hex(&sealed)?)?;
+        let plain = keys.open_blob(&mut sealed)?;
+        Some(plain.into_vec(sealed))
     }
 
     /// [`Self::open_circle_media`] that ALSO returns who sealed the blob — but only when that is
@@ -9606,7 +9607,7 @@ have_seed={} have_device={} members={}",
     /// (it is circle content all the same, just not attributable). Treat empty as "not the owner".
     pub fn open_circle_media_sender(&self, circle_id: String, sealed: Vec<u8>) -> Option<OpenedCircleBlobFfi> {
         let env = SealedEnvelope::from_bytes(&sealed).ok()?;
-        let keys = circle_media_keys(self, &circle_id, &sealed, &env)?;
+        let keys = circle_media_keys(self, &circle_id, &sealed, &env.sender_hex())?;
         let data = keys.open(&env)?;
         let sender_hex = keys
             .senders
@@ -9625,9 +9626,12 @@ have_seed={} have_device={} members={}",
     /// decrypts and a player can then stream it from `out_path`. Returns whether it succeeded.
     /// Tries `circle_id` first; on failure tries every known circle (media may be tagged to another).
     pub fn open_circle_media_file(&self, circle_id: String, sealed_path: String, out_path: String) -> bool {
-        let Ok(sealed) = std::fs::read(&sealed_path) else { return false };
-        let plaintext: Option<Vec<u8>> = (|| {
-            let env = SealedEnvelope::from_bytes(&sealed).ok()?;
+        let Ok(mut sealed) = std::fs::read(&sealed_path) else { return false };
+        // Decrypted IN PLACE (`open_blob`): the blob is held once, not as sealed bytes + a parsed copy
+        // + the plaintext. Several 100 MB videos from a new friend's posts opened one after another,
+        // at three and four times their size each, is what ran phones out of memory.
+        let plaintext: Option<OpenedBlob> = (|| {
+            let sender_hex = sealed_sender_hex(&sealed)?;
             // Snapshot the keys under the lock; the decrypt — hundreds of MB for a video — runs with
             // it released, so a large file never parks every other engine call behind it.
             let keys = {
@@ -9637,7 +9641,6 @@ have_seed={} have_device={} members={}",
                 for c in st.circles.iter() {
                     epoch_keys.extend(c.media_epoch_keys());
                 }
-                let sender_hex = env.sender_hex();
                 let me_hex = hex(&st.me().node_id_bytes());
                 // The circle the media is tagged to (passed) first, then any other circle we're in.
                 let ordered = std::iter::once(circle_id.as_str())
@@ -9662,12 +9665,11 @@ have_seed={} have_device={} members={}",
                 }
                 MediaOpenKeys::snapshot(&st, &sealed, epoch_keys, senders)
             };
-            keys.open(&env)
+            keys.open_blob(&mut sealed)
         })();
-        drop(sealed); // free the sealed bytes before writing the (equally large) plaintext
         let Some(plaintext) = plaintext else { return false };
         let tmp = format!("{out_path}.part");
-        let ok = std::fs::write(&tmp, &plaintext)
+        let ok = std::fs::write(&tmp, plaintext.bytes(&sealed))
             .and_then(|_| std::fs::rename(&tmp, &out_path))
             .is_ok();
         if !ok {
@@ -11377,11 +11379,10 @@ pub fn blob_refs(entries: &[String]) -> Vec<String> {
 }
 
 /// What opening `env` (a blob sealed to `circle_id`) needs, snapshotted under the engine lock.
-fn circle_media_keys(social: &HavenSocial, circle_id: &str, sealed: &[u8], env: &SealedEnvelope) -> Option<MediaOpenKeys> {
+fn circle_media_keys(social: &HavenSocial, circle_id: &str, sealed: &[u8], sender_hex: &str) -> Option<MediaOpenKeys> {
     // Snapshot the keys under the lock; decrypt the (possibly large) blob with it released.
     let keys = {
         let st = social.state.lock().unwrap();
-        let sender_hex = env.sender_hex();
         let me_hex = hex(&st.me().node_id_bytes());
         let idx = st.circles.iter().position(|c| c.id == circle_id)?;
         // EPOCH entry first. It needs no sender resolution and no place on the recipient list, so it
@@ -11398,11 +11399,46 @@ fn circle_media_keys(social: &HavenSocial, circle_id: &str, sealed: &[u8], env: 
         {
             Some(m.clone())
         } else {
-            authorized_device_and_account(&st, idx, &sender_hex).map(|(bundle, _)| bundle)
+            authorized_device_and_account(&st, idx, sender_hex).map(|(bundle, _)| bundle)
         };
         MediaOpenKeys::snapshot(&st, sealed, epoch_keys, sender_pub.into_iter().collect())
     };
     Some(keys)
+}
+
+/// Who a circle-sealed blob says sealed it (not authenticated), without copying its ciphertext.
+fn sealed_sender_hex(sealed: &[u8]) -> Option<String> {
+    match SealedParts::split(sealed) {
+        Some(p) => Some(p.sender_hex()),
+        None => Some(SealedEnvelope::from_bytes(sealed).ok()?.sender_hex()),
+    }
+}
+
+/// The plaintext of an opened blob: a range of the buffer it came in, or its own bytes when it was
+/// a legacy JSON envelope (which spells its ciphertext as text and has to be copied out).
+enum OpenedBlob {
+    InPlace(std::ops::Range<usize>),
+    Copied(Vec<u8>),
+}
+
+impl OpenedBlob {
+    /// `blob` is the buffer [`MediaOpenKeys::open_blob`] was given.
+    fn bytes<'a>(&'a self, blob: &'a [u8]) -> &'a [u8] {
+        match self {
+            Self::InPlace(r) => &blob[r.clone()],
+            Self::Copied(v) => v,
+        }
+    }
+    fn into_vec(self, mut blob: Vec<u8>) -> Vec<u8> {
+        match self {
+            Self::InPlace(r) => {
+                blob.truncate(r.end);
+                blob.drain(..r.start);
+                blob
+            }
+            Self::Copied(v) => v,
+        }
+    }
 }
 
 /// The most per-item keys a device keeps (64 bytes each): far above a large library, and a bound.
@@ -11432,6 +11468,35 @@ impl MediaOpenKeys {
             account_seed: st.me_secret.as_ref().map(|m| m.secret_seed()),
             senders,
         }
+    }
+
+    /// [`Self::open`] on the blob itself, decrypting it where it lies: same keys, same order.
+    /// `blob` is only changed when it opens.
+    fn open_blob(&self, blob: &mut [u8]) -> Option<OpenedBlob> {
+        let Some(parts) = SealedParts::split(blob) else {
+            return self.open(&SealedEnvelope::from_bytes(blob).ok()?).map(OpenedBlob::Copied);
+        };
+        if let Some(r) = self.item_key.and_then(|k| parts.open_with_content_key(&k, blob)) {
+            return Some(OpenedBlob::InPlace(r));
+        }
+        for k in &self.epoch_keys {
+            if let Some(r) = parts.open_with_epoch(k, blob) {
+                return Some(OpenedBlob::InPlace(r));
+            }
+        }
+        if self.senders.is_empty() {
+            return None;
+        }
+        let device = self.device_seed.map(|s| Identity::from_seed(&s));
+        let account = self.account_seed.map(|s| Identity::from_seed(&s));
+        for sender_pub in &self.senders {
+            for me in device.iter().chain(account.iter()) {
+                if let Some(r) = parts.open_as_recipient(me, sender_pub, blob) {
+                    return Some(OpenedBlob::InPlace(r));
+                }
+            }
+        }
+        None
     }
 
     fn open(&self, env: &SealedEnvelope) -> Option<Vec<u8>> {
@@ -11998,6 +12063,113 @@ mod net_tests {
         let back = HavenSocial::new([92u8; 32].to_vec()).unwrap();
         back.import_state(bob.export_state());
         assert_eq!(received_view(&back), received_view(&bob));
+    }
+
+    /// A sealed media file opens to its plaintext through every kind of key the file path takes, the
+    /// legacy JSON container still opens, and a file that is not mine opens to nothing.
+    #[test]
+    fn a_media_file_opens_in_place_and_from_the_legacy_container() {
+        let _clk = clock_guard();
+        let (alice, cid) = engine_with_history(4);
+        let bob = fresh_receiver(&alice, &cid);
+        for e in mailbox_order(alice.sync_envelopes(cid.clone())) {
+            let _ = bob.receive(cid.clone(), e);
+        }
+        let dir = std::env::temp_dir().join(format!("haven-open-in-place-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (src, out) = (dir.join("sealed"), dir.join("plain"));
+        let open = |s: &HavenSocial, blob: &[u8]| -> Option<Vec<u8>> {
+            std::fs::write(&src, blob).unwrap();
+            let _ = std::fs::remove_file(&out);
+            s.open_circle_media_file(cid.clone(), src.display().to_string(), out.display().to_string())
+                .then(|| std::fs::read(&out).unwrap())
+        };
+        let data: Vec<u8> = (0..3_000_000u32).map(|i| (i % 253) as u8).collect();
+        let sealed = alice.seal_circle_media(cid.clone(), data.clone()).unwrap();
+        for engine in [&alice, &bob] {
+            assert!(open(engine, &sealed).as_deref() == Some(&data[..]));
+            assert!(engine.open_circle_media(cid.clone(), sealed.clone()).as_deref() == Some(&data[..]));
+        }
+        let small = alice.seal_circle_media(cid.clone(), vec![7; 2_000]).unwrap();
+        let legacy = serde_json::to_vec(&SealedEnvelope::from_bytes(&small).unwrap()).unwrap();
+        assert_eq!(open(&bob, &legacy), Some(vec![7; 2_000]));
+        assert_eq!(bob.open_circle_media(cid.clone(), legacy), Some(vec![7; 2_000]));
+        let stranger = HavenSocial::new([97u8; 32].to_vec()).unwrap();
+        assert!(open(&stranger, &sealed).is_none());
+        let mut bad = sealed.clone();
+        bad[1_000] ^= 1;
+        assert!(open(&bob, &bad).is_none());
+        assert!(open(&bob, &sealed[..1_000]).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Measurement, not an assertion: how far memory rises while one 100 MB video is opened, the way
+    /// it was done before (parse a copy, decrypt into another) and in place.
+    /// `cargo test -p haven_ffi --release media_open_memory -- --ignored --nocapture`
+    #[test]
+    #[ignore = "measurement; run explicitly with --ignored --nocapture"]
+    #[cfg(target_os = "linux")]
+    fn media_open_memory() {
+        fn kb(field: &str) -> u64 {
+            let s = std::fs::read_to_string("/proc/self/status").unwrap();
+            s.lines().find(|l| l.starts_with(field)).unwrap().split_whitespace().nth(1).unwrap().parse().unwrap()
+        }
+        // Peak RSS above the starting RSS while `f` runs, in MB.
+        fn rise(f: impl FnOnce()) -> u64 {
+            std::fs::write("/proc/self/clear_refs", "5").unwrap();
+            let before = kb("VmRSS");
+            f();
+            (kb("VmHWM") - before) / 1024
+        }
+        let _clk = clock_guard();
+        let (alice, cid) = engine_with_history(4);
+        let dir = std::env::temp_dir().join(format!("haven-open-memory-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (src, out) = (dir.join("sealed"), dir.join("plain"));
+        std::fs::write(&src, alice.seal_circle_media(cid.clone(), vec![3u8; 100 << 20]).unwrap()).unwrap();
+        let copying = rise(|| {
+            let sealed = std::fs::read(&src).unwrap();
+            let env = SealedEnvelope::from_bytes(&sealed).unwrap();
+            let keys = circle_media_keys(&alice, &cid, &sealed, &env.sender_hex()).unwrap();
+            assert_eq!(keys.open(&env).unwrap().len(), 100 << 20);
+        });
+        let in_place = rise(|| {
+            assert!(alice.open_circle_media_file(cid.clone(), src.display().to_string(), out.display().to_string()));
+        });
+        println!("opening a 100 MB video: {copying} MB before, {in_place} MB in place");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Measurement: the size of a saved state and how far memory rises while it is exported.
+    /// `cargo test -p haven_ffi --release state_export_memory -- --ignored --nocapture`
+    #[test]
+    #[ignore = "measurement; run explicitly with --ignored --nocapture"]
+    #[cfg(target_os = "linux")]
+    fn state_export_memory() {
+        fn kb(field: &str) -> u64 {
+            let s = std::fs::read_to_string("/proc/self/status").unwrap();
+            s.lines().find(|l| l.starts_with(field)).unwrap().split_whitespace().nth(1).unwrap().parse().unwrap()
+        }
+        let _clk = clock_guard();
+        let (alice, cid) = engine_with_history(4);
+        {
+            // A history of the size seen in the field (55 MB), put straight into the engine.
+            let mut st = alice.state.lock().unwrap();
+            let me = st.me().node_id_bytes();
+            let c = st.circles.iter_mut().find(|c| c.id == cid).unwrap();
+            for i in 0..75_000u64 {
+                let media = vec![format!("img:{:064x}", i), format!("thumb:{:064x}|{:064x}", i, i + 1)];
+                let kind = EventKind::Post { body: "x".repeat(200), media, music: None, retention_secs: None, story: false, mute_video: false };
+                let e = Event::new(&me, 1_000 + i, kind);
+                c.seen.insert(e.id.clone());
+                c.events.push(e);
+            }
+        }
+        std::fs::write("/proc/self/clear_refs", "5").unwrap();
+        let before = kb("VmRSS");
+        let t = std::time::Instant::now();
+        let bytes = alice.export_state();
+        println!("state {} MB: export took {:?} and raised memory by {} MB", bytes.len() >> 20, t.elapsed(), (kb("VmHWM") - before) / 1024);
     }
 
     /// GOLDEN: the lock-released bundle builder emits exactly the bytes (and page metadata) of the

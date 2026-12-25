@@ -29,7 +29,7 @@ use rand_core::OsRng;
 use rand_core::RngCore;
 use serde::{Deserialize, Serialize};
 
-use crate::crypto::{decapsulate, encapsulate_to, open, seal, Encapsulation};
+use crate::crypto::{decapsulate, encapsulate_to, open, open_in_place, seal, Encapsulation};
 use crate::identity::{Identity, HavenId};
 use crate::{CoreError, Result};
 
@@ -319,10 +319,14 @@ impl SealedEnvelope {
 
     /// Transcript that the signature covers (binds ciphertext + all recipient entries).
     fn transcript(&self) -> [u8; 32] {
+        self.transcript_over(&self.ciphertext)
+    }
+
+    fn transcript_over(&self, ciphertext: &[u8]) -> [u8; 32] {
         let mut h = blake3::Hasher::new();
         h.update(b"haven-envelope-v1");
         h.update(&self.sender);
-        h.update(&self.ciphertext);
+        h.update(ciphertext);
         for r in &self.recipients {
             h.update(&r.member);
             h.update(&r.enc.eph_x_pub);
@@ -466,24 +470,87 @@ pub fn seal_bytes_with_epochs(
     Ok(env)
 }
 
+/// A binary sealed blob taken apart WITHOUT copying its ciphertext, for opening large media in the
+/// buffer it was read into. [`SealedEnvelope::from_bytes`] + `open` holds the sealed bytes, a parsed
+/// copy of the ciphertext and the plaintext at once: three times a video's size, and more while the
+/// copy grows. This holds the blob once.
+pub struct SealedParts {
+    /// The envelope with an EMPTY ciphertext (it is `body` of the blob).
+    head: SealedEnvelope,
+    /// Where the ciphertext lies in the blob.
+    body: std::ops::Range<usize>,
+}
+
+/// Same field order as [`SealedEnvelope`]: postcard writes a byte slice and a `Vec<u8>` alike.
+#[derive(Deserialize)]
+struct SealedEnvelopeRef<'a> {
+    #[serde(borrow)]
+    sender: &'a [u8],
+    #[serde(borrow)]
+    ciphertext: &'a [u8],
+    recipients: Vec<RecipientKey>,
+    #[serde(borrow)]
+    signature: &'a [u8],
+}
+
+impl SealedParts {
+    /// `None` for a legacy JSON envelope (open it with [`SealedEnvelope::from_bytes`]) or a malformed one.
+    pub fn split(blob: &[u8]) -> Option<Self> {
+        let env: SealedEnvelopeRef = postcard::from_bytes(blob.strip_prefix(ENVELOPE_MAGIC)?).ok()?;
+        if env.sender.len() != 32 {
+            return None;
+        }
+        let start = env.ciphertext.as_ptr() as usize - blob.as_ptr() as usize;
+        Some(Self {
+            body: start..start + env.ciphertext.len(),
+            head: SealedEnvelope {
+                sender: env.sender.to_vec(),
+                ciphertext: Vec::new(),
+                recipients: env.recipients,
+                signature: env.signature.to_vec(),
+            },
+        })
+    }
+
+    /// Sender node id (hex), as the header names it (not authenticated, see [`SealedEnvelope::is_signed_by`]).
+    pub fn sender_hex(&self) -> String {
+        self.head.sender_hex()
+    }
+
+    /// Decrypt with the blob's own content key. Returns where in `blob` the plaintext now is;
+    /// `blob` is unchanged when the key does not fit. `blob` must be the one this was split from.
+    pub fn open_with_content_key(&self, content_key: &[u8; 32], blob: &mut [u8]) -> Option<std::ops::Range<usize>> {
+        let r = open_in_place(content_key, blob.get_mut(self.body.clone())?).ok()?;
+        Some(self.body.start + r.start..self.body.start + r.end)
+    }
+
+    /// [`open_bytes_with_epoch`], in place.
+    pub fn open_with_epoch(&self, epoch_key: &[u8; 32], blob: &mut [u8]) -> Option<std::ops::Range<usize>> {
+        epoch_content_keys(epoch_key, &self.head).find_map(|ck| self.open_with_content_key(&ck, blob))
+    }
+
+    /// [`open_bytes`], in place: the sender's signature is checked before anything is decrypted.
+    pub fn open_as_recipient(&self, me: &Identity, sender_pub: &HavenId, blob: &mut [u8]) -> Option<std::ops::Range<usize>> {
+        let ck = recipient_content_key(me, sender_pub, &self.head, blob.get(self.body.clone())?).ok()?;
+        self.open_with_content_key(&ck, blob)
+    }
+}
+
+/// The content keys `epoch_key` unwraps from this envelope's epoch entries: the first circle's
+/// entry, then the additional-circle entries of a multi-circle post.
+fn epoch_content_keys<'a>(epoch_key: &[u8; 32], env: &'a SealedEnvelope) -> impl Iterator<Item = [u8; 32]> + 'a {
+    let kek = epoch_wrap_kek(epoch_key);
+    env.recipients
+        .iter()
+        .filter(|r| r.member == EPOCH_RECIPIENT || r.member.starts_with(EPOCH_XCIRCLE_PREFIX))
+        .filter_map(move |entry| <[u8; 32]>::try_from(open(&kek, &entry.wrapped).ok()?).ok())
+}
+
 /// Open a blob via its EPOCH entry — the path a member who joined after it was sealed must use.
 /// Returns None when this envelope carries no epoch entry (every blob sealed before this shipped)
 /// or when `epoch_key` is not the epoch it was sealed under.
 pub fn open_bytes_with_epoch(epoch_key: &[u8; 32], env: &SealedEnvelope) -> Option<Vec<u8>> {
-    let kek = epoch_wrap_kek(epoch_key);
-    // The first circle's entry, then the additional-circle entries of a multi-circle post.
-    let entries = env
-        .recipients
-        .iter()
-        .filter(|r| r.member == EPOCH_RECIPIENT || r.member.starts_with(EPOCH_XCIRCLE_PREFIX));
-    for entry in entries {
-        let Ok(content_key) = open(&kek, &entry.wrapped) else { continue };
-        let Ok(ck) = <[u8; 32]>::try_from(content_key) else { continue };
-        if let Ok(plain) = open(&ck, &env.ciphertext) {
-            return Some(plain);
-        }
-    }
-    None
+    epoch_content_keys(epoch_key, env).find_map(|ck| open(&ck, &env.ciphertext).ok())
 }
 
 // ── Per-item content keys: one old blob's key, handed to my own new device (DECISIONS D27) ───────
@@ -628,7 +695,13 @@ pub fn seal_bytes(sender: &Identity, group: &Group, bytes: &[u8]) -> Result<Seal
 
 /// Open group-sealed bytes addressed to me, verifying the sender. Recipient side.
 pub fn open_bytes(me: &Identity, sender_pub: &HavenId, env: &SealedEnvelope) -> Result<Vec<u8>> {
-    sender_pub.verify(&env.transcript(), &env.signature)?;
+    open(&recipient_content_key(me, sender_pub, env, &env.ciphertext)?, &env.ciphertext)
+}
+
+/// The content key wrapped for `me`, after the sender's signature over the envelope (with
+/// `ciphertext` as its body) has been verified.
+fn recipient_content_key(me: &Identity, sender_pub: &HavenId, env: &SealedEnvelope, ciphertext: &[u8]) -> Result<[u8; 32]> {
+    sender_pub.verify(&env.transcript_over(ciphertext), &env.signature)?;
     let my_id = me.public().node_id_bytes().to_vec();
     let mine = env
         .recipients
@@ -644,11 +717,7 @@ pub fn open_bytes(me: &Identity, sender_pub: &HavenId, env: &SealedEnvelope) -> 
     let enc = Encapsulation { eph_x_pub: eph, pq_ct: mine.enc.pq_ct.clone() };
     let kek = decapsulate(me, &enc)?;
     let content_key_vec = open(&kek, &mine.wrapped)?;
-    let content_key: [u8; 32] = content_key_vec
-        .as_slice()
-        .try_into()
-        .map_err(|_| CoreError::Crypto("bad content key"))?;
-    open(&content_key, &env.ciphertext)
+    content_key_vec.as_slice().try_into().map_err(|_| CoreError::Crypto("bad content key"))
 }
 
 /// Open a sealed envelope addressed to me, verifying the sender's signature. Recipient side.
@@ -1583,6 +1652,55 @@ mod epoch_recipient_tests {
     }
 
     /// The same circle named twice (or the first circle repeated) is one entry, not a duplicate.
+    /// The in-place open gives the same bytes as the copying one, by every kind of key, and a key
+    /// that does not fit leaves the blob as it was, so the next key can be tried on it.
+    #[test]
+    fn opening_in_place_agrees_with_opening_a_copy() {
+        let author = Identity::from_seed(&[1u8; 32]);
+        let reader = Identity::from_seed(&[2u8; 32]);
+        let stranger = Identity::from_seed(&[3u8; 32]);
+        let group = Group::new("g", vec![reader.public()]);
+        for len in [0usize, 1, 15, 16, 17, 4096, 300_000] {
+            let data: Vec<u8> = (0..len).map(|i| (i * 7 % 251) as u8).collect();
+            let env = seal_bytes_with_epochs(&author, &group, &[42u8; 32], &[[7u8; 32]], &data).expect("seals");
+            let blob = env.to_bytes();
+            let parts = SealedParts::split(&blob).expect("binary envelope");
+            assert_eq!(parts.sender_hex(), env.sender_hex());
+
+            let mut b = blob.clone();
+            assert!(parts.open_with_epoch(&[9u8; 32], &mut b).is_none());
+            assert!(parts.open_with_content_key(&[9u8; 32], &mut b).is_none());
+            assert!(parts.open_as_recipient(&stranger, &author.public(), &mut b).is_none(), "not a recipient");
+            assert!(parts.open_as_recipient(&reader, &stranger.public(), &mut b).is_none(), "not the sealer");
+            assert_eq!(b, blob, "a failed open changes nothing");
+            for key in [[42u8; 32], [7u8; 32]] {
+                let mut b = blob.clone();
+                let r = parts.open_with_epoch(&key, &mut b).expect("opens");
+                assert_eq!(b[r], data[..]);
+                assert_eq!(open_bytes_with_epoch(&key, &env).as_deref(), Some(&data[..]));
+            }
+            let r = parts.open_as_recipient(&reader, &author.public(), &mut b).expect("opens");
+            assert_eq!(b[r], data[..]);
+            assert_eq!(open_bytes(&reader, &author.public(), &env).unwrap(), data);
+        }
+    }
+
+    /// One changed ciphertext byte: refused, by the signature and by the tag.
+    #[test]
+    fn a_tampered_blob_does_not_open_in_place() {
+        let author = Identity::from_seed(&[1u8; 32]);
+        let reader = Identity::from_seed(&[2u8; 32]);
+        let group = Group::new("g", vec![reader.public()]);
+        let mut blob = seal_bytes_with_epoch(&author, &group, &[42u8; 32], &[5u8; 5000]).expect("seals").to_bytes();
+        blob[2000] ^= 1;
+        let parts = SealedParts::split(&blob).expect("still parses");
+        assert!(parts.open_with_epoch(&[42u8; 32], &mut blob).is_none());
+        assert!(parts.open_as_recipient(&reader, &author.public(), &mut blob).is_none());
+        // Truncated or legacy bytes are not split at all.
+        assert!(SealedParts::split(&blob[..100]).is_none());
+        assert!(SealedParts::split(b"{}").is_none());
+    }
+
     #[test]
     fn duplicate_circles_collapse_to_one_entry() {
         let author = Identity::from_seed(&[1u8; 32]);

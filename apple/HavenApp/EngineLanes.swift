@@ -156,3 +156,33 @@ final class SaveThenSendChain {
     /// Resolves once everything enqueued so far has been saved and sent.
     func drained() async { await tail?.value }
 }
+
+/// Whole-state saves, one at a time, with everyone who asks while one is waiting sharing it.
+///
+/// `StatePersister` is an actor, but an actor lets the next call in at every `await`, so its saves used
+/// to overlap: a burst of asks (a new friend's posts, key commits and history all at once) each held its
+/// own copy of the exported state, tens of megabytes apiece, and an older one could reach disk last.
+/// Here a save starts only when the one before it has finished. An ask that arrives before the next save
+/// has STARTED is covered by it (that save reads the state after the ask); one that arrives later waits
+/// for the save after.
+actor SaveCoalescer {
+    private var waiting: [ObjectIdentifier: Task<Bool, Never>] = [:]
+    private var last: Task<Bool, Never>?
+
+    /// `owner` tells apart what is saved (one engine from the next). Returns what the save that covers
+    /// this ask returned.
+    func run(_ owner: ObjectIdentifier, _ save: @escaping @Sendable () async -> Bool) async -> Bool {
+        if let next = waiting[owner] { return await next.value }
+        let before = last
+        let task = Task {
+            _ = await before?.value
+            self.waiting[owner] = nil   // from here on an ask needs the save after this one
+            return await save()
+        }
+        waiting[owner] = task
+        last = task
+        let saved = await task.value
+        if last == task { last = nil }
+        return saved
+    }
+}

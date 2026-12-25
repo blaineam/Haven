@@ -1226,7 +1226,7 @@ final class FeedStore: ObservableObject {
                 let heads: [(String, [Data])] = await engine.run { s in
                     cids.map { ($0, s.exportEpochHead(circleId: $0)) }
                 }
-                await self.durableKeyState(engine)   // a head can carry a freshly rotated key commit
+                await self.durableKeyState(engine, within: Self.keyStateBackground)   // a head can carry a freshly rotated key commit
                 for (cid, envs) in heads {
                     for head in envs { BackgroundUploader.shared.enqueue(circleId: cid, env: head, maintenance: true) }
                 }
@@ -3125,16 +3125,22 @@ final class FeedStore: ObservableObject {
     private var afterPersist: [@MainActor (Bool) -> Void] = []
     /// What asked for the pending export (QA: `perf.persistReasons`).
     private var persistReason = ""
-    private func persist(_ why: String = #function, line: Int = #line) {
+    /// When the armed export is due (meaningful while `persistDebouncePending`).
+    private var persistDueAt: TimeInterval = 0
+    /// `within`: something is waiting on this export (envelopes to send); see `PersistCadence.delay`.
+    private func persist(_ why: String = #function, line: Int = #line, within: TimeInterval? = nil) {
         guard !DemoEnv.isDemo, engine != nil else { return }
         if persistReason.isEmpty { persistReason = "\(why):\(line)" }
-        guard !persistDebouncePending else { return }
-        persistDebouncePending = true
-        persistDebounceToken &+= 1
-        let token = persistDebounceToken
         // 2.5 s for a small state; longer once the last export showed the state is large/slow
         // (see PersistCadence — a 55 MB state re-exported every few seconds was the field heat).
-        let delay = PersistCadence.currentDelay()
+        let delay = PersistCadence.currentDelay(within: within)
+        let due = Date().timeIntervalSince1970 + delay
+        // Already armed: only an ask that cannot wait that long moves it.
+        guard !persistDebouncePending || due < persistDueAt - 0.5 else { return }
+        persistDebouncePending = true
+        persistDueAt = due
+        persistDebounceToken &+= 1
+        let token = persistDebounceToken
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             // Satisfied by a persistNow() meanwhile — or re-armed after one, by a newer timer that
@@ -3145,10 +3151,11 @@ final class FeedStore: ObservableObject {
     }
     private var persistDebounceToken: UInt64 = 0
     /// `persist()`, then `after` once that export is on disk (or known unnecessary / impossible).
-    private func persist(then after: @escaping @MainActor (Bool) -> Void, _ why: String = #function, line: Int = #line) {
+    private func persist(then after: @escaping @MainActor (Bool) -> Void, _ why: String = #function, line: Int = #line,
+                         within: TimeInterval? = nil) {
         guard !DemoEnv.isDemo, engine != nil else { after(false); return }
         afterPersist.append(after)
-        persist(why, line: line)
+        persist(why, line: line, within: within)
     }
     /// Seen-marks currently riding `afterNextPersist` (reset by every export).
     private var deferredMarkKeys = 0
@@ -5935,7 +5942,7 @@ final class FeedStore: ObservableObject {
                     toSeal.map { ($0.cid, $0.gen, s.syncEnvelopes(circleId: $0.cid)) }
                 }
                 guard let self, self.engine === engine else { return }
-                await self.durableKeyState(engine)
+                await self.durableKeyState(engine, within: Self.keyStateBackground)
                 for s in freshSealed {
                     // Cache only if the circle didn't change while sealing, and keep it bounded
                     // (history envelopes are small event JSON, but a huge circle stays uncached).
@@ -6179,7 +6186,7 @@ final class FeedStore: ObservableObject {
                     return work
                 }
                 guard let self, self.engine === engine else { return }
-                await self.durableKeyState(engine)
+                await self.durableKeyState(engine, within: Self.keyStateBackground)
                 var pushed = 0
                 for (cid, envs) in workFinal {
                     self.liveDeliverManyToMyDevices(1, envs.suffix(catchupLimit).map { self.eventPayload(cid, $0) })
@@ -6463,7 +6470,7 @@ final class FeedStore: ObservableObject {
                 circleSnap.map { ($0.id, s.exportRecentEnvelopes(circleId: $0.id, limit: nearbyCatchupLimit)) }
             }
             guard let self, self.engine === engine else { return }
-            await self.durableKeyState(engine)
+            await self.durableKeyState(engine, within: Self.keyStateSoon)
             if let slot { self.nearbyBroadcast(23, slot, class: .control) }
             for circle in circleSnap {
                 guard let hello = self.helloPayload(circleId: circle.id, circleName: circle.name) else { continue }
@@ -6633,12 +6640,28 @@ final class FeedStore: ObservableObject {
     /// before the 2.5 s debounce, the relaunch mints DIFFERENT ones and every device that took the
     /// first set forks away (e2e `launch` kill → `multirelay`). Call after producing envelopes and
     /// before sending them: exports now when the engine says key state is unsaved, else returns.
-    func durableKeyState(_ engine: Engine) async {
+    ///
+    /// `within` 0 saves at once: someone tapped and is waiting. Everything a sync sends on its own
+    /// accepts a wait, and shares the export that is due anyway. These used to export the WHOLE history
+    /// each, past `PersistCadence`, and a new friend sets off many of them: their devices' key commits
+    /// change the key state again and again while hellos, history pages and backfills go out.
+    func durableKeyState(_ engine: Engine, within: TimeInterval = 0) async {
         guard !DemoEnv.isDemo else { return }
-        guard await engine.run({ $0.keyStateUnsaved() }) else { return }
+        guard await engine.run(readOnly: true, { $0.keyStateUnsaved() }) else { return }
+        if within > 0, !PersistCadence.stateIsSmall, self.engine === engine {
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                persist(then: { _ in done.resume() }, "key-state", within: within)
+            }
+            return
+        }
         let destination: @Sendable () async -> URL? = { [weak self] in await self?.persistDestination(for: engine) }
         _ = await StatePersister.shared.persist(engine: engine, reason: "key-state", to: destination)
     }
+
+    /// How long after the last export a sync's own sends may wait for the next one: `soon` when a
+    /// friend is on the other end right now, `background` for upkeep nobody is watching.
+    nonisolated static let keyStateSoon: TimeInterval = 15
+    nonisolated static let keyStateBackground: TimeInterval = 60
 
     /// See `SaveThenSendChain`.
     private let authoredSendChain = SaveThenSendChain()
@@ -8040,7 +8063,7 @@ final class FeedStore: ObservableObject {
     func exportHistoryPage(circleId: String, before: UInt64, limit: UInt32) async -> HistoryPageFfi? {
         guard let engine else { return nil }
         let page = await engine.run { $0.exportHistoryPage(circleId: circleId, beforeMs: before, limit: limit) }
-        await durableKeyState(engine)
+        await durableKeyState(engine, within: Self.keyStateSoon)
         return self.engine === engine ? page : nil
     }
 
@@ -8253,7 +8276,7 @@ final class FeedStore: ObservableObject {
             // The page re-seals what I authored — a signature per event, on the engine actor.
             let page = await engine.run { $0.syncEnvelopesPage(circleId: cid, beforeMs: before, limit: Self.historyPageSize) }
             guard let self, self.engine === engine else { return }
-            await self.durableKeyState(engine)
+            await self.durableKeyState(engine, within: Self.keyStateSoon)
             HavenLog.sync("history: serving \(page.count) envelopes before \(before) in \(cid) to \(requesterHex.prefix(8))")
             for env in page { self.sendIroh(1, self.eventPayload(cid, env), to: requesterHex) }
         }
@@ -8843,7 +8866,7 @@ final class FeedStore: ObservableObject {
                 circleIds.map { ($0, s.syncEnvelopes(circleId: $0)) }
             }
             guard let self, self.engine === engine else { return }
-            await self.durableKeyState(engine)
+            await self.durableKeyState(engine, within: Self.keyStateSoon)
             if let slot { self.sendToMyDevices(23, slot) }
             let myHex = self.myNodeHex
             for (cid, envs) in history {
@@ -9069,7 +9092,7 @@ final class FeedStore: ObservableObject {
         Task.detached(priority: .utility) {
             for cid in ids {
                 let envs = await engine.run { $0.exportMyEnvelopes(circleId: cid) }
-                await FeedStore.shared.durableKeyState(engine)
+                await FeedStore.shared.durableKeyState(engine, within: FeedStore.keyStateBackground)
                 for env in envs {
                     await SharedStore.uploadEvent(circleId: cid, env: env)
                 }
@@ -9110,7 +9133,7 @@ final class FeedStore: ObservableObject {
         Task.detached(priority: .utility) {
             for cid in cids {
                 let envs = await engine.run { $0.exportMyEnvelopes(circleId: cid) }
-                await FeedStore.shared.durableKeyState(engine)
+                await FeedStore.shared.durableKeyState(engine, within: FeedStore.keyStateBackground)
                 for env in envs { _ = await SharedStore.uploadEvent(circleId: cid, env: env) }
             }
         }
@@ -10371,14 +10394,14 @@ final class FeedStore: ObservableObject {
         // The author is right here: ask them now, beside the relay. With no internet the relay
         // lookup takes its whole timeout to say nothing.
         if authorIsNearby(ref), !HeavyWorkMonitor.current.suspendHeavyIO { askForMedia(ref: ref, myHex: myHex, plain: payload) }
-        relayRestoreInFlight.insert(ref)
+        guard relayRestoreInFlight.insert(ref).inserted else { return }   // already on its way
         // A chunked restore raises a spinner by itself (noteRestoreProgress); make sure something
         // lowers it if the bytes stop coming.
         watchTransfer(ref, markUnavailableOnStall: false)
         Task { @MainActor in
             defer { self.relayRestoreInFlight.remove(ref) }
-            if let data = await SharedStore.restore(ref: ref, circleIds: circleIds, engine: engine) {
-                await MediaStore.shared.storeAsync(ref, data); mediaArrived(ref); MediaFetchBackoff.clear(ref)
+            if await SharedStore.restore(ref: ref, circleIds: circleIds, engine: engine) != nil {
+                mediaArrived(ref); MediaFetchBackoff.clear(ref)
                 QaMediaStats.bump("received_via_relay")
                 autoSaveReceived(ref)   // media-only: MediaArrivals re-renders the tiles, no feed rebuild
             } else if !MediaStore.shared.has(ref), self.mayDirectAsk(ref, circleHasRelay: true) {
@@ -10676,10 +10699,10 @@ final class FeedStore: ObservableObject {
                 // watchdog takes it down only when no bytes have arrived for a while.
                 watchTransfer(ref, markUnavailableOnStall: false)
                 Task { @MainActor in
-                    defer { self.relayRestoreInFlight.remove(ref) }
-                    if let data = await SharedStore.restore(ref: ref, circleIds: circleIds, engine: engine) {
-                        HavenLog.relay("MEDIA-FETCH ok ref=\(ref.prefix(10)) bytes=\(data.count) via=relay")
-                        await MediaStore.shared.storeAsync(ref, data); self.mediaArrived(ref)
+                    defer { self.relayRestoreInFlight.remove(ref); self.sweepHeldBackMedia() }
+                    if let bytes = await SharedStore.restore(ref: ref, circleIds: circleIds, engine: engine) {
+                        HavenLog.relay("MEDIA-FETCH ok ref=\(ref.prefix(10)) bytes=\(bytes) via=relay")
+                        self.mediaArrived(ref)
                         QaMediaStats.bump("received_via_relay")
                         MediaFetchBackoff.clear(ref); self.fastReq[ref] = nil
                         self.autoSaveReceived(ref)
@@ -10688,9 +10711,9 @@ final class FeedStore: ObservableObject {
                     // while the author happens to be online — which is exactly how media a few days old
                     // became permanently unreachable while fresh media (author still around) looked fine.
                     } else if await SharedStore.healForbiddenRelays(engine: engine),
-                              let data = await SharedStore.restore(ref: ref, circleIds: circleIds, engine: engine) {
-                        HavenLog.relay("MEDIA-FETCH ok ref=\(ref.prefix(10)) bytes=\(data.count) via=relay (after roster publish)")
-                        await MediaStore.shared.storeAsync(ref, data); self.mediaArrived(ref)
+                              let bytes = await SharedStore.restore(ref: ref, circleIds: circleIds, engine: engine) {
+                        HavenLog.relay("MEDIA-FETCH ok ref=\(ref.prefix(10)) bytes=\(bytes) via=relay (after roster publish)")
+                        self.mediaArrived(ref)
                         QaMediaStats.bump("received_via_relay")
                         MediaFetchBackoff.clear(ref); self.fastReq[ref] = nil
                         self.autoSaveReceived(ref)
@@ -10715,6 +10738,22 @@ final class FeedStore: ObservableObject {
             }
         }
 
+        // At most so many downloads at a time (`RestoreAdmission`), counting what earlier passes started.
+        // What is held back is looked at again as soon as one of them ends (`sweepHeldBackMedia`).
+        var running: [RestoreAdmission.Lane: Int] = [:]
+        for ref in relayRestoreInFlight { running[restoreLane(ref), default: 0] += 1 }
+        mediaHeldBack = false
+        func admit(_ ref: String) -> Bool {
+            if relayRestoreInFlight.contains(ref) { return false }   // still downloading: nothing to ask
+            let lane = restoreLane(ref)
+            guard RestoreAdmission.admits(lane, running: running[lane, default: 0]) else {
+                mediaHeldBack = true
+                return false
+            }
+            running[lane, default: 0] += 1
+            return true
+        }
+
         // FRESH lane: 5s/10s/20s/45s/90s, then every 90s until the ref stops being fresh.
         var fastActive = false
         // Full-size prefetch waits out a call / Low Power Mode / heat (thumbs above never do); the
@@ -10726,7 +10765,7 @@ final class FeedStore: ObservableObject {
             // No "spent" park: a fresh ref keeps its slow cadence until it stops being fresh (it
             // then ages into the old lane). See `FreshMediaLane`.
             fastActive = true
-            guard nowMs >= st.due, fastBudget > 0 else { continue }
+            guard nowMs >= st.due, fastBudget > 0, admit(ref) else { continue }
             fastBudget -= 1
             fastReq[ref] = (n: st.n + 1, due: nowMs + FreshMediaLane.gap(afterAttempt: st.n))
             fetch(ref, circleId: info.circleId)
@@ -10782,6 +10821,7 @@ final class FeedStore: ObservableObject {
                     // budget so a library full of long-dead refs can't turn a cold start into a fetch
                     // storm. The persisted schedule is deliberately NOT cleared — this is one extra
                     // attempt, not a restart of the ladder.
+                    if exhaustedRetryBudget > 0, !retriedExhaustedThisLaunch.contains(ref), !admit(ref) { continue }
                     guard exhaustedRetryBudget > 0, retriedExhaustedThisLaunch.insert(ref).inserted else {
                         unavailableMedia.insert(ref)
                         if wantedMedia.arrived(ref) { publishWantedCount() }   // given up — no longer "waiting"
@@ -10795,7 +10835,7 @@ final class FeedStore: ObservableObject {
                     fetch(ref, circleId: info.circleId)
                     continue
                 }
-                guard MediaFetchBackoff.due(ref) else { continue }
+                guard MediaFetchBackoff.due(ref), admit(ref) else { continue }
                 budget -= 1
                 MediaFetchBackoff.recordAttempt(ref)
                 fetch(ref, circleId: info.circleId)
@@ -10805,10 +10845,33 @@ final class FeedStore: ObservableObject {
         // Thumbs: no lanes, no data-saver gate, no thermal budget — a plain 90s per-ref throttle.
         for (t, cid) in thumbs {
             if let at = thumbReqAt[t], nowMs &- at < 90_000 { continue }
+            guard admit(t) else { continue }
             thumbReqAt[t] = nowMs
             fetch(t, circleId: cid)
         }
-        if thumbReqAt.count > 2000 { thumbReqAt.removeAll() }
+        // Only the ones whose 90 s are over: emptying it let every pass ask for all of them again.
+        if thumbReqAt.count > 2000 { thumbReqAt = thumbReqAt.filter { nowMs &- $0.value < 90_000 } }
+    }
+
+    /// Which of the sweep's download lanes a ref belongs to.
+    private func restoreLane(_ ref: String) -> RestoreAdmission.Lane {
+        if smallMediaRefs.contains(ref) { return .companion }
+        return MediaKind(ref: ref) == .video ? .video : .other
+    }
+    /// The last sweep left something waiting for a download slot.
+    private var mediaHeldBack = false
+    private var heldBackSweepArmed = false
+    /// A download ended: give its slot to what the last sweep held back. One sweep per burst of
+    /// endings, after the sweep's own 2 s limit has passed.
+    private func sweepHeldBackMedia() {
+        guard mediaHeldBack, !heldBackSweepArmed else { return }
+        heldBackSweepArmed = true
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 2_100_000_000)
+            guard let self else { return }
+            self.heldBackSweepArmed = false
+            self.requestMissingMedia()
+        }
     }
 
     /// A relay restore that missed only because no relay could be REACHED is looked at again once the parked
@@ -11405,7 +11468,7 @@ final class FeedStore: ObservableObject {
                         break
                     }
                     try? handle.seek(toOffset: UInt64(index) * UInt64(chunkSize))
-                    let chunk = handle.readData(ofLength: chunkSize)
+                    let chunk = autoreleasepool { handle.readData(ofLength: chunkSize) }   // or the pool grows to the file's size
                     if chunk.isEmpty { break }
                     guard let sealed = try? AES.GCM.seal(chunk, using: ownKey).combined else { break }
                     let frame = Self.chunkFrame(refData: refData, index: index, total: total, sealed: sealed)
@@ -11519,7 +11582,7 @@ final class FeedStore: ObservableObject {
                     break
                 }
                 try? handle.seek(toOffset: UInt64(index) * UInt64(chunkSize))
-                let chunk = handle.readData(ofLength: chunkSize)
+                let chunk = autoreleasepool { handle.readData(ofLength: chunkSize) }   // as in the own-device loop
                 if chunk.isEmpty { break }
                 // A failed seal abandons the transfer MID-FILE, leaving the requester with a partial
                 // set it can never complete — say so rather than stopping silently. (With resume, that
@@ -11605,7 +11668,8 @@ final class FeedStore: ObservableObject {
         let index = Int(Self.readU32(payload, off)); off += 4
         let total = Int(Self.readU32(payload, off)); off += 4
         let sealed = payload.subdata(in: off..<payload.count)
-        guard !ref.isEmpty, total > 0, !MediaStore.shared.has(ref) else { return }
+        // Both numbers are the sender's word: `total` sizes a bitmap and `index` an offset in the file.
+        guard !ref.isEmpty, ReassemblyRecord.plausible(index: index, total: total), !MediaStore.shared.has(ref) else { return }
 
         // Reassembly entry (temp file) is created on the main actor; the heavy decrypt + disk write run on a
         // dedicated SERIAL queue (serial = no concurrent writes to the same temp file), so thousands of
@@ -11637,29 +11701,39 @@ final class FeedStore: ObservableObject {
         // reassembly stays incomplete and it's re-requested / re-sent. Prevents an unbounded queue → jetsam.
         if Self.mediaBacklogWouldDrop(adding: sealed.count, cap: Self.mediaBacklogCap) { return }
         Self.mediaQueue.async { [weak self] in
-            defer { Self.adjustMediaBacklog(-sealed.count) }
             // Own-device chunks are symmetric (account-key); friend chunks are KEM. Try symmetric first.
             var plain: Data? = nil
             if let ownKey, let box = try? AES.GCM.SealedBox(combined: sealed), let p = try? AES.GCM.open(box, using: ownKey) {
                 plain = p
             }
             if let plain {
-                if let fh = try? FileHandle(forWritingTo: tempURL) {
-                    try? fh.seek(toOffset: UInt64(index) * UInt64(chunkSize)); fh.write(plain); try? fh.close()
-                }
+                defer { Self.adjustMediaBacklog(-sealed.count) }
+                // A piece that could not be written (disk full) is not "got": it is asked for again.
+                guard Self.writeChunk(plain, at: UInt64(index) * UInt64(chunkSize), of: tempURL) else { return }
                 Task { @MainActor in self?.finishChunk(ref: ref, index: index) }
             } else {
                 // KEM (friend) open needs the engine → on its actor, then the bookkeeping on main (rare path).
                 Task { @MainActor in
+                    defer { Self.adjustMediaBacklog(-sealed.count) }   // counted until opened, not until queued
                     guard let self, let engine = self.engine else { return }
                     guard let kp = await engine.run({ $0.openMedia(sealed: sealed) }) else { return }
-                    if let fh = try? FileHandle(forWritingTo: tempURL) {
-                        try? fh.seek(toOffset: UInt64(index) * UInt64(chunkSize)); fh.write(kp); try? fh.close()
-                    }
+                    guard Self.writeChunk(kp, at: UInt64(index) * UInt64(chunkSize), of: tempURL) else { return }
                     self.finishChunk(ref: ref, index: index)
                 }
             }
         }
+    }
+
+    /// The throwing `FileHandle` calls: the plain `write(_:)` raises an exception Swift cannot catch when
+    /// the disk is full, and the app is gone.
+    nonisolated private static func writeChunk(_ bytes: Data, at offset: UInt64, of file: URL) -> Bool {
+        guard let fh = try? FileHandle(forWritingTo: file) else { return false }
+        defer { try? fh.close() }
+        do {
+            try fh.seek(toOffset: offset)
+            try fh.write(contentsOf: bytes)
+            return true
+        } catch { return false }
     }
 
     private static let mediaQueue = DispatchQueue(label: "haven.media.reassembly", qos: .utility)
@@ -11973,7 +12047,7 @@ final class FeedStore: ObservableObject {
             isDM ? s.syncEnvelopes(circleId: circleId)
                  : s.syncEnvelopesPage(circleId: circleId, beforeMs: 0, limit: Self.historyPageSize)
         }
-        await durableKeyState(engine)
+        await durableKeyState(engine, within: Self.keyStateSoon)
         guard self.engine === engine else { return (true, "applied") }
         for env in firstPage {
             sendIroh(1, eventPayload(circleId, env), to: idHex)

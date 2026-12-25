@@ -26,8 +26,8 @@ final class RelayHistoryResync: ObservableObject {
 
     @Published private(set) var progress = RelayHistoryProgress()
 
-    /// Envelopes fetched and ingested per engine save. Small enough that a cancel or a kill loses
-    /// little, big enough that the save is not per-envelope.
+    /// Envelopes fetched and ingested at a time. A cancel stops between batches; see `saveIfDue` for
+    /// when they are saved.
     static let batchSize = 24
     /// Concurrent GETs within a batch.
     static let fetchConcurrency = 4
@@ -74,6 +74,8 @@ final class RelayHistoryResync: ObservableObject {
     /// Identity reset: a new account must not inherit the old one's ingested journal.
     func resetJournal() {
         cancel()
+        resets += 1
+        unsaved = []
         planner.reset()
         progress = RelayHistoryProgress()
     }
@@ -85,6 +87,7 @@ final class RelayHistoryResync: ObservableObject {
     private func run() async {
         let store = FeedStore.shared
         guard let engine = store.relayHistoryEngine else { progress.phase = .cancelled; return }
+        let startedAtReset = resets
         let circleIds = store.circles.map(\.id).filter { !SharedStore.historyRelayNodes($0).isEmpty }
         progress.circlesTotal = circleIds.count
         let before = await store.historyEventCount(circleIds: circleIds)
@@ -114,6 +117,7 @@ final class RelayHistoryResync: ObservableObject {
                 let r = await ingest(batch, engine: engine)
                 retry += r.retry
                 if r.changed { landed.insert(cid) }
+                await saveIfDue()
             }
             progress.circlesDone += 1
             if landed.contains(cid) { store.relayHistoryLanded(circleIds: [cid]) }   // paint as we go
@@ -128,9 +132,12 @@ final class RelayHistoryResync: ObservableObject {
                 let r = await ingest(batch, engine: engine, counting: false)
                 still += r.retry.count
                 for p in batch where r.changed { landed.insert(p.circle) }
+                await saveIfDue()
             }
             progress.waiting = still
         }
+        // Also after a cancel: what was ingested is kept. Not after a reset: it was another identity's.
+        if resets == startedAtReset { await saveIfDue(finished: true) } else { unsaved = []; planner.discardStaged() }
         let after = await store.historyEventCount(circleIds: circleIds)
         progress.postsAdded = max(0, after - before)
         if !landed.isEmpty { store.relayHistoryLanded(circleIds: landed) }
@@ -172,16 +179,29 @@ final class RelayHistoryResync: ObservableObject {
             processed += r.processed
         }
         if counting { progress.entriesChecked += batch.count }
-        guard !processed.isEmpty else { return (retry, changed) }
-        // Mark-after-persist: the journal and the seen-set only learn a key once the engine state
-        // holding its event is on disk. A failed save drops the staged keys — the next run re-fetches.
+        unsaved += processed
+        return (retry, changed)
+    }
+
+    /// Keys ingested since the last save.
+    private var unsaved: [String] = []
+    /// How many times the journal was reset (an identity change can land while a run is winding down).
+    private var resets = 0
+    /// Save what has been ingested, no more often than the state's size allows (`PersistCadence`): a
+    /// save writes the WHOLE history, and one per batch of 24 wrote 55 MB forty times for a thousand posts.
+    ///
+    /// Mark-after-persist: the journal and the seen-set only learn a key once the engine state
+    /// holding its event is on disk. A failed save drops the staged keys — the next run re-fetches.
+    private func saveIfDue(finished: Bool = false) async {
+        guard !unsaved.isEmpty, finished || PersistCadence.due else { return }
+        let keys = unsaved
+        unsaved = []
         if await FeedStore.shared.relayHistorySave() {
             if !planner.commitStaged() { planner.discardStaged() }
-            for k in processed { SharedStore.markSeenPublic(k) }
+            for k in keys { SharedStore.markSeenPublic(k) }
         } else {
             planner.discardStaged()
         }
-        return (retry, changed)
     }
 
     /// Every media candidate each circle's feed names (posts and comments, plus small companions),
@@ -226,10 +246,9 @@ final class RelayHistoryResync: ObservableObject {
             let ok: [Bool] = await SharedStore.fanOut(batch, limit: Self.mediaConcurrency) { w -> Bool in
                 if MediaStore.shared.has(w.ref) { return true }
                 let circles = [w.circle] + allCircles.filter { $0 != w.circle }
-                guard let data = await SharedStore.restore(ref: w.ref, circleIds: circles, engine: engine) else { return false }
-                let stored = await MediaStore.shared.storeAsync(w.ref, data)
-                if stored { FeedStore.shared.relayHistoryMediaLanded(w.ref) }
-                return stored
+                guard await SharedStore.restore(ref: w.ref, circleIds: circles, engine: engine) != nil else { return false }
+                FeedStore.shared.relayHistoryMediaLanded(w.ref)
+                return true
             }
             for (w, r) in zip(batch, ok) {
                 let d = tally.record(item: w.item, ok: r)

@@ -111,6 +111,67 @@ final class HeatPersistenceTests: XCTestCase {
         XCTAssertEqual(PersistCadence.delay(lastBytes: mb55, lastDuration: 0.4, sinceLastEnd: 600), PersistCadence.baseDelay)
     }
 
+    /// Past 200 MB in an hour a sync's own exports are spread out; something waiting on one still gets it.
+    func testALongSyncStopsRewritingTheWholeHistoryEveryMinute() {
+        let mb = 1_048_576
+        let normal = PersistCadence.delay(lastBytes: 55 * mb, lastDuration: 1.5, sinceLastEnd: 0, bytesLastHour: 165 * mb)
+        XCTAssertEqual(normal, 30, accuracy: 0.01, "the first few are spaced by cost alone")
+        let spent = PersistCadence.delay(lastBytes: 55 * mb, lastDuration: 1.5, sinceLastEnd: 0, bytesLastHour: 220 * mb)
+        XCTAssertEqual(spent, PersistCadence.maxSustainedGap)
+        XCTAssertEqual(PersistCadence.delay(lastBytes: 55 * mb, lastDuration: 1.5, sinceLastEnd: 0,
+                                            bytesLastHour: 165 * mb, within: 15), 15, accuracy: 0.01)
+        XCTAssertEqual(PersistCadence.delay(lastBytes: 55 * mb, lastDuration: 1.5, sinceLastEnd: 0,
+                                            bytesLastHour: 220 * mb, within: 15), 60, accuracy: 0.01)
+        XCTAssertEqual(PersistCadence.delay(lastBytes: 55 * mb, lastDuration: 1.5, sinceLastEnd: 70,
+                                            bytesLastHour: 220 * mb, within: 15), PersistCadence.baseDelay)
+        XCTAssertEqual(PersistCadence.delay(lastBytes: 2 * mb, lastDuration: 0.1, sinceLastEnd: 0, bytesLastHour: 900 * mb),
+                       PersistCadence.baseDelay, "a small state is never held back")
+        // A minute of `within: 60` asks never waits longer than an ordinary export would.
+        XCTAssertEqual(PersistCadence.delay(lastBytes: 55 * mb, lastDuration: 1.5, sinceLastEnd: 0, within: 60), 30, accuracy: 0.01)
+    }
+
+    func testTheHourIsARollingOne() {
+        var s = PersistCadence.Stats()
+        XCTAssertEqual(s.delay(now: 0), PersistCadence.baseDelay)
+        for i in 0..<5 { s.record(bytes: 60 * 1_048_576, duration: 1, endedAt: 1_000 + Double(i) * 40) }
+        XCTAssertEqual(s.bytesLastHour(now: 1_200), 300 * 1_048_576)
+        XCTAssertGreaterThan(s.delay(now: 1_160), 400)
+        XCTAssertEqual(s.bytesLastHour(now: 1_160 + 3_600), 0)
+        s.record(bytes: 60 * 1_048_576, duration: 1, endedAt: 5_000)
+        XCTAssertEqual(s.recent.count, 1, "old entries go")
+    }
+
+    /// A new friend's posts arriving for an hour into a 55 MB history: something new every second, and
+    /// key state to save before a send every ten seconds. Every one of those sends used to write the
+    /// whole history (`before`); now they share the exports.
+    func testWritesWhileANewFriendsPostsArrive() {
+        let mb = 1_048_576, state = 55 * 1_048_576, cost = 1.5
+        func run(shared: Bool) -> Int {
+            var stats = PersistCadence.Stats()
+            var written = 0, due: TimeInterval?, busyUntil: TimeInterval = 0
+            func export(at t: TimeInterval) {
+                written += state; busyUntil = t + cost; due = nil
+                stats.record(bytes: state, duration: cost, endedAt: t + cost)
+            }
+            for second in 0..<3_600 {
+                let t = TimeInterval(second)
+                guard t >= busyUntil else { continue }
+                if second % 10 == 0 {
+                    if shared { due = min(due ?? .infinity, t + stats.delay(now: t, within: 60)) } else { export(at: t); continue }
+                }
+                if shared {
+                    due = min(due ?? .infinity, t + stats.delay(now: t))
+                }
+                if let d = due, t >= d { export(at: t) }
+            }
+            return written / mb
+        }
+        let before = run(shared: false), after = run(shared: true)
+        print("a new friend's posts for an hour, 55 MB history: \(before) MB written before, \(after) MB now")
+        XCTAssertGreaterThan(before, 15_000)
+        XCTAssertLessThan(after, before / 15)
+    }
+
     // MARK: - TempSweep
 
     private func touch(_ name: String, bytes: Int = 16, in d: URL? = nil) -> URL {

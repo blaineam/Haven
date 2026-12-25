@@ -42,6 +42,8 @@ enum BackupPolicy {
                 plan[name] = excludes(isSealed(name) ? .sealed : .plaintext, escrowEnabled: escrowEnabled)
             }
         }
+        // The spare is the live file's twin: one of them in a backup is enough.
+        if fileNames.contains(StateAtRest.spareFileName) { plan[StateAtRest.spareFileName] = true }
         // Directories that hold plaintext: always out.
         plan["haven-media"] = true
         plan["haven-prefs"] = true

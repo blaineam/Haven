@@ -79,6 +79,8 @@ enum MediaSweepGuard {
     static func hold(_ d: UserDefaults = .standard, now: Date = Date()) {
         if !isHeld(d) { d.set(now.timeIntervalSince1970, forKey: holdKey) }
     }
+    /// Factory reset.
+    static func forget(_ d: UserDefaults = .standard) { d.removeObject(forKey: holdKey); d.removeObject(forKey: clearedKey) }
     /// The person cleaned up after the warning: housekeeping is theirs again.
     static func release(_ d: UserDefaults = .standard, now: Date = Date()) {
         d.removeObject(forKey: holdKey)

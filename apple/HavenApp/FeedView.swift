@@ -300,6 +300,7 @@ struct FeedView: View {
     @State private var showMediaFull = false
     @State private var showMyGifs = false
     @State private var showKlipy = false
+    @State private var stagedKlipy: String?   // a picked Klipy GIF (its link), waiting for Post
     @State private var showAudioRecorder = false
     @State private var showCamera = false
     @State private var showSongPicker = false
@@ -629,7 +630,7 @@ struct FeedView: View {
                     Task { @MainActor in if case .success(let r) = await AnimatedAttachment.ingest(data) { attachedMedia.append(r.ref) } }
                 }.macSheetFrame()
             }
-            .klipyPicker(isPresented: $showKlipy) { compose = $0 }
+            .klipyPicker(isPresented: $showKlipy) { stagedKlipy = $0 }
             .alert("That's the most for one post", isPresented: $showMediaFull) {
                 Button("OK", role: .cancel) {}
             } message: { Text("A post can have up to \(PlusTier.paidMediaPerPost) photos and videos.") }
@@ -806,6 +807,7 @@ struct FeedView: View {
                 MediaProcessingCard()   // spinner while a video encodes — see MediaProcessing
                 EmojiSuggestionStrip(text: $compose, circleId: store.activeCircleId)
                 PasteImageChip { attachedMedia.append($0) }
+                if let gif = stagedKlipy { KlipyStagedGif(message: gif) { stagedKlipy = nil } }
                 if !attachedMedia.isEmpty || pendingMedia > 0 || attachedTrack != nil || composeRetention != nil { attachmentTray }
                 // Opt-in location tag — only when a photo/video with GPS is attached. Default off.
                 if MediaStore.shared.anyLocated(attachedMedia) {
@@ -1128,7 +1130,7 @@ struct FeedView: View {
     private func openCirclePicker() {
         guard store.feedCircles.count >= 2 else { return }   // one circle: nothing to choose
         let text = compose.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty || !attachedMedia.isEmpty || attachedTrack != nil else { return }
+        guard !text.isEmpty || !attachedMedia.isEmpty || attachedTrack != nil || stagedKlipy != nil else { return }
         multiHintShown = true
         showCirclePicker = true
     }
@@ -1136,6 +1138,13 @@ struct FeedView: View {
     private func send() {
         let text = compose.trimmingCharacters(in: .whitespacesAndNewlines)
         guard pendingMedia == 0 else { return }   // the button is disabled; belt and braces for the keyboard path
+        // A picked Klipy GIF is a whole post of its own (the text must be exactly its link); what was typed stays in the box.
+        if let gif = stagedKlipy {
+            let targets = MultiCirclePost.targets(picked: sendTargets, active: store.activeCircleId)
+            stagedKlipy = nil; sendTargets = nil; composeFocused = false
+            store.post(gif, retentionSecs: composeRetention, toCircles: targets)
+            return
+        }
         guard !text.isEmpty || !attachedMedia.isEmpty || attachedTrack != nil else { return }
         // Sender-side check: if on-device Sensitive Content Analysis flags an attachment, ask before
         // sending. (Only when the user has SCA on; otherwise post straight away.)
@@ -1480,7 +1489,8 @@ struct PostCommentField: View {
                 Task { @MainActor in if case .success(let r) = await AnimatedAttachment.ingest(data) { media.append(r.ref) } }
             }.macSheetFrame()
         }
-        .klipyPicker(isPresented: $showKlipy) { text = $0 }
+        // A pick is the whole reply, sent at once; a half-typed reply stays in the box.
+        .klipyPicker(isPresented: $showKlipy) { onSubmit($0, []) }
     }
 
     private func attachChip(_ ref: String) -> some View {

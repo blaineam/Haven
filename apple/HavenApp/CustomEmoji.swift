@@ -141,13 +141,15 @@ struct InlineEmojiText: View {
         TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: !playback.isPlaying)) { ctx in
             composed(now: ctx.date.timeIntervalSinceReferenceDate)
         }
-        .background(GeometryReader { g in Color.clear.preference(key: AnimFrameKey.self, value: g.frame(in: .global)) })
-        .onPreferenceChange(AnimFrameKey.self) { frameChanged($0) }
+        .onGlobalFrameChange { frameChanged($0) }
         .task(id: keys) { await loadAll() }
         .onChange(of: coord.policyEpoch) { _, _ in policyChanged() }
         .simultaneousGesture(TapGesture().onEnded { if !animatedImages.isEmpty, motion.effective != .never { replay() } })
+        .onAppear { frameChanged(lastFrame) }
         .onDisappear {
-            coord.setState(id: id, animated: false, playing: false, large: false); runToken += 1
+            coord.setState(id: id, animated: false, playing: false, large: false)
+            playback.visibilityChanged(visible: false, now: Date().timeIntervalSinceReferenceDate, canAutoplay: false)
+            runToken += 1
         }
     }
 

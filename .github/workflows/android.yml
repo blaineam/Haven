@@ -330,6 +330,8 @@ jobs:
           HAVEN_FCM_APP_ID: ${{ github.event_name != 'pull_request' && secrets.HAVEN_FCM_APP_ID || '' }}
           HAVEN_FCM_API_KEY: ${{ github.event_name != 'pull_request' && secrets.HAVEN_FCM_API_KEY || '' }}
           HAVEN_FCM_SENDER_ID: ${{ github.event_name != 'pull_request' && secrets.HAVEN_FCM_SENDER_ID || '' }}
+          # Klipy GIF search (docs/KLIPY-GIFS.md): without the key the search is left out of the build.
+          KLIPY_APP_KEY: ${{ github.event_name != 'pull_request' && secrets.KLIPY_APP_KEY || '' }}
         run: ./gradlew assembleRelease
 
       - name: Build debug APK (beta fallback, no secrets)
@@ -341,6 +343,8 @@ jobs:
           HAVEN_FCM_APP_ID: ${{ github.event_name != 'pull_request' && secrets.HAVEN_FCM_APP_ID || '' }}
           HAVEN_FCM_API_KEY: ${{ github.event_name != 'pull_request' && secrets.HAVEN_FCM_API_KEY || '' }}
           HAVEN_FCM_SENDER_ID: ${{ github.event_name != 'pull_request' && secrets.HAVEN_FCM_SENDER_ID || '' }}
+          # Klipy GIF search (docs/KLIPY-GIFS.md): without the key the search is left out of the build.
+          KLIPY_APP_KEY: ${{ github.event_name != 'pull_request' && secrets.KLIPY_APP_KEY || '' }}
         run: ./gradlew assembleDebug
 
       - name: Collect APKs
@@ -406,6 +410,8 @@ jobs:
           HAVEN_FCM_APP_ID: ${{ github.event_name != 'pull_request' && secrets.HAVEN_FCM_APP_ID || '' }}
           HAVEN_FCM_API_KEY: ${{ github.event_name != 'pull_request' && secrets.HAVEN_FCM_API_KEY || '' }}
           HAVEN_FCM_SENDER_ID: ${{ github.event_name != 'pull_request' && secrets.HAVEN_FCM_SENDER_ID || '' }}
+          # Klipy GIF search (docs/KLIPY-GIFS.md): without the key the search is left out of the build.
+          KLIPY_APP_KEY: ${{ github.event_name != 'pull_request' && secrets.KLIPY_APP_KEY || '' }}
           VN: ${{ steps.cfg.outputs.version_name }}
           # The templated Android Auto car app (Calls / Messages screens) is a Google BETA: Play accepts it on
           # internal + closed testing and REJECTS bundles that declare it on open testing / production. Only

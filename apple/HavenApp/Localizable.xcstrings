@@ -51737,6 +51737,59 @@
         }
       }
     },
+    "To send one, open the attach menu in a post, reply or message and choose GIF search (Klipy)." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zum Senden öffne das Anhang-Menü in einem Beitrag, einer Antwort oder einer Nachricht und wähle GIF-Suche (Klipy)."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para enviar uno, abre el menú de adjuntar en una publicación, respuesta o mensaje y elige Buscar GIF (Klipy)."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pour en envoyer un, ouvrez le menu des pièces jointes dans une publication, une réponse ou un message et choisissez Recherche de GIF (Klipy)."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Per inviarne una, apri il menu degli allegati in un post, una risposta o un messaggio e scegli Cerca GIF (Klipy)."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "送るには、投稿・返信・メッセージの添付メニューを開いて「GIF検索（Klipy）」を選びます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "보내려면 게시물, 답글 또는 메시지의 첨부 메뉴를 열고 ‘GIF 검색(Klipy)’을(를) 선택하세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para enviar um, abra o menu de anexos em uma publicação, resposta ou mensagem e escolha Buscar GIF (Klipy)."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要发送 GIF，请在帖子、回复或消息中打开附件菜单，然后选择“搜索 GIF（Klipy）”。"
+          }
+        }
+      }
+    },
     "GIF search (Klipy)" : {
       "extractionState" : "manual",
       "localizations" : {

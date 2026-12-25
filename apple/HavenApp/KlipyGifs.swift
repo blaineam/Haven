@@ -61,7 +61,14 @@ struct KlipySection: View {
             Toggle("Klipy GIFs", isOn: Binding(get: { klipy.accepted }, set: { $0 ? klipy.accept() : klipy.revoke() }))
                 .accessibilityIdentifier("settings.klipy")
         } footer: {
-            Text("Search and load GIFs from Klipy. Klipy sees your IP address and what you search for and view; Haven does not. GIFs only load when you tap them.")
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Search and load GIFs from Klipy. Klipy sees your IP address and what you search for and view; Haven does not. GIFs only load when you tap them.")
+                // The switch only allows Klipy; say where the GIFs themselves are.
+                if klipy.accepted, klipy.canSearch {
+                    Text("To send one, open the attach menu in a post, reply or message and choose GIF search (Klipy).")
+                        .accessibilityIdentifier("settings.klipy.where")
+                }
+            }
         }
     }
 }
@@ -134,6 +141,12 @@ struct KlipyCard: View {
             if phase == .loaded, klipy.accepted {
                 AnimatedImageView(source: .memory(key: key), role: .large, contentMode: .fit, maxPixel: 800, corner: 14)
                     .aspectRatio(ratio, contentMode: .fit)
+                    .overlay(alignment: .bottomLeading) {
+                        // Klipy's mark on shared content (docs.klipy.com/attribution).
+                        Text(verbatim: "KLIPY").font(.caption2.weight(.bold)).foregroundStyle(.white)
+                            .padding(.horizontal, 6).padding(.vertical, 2).background(.black.opacity(0.45), in: Capsule())
+                            .padding(8).allowsHitTesting(false)
+                    }
                     .accessibilityIdentifier("klipy.gif")
             } else {
                 Button { tap() } label: {
@@ -263,20 +276,48 @@ struct KlipyPicker: View {
     }
 }
 
-/// A grid thumbnail: fetched through the same no-cache session, decoded to a still first frame.
-private struct KlipyThumb: View {
+/// A grid cell: the preview, fetched through the same no-cache session, moving for a moment as it comes on screen
+/// (Settings ▸ Motion applies). The cell is a fixed box the picture is laid OVER, never sized BY: a wide GIF that
+/// set the cell's width used to spread over its neighbours and take their taps.
+struct KlipyThumb: View {
+    static let height: CGFloat = 110
+    static let maxPixel = 240
     let url: URL
-    @State private var image: PlatformImage?
+    @State private var ready = false
+    private var key: String { "klipy-thumb:\(url.absoluteString)" }
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 8).fill(.quaternary)
-            if let image { Image(platformImage: image).resizable().aspectRatio(contentMode: .fill) }
+        RoundedRectangle(cornerRadius: 8).fill(.quaternary)
+            .frame(maxWidth: .infinity).frame(height: Self.height)
+            .overlay {
+                if ready { AnimatedImageView(source: .memory(key: key), role: .inline, contentMode: .fill, maxPixel: Self.maxPixel) }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+            .task(id: url) {
+                if AnimatedImageCache.shared.cached(.memory(key: key), maxPixel: Self.maxPixel) != nil { ready = true; return }
+                guard let parsed = KlipyLink.parse(url), let data = try? await KlipyNet.gif(parsed) else { return }
+                let img = await Task.detached(priority: .userInitiated) { AnimatedImageDecoder.decode(data, maxPixel: Self.maxPixel) }.value
+                guard let img, !Task.isCancelled else { return }
+                AnimatedImageCache.shared.insertMemory(img, key: key, maxPixel: Self.maxPixel)
+                ready = true
+            }
+    }
+}
+
+/// The picked GIF waiting above the post composer: what will be posted, and a way to take it back.
+struct KlipyStagedGif: View {
+    let message: String
+    let onRemove: () -> Void
+    var body: some View {
+        HStack(spacing: 10) {
+            if let link = KlipyLink.parse(message) { KlipyThumb(url: link.url).frame(width: 120) }
+            Text("GIF from Klipy").font(.caption).foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+            Button(action: onRemove) { Image(systemName: "xmark.circle.fill").font(.title3).foregroundStyle(.secondary) }
+                .buttonStyle(.plain).accessibilityLabel("Remove").accessibilityIdentifier("klipy.unstage")
         }
-        .frame(height: 110).clipShape(RoundedRectangle(cornerRadius: 8))
-        .task {
-            guard let parsed = KlipyLink.parse(url), let data = try? await KlipyNet.gif(parsed) else { return }
-            image = PlatformImage(data: data)
-        }
+        .padding(.horizontal, 4)
+        .accessibilityElement(children: .contain).accessibilityIdentifier("klipy.staged")
     }
 }
 

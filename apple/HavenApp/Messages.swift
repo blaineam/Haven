@@ -1100,7 +1100,8 @@ struct DMThreadView: View {
                 Task { @MainActor in if case .success(let r) = await AnimatedAttachment.ingest(data) { attachedMedia.append(r.ref) } }
             }.macSheetFrame()
         }
-        .klipyPicker(isPresented: $showKlipy) { text = $0 }
+        // A pick is the whole message, sent at once as on Android and desktop; a half-typed message stays in the box.
+        .klipyPicker(isPresented: $showKlipy) { store.sendMessage(to: circleId, $0, media: [], music: nil, retentionSecs: disappearSecs) }
         .sheet(isPresented: $showSongs) {
             SongPicker(onPick: { t in attachedTrack = t },
                        suggestFor: (media: attachedMedia, caption: text)).macSheetFrame()

@@ -110,6 +110,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.viewinterop.AndroidView
 import com.blaineam.haven.R
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.Gif
 import androidx.compose.material.icons.filled.Hd
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
@@ -144,6 +145,8 @@ fun CircleScreen(onAddFriend: () -> Unit) {
     if (showPlusMedia) PlusSheet(onDismiss = { showPlusMedia = false })
     var pendingMusic by remember { mutableStateOf<uniffi.haven_ffi.TrackRefFfi?>(null) }
     var showMusicDialog by remember { mutableStateOf(false) }
+    var showPostGif by remember { mutableStateOf(false) }
+    var stagedKlipy by remember { mutableStateOf<String?>(null) }   // a picked Klipy GIF (its link), waiting for Post
     // Content shared into Haven from another app no longer lands here. It used to silently prefill
     // this composer, which meant a share always became a post in whatever circle happened to be
     // active — there was no way to send it to one person. RootScreen now raises ShareRouteSheet,
@@ -213,6 +216,11 @@ fun CircleScreen(onAddFriend: () -> Unit) {
     // Composer audience (see ComposerAudience): the placeholder and Post pill name who a post here reaches.
     val audienceName = remember(active, circlesVersion) { HavenNet.circleName(active) }
     fun postNow() {
+        // A picked Klipy GIF is a whole post of its own (the text must be exactly its link); what was typed stays.
+        stagedKlipy?.let { gif ->
+            HavenNet.post(active, gif, retentionSecs = disappearSecs)
+            stagedKlipy = null; return
+        }
         // The publish itself runs off main (HavenNet's author lane); the rating ask follows only a
         // post the engine actually accepted, back on main.
         HavenNet.post(active, draft.trim(), pendingMedia.toList(), pendingMusic, retentionSecs = disappearSecs,
@@ -228,6 +236,10 @@ fun CircleScreen(onAddFriend: () -> Unit) {
         MultiCircle.targets(HavenNet.feedCircles().map { PostTarget(it.id, HavenNet.circleName(it.id)) })
     }
     fun postToCircles(ids: List<String>) {
+        stagedKlipy?.let { gif ->
+            HavenNet.postToCircles(ids, gif, emptyList(), null, retentionSecs = disappearSecs)
+            stagedKlipy = null; return
+        }
         val body = draft.trim(); val media = pendingMedia.toList(); val music = pendingMusic; val secs = disappearSecs
         HavenNet.postToCircles(ids, body, media, music, retentionSecs = secs,
             onPublished = { com.blaineam.haven.support.RatingManager.maybeAskAfterPublish(context) })
@@ -441,28 +453,33 @@ fun CircleScreen(onAddFriend: () -> Unit) {
                         modifier = Modifier.clickable { pendingMusic = null })
                 }
             }
+            stagedKlipy?.let { KlipyStagedGif(it, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp)) { stagedKlipy = null } }
             // Composer options: camera · photo/video · music · disappearing (iOS parity).
+            val gifSearch = com.blaineam.haven.core.KlipyGifs.searchAvailable
+            val slot = if (gifSearch) 36.dp else 40.dp   // one more button in the same row
             Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 2.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(40.dp).clip(CircleShape).clickable { openCamera(true) },
+                Box(Modifier.size(slot).clip(CircleShape).clickable { openCamera(true) },
                     contentAlignment = Alignment.Center) { Icon(Icons.Filled.PhotoCamera, stringResource(R.string.circle_camera_cd), tint = HavenTheme.pink) }
-                Box(Modifier.size(40.dp).clip(CircleShape).clickable {
+                Box(Modifier.size(slot).clip(CircleShape).clickable {
                     val left = com.blaineam.haven.core.Entitlement.mediaSlotsLeft(
                         com.blaineam.haven.core.MediaVariants.displayRefs(pendingMedia.toList()).size, 0)
                     if (left > 0) picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
                     else if (com.blaineam.haven.core.Entitlement.gated) showPlusMedia = true
                 }, contentAlignment = Alignment.Center) { Icon(Icons.Filled.AddPhotoAlternate, stringResource(R.string.circle_add_photo_video_cd), tint = HavenTheme.pink) }
-                Box(Modifier.size(40.dp).clip(CircleShape).clickable {
+                Box(Modifier.size(slot).clip(CircleShape).clickable {
                     if (com.blaineam.haven.core.Entitlement.canUseHighQuality()) highQuality = !highQuality else showPlusMedia = true
                 }, contentAlignment = Alignment.Center) {
                     Icon(Icons.Filled.Hd, stringResource(R.string.circle_high_quality_cd),
                         tint = if (highQuality) HavenTheme.pink else HavenTheme.textSecondary)
                 }
-                Box(Modifier.size(40.dp).clip(CircleShape).clickable { showMusicDialog = true },
+                if (gifSearch) Box(Modifier.size(slot).clip(CircleShape).clickable { showPostGif = true }.testTag("klipy:postButton"),
+                    contentAlignment = Alignment.Center) { Icon(Icons.Filled.Gif, stringResource(R.string.klipy_picker_button), tint = HavenTheme.pink) }
+                Box(Modifier.size(slot).clip(CircleShape).clickable { showMusicDialog = true },
                     contentAlignment = Alignment.Center) { Icon(Icons.Filled.MusicNote, stringResource(R.string.circle_add_song_cd), tint = HavenTheme.pink) }
-                Box(Modifier.size(40.dp).clip(CircleShape).clickable { attachLocation() },
+                Box(Modifier.size(slot).clip(CircleShape).clickable { attachLocation() },
                     contentAlignment = Alignment.Center) { Icon(Icons.Filled.Place, stringResource(R.string.circle_share_location_cd), tint = HavenTheme.pink) }
-                Box(Modifier.size(40.dp).clip(CircleShape).clickable {
+                Box(Modifier.size(slot).clip(CircleShape).clickable {
                     if (draft.isNotBlank() || pendingMedia.isNotEmpty()) showSchedule = true
                 }, contentAlignment = Alignment.Center) { Icon(Icons.Filled.Schedule, stringResource(R.string.circle_schedule_send_cd), tint = HavenTheme.pink) }
                 Spacer(Modifier.weight(1f))
@@ -507,7 +524,7 @@ fun CircleScreen(onAddFriend: () -> Unit) {
                 draft = draft, onDraftChange = { draft = it },
                 circleId = active,
                 onImage = rememberImageStager(active) { pendingMedia.add(it) },
-                canPost = draft.isNotBlank() || pendingMedia.isNotEmpty() || pendingMusic != null,
+                canPost = draft.isNotBlank() || pendingMedia.isNotEmpty() || pendingMusic != null || stagedKlipy != null,
                 onPost = { postNow() },
                 // Only offered when there is somewhere else to post; a single-circle user gets exactly
                 // the old behaviour.
@@ -519,6 +536,7 @@ fun CircleScreen(onAddFriend: () -> Unit) {
 
     }
 
+    KlipySearchEntry(showPostGif, onPick = { stagedKlipy = it }, onDismiss = { showPostGif = false })
     if (showCirclesSheet) {
         PostToCirclesSheet(
             targets = postTargets, activeId = active,

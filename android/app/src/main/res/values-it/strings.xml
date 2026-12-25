@@ -1007,6 +1007,7 @@
     <string name="klipy_picker_button">Cerca GIF (Klipy)</string>
     <string name="klipy_settings_toggle">GIF di Klipy</string>
     <string name="klipy_settings_footer">Cerca e carica GIF da Klipy. Klipy vede il tuo indirizzo IP e ciò che cerchi e guardi; Haven no. Le GIF si caricano solo quando le tocchi.</string>
+    <string name="klipy_settings_where">Per inviarne una, apri il menu degli allegati in un post, una risposta o un messaggio e scegli Cerca GIF (Klipy).</string>
     <string name="plus_feature_content">Inviare emoji personalizzate e GIF (a pagamento; gratis se li usavi già)</string>
     <string name="plus_feature_post_media">Fino a 30 foto e video per post; con il gratuito, 10 (a pagamento)</string>
     <string name="plus_feature_quality">Foto di qualità superiore per post e invio dell’originale (a pagamento)</string>

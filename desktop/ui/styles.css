@@ -1348,7 +1348,8 @@ button.media-mark { cursor: pointer; }
   background: rgba(0, 0, 0, 0.55); backdrop-filter: blur(6px); box-shadow: 0 1px 6px rgba(0, 0, 0, 0.35); }
 .anim-badge:hover { background: rgba(0, 0, 0, 0.7); }
 /* Klipy GIFs (docs/KLIPY-GIFS.md): a tap-to-load placeholder card, then the GIF; the search panel. */
-.klipy-block { white-space: normal; }
+.klipy-block { white-space: normal; position: relative; }
+.klipy-mark { position: absolute; left: 12px; bottom: 12px; padding: 2px 6px; border-radius: 8px; background: rgba(0,0,0,.45); color: #fff; font-size: 10px; font-weight: 700; pointer-events: none; }
 .chat-bubble.klipy-block { padding: 4px; }
 .klipy-card { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; width: min(100%, 260px); min-height: 90px;
   border: 1px dashed var(--muted); border-radius: 12px; background: var(--panel2); color: var(--text); cursor: pointer; font: inherit; }

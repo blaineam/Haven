@@ -226,6 +226,7 @@ class KlipyLinkTest {
         val lit = c.getJSONObject("literalStrings")
         assertEquals(lit.getString("searchPlaceholder"), KlipyLink.SEARCH_PLACEHOLDER)
         assertEquals(lit.getString("poweredBy"), KlipyLink.POWERED_BY)
+        assertEquals(lit.getString("watermark"), KlipyLink.WATERMARK)
     }
 
     /** Folder name per locale in the contract. */
@@ -238,6 +239,7 @@ class KlipyLinkTest {
         "consentDecline" to "klipy_consent_decline", "cardLabel" to "klipy_card_label", "cardTap" to "klipy_card_tap",
         "loadFailed" to "klipy_load_failed", "pickerButton" to "klipy_picker_button", "settingsToggle" to "klipy_settings_toggle",
         "settingsFooter" to "klipy_settings_footer",
+        "settingsWhere" to "klipy_settings_where",
     )
 
     private fun unescape(s: String) = s.replace("\\'", "'").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")

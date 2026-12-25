@@ -59,14 +59,13 @@ struct AnimatedImageView: View {
                 .accessibilityIdentifier("gif.play")
             }
         }
-        .background(GeometryReader { g in
-            Color.clear.preference(key: AnimFrameKey.self, value: g.frame(in: .global))
-        })
-        .onPreferenceChange(AnimFrameKey.self) { frameChanged($0) }
+        .onGlobalFrameChange { frameChanged($0) }
         .task(id: source) { await load() }
         .onReceive(MediaArrivals.shared.$generation) { _ in if image == nil { Task { await load() } } }
         .onChange(of: coord.largeWinner) { _, w in if w == id { grant() } }
         .onChange(of: coord.policyEpoch) { _, _ in policyChanged() }
+        // Back on screen at the same place (a tab, a recycled row): the frame did not change, so nothing else says so.
+        .onAppear { frameChanged(lastFrame) }
         .onDisappear {
             coord.forgetLarge(id: id)
             coord.setState(id: id, animated: false, playing: false, large: isLarge)

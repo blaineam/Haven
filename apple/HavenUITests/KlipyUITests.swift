@@ -71,7 +71,8 @@ final class KlipyUITests: HavenUITestCase {
         sleep(3)
         XCTAssertTrue(results.firstMatch.waitForExistence(timeout: 45), "search results arrive")
         results.firstMatch.tap()
-        element(app, "dmSend").tap()   // a pick fills the composer; the person sends it
+        // A pick is sent at once; no raw link ever lands in the message box.
+        XCTAssertFalse((app.textFields["dmComposeField"].value as? String ?? "").contains("klipy.com"))
         let card = element(app, "klipy.card")
         XCTAssertTrue(card.waitForExistence(timeout: 20), "the picked GIF is sent as a tap-to-load card")
         card.tap()

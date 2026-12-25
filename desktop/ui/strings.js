@@ -1037,6 +1037,7 @@
     "klipy_picker_button": "GIF search (Klipy)",
     "klipy_settings_toggle": "Klipy GIFs",
     "klipy_settings_footer": "Search and load GIFs from Klipy. Klipy sees your IP address and what you search for and view; Haven does not. GIFs only load when you tap them.",
+    "klipy_settings_where": "To send one, open the attach menu in a post, reply or message and choose GIF search (Klipy).",
   };
 
   const T = {
@@ -1979,6 +1980,7 @@
       "klipy_picker_button": "GIF検索（Klipy）",
       "klipy_settings_toggle": "Klipy GIF",
       "klipy_settings_footer": "KlipyのGIFを検索して読み込みます。KlipyにはあなたのIPアドレスと検索・表示した内容が見えますが、Havenには見えません。GIFはタップしたときだけ読み込まれます。",
+      "klipy_settings_where": "送るには、投稿・返信・メッセージの添付メニューを開いて「GIF検索（Klipy）」を選びます。",
     },
     "de": {
       // Settings ▸ Devices ▸ Load history from your relays (engine::relayhistory).
@@ -2919,6 +2921,7 @@
       "klipy_picker_button": "GIF-Suche (Klipy)",
       "klipy_settings_toggle": "Klipy-GIFs",
       "klipy_settings_footer": "GIFs von Klipy suchen und laden. Klipy sieht deine IP-Adresse und was du suchst und ansiehst, Haven nicht. GIFs werden erst geladen, wenn du sie antippst.",
+      "klipy_settings_where": "Zum Senden öffne das Anhang-Menü in einem Beitrag, einer Antwort oder einer Nachricht und wähle GIF-Suche (Klipy).",
     },
     "es": {
       // Settings ▸ Devices ▸ Load history from your relays (engine::relayhistory).
@@ -3859,6 +3862,7 @@
       "klipy_picker_button": "Buscar GIF (Klipy)",
       "klipy_settings_toggle": "GIF de Klipy",
       "klipy_settings_footer": "Busca y carga GIF de Klipy. Klipy ve tu dirección IP y lo que buscas y ves; Haven no. Los GIF solo se cargan cuando los tocas.",
+      "klipy_settings_where": "Para enviar uno, abre el menú de adjuntar en una publicación, respuesta o mensaje y elige Buscar GIF (Klipy).",
     },
     "ko": {
       // Settings ▸ Devices ▸ Load history from your relays (engine::relayhistory).
@@ -4799,6 +4803,7 @@
       "klipy_picker_button": "GIF 검색(Klipy)",
       "klipy_settings_toggle": "Klipy GIF",
       "klipy_settings_footer": "Klipy에서 GIF를 검색하고 불러옵니다. Klipy는 내 IP 주소와 검색하거나 본 내용을 볼 수 있지만 Haven은 볼 수 없습니다. GIF는 탭할 때만 불러옵니다.",
+      "klipy_settings_where": "보내려면 게시물, 답글 또는 메시지의 첨부 메뉴를 열고 ‘GIF 검색(Klipy)’을(를) 선택하세요.",
     },
     "pt-BR": {
       // Settings ▸ Devices ▸ Load history from your relays (engine::relayhistory).
@@ -5739,6 +5744,7 @@
       "klipy_picker_button": "Buscar GIF (Klipy)",
       "klipy_settings_toggle": "GIFs do Klipy",
       "klipy_settings_footer": "Busque e carregue GIFs do Klipy. O Klipy vê seu endereço IP e o que você busca e visualiza; o Haven não. Os GIFs só são carregados quando você toca neles.",
+      "klipy_settings_where": "Para enviar um, abra o menu de anexos em uma publicação, resposta ou mensagem e escolha Buscar GIF (Klipy).",
     },
     "it": {
       // Settings ▸ Devices ▸ Load history from your relays (engine::relayhistory).
@@ -6679,6 +6685,7 @@
       "klipy_picker_button": "Cerca GIF (Klipy)",
       "klipy_settings_toggle": "GIF di Klipy",
       "klipy_settings_footer": "Cerca e carica GIF da Klipy. Klipy vede il tuo indirizzo IP e ciò che cerchi e guardi; Haven no. Le GIF si caricano solo quando le tocchi.",
+      "klipy_settings_where": "Per inviarne una, apri il menu degli allegati in un post, una risposta o un messaggio e scegli Cerca GIF (Klipy).",
     },
   };
 

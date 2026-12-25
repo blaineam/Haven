@@ -165,6 +165,7 @@ final class SettingsUITests: HavenUITestCase {
                       "Appearance should list the Ocean palette")
         XCTAssertTrue(element(app, "settings.palette.neutral").exists, "a Neutral (no color) palette should be offered")
         ocean.tap()
+        SpringboardHygiene.dismissIconChangedAlert()
         XCTAssertTrue(wait(ocean, until: "isSelected == true"), "tapping a swatch selects it")
 
         goBack(app)   // leaving Settings applies the palette app-wide; the You tab must still be there

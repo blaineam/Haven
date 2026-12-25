@@ -1,8 +1,8 @@
-name: tmp-crash
+name: tmp-posts
 on:
-  push: { branches: [tmp/crash-ci] }
+  push: { branches: [tmp/posts-ci] }
 permissions: { contents: read }
-concurrency: { group: tmp-crash, cancel-in-progress: true }
+concurrency: { group: tmp-posts, cancel-in-progress: true }
 jobs:
   logic:
     runs-on: macos-26
@@ -27,7 +27,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          xcodebuild test -scheme HavenLogicTests -destination 'platform=macOS' -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO 2>&1 | grep -E "error:|failed|Executed|TEST |friend's posts" | sort -u | head -60
+          xcodebuild test -scheme HavenLogicTests -destination 'platform=macOS' -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO 2>&1 | grep -E "error:|failed|Executed|TEST |missing" | sort -u | head -80
   app:
     runs-on: macos-26
     timeout-minutes: 120
@@ -51,4 +51,4 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          xcodebuild -scheme Haven -configuration Debug -destination 'generic/platform=iOS Simulator' ARCHS=arm64 -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error:|BUILD |(FeedStore|SharedStore|Networking|EngineLanes|RelayHistoryResync).swift.*warning" | sort -u | head -40
+          xcodebuild -scheme Haven -configuration Debug -destination 'generic/platform=iOS Simulator' ARCHS=arm64 -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error:|BUILD |(FeedStore|SelfSync|StateAtRest|Media|MediaSweepGuard|Settings).swift.*warning" | sort -u | head -40

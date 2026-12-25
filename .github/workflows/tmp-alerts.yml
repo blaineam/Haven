@@ -5,11 +5,12 @@ permissions: { contents: read }
 concurrency: { group: "tmp-alerts-mac", cancel-in-progress: true }
 jobs:
   apple:
+    strategy: { fail-fast: false, matrix: { ref: [tmp/alerts-ci, main] } }
     runs-on: macos-26
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: { persist-credentials: false }
+        with: { persist-credentials: false, ref: '${{ matrix.ref }}' }
       - run: best="$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"; sudo xcode-select -s "$best/Contents/Developer"; Scripts/install-xcodegen.sh | tail -1 >> "$GITHUB_PATH"
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with: { toolchain: 1.100.1 }
@@ -29,6 +30,11 @@ jobs:
           # Only the Mac slice: the iPhone build passed in the earlier run.
           sed -i '' -E '/--target aarch64-apple-ios(-sim|-macabi)? \)$/d; /aarch64-apple-ios(-sim|-macabi)?\/release/d' apple/build-rust-xcframework.sh
           bash apple/build-rust-xcframework.sh 2>&1 | tail -20
+      - shell: bash
+        run: |
+          # The hosted Xcode has no iOS 27 paste block, and an unsigned test host may not claim a keychain group.
+          git show origin/tmp/alerts-ci:apple/HavenApp/MyGifs.swift > apple/HavenApp/MyGifs.swift 2>/dev/null || { git fetch -q --depth 1 origin tmp/alerts-ci && git show FETCH_HEAD:apple/HavenApp/MyGifs.swift > apple/HavenApp/MyGifs.swift; }
+          /usr/libexec/PlistBuddy -c "Delete :keychain-access-groups" apple/HavenApp/Haven.macOS.uitesthost.entitlements
       - working-directory: apple
         run: xcodegen generate
       - name: Mac hosted unit tests
@@ -36,8 +42,7 @@ jobs:
         shell: bash
         run: |
           set +e +o pipefail; rc=0
-          xcodebuild test -scheme HavenMacUnitTests -destination 'platform=macOS' ARCHS=arm64 -derivedDataPath "$RUNNER_TEMP/dd" -collect-test-diagnostics never -enableCodeCoverage YES CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO > "$RUNNER_TEMP/mac.log" 2>&1 || rc=$?
-          grep -E "error:|failed|Undefined|referenced from|Executed|TEST |AlertHold|HeldAlert|FeedStorePushWakeTests.*passed" "$RUNNER_TEMP/mac.log" | awk '!s[$0]++' | head -150
-          grep -B25 "linker command failed" "$RUNNER_TEMP/mac.log" | head -60
-          tail -25 "$RUNNER_TEMP/mac.log"
+          xcodebuild test -scheme HavenMacUnitTests -destination 'platform=macOS' ARCHS=arm64 -derivedDataPath "$RUNNER_TEMP/dd" -collect-test-diagnostics never -enableCodeCoverage YES CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= > "$RUNNER_TEMP/mac.log" 2>&1 || rc=$?
+          grep -E "error:|Test Case.*failed|Executed|TEST |(FeedStorePushWakeTests|AlertHold).*(passed|failed)" "$RUNNER_TEMP/mac.log" | awk '!s[$0]++' | cut -c1-400 | head -150
+          tail -15 "$RUNNER_TEMP/mac.log"
           exit $rc

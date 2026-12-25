@@ -16,14 +16,43 @@ enum LostHistoryPlan {
         return ids.isEmpty ? nil : ids
     }
 
+    /// Relay entries read in one launch without being asked (about 14 KB each).
+    static let entriesPerLaunch = 4000
+    /// Launches after which an unfinished reload is left to "Load history from your relays".
+    static let maxLaunches = 40
+
+    /// Give the account's other devices a head start: five minutes to answer, half an hour once one is sending.
+    static func waitForDevices(askedAt: TimeInterval, now: TimeInterval, receiving: Bool) -> Bool {
+        guard askedAt > 0, now >= askedAt else { return false }
+        return now - askedAt < (receiving ? 1800 : 300)
+    }
+
+    /// The entries of one circle to read now. Not the first ones: the listing comes back in the same order
+    /// every time, and entries that still wait for their key would take up the budget for good.
+    static func take<T>(_ work: [T], budget: Int) -> [T] {
+        work.count <= budget ? work : Array(work.shuffled().prefix(max(0, budget)))
+    }
+
+    /// DMs first (small, and what a person misses first), the default circle last (by far the largest).
+    static func readingOrder(_ circles: [String]) -> [String] {
+        func rank(_ id: String) -> Int { id.hasPrefix("dm:") ? 0 : id == "default" ? 2 : 1 }
+        return circles.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
+    }
+
     enum Step: Equatable { case load, wait, finish }
 
     /// Ticks without a new circle before the reload counts as finished.
     static let settleTicks = 18
 
+    /// Ticks to wait while only the default circle is due: the DMs and other circles are still arriving, and
+    /// it could use up the budget before them.
+    static let defaultAloneTicks = 6
+
     /// `circles`: the ones with a relay now. `covered`: the ones whose relays were read to the end.
     static func nextStep(circles: Set<String>, covered: Set<String>, quietTicks: Int) -> Step {
-        if !circles.subtracting(covered).isEmpty { return .load }
+        let due = circles.subtracting(covered)
+        if due == ["default"], covered.isEmpty, quietTicks < defaultAloneTicks { return .wait }
+        if !due.isEmpty { return .load }
         return !covered.isEmpty && quietTicks >= settleTicks ? .finish : .wait
     }
 }

@@ -3030,6 +3030,8 @@ enum SharedStore {
     /// Record a key as seen and schedule a debounced save (one write per burst, off the caller).
     /// Public so FeedStore can mark HELLO/event keys after successful ingest only.
     nonisolated static func markSeenPublic(_ key: String) { markSeen(key) }
+    /// Has a mailbox pass taken this key in (saved or not)?
+    nonisolated static func hasIngested(_ key: String) -> Bool { seenContains(key) }
     /// Durably seen (on the persisted seen-set, not merely held awaiting a persist). A re-offered
     /// control key is: its mark was paid long ago, so a pass that re-ingests it owes none.
     nonisolated static func isDurablySeen(_ key: String) -> Bool { withSeen { $0.contains(key) } }
@@ -3256,6 +3258,16 @@ enum SharedStore {
     /// moment the banner lands (push-before-content), no LIST, no sweep.
     static func mailboxKeyHint(circleId: String, env: Data) -> String {
         mailboxKey(circleId, env)
+    }
+
+    /// Is an event I authored in a mailbox a friend can read? Per relay, so a dead second relay does not
+    /// hold up the answer. My own relay counts only when it is the circle's one relay: writing to it is
+    /// a local copy.
+    static func inFriendsMailbox(circleId: String, key: String) -> Bool {
+        if seenContains(key) { return true }   // the whole upload finished
+        let nodes = relayNodes(circleId)
+        let own = RelayHost.shared.serving ? RelayHost.shared.nodeId : ""
+        return nodes.contains { ($0 != own || nodes == [own]) && seenContains("put:\($0)|\(key)") }
     }
 
     /// Content-addressed live-call frame key under an existing circle mailbox

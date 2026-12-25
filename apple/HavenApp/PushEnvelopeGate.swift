@@ -24,6 +24,16 @@ enum PushEnvelopeGate {
         return sender == nil ? nil : env
     }
 
+    /// Where the content a push announces is, read from its signed banner: only one sealed to this
+    /// device by a known, non-blocked contact names anything.
+    static func hint(userInfo: [AnyHashable: Any]) -> SharedPushHint? {
+        guard let e = userInfo["e"] as? String, let sealed = Data(base64Encoded: e), let seed = SharedSeed.read(),
+              let opened = openSignedNotificationWithSeed(seed: seed, blob: sealed),
+              SharedPushSenders.trustedSender(signerHex: opened.senderHex, claimedPeerHex: nil,
+                                              directory: SharedPushSenders.read()) != nil else { return nil }
+        return try? JSONDecoder().decode(SharedPushHint.self, from: opened.data)
+    }
+
     /// Queue the push's inline envelope if it passes. Returns whether anything was queued.
     @discardableResult
     static func queue(userInfo: [AnyHashable: Any]) -> Bool {

@@ -147,8 +147,10 @@ enum SharedPushMediaScratch {
 }
 
 /// The NSE-side fetch of what a push named: the exact mailbox key (`mk`) into `SharedInbox` —
-/// the SAME downstream path an inline `ev` takes — and small media (`mr`) into the scratch dir.
-/// Everything is best-effort inside the NSE's budget; the app's mailbox poll stays the backstop.
+/// the SAME downstream path an inline `ev` takes — or, when it is too big for that queue, into
+/// `SharedPushEnvelopeScratch`; and small media (`mr`) into the scratch dir. The envelope is waited for
+/// (`PushFetchPlan`), so the banner shows when there is something to open. The app's mailbox poll stays
+/// the backstop.
 enum SharedPushPrefetch {
     /// Hard total cap on prefetched media per push (sealed bytes). Thumbs/posters by contract.
     static let mediaBudget = 4 * 1024 * 1024
@@ -161,16 +163,18 @@ enum SharedPushPrefetch {
         if !skipEnvelope, let mk = mailboxKey,
            PushHintShape.mailboxKeyAcceptable(mk, circleId: circleId),         // hint sanity — never a free fetch
            !SharedRelayDirectory.recentlyFetched(mk) {
-            if let env = await get(ifaces, seed: seed, key: mk, limit: envelopeLimit), !env.isEmpty {
-                SharedInbox.append(env: env)                    // app ingests on next open
-                SharedRelayDirectory.markFetched(mk)
+            if let env = await PushFetchPlan.fetch({ await ask(ifaces, seed: seed, key: mk, limit: envelopeLimit) }) {
+                var kept = SharedInbox.acceptable(env)
+                if kept { SharedInbox.append(env: env) }        // app ingests on next open
+                else { kept = SharedPushEnvelopeScratch.save(key: mk, env: env) }
+                if kept { SharedRelayDirectory.markFetched(mk) }
             }
         }
         var budget = mediaBudget
         for ref in mediaRefs.prefix(4) where budget > 0 {
             guard MediaRef.isSafe(ref), !SharedRelayDirectory.recentlyFetched("media:" + ref) else { continue }
-            guard let blob = await get(ifaces, seed: seed, key: "haven/media/\(ref)", limit: budget),
-                  !blob.isEmpty, blob.count <= budget,
+            guard case .data(let blob) = await ask(ifaces, seed: seed, key: "haven/media/\(ref)", limit: budget),
+                  blob.count <= budget,
                   !blob.starts(with: Data("HVCHUNK1".utf8))     // chunked manifest → app-side fetch
             else { continue }
             SharedPushMediaScratch.save(ref: ref, circleId: circleId, sealed: blob)
@@ -182,9 +186,10 @@ enum SharedPushPrefetch {
     /// GET one key across the mirrored interfaces. Signs PER attempt — the auth header carries a
     /// one-shot nonce (a reused header is a replay and the relay refuses it). Short timeout: the
     /// whole prefetch lives inside the NSE's ~10s slice of its budget.
-    private static func get(_ ifaces: [SharedRelayDirectory.RelayInterface],
-                            seed: Data, key: String, limit: Int) async -> Data? {
-        guard !HavenNet.offline else { return nil }   // HAVEN_NO_NET: no prefetch from the extension
+    private static func ask(_ ifaces: [SharedRelayDirectory.RelayInterface],
+                            seed: Data, key: String, limit: Int) async -> PushFetchPlan.Got {
+        guard !HavenNet.offline else { return .unreachable }   // HAVEN_NO_NET: no prefetch from the extension
+        var answered = false
         let enc = key.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? key
         for iface in ifaces {
             for base in iface.u {
@@ -194,18 +199,26 @@ enum SharedPushPrefetch {
                                                      key: key, body: Data()) else { continue }
                 var req = URLRequest(url: url, timeoutInterval: 8)
                 req.setValue(auth, forHTTPHeaderField: "Authorization")
-                guard let data = await boundedBody(req, limit: limit), !data.isEmpty else { continue }
-                return data
+                var status = 0
+                if let data = await boundedBody(req, limit: limit, status: &status), !data.isEmpty { return .data(data) }
+                if status == 404 || status == 200 { answered = true; break }   // this relay's other addresses are the same store
             }
         }
-        return nil
+        return answered ? .notYet : .unreachable
     }
 
     /// GET with a byte ceiling enforced WHILE the body streams: a declared Content-Length over the
     /// limit is refused before reading, and an undeclared (or lying) body is cut off the moment it
     /// passes the limit — the extension's memory is small and a relay is not trusted to be polite.
     static func boundedBody(_ req: URLRequest, limit: Int) async -> Data? {
+        var status = 0
+        return await boundedBody(req, limit: limit, status: &status)
+    }
+
+    /// `status` is the relay's answer (0 = none), so "not here yet" can be told from "cannot be reached".
+    static func boundedBody(_ req: URLRequest, limit: Int, status: inout Int) async -> Data? {
         guard limit > 0, let (bytes, resp) = try? await HavenHTTP.session.bytes(for: req) else { return nil }
+        status = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
               BodyLimit.acceptsDeclared(http.expectedContentLength, limit: limit) else {
             bytes.task.cancel()

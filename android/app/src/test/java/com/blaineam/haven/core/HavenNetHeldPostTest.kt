@@ -48,7 +48,7 @@ class HavenNetHeldPostTest {
         env.social.epochHeads["default"] = listOf("HEAD-1".toByteArray())
         HavenNet.contacts.add(Contact(peer, "Pat", "v"))
     }
-    @After fun tearDown() { HavenNet.nearbyLink = NearbyTransport; env.down() }
+    @After fun tearDown() { HavenNet.nearbyLink = NearbyTransport; AlertHold.holdMs = AlertHold.HOLD_MS; env.down() }
 
     private fun until(cond: () -> Boolean) = runBlocking { withTimeout(15_000) { while (!cond()) yield() } }
     private fun landed(e: ByteArray) = env.relay.store.containsKey(HavenKeys.mailboxKey("default", e))
@@ -141,5 +141,38 @@ class HavenNetHeldPostTest {
         assertFalse("claimed, so no second send was started", ledger.claim("post-1", peer))
         assertEquals(5, link.to(peer).size)
         assertTrue(pushesTo(peer).isEmpty())
+    }
+
+    // ---- the alert waits for the content ----------------------------------------------------------------
+
+    @Test fun a_reaction_wakes_nobody_until_it_is_in_the_mailbox_and_the_banner_says_where() {
+        env.social.sealCall = { _, _, d -> d }
+        val key = HavenKeys.mailboxKey("default", envelope)
+        env.relay.putStatus[key] = 500
+        HavenNet.react("default", "post-9", "\u2764")
+        until { env.relay.hits.any { it.method == "PUT" && it.path.contains(key.substringAfterLast('/')) } }
+        Thread.sleep(500)
+        assertTrue("the relay does not have it: no alert", pushesTo(peer).isEmpty())
+        // The relay takes it on the next try (the retry timer is 5 s; the door is parked, so forgive it).
+        env.relay.putStatus.clear()
+        (NetEnv.field("httpUrlBad").get(HavenNet) as MutableMap<*, *>).clear()
+        (NetEnv.field("relayHealth").get(HavenNet) as MutableMap<*, *>).clear()
+        until { pushesTo(peer).isNotEmpty() }
+        assertTrue(landed(envelope))
+        val banner = JSONObject(String(java.util.Base64.getDecoder().decode(pushesTo(peer).single().getString("ciphertext"))))
+        assertEquals("react", banner.getString("k"))
+        assertEquals("post-9", banner.getString("p"))
+        assertEquals("an iPhone fetches it before the banner shows", key, banner.getString("mk"))
+    }
+
+    @Test fun an_event_no_relay_ever_takes_still_alerts_once_the_wait_is_spent() {
+        AlertHold.holdMs = 1_500
+        env.social.sealCall = { _, _, d -> d }
+        env.relay.putStatus[HavenKeys.mailboxKey("default", envelope)] = 500
+        val t0 = System.currentTimeMillis()
+        HavenNet.react("default", "post-9", "\u2764")
+        until { pushesTo(peer).isNotEmpty() }
+        assertTrue("only after the wait", System.currentTimeMillis() - t0 >= 1_400)
+        assertFalse(landed(envelope))
     }
 }

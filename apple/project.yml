@@ -685,6 +685,10 @@ targets:
       - path: Shared/SharedLockedCircles.swift
       - path: Shared/SharedInbox.swift
       - path: Shared/PushHintShape.swift
+      # An alert waits for its content: what it waits for, the bounded wait, and the extension's
+      # ask-again-until-it-is-there fetch + the store for envelopes too big for the push inbox.
+      - path: HavenApp/AlertHold.swift
+      - path: Shared/PushFetchPlan.swift
       - path: HavenApp/LegacyLink.swift
       - path: HavenApp/RelayAnnounceTrust.swift
       # Wave 3: circle-membership check for push banners, the persisted push replay window, the

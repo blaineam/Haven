@@ -119,4 +119,64 @@ final class FeedStorePushWakeTests: XCTestCase {
         let again = await store.slimBackgroundSync(allowMailboxPull: false)
         XCTAssertFalse(again, "hints are consumed once")
     }
+
+    // MARK: An alert waits for its content
+
+    func testThePushHandlerWaitsForContentThatIsStillUploading() async throws {
+        let store = await Harness.feed()
+        let eve = Peer(byte: 0x3B, name: "Eve")
+        await eve.befriend(store)
+        store.setActiveCircle("default")
+        let body = "late \(UUID().uuidString.prefix(6))"
+        _ = try eve.engine.post(circleId: "default", body: body, media: [], music: nil, retentionSecs: nil, story: false,
+                                muteVideo: false, createdAt: UInt64(Date().timeIntervalSince1970 * 1000))
+        let keys = park(eve)
+        let last = try XCTUnwrap(keys.last)
+        let env = try XCTUnwrap(wire.relayData(last))
+        wire.removeRelay(prefix: last)   // pushed before its upload finished
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            FakeWire.shared.putRelay(last, env)
+        }
+        let start = Date()
+        await store.prefetchPush(circleId: "default", mailboxKey: last, mediaRefs: [], waitUpTo: 15)
+        XCTAssertGreaterThan(Date().timeIntervalSince(start), 1, "it was not there yet, and it was asked for again")
+        XCTAssertLessThan(Date().timeIntervalSince(start), 14, "and the wait ended when it came")
+        await Harness.until(store, "the post is in the feed") { store.items.contains { !$0.isMe && $0.body == body } }
+
+        // Content that never comes: the wait ends by itself, so the banner is only late.
+        let never = "haven/mailbox/default/" + String(repeating: "0", count: 64)
+        let t = Date()
+        await store.prefetchPush(circleId: "default", mailboxKey: never, mediaRefs: [], waitUpTo: 2)
+        XCTAssertLessThan(Date().timeIntervalSince(t), 6)
+    }
+
+    func testMyReactionAlertsFriendsOnlyOnceItIsOnTheRelay() async throws {
+        let store = await Harness.feed()
+        let flo = Peer(byte: 0x3C, name: "Flo")
+        await flo.befriend(store)
+        store.setActiveCircle("default")
+        let body = "react here \(UUID().uuidString.prefix(6))"
+        await flo.post(body, into: store)
+        await Harness.until(store, "the post is in the feed") { store.items.contains { $0.body == body } }
+        let post = try XCTUnwrap(store.items.first { $0.body == body })
+
+        wire.unreachable = true
+        await store.reactMessageNow(in: "default", post.id, "\u{2764}\u{FE0F}")
+        await Harness.until(store, "the alert is held") { !HeldAlertStore.shared.items.isEmpty }
+        let held = try XCTUnwrap(HeldAlertStore.shared.items.last)
+        let banner = try XCTUnwrap(JSONSerialization.jsonObject(with: held.banner) as? [String: Any])
+        XCTAssertEqual(banner["k"] as? String, "react")
+        XCTAssertEqual(banner["p"] as? String, post.id)
+        XCTAssertEqual(banner["mk"] as? String, held.key)
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        XCTAssertTrue(HeldAlertStore.shared.items.contains { $0.key == held.key }, "the relay does not have the reaction: nobody's phone sounds")
+
+        wire.unreachable = false
+        SharedStore.clearAllHttpUrlBad()
+        RelayHealth.shared.resetBackoffs()
+        await BackgroundUploader.shared.flush()
+        await Harness.until(store, timeout: 15, "the alert goes out") { !HeldAlertStore.shared.items.contains { $0.key == held.key } }
+        XCTAssertNotNil(wire.relayData(held.key), "and the reaction is there to be seen")
+    }
 }

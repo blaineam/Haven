@@ -40,9 +40,9 @@ pub(crate) fn watchable(videos: &[String], circle_has_relay: bool, on_readable_r
 }
 
 impl Engine {
-    /// Is a video somewhere another person can read it? My own relay counts only when it is the
+    /// Is a video (or any other blob) somewhere another person can read it? My own relay counts only when it is the
     /// circle's one relay: writing to it is a local copy.
-    fn video_readable(&self, reference: &str, circle_id: &str) -> bool {
+    pub(super) fn video_readable(&self, reference: &str, circle_id: &str) -> bool {
         let own = self.own_hosted_relay_hex();
         let own_is_the_relay = !own.is_empty() && self.circle_relay_hexes(circle_id) == [own.clone()];
         let suffix = format!("|{reference}");
@@ -71,7 +71,7 @@ impl Engine {
         let banner = Self::post_banner(&self.circle_name(circle_id), circle_id, body, media, story);
         let hold = !videos_of(media).is_empty() && !self.friends_can_watch(media, circle_id);
         let Some(id) = post_id.clone().filter(|p| hold && !p.is_empty()) else {
-            self.after_author(circle_id, env, Some(banner), post_id);
+            self.after_author_with_media(circle_id, env, Some(banner), post_id, media);
             return;
         };
         {
@@ -124,7 +124,7 @@ impl Engine {
             let Some(h) = self.take_held(&h.event_id) else { continue };
             let Ok(env) = base64::engine::general_purpose::STANDARD.decode(&h.env) else { continue };
             let banner = Self::post_banner(&self.circle_name(&h.circle_id), &h.circle_id, &h.body, &h.media, h.story);
-            self.after_author(&h.circle_id, &env, Some(banner), Some(h.event_id));
+            self.after_author_with_media(&h.circle_id, &env, Some(banner), Some(h.event_id), &h.media);
         }
     }
 

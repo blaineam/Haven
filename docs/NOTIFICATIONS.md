@@ -84,6 +84,23 @@ every refresh, so each granted window ran a full LIST across every circle and th
 one — a self-sustaining wake treadmill on an idle phone, and the bulk of Haven's "Background
 Activity" time. See `NotificationManager.scheduleRefresh`.
 
+### An alert follows its content
+
+The push used to leave the moment something was authored, while the event was still uploading: phones
+sounded for a reaction that could not be fetched yet. Both ends now wait, and both waits are bounded.
+
+**Sender** (`AlertHold` in Swift and Kotlin, `alerthold.rs`): the members' wake goes out when the event is
+in the circle's mailbox and, for each photo, voice note or GIF reaction, when the blob or a small companion
+of it is on a relay friends can read. A video holds the whole post (`HeldPosts`). A circle with no mailbox has
+nothing to wait for. After 20 s the wake goes out regardless: the event may have arrived live, and a slightly
+early alert beats a missing one. Apple keeps the waiting alert on disk (`HeldAlerts.swift`, sealed), so a
+closed app sends it on the next launch.
+
+**Receiver**: the iPhone extension asks for the envelope named by `mk` until it is there (`PushFetchPlan`,
+16 s; it stops at once when no relay can be reached), then shows the banner. Over the open app, the banner
+waits up to 8 s for the content to be on screen. macOS (no extension) and Android wait up to 20 s for
+the content and a look at its pictures. In every case the banner shows when the time is spent.
+
 ### Sealed banner wire format
 The relay's `e` = base64 of the signed notification envelope (see `seal_signed_notification`).
 Plaintext is JSON built by `PushBanner` on the **sender** (the NSE has the seed alone and
@@ -94,7 +111,10 @@ cannot open circle events, so every bit of richness has to ride here):
   "b": "<human body line>",
   "c": "<circleId>",
   "k": "post|story|dm|react|comment|edit|unsend|…",
-  "e": "<emoji>" }
+  "e": "<emoji>",
+  "p": "<post id>",         // the tap target
+  "mk": "<mailbox key>",    // where the event is; every sender includes it
+  "mr": ["<ref>", …] }      // small media to fetch first (Apple senders)
 ```
 
 Examples of `b` / `bp`:

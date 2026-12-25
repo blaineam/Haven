@@ -150,7 +150,11 @@ final class KlipyUITests: HavenUITestCase {
         let frames = cards.allElementsBoundByIndex.map(\.frame)
         for (i, a) in frames.enumerated() { for b in frames.dropFirst(i + 1) { XCTAssertTrue(a.intersection(b).isEmpty, "\(a) \(b)") } }
         XCTAssertLessThanOrEqual(frames.count, 3, "a post, a post and its comment")
-        XCTAssertTrue(element(app, "reaction.undrawable").waitForExistence(timeout: 5), "never the boxed question mark")
+        // A friend's emoji no device can draw (nothing is assigned to it): the chip is there, and the picture shows the
+        // stand-in; `CustomEmojiTests` checks that what would be a box is never drawn.
+        let chip = element(app, "reactionChip.\u{1FAFD}")
+        XCTAssertTrue(scroll(app, to: chip), "the friend's reaction is shown")
+        shoot(app, "klipy-undrawable")
     }
 
     /// "Frequently used" shows a custom emoji as its picture, in a cell like the others; never its code.

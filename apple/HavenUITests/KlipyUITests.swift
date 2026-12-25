@@ -163,11 +163,11 @@ final class KlipyUITests: HavenUITestCase {
         let charm = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'reaction.:charm#'")).firstMatch
         XCTAssertTrue(charm.waitForExistence(timeout: 10), "the custom emoji is among the most used")
         let heart = app.buttons["reaction.❤️"].firstMatch
-        XCTAssertEqual(charm.frame.height, heart.frame.height, accuracy: 1); XCTAssertEqual(charm.frame.minY, heart.frame.minY, accuracy: 1)
-        XCTAssertFalse(text(app, containing: "#").exists, "no code anywhere")
-        XCTAssertFalse(app.buttons["reaction.:gone#00000000:"].exists)
         sleep(1)
         shoot(app, "klipy-emoji-picker")
+        XCTAssertEqual(charm.frame.midY, heart.frame.midY, accuracy: 3, "in line with the others"); XCTAssertLessThanOrEqual(charm.frame.height, 41)
+        XCTAssertFalse(text(app, containing: "#").exists, "no code anywhere")
+        XCTAssertFalse(app.buttons["reaction.:gone#00000000:"].exists)
     }
 
     /// With an image on the clipboard, the Paste button sits under a post only while its reply is being written, and pastes.

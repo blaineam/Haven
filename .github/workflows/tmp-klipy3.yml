@@ -1,10 +1,10 @@
-name: tmp-klipy2
-on: { push: { branches: [tmp/klipy-ci2] } }
+name: tmp-klipy3
+on: { push: { branches: [tmp/klipy-ci3] } }
 permissions: { contents: read }
-concurrency: { group: tmp-klipy2, cancel-in-progress: true }
+concurrency: { group: tmp-klipy3, cancel-in-progress: true }
 jobs:
   apple:
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

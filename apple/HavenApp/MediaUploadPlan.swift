@@ -79,7 +79,9 @@ enum MediaUploadPlan {
         defer { try? fh.close() }
         var hasher = SHA256()
         while true {
-            guard let block = (try? fh.read(upToCount: 4 * 1024 * 1024)) ?? nil, !block.isEmpty else { break }
+            // A pool per read: its buffers are autoreleased, and without one they pile up to the file's size.
+            guard let block = autoreleasepool(invoking: { (try? fh.read(upToCount: 4 * 1024 * 1024)) ?? nil }),
+                  !block.isEmpty else { break }
             hasher.update(data: block)
         }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()

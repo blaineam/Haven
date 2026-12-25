@@ -52,6 +52,27 @@ enum RelayMediaBody {
     static func mayCondemn(_ blob: Data) -> Bool { !blob.isEmpty }
 }
 
+/// How many relay downloads the missing-media sweep keeps going at once.
+///
+/// The sweep had a budget per PASS and none in total, and a pass runs every couple of seconds while a
+/// friend's posts arrive: a pass started eight more downloads whether or not the last eight had
+/// finished, and asked again for the ones still running. A new friend with a few dozen videos had all of
+/// them open at the same time (Haven 2.4.1, 2026-12-25: memory from 606 MB to 1,064 MB in four minutes).
+enum RestoreAdmission {
+    enum Lane { case video, other, companion }
+
+    static func cap(_ lane: Lane) -> Int {
+        switch lane {
+        case .video: return 2        // big, and each one is opened whole
+        case .other: return 6        // photos, voice notes, files
+        case .companion: return 24   // thumbs, posters, previews: small by contract
+        }
+    }
+
+    /// May a sweep start one more download in `lane`, with `running` of that lane going?
+    static func admits(_ lane: Lane, running: Int) -> Bool { running < cap(lane) }
+}
+
 enum AtomicFile {
     /// Move `src` over `dst` in ONE step (rename(2)): a reader sees the old file or the new one,
     /// never a missing or half-written one. `FileManager.moveItem` refuses an existing destination,

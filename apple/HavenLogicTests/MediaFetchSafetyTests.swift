@@ -112,6 +112,31 @@ final class MediaFetchSafetyTests: XCTestCase {
         stop.set()
         while !writer.isFinished { usleep(1000) }
     }
+
+    // MARK: - RestoreAdmission
+
+    /// Pass after pass over a new friend's posts: what runs at once stays bounded, and everything is
+    /// still fetched as places free up.
+    func testASweepNeverHasMoreThanItsShareRunning() {
+        var waiting: [RestoreAdmission.Lane: Int] = [.video: 80, .other: 800, .companion: 1_700]
+        var running: [RestoreAdmission.Lane: Int] = [:]
+        var most: [RestoreAdmission.Lane: Int] = [:]
+        var passes = 0
+        while waiting.values.contains(where: { $0 > 0 }) || running.values.contains(where: { $0 > 0 }) {
+            passes += 1
+            XCTAssertLessThan(passes, 5_000)
+            for lane in [RestoreAdmission.Lane.video, .other, .companion] {
+                while waiting[lane]! > 0, RestoreAdmission.admits(lane, running: running[lane, default: 0]) {
+                    waiting[lane]! -= 1
+                    running[lane, default: 0] += 1
+                }
+                most[lane] = max(most[lane] ?? 0, running[lane] ?? 0)
+                running[lane] = max(0, (running[lane] ?? 0) - 1)   // one finishes per pass
+            }
+        }
+        XCTAssertEqual(most, [.video: 2, .other: 6, .companion: 24])
+    }
+
 }
 
 /// A one-shot latch the tests open by hand, so a "slow fetch" is held in flight deterministically.

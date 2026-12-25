@@ -22,6 +22,14 @@ struct ReassemblyRecord: Codable {
     var got: Data
     /// Epoch seconds of the last chunk written. Drives the 24h abandonment expiry.
     var updated: Double
+
+    /// The most pieces a transfer may claim to have (32 KB each, so 122 GB).
+    static let maxTotal = 4_000_000
+    /// Could this piece belong to a real transfer? Asked before its numbers size or address anything:
+    /// a claimed total of 4 billion alone would allocate a 512 MB bitmap.
+    static func plausible(index: Int, total: Int) -> Bool {
+        total > 0 && total <= maxTotal && index >= 0 && index < total
+    }
 }
 
 /// The persisted set of in-progress reassemblies, keyed by ref.
@@ -125,7 +133,7 @@ final class ReassemblyStore {
         off += 4
         let bits = payload.subdata(in: off..<payload.count)
         guard requesterHex.count == 64, !ref.isEmpty,
-              total > 0, total <= 4_000_000, bits.count == (total + 7) / 8 else { return nil }
+              total > 0, total <= ReassemblyRecord.maxTotal, bits.count == (total + 7) / 8 else { return nil }
         return (requesterHex, ref, total, bits)
     }
 

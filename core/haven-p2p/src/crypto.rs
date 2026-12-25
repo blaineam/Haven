@@ -19,7 +19,7 @@
 //! bytes inside [`Encapsulation`]; the classical ephemeral key as 32 bytes. Wiring
 //! these into the on-wire framing happens with the transport layer.
 
-use aes_gcm::aead::{Aead, KeyInit};
+use aes_gcm::aead::{Aead, AeadInOut, KeyInit};
 use aes_gcm::{Aes256Gcm, Key, Nonce};
 use hkdf::Hkdf;
 use ml_kem::kem::{Decapsulate, Encapsulate};
@@ -191,6 +191,28 @@ pub fn open(key: &[u8; 32], sealed: &[u8]) -> Result<Vec<u8>> {
     cipher
         .decrypt(&Nonce::try_from(nonce).expect("12-byte nonce"), ct)
         .map_err(|_| CoreError::Crypto("AEAD open failed (tampered or wrong key)"))
+}
+
+/// [`open`] without a second buffer: `sealed` (nonce ‖ ciphertext ‖ tag) is decrypted where it lies.
+/// Returns where in `sealed` the plaintext now is. The tag is checked first, so on an error
+/// `sealed` is unchanged and another key may be tried on it.
+pub fn open_in_place(key: &[u8; 32], sealed: &mut [u8]) -> Result<std::ops::Range<usize>> {
+    if sealed.len() < 12 + 16 {
+        return Err(CoreError::Crypto("sealed payload too short"));
+    }
+    let end = sealed.len() - 16;
+    let (nonce, rest) = sealed.split_at_mut(12);
+    let (body, tag) = rest.split_at_mut(end - 12);
+    let cipher = Aes256Gcm::new(&Key::<Aes256Gcm>::from(*key));
+    cipher
+        .decrypt_inout_detached(
+            &Nonce::try_from(&*nonce).expect("12-byte nonce"),
+            &[],
+            body.into(),
+            &aes_gcm::Tag::try_from(&*tag).expect("16-byte tag"),
+        )
+        .map_err(|_| CoreError::Crypto("AEAD open failed (tampered or wrong key)"))?;
+    Ok(12..end)
 }
 
 #[cfg(test)]

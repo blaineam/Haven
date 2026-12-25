@@ -385,10 +385,10 @@ final class MediaStore: ObservableObject {
         guard let h = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? h.close() }
         var hasher = SHA256()
-        while let chunk = try? h.read(upToCount: 1024 * 1024), !chunk.isEmpty {
-            // Pool per iteration: `read` retains its buffers, which is what walked a strip loop
-            // through the whole file's worth of RAM.
-            autoreleasepool { hasher.update(data: chunk) }
+        // Pool per iteration, around the READ: its buffers are autoreleased, which is what walked a
+        // strip loop through the whole file's worth of RAM.
+        while let chunk = autoreleasepool(invoking: { try? h.read(upToCount: 1024 * 1024) }), !chunk.isEmpty {
+            hasher.update(data: chunk)
         }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }

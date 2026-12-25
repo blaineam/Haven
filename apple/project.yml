@@ -170,7 +170,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.blaineam.kith
         GENERATE_INFOPLIST_FILE: NO
-        MARKETING_VERSION: "2.4.1"
+        MARKETING_VERSION: "2.4.3"
         CURRENT_PROJECT_VERSION: "706"
         IPHONEOS_DEPLOYMENT_TARGET: "17.0"
         # One alternate icon per non-default palette (docs/PALETTES.md); UIApplication.setAlternateIconName.
@@ -288,7 +288,7 @@ targets:
         PRODUCT_NAME: Haven
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
-        MARKETING_VERSION: "2.4.1"
+        MARKETING_VERSION: "2.4.3"
         CURRENT_PROJECT_VERSION: "706"
         MACOSX_DEPLOYMENT_TARGET: "14.0"
         # OFF so the embed/codesign script can write into the .app and invoke /usr/bin/codesign
@@ -336,7 +336,7 @@ targets:
         LM_SKIP_METADATA_EXTRACTION: YES
         PRODUCT_MODULE_NAME: HavenNotificationService
         GENERATE_INFOPLIST_FILE: NO
-        MARKETING_VERSION: "2.4.1"
+        MARKETING_VERSION: "2.4.3"
         CURRENT_PROJECT_VERSION: "706"
         IPHONEOS_DEPLOYMENT_TARGET: "17.0"
         ENABLE_USER_SCRIPT_SANDBOXING: YES
@@ -371,7 +371,7 @@ targets:
         LM_SKIP_METADATA_EXTRACTION: YES
         PRODUCT_MODULE_NAME: HavenBroadcast
         GENERATE_INFOPLIST_FILE: NO
-        MARKETING_VERSION: "2.4.1"
+        MARKETING_VERSION: "2.4.3"
         CURRENT_PROJECT_VERSION: "706"
         IPHONEOS_DEPLOYMENT_TARGET: "17.0"
         ENABLE_USER_SCRIPT_SANDBOXING: YES
@@ -424,7 +424,7 @@ targets:
         LM_SKIP_METADATA_EXTRACTION: YES
         PRODUCT_MODULE_NAME: HavenShareExtension
         GENERATE_INFOPLIST_FILE: NO
-        MARKETING_VERSION: "2.4.1"
+        MARKETING_VERSION: "2.4.3"
         CURRENT_PROJECT_VERSION: "706"
         IPHONEOS_DEPLOYMENT_TARGET: "17.0"
         ENABLE_USER_SCRIPT_SANDBOXING: YES
@@ -483,7 +483,7 @@ targets:
         LM_SKIP_METADATA_EXTRACTION: YES
         PRODUCT_MODULE_NAME: HavenIntents
         GENERATE_INFOPLIST_FILE: NO
-        MARKETING_VERSION: "2.4.1"
+        MARKETING_VERSION: "2.4.3"
         CURRENT_PROJECT_VERSION: "706"
         IPHONEOS_DEPLOYMENT_TARGET: "17.0"
         ENABLE_USER_SCRIPT_SANDBOXING: YES
@@ -795,7 +795,7 @@ targets:
         PRODUCT_NAME: HavenUITestHost
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
-        MARKETING_VERSION: "2.4.1"
+        MARKETING_VERSION: "2.4.3"
         CURRENT_PROJECT_VERSION: "706"
         MACOSX_DEPLOYMENT_TARGET: "14.0"
         "EXCLUDED_ARCHS[sdk=macosx*]": x86_64
@@ -893,7 +893,7 @@ targets:
         # iOS app's Haven.app; the user-facing name is still "Haven" via CFBundleDisplayName.
         PRODUCT_NAME: HavenWatch
         GENERATE_INFOPLIST_FILE: NO
-        MARKETING_VERSION: "2.4.1"
+        MARKETING_VERSION: "2.4.3"
         # Keep in lock-step with the host iOS app's build number (Apple requires an embedded
         # watch app to share the companion's version/build).
         CURRENT_PROJECT_VERSION: "706"

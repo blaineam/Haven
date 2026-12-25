@@ -295,13 +295,25 @@ private final class NotificationTapRouter: NSObject, UNUserNotificationCenterDel
         //
         // Ingest it here, same as the NSE and silent-push paths do. Bounded: the queue is capped at 64
         // and ingestPushInbox does the receive() crypto off-main in one batch.
-        if PushEnvelopeGate.queue(userInfo: notification.request.content.userInfo) {
-            Task { @MainActor in FeedStore.shared.ingestPushInbox() }
-        }
+        let info = notification.request.content.userInfo
+        let inline = PushEnvelopeGate.queue(userInfo: info)
         // And sync REGARDLESS of whether the event rode along: the worker drops `ev` whenever the
         // payload would exceed APNs' 4KB, so "no inline event" is the normal case for anything large,
         // not an anomaly. Without this the banner was the only trace such a message ever left.
-        Task { @MainActor in FeedStore.shared.syncBecauseOfPush() }
-        completionHandler([.banner, .sound])
+        //
+        // The banner waits for that content (bounded): someone looking at Haven would otherwise hear a
+        // reaction or a message arrive and see nothing change. Haven's own local notifications carry no
+        // push fields and show at once.
+        guard inline || info["e"] != nil else {
+            Task { @MainActor in FeedStore.shared.syncBecauseOfPush() }
+            completionHandler([.banner, .sound])
+            return
+        }
+        let hint = PushEnvelopeGate.hint(userInfo: info)
+        nonisolated(unsafe) let present = completionHandler
+        Task { @MainActor in
+            await FeedStore.shared.landPushedContent(hint, inline: inline, within: AlertHold.foregroundSeconds)
+            present([.banner, .sound])
+        }
     }
 }

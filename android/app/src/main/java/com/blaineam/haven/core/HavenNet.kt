@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.SnapshotStateList
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -17,6 +18,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -2397,7 +2399,7 @@ object HavenNet : InboundListener {
         enqueueAuthoredMedia(circleId, withThumbs)   // priority lane, thumbs first
         afterAuthor(circleId, env,
             PushBanner.forPost(circleId, circleName(circleId), body, withThumbs, story = false, postId = postId),
-            mineOnly = held)
+            mineOnly = held, media = withThumbs)
         // Sending into a thread is what makes it "recent" — republish so the Direct Share row is
         // ordered by the conversations the user is actually in.
         runCatching { ShareShortcuts.refresh(appContext) }
@@ -2517,18 +2519,21 @@ object HavenNet : InboundListener {
         val newest = feed.filter { !it.isMe }.maxByOrNull { it.createdAt } ?: return
         // A DM may land long after it was sent (fresh install, offline stretch): see InboundNotifyPolicy.
         if (InboundNotifyPolicy.isStale(circleId, newest.createdAt.toLong(), nowMs().toLong())) return
-        if (!markNotified(newest.authorShort, "$circleId:${newest.id}")) return
+        val key = "$circleId:${newest.id}"
+        if (alreadyNotified(newest.authorShort, key) || !heldAlerts.add(key)) return
         // Only a current member of this circle (not blocked) may be NAMED on a banner. Anyone else, or an
         // unreadable member list, gets the generic banner: no name, no text, no tap route, no prefetch.
         val members = runCatching { social.contactNodeIds(circleId) }.getOrDefault(emptyList())
         if (!NotifyAuthor.mayName(newest.authorShort, members, blocked.toList())) {
-            Notifications.notify(appContext, title = "Haven", body = "New activity", deepLink = null)
+            heldAlerts.remove(key)
+            if (markNotified(newest.authorShort, key))
+                Notifications.notify(appContext, title = "Haven", body = "New activity", deepLink = null)
             return
         }
-        // PREFETCH-BEFORE-NOTIFY: kick the message's media fetches (poster/thumb first, data-saver
-        // rules) so the bytes are downloading — often landed — by the time the user taps the
-        // banner. Concurrent with the notify below (the restore queue drains off this thread);
-        // covers both the FGS ingest path (handleEvent → here) and the SyncWorker poll.
+        // FETCH-BEFORE-NOTIFY: kick the message's media fetches (poster/thumb first, data-saver
+        // rules), then hold the banner until there is something of each picture to look at
+        // ([AlertHold], bounded). Covers both the FGS ingest path (handleEvent → here) and the
+        // SyncWorker poll, which waits for held banners before it lets the process go.
         run {
             val saver = runCatching { ProfileStore.get(appContext).dataSaverActive }.getOrDefault(false)
             val wanted = if (saver) MediaVariants.dataSaverPrefetchRefs(newest.media) else newest.media
@@ -2545,6 +2550,59 @@ object HavenNet : InboundListener {
                 }
             }
         }
+        val looks = AlertHold.firstLooks(newest.media, videoStills = true).filter { any ->
+            any.none { EvictedMediaStore.contains(it) } && any.any { !unopenableMedia.contains(it) }
+        }
+        if (AlertHold.ready(looks) { LocalMedia.has(it) }) {
+            heldAlerts.remove(key)
+            postInbound(circleId, newest.id)
+            return
+        }
+        rememberHeldAlert(circleId, true)   // a process death during the wait must not lose the banner
+        val job = scope.launch {
+            try {
+                AlertHold.wait(null, looks) { LocalMedia.has(it) }
+                heldAlerts.remove(key)
+                postInbound(circleId, newest.id)
+                rememberHeldAlert(circleId, false)
+            } finally { heldAlerts.remove(key) }
+        }
+        heldAlertJobs.add(job)
+        job.invokeOnCompletion { heldAlertJobs.remove(job) }
+    }
+
+    /** Banners being held for their pictures ([AlertHold]): the item keys, and the jobs a background
+     *  worker waits for. */
+    private val heldAlerts = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val heldAlertJobs = java.util.concurrent.ConcurrentHashMap.newKeySet<kotlinx.coroutines.Job>()
+
+    /** Wait for every held banner to be shown (each is bounded by [AlertHold.holdMs]). */
+    suspend fun settleHeldAlerts() { heldAlertJobs.toList().joinAll() }
+
+    /** The circles with a banner on hold, on disk: a killed process shows it on its next poll. */
+    private fun rememberHeldAlert(circleId: String, held: Boolean) = synchronized(notifiedLock) {
+        val np = notifiedPrefs()
+        val now = np.getStringSet("heldAlerts", null)?.toSet() ?: emptySet()
+        val next = if (held) now + circleId else now - circleId
+        if (next != now) np.edit().putStringSet("heldAlerts", next).apply()
+    }
+
+    private val heldAlertsResumed = java.util.concurrent.atomic.AtomicBoolean(false)
+    private fun resumeHeldAlerts() {
+        if (!heldAlertsResumed.compareAndSet(false, true)) return
+        val waiting = synchronized(notifiedLock) { notifiedPrefs().getStringSet("heldAlerts", null)?.toSet() ?: emptySet() }
+        for (circleId in waiting) {
+            rememberHeldAlert(circleId, false)
+            notifyInbound(circleId)
+        }
+    }
+
+    /** Show the banner for one inbound item, unless the app was opened while it waited. */
+    private fun postInbound(circleId: String, itemId: String) {
+        if (isForeground) return
+        val feed = runCatching { social.feed(circleId, nowMs(), null) }.getOrDefault(emptyList())
+        val newest = feed.firstOrNull { it.id == itemId && !it.isMe } ?: return
+        if (!markNotified(newest.authorShort, "$circleId:${newest.id}")) return
         // Kind-aware copy (parity with Apple PushBanner / desktop notify_circle). A reaction or
         // story must never say "Someone posted in your circle".
         val circleName = runCatching { social.circles() }.getOrDefault(emptyList())
@@ -2622,6 +2680,11 @@ object HavenNet : InboundListener {
                     timestampMs = item.createdAt.toLong(),
                 )
             }
+    }
+
+    private fun alreadyNotified(authorShort: String, key: String): Boolean = synchronized(notifiedLock) {
+        val window = notifiedWindow ?: SeenWindow.decode(notifiedPrefs().getString("notifiedWindow", null)).also { notifiedWindow = it }
+        window.contains(SeenWindow.LEGACY_SENDER, key) || window.contains(authorShort.ifEmpty { "unknown" }, key)
     }
 
     /** Record a notification dedupe key for [authorShort]; false if already notified. Persisted as a
@@ -4282,7 +4345,7 @@ object HavenNet : InboundListener {
         QaStats.broadcast(postId)
         afterAuthor(circleId, env,
             PushBanner.forPost(circleId, circleName(circleId), body, withThumbs, story = false, postId = postId),
-            mineOnly = held)
+            mineOnly = held, media = withThumbs)
         // A post the engine accepted is Haven's one "significant action" for the rating gates.
         com.blaineam.haven.support.RatingManager.recordSignificantAction(appContext)
         if (onPublished != null) scope.launch(Dispatchers.Main) { onPublished() }
@@ -4509,14 +4572,14 @@ object HavenNet : InboundListener {
         enqueueAuthoredMedia(circleId, media)   // priority lane, BEFORE the broadcast: the story's blob beats any backfill
         afterAuthor(circleId, env,
             PushBanner.forPost(circleId, circleName(circleId), body, media, story = true, postId = postId),
-            mineOnly = held)
+            mineOnly = held, media = media)
     }
 
     /** React / unreact / comment on a post — author + broadcast, same as a post. */
     fun react(circleId: String, postId: String, emoji: String) {
         if (authorOffMain { react(circleId, postId, emoji) }) return
         val env = runCatching { social.react(circleId, postId, emoji, nowMs()) }.getOrNull() ?: return
-        afterAuthor(circleId, env, PushBanner.forReaction(emoji, circleId, postId))
+        afterAuthor(circleId, env, PushBanner.forReaction(emoji, circleId, postId), media = AlertHold.reactionMedia(emoji))
     }
 
     fun unreact(circleId: String, postId: String, emoji: String) {
@@ -4561,7 +4624,7 @@ object HavenNet : InboundListener {
         val env = runCatching { social.comment(circleId, postId, CircleEmojiStore.rewrite(circleId, body), media, nowMs()) }.getOrNull() ?: return
         authoredMediaQueued(circleId, media)
         media.forEach { enqueueBackup(circleId, it, priority = true) }   // before the broadcast; a fresh reply's media beats backfill
-        afterAuthor(circleId, env, PushBanner.forComment(body, circleId, circleName(circleId), postId))
+        afterAuthor(circleId, env, PushBanner.forComment(body, circleId, circleName(circleId), postId), media = media)
     }
 
     /**
@@ -5036,8 +5099,8 @@ object HavenNet : InboundListener {
             story = post.story, postId = post.eventId)
         bumpActivity()
         sendToFriendsLive(post.circleId, payload)
-        uploadAuthored(post.circleId, post.env)
-        wakeForAuthored(post.circleId, post.env, banner, syncSelf = false)   // my devices had it at once
+        val landed = uploadAuthored(post.circleId, post.env)
+        wakeForAuthored(post.circleId, post.env, banner, syncSelf = false, landed = landed, media = post.media)   // my devices had it at once
         broadcastAuthoredNearby(post.circleId, payload)
         scope.launch(Dispatchers.Main) { feedVersion.value++ }
     }
@@ -5070,7 +5133,8 @@ object HavenNet : InboundListener {
     /** [mineOnly] = a held post ([holdIfUnwatchable]): it goes to my own devices alone, and
      *  [releaseWatchablePosts] sends it to everyone else once they can play it. */
     private fun afterAuthor(circleId: String, env: ByteArray, banner: PushBanner.Copy? = null,
-                            bulk: Boolean = false, mineOnly: Boolean = false) {
+                            bulk: Boolean = false, mineOnly: Boolean = false,
+                            media: List<String> = emptyList()) {
         bumpActivity()   // I just posted/messaged → keep sync tight
         if (bulk) persistCoalesced() else persist()
         if (!bulk) scope.launch(Dispatchers.Main) { feedVersion.value++ }
@@ -5095,8 +5159,8 @@ object HavenNet : InboundListener {
         // them now while they're online. Strictly an optimisation — the uploadEvent below is
         // unconditional and stays what a sleeping/not-yet-linked device gets. iOS parity.
         liveDeliverToMyDevices(Wire.EVENT, payload)
-        uploadAuthored(circleId, env)
-        wakeForAuthored(circleId, env, banner, syncSelf = true)
+        val landed = uploadAuthored(circleId, env)
+        wakeForAuthored(circleId, env, banner, syncSelf = true, landed = landed, media = media)
         broadcastAuthoredNearby(circleId, payload)
     }
 
@@ -5104,7 +5168,9 @@ object HavenNet : InboundListener {
         for (idHex in dialTargets(circleId)) sendFrame(Wire.EVENT, payload, idHex)
     }
 
-    private fun uploadAuthored(circleId: String, env: ByteArray) {
+    /** Returns a signal that completes once the event is in the circle's mailbox. */
+    private fun uploadAuthored(circleId: String, env: ByteArray): CompletableDeferred<Unit> {
+        val inMailbox = CompletableDeferred<Unit>()
         // Store-and-forward via the circle relay so offline members still get it. The epoch HEAD
         // (roster + current key commit) rides along: with the full-history backfill throttled to
         // daily, a relay-only peer could otherwise pull this event long before the commit that opens
@@ -5130,7 +5196,9 @@ object HavenNet : InboundListener {
                     for (head in heads) {
                         ok = uploadEvent(circleId, head) && ok
                     }
-                    ok = uploadEvent(circleId, env) && ok
+                    val stored = uploadEvent(circleId, env)
+                    if (stored) inMailbox.complete(Unit)
+                    ok = stored && ok
                     if (ok || delaySecs > 300) {
                         if (!ok) Log.i(TAG, "uploadEvent: giving up live retries for an authored event in ${circleId.take(16)} — daily backfill will carry it")
                         landed = ok
@@ -5147,9 +5215,16 @@ object HavenNet : InboundListener {
                 uploadFinished(circleId, landed)
             }
         }
+        return inMailbox
     }
 
-    private fun wakeForAuthored(circleId: String, env: ByteArray, banner: PushBanner.Copy?, syncSelf: Boolean) {
+    /** Is there a mailbox this circle's events are uploaded to? The same set [uploadEvent] writes to. */
+    private fun hasMailbox(circleId: String): Boolean =
+        Presign.hasBootstrap(circleId) || relaysFor(circleId).isNotEmpty() ||
+            (!relayNodes.containsKey(circleId) && circleFallbackRelays(circleId).isNotEmpty())
+
+    private fun wakeForAuthored(circleId: String, env: ByteArray, banner: PushBanner.Copy?, syncSelf: Boolean,
+                                landed: CompletableDeferred<Unit>, media: List<String>) {
         // Push leg (Apple PushManager.wake/syncSelf parity): the blind worker forwards a banner
         // SEALED + SIGNED to each recipient (their NSE decrypts and verifies it really came from
         // us) plus the base64 sealed event inline, so an offline iPhone/Mac member gets a real
@@ -5158,8 +5233,16 @@ object HavenNet : InboundListener {
         // design) — this leg is for the members who DO hold push tokens.
         scope.launch {
             if (syncSelf) pushSyncSelf(env)
+            // Nobody's phone sounds before there is something to open ([AlertHold]).
+            if (hasMailbox(circleId)) {
+                // Only what this phone can upload: a blob it does not hold will never land.
+                val looks = AlertHold.firstLooks(media).filter { any -> any.any { LocalMedia.has(it) } }
+                val mine = if (looks.isEmpty()) emptySet() else myRelayIds()
+                if (!AlertHold.wait(landed, looks) { videoReadable(it, circleMediaReaders(circleId), mine) })
+                    Log.i(TAG, "alert for ${circleId.take(16)} went out before its content was confirmed on a relay")
+            }
             val eventB64 = PushPolicy.inline(env)
-            val notifJson = banner?.let { bannerJson(it, circleId) }
+            val notifJson = banner?.let { bannerJson(it, circleId, mailboxKey(circleId, env)) }
             for (member in runCatching { social.contactNodeIds(circleId) }.getOrDefault(emptyList())) {
                 val sealed = notifJson?.let {
                     runCatching { social.sealSignedNotification(member, it) }.getOrNull()
@@ -5186,8 +5269,8 @@ object HavenNet : InboundListener {
     /** The Apple `PushBanner.jsonObject` shape (`{t,b,bp,c,k,e?,p?}`) — sealed per recipient below
      *  so the worker never sees it and the recipient's NSE verifies the signer. `p` = the authored/
      *  PARENT post id, so the recipient's tap opens the exact post (Apple parity). */
-    private fun bannerJson(copy: PushBanner.Copy, circleId: String): ByteArray? =
-        PushBannerJson.encode(profile.displayName, copy, circleId)
+    private fun bannerJson(copy: PushBanner.Copy, circleId: String, mailboxKey: String): ByteArray? =
+        PushBannerJson.encode(profile.displayName, copy, circleId, mailboxKey = mailboxKey)
 
     /** Ask the push relay to wake a (possibly offline) peer. [ciphertextB64] = the banner sealed to
      *  THAT peer (worker forwards it blind); null + [silent] = a bannerless content-available wake. */
@@ -7064,6 +7147,7 @@ object HavenNet : InboundListener {
     private val pollMailboxQueued = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private suspend fun pollMailboxOnce() {
+        resumeHeldAlerts()
         ensureSeenMailboxLoaded()
         repairMailboxSeenOnce()
         repairStormBurnedSeenOnce()

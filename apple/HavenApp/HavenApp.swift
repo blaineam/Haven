@@ -252,20 +252,21 @@ final class HavenAppDelegate: NSObject, NSApplicationDelegate {
                                             mr: mediaRefs.isEmpty ? nil : mediaRefs, p: postId)
             }
             Task { @MainActor in
-                // Push-before-content, full engine in-process (no NSE limits): fetch the exact
-                // envelope + media the push named BEFORE the banner posts, so clicking it opens
-                // content that is already there. Bounded — a dead relay can't hold the banner
-                // hostage; the prefetch itself keeps running past the bound.
+                // Full engine in-process (no NSE limits): bring in the exact envelope + media the push
+                // named BEFORE the banner posts, so it opens onto content that is already there.
+                // Bounded (AlertHold): a dead relay delays the banner, never loses it; the prefetch
+                // itself keeps running past the bound.
                 if let cid, !cid.isEmpty {
                     let prefetch = Task { @MainActor in
                         // `ev` already delivered the envelope inline — media only, then.
                         await FeedStore.shared.prefetchPush(circleId: cid,
                                                             mailboxKey: userInfo["ev"] == nil ? mailboxKey : nil,
-                                                            mediaRefs: mediaRefs)
+                                                            mediaRefs: mediaRefs, postId: postId,
+                                                            waitUpTo: AlertHold.seconds)
                     }
                     _ = await withTaskGroup(of: Void.self) { group in
                         group.addTask { _ = await prefetch.value }
-                        group.addTask { try? await Task.sleep(nanoseconds: 6_000_000_000) }
+                        group.addTask { try? await Task.sleep(nanoseconds: UInt64((AlertHold.seconds + 2) * 1_000_000_000)) }
                         await group.next()
                         group.cancelAll()   // cancels the waiters, not the prefetch task itself
                     }

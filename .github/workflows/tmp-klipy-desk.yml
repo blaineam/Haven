@@ -1,0 +1,20 @@
+name: tmp-klipy-desk
+on: { push: { branches: [tmp/klipy-desk] } }
+permissions: { contents: read }
+jobs:
+  shot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - shell: bash
+        run: |
+          sudo apt-get install -y fonts-noto-color-emoji >/dev/null 2>&1 || true
+          for t in dark light; do
+          sed "s/<html lang=\"en\">/<html lang=\"en\" data-theme=\"$t\">/" desktop/ui/_klipy.html > desktop/ui/_k_$t.html
+          google-chrome --headless=new --no-sandbox --allow-file-access-from-files --window-size=1080,1180 --screenshot=$PWD/$t.png "file://$PWD/desktop/ui/_k_$t.html" 2>/dev/null
+          python3 -c "from PIL import Image" 2>/dev/null || pip install -q pillow
+          python3 -c "from PIL import Image; Image.open('$t.png').convert('RGB').save('$t.jpg',quality=80)"
+          echo "B64 $t"; base64 -w200 $t.jpg; echo END; done
+          google-chrome --headless=new --no-sandbox --dump-dom "file://$PWD/desktop/ui/_klipy.html" 2>/dev/null | grep -o "<title>.*</title>"

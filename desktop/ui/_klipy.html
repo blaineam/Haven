@@ -1,0 +1,15 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="styles.css"></head><body style="overflow:auto">
+<div id="r" style="display:grid;grid-template-columns:300px 300px 380px;gap:24px;padding:24px;align-items:start"></div>
+<script>
+const P='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6a2 2 0 012-2h14a2 2 0 012 2v12a2 2 0 01-2 2H5a2 2 0 01-2-2V6z"/><path d="M10 9l5 3-5 3V9z"/></svg>';
+const shapes=[[498,280],[200,600],[900,160],[300,300]];
+const card=([w,h],tap)=>`<div class="chat-bubble klipy-block" style="margin-bottom:12px"><button class="klipy-card" style="--ar:${w} / ${h}">${P}<span class="klipy-label">GIF from Klipy</span>${tap?'<span class="klipy-tap">Tap to load</span>':''}</button></div>`;
+const img=([w,h])=>`<div class="chat-bubble klipy-block" style="margin-bottom:12px"><img class="klipy-img" style="--ar:${w} / ${h}" src="data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="100%" height="100%" fill="teal"/><circle cx="50%" cy="50%" r="40" fill="white"/></svg>`)}"></div>`;
+const em=[..."🎉❤️😂👍🔥".matchAll(/\p{Extended_Pictographic}\uFE0F?/gu)].map(m=>m[0]);
+const pic=`<img class="cemoji chip" src="data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><circle cx="32" cy="32" r="30" fill="hotpink"/></svg>')}">`;
+r.innerHTML=`<div>${shapes.map(s=>card(s,1)).join('')}</div><div>${shapes.map(img).join('')}</div>
+<div><div class="col klipy-panel" style="width:360px;gap:10px"><h2>GIF search (Klipy)</h2><input type="search" class="klipy-search search-pill glass" placeholder="Search KLIPY"></div>
+<div class="menu glass emoji-picker" style="position:static;margin-top:30px"><input type="search" class="emoji-search search-pill glass" placeholder="Search"><div class="emoji-body"><div class="menu-head">More reactions</div><div class="emoji-grid"><button class="emoji-cell custom">${pic}</button><button class="emoji-cell custom"><img class="cemoji chip" alt=":gone:"></button>${em.map(e=>`<button class="emoji-cell">${e}</button>`).join('')}</div></div></div>
+<p style="font-size:14px">Undrawable reaction: <span class="react-pill glass"><span><span class="emoji-undrawable"></span></span><span class="n">1</span></span></p></div>`;
+document.title=JSON.stringify([...document.querySelectorAll('.klipy-card')].map((c,i)=>{const b=c.getBoundingClientRect(),m=document.querySelectorAll('.klipy-img')[i].getBoundingClientRect(),k=[...c.children].map(x=>x.getBoundingClientRect());return [b.width,b.height,m.width,m.height,k[0].top-b.top,b.bottom-k.at(-1).bottom].map(Math.round)}));
+</script></body></html>

@@ -54,7 +54,7 @@ struct PlusSheet: View {
             }
             Text("Receiving is always free. You will see every emoji, long video and color your friends send.")
                 .font(.footnote).foregroundStyle(.secondary)
-            Text("Haven Plus is completely optional. Haven is one of more than 24 apps maintained by one person in his spare time, and they don't earn enough to live on. Your support funds new features and the fixes each new device and software update requires. If you find Haven useful, it is appreciated, and the free app stays free either way.")
+            Text("Haven Plus is completely optional. Haven is one of more than 24 apps that one person makes as a hobby project, not as a full-time job. Your support funds new features and the fixes each new device and software update requires. If you find Haven useful, it is appreciated, and the free app stays free either way.")
                 .font(.footnote).foregroundStyle(.secondary)
                 .accessibilityIdentifier("PlusSupportNote")
             Button("Restore Purchases") { Task { await store.restore() } }

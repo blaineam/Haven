@@ -31,7 +31,7 @@ Haven est un bastion pour ceux que vous aimez. Tout est chiffré de bout en bout
 HAVEN PLUS (ACHAT INTÉGRÉ FACULTATIF)
 Haven est gratuit. Haven Plus est une amélioration facultative, en abonnement annuel ou en achat unique, avec le prix affiché dans l’app avant l’achat. Elle ajoute tous les groupes d’emoji, les emoji personnalisés et l’envoi de GIF, jusqu’à 30 photos ou vidéos par publication (10 sans Plus), des photos de meilleure qualité, des appels de plus de trois personnes, des messages vidéo et vocaux plus longs et six palettes de plus. Tout le monde peut toujours recevoir, lire et répondre. Quiconque a acheté Haven avant qu’il ne devienne gratuit garde Plus à vie.
 
-Haven Plus est entièrement facultatif. Haven est l’une des plus de 24 apps qu’une seule personne maintient pendant son temps libre, sans en tirer de quoi vivre. Votre soutien finance de nouvelles fonctions et les correctifs que chaque nouvel appareil et chaque mise à jour logicielle exigent. Si Haven vous est utile, c’est très apprécié, et l’app gratuite reste gratuite dans tous les cas.
+Haven Plus est entièrement facultatif. Haven fait partie de plus de 24 apps qu’une seule personne développe comme un projet de loisir, et non comme un emploi à plein temps. Votre soutien finance de nouvelles fonctions et les correctifs que chaque nouvel appareil et chaque mise à jour logicielle exigent. Si Haven vous est utile, c’est très apprécié, et l’app gratuite reste gratuite dans tous les cas.
 
 Conditions d’utilisation: https://www.apple.com/legal/internet-services/itunes/dev/stdeula/
 Politique de confidentialité: https://wemiller.com/privacy/

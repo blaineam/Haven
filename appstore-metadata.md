@@ -29,7 +29,7 @@ Haven is a stronghold for the people you love. Everything is end-to-end encrypte
 HAVEN PLUS (OPTIONAL IN-APP PURCHASE)
 Haven is free to use. Haven Plus is an optional upgrade, a yearly subscription or a one-time purchase, with the price shown in the app before you buy. It adds every emoji group, custom emoji and GIF sending, up to 30 photos or videos per post (10 without Plus), higher-quality photos, calls with more than three people, longer video and voice messages, and six more palettes. Everyone can always receive, read and reply. Anyone who bought Haven before it went free keeps Plus for life.
 
-Haven Plus is completely optional. Haven is one of more than 24 apps maintained by one person in his spare time, and they don't earn enough to live on. Your support funds new features and the fixes each new device and software update requires. If you find Haven useful, it is appreciated, and the free app stays free either way.
+Haven Plus is completely optional. Haven is one of more than 24 apps that one person makes as a hobby project, not as a full-time job. Your support funds new features and the fixes each new device and software update requires. If you find Haven useful, it is appreciated, and the free app stays free either way.
 
 Terms of Use: https://www.apple.com/legal/internet-services/itunes/dev/stdeula/
 Privacy Policy: https://wemiller.com/privacy/

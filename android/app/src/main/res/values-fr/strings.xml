@@ -984,7 +984,7 @@ Tout ce que vous publiez est chiffré de bout en bout pour votre cercle.</string
     <string name="relay_unsure_keep">Continuer à l’utiliser</string>
     <string name="relay_unsure_leave">Le laisser tel quel</string>
     <string name="plus_settings_row">Haven Plus (facultatif)</string>
-    <string name="plus_support_note">Haven Plus est entièrement facultatif. Haven fait partie de plus de 24 apps entretenues par une seule personne sur son temps libre, et elles ne rapportent pas de quoi vivre. Votre soutien finance de nouvelles fonctions et les correctifs qu\'exigent chaque nouvel appareil et chaque mise à jour logicielle. Si Haven vous est utile, c\'est apprécié, et l\'app gratuite reste gratuite dans tous les cas.</string>
+    <string name="plus_support_note">Haven Plus est entièrement facultatif. Haven fait partie de plus de 24 apps qu’une seule personne développe comme un projet de loisir, et non comme un emploi à plein temps. Votre soutien finance de nouvelles fonctions et les correctifs qu\'exigent chaque nouvel appareil et chaque mise à jour logicielle. Si Haven vous est utile, c\'est apprécié, et l\'app gratuite reste gratuite dans tous les cas.</string>
     <string name="plus_badge">Plus</string>
     <string name="plus_locked_cd">%1$s (Haven Plus, payant)</string>
     <string name="plus_learn_more">En savoir plus sur Haven Plus</string>

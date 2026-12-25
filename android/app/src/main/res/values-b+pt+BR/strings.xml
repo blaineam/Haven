@@ -1018,7 +1018,7 @@ O que já tentei:
     <string name="relay_unsure_keep">Continuar usando</string>
     <string name="relay_unsure_leave">Deixar como está</string>
     <string name="plus_settings_row">Haven Plus (opcional)</string>
-    <string name="plus_support_note">O Haven Plus é totalmente opcional. O Haven é um de mais de 24 apps mantidos por uma só pessoa no tempo livre, e eles não rendem o bastante para viver. Seu apoio financia novos recursos e as correções que cada novo aparelho e atualização de software exigem. Se o Haven for útil para você, isso é apreciado, e o app gratuito continua gratuito de qualquer forma.</string>
+    <string name="plus_support_note">O Haven Plus é totalmente opcional. O Haven é um de mais de 24 apps que uma única pessoa faz como hobby, não como emprego em tempo integral. Seu apoio financia novos recursos e as correções que cada novo aparelho e atualização de software exigem. Se o Haven for útil para você, isso é apreciado, e o app gratuito continua gratuito de qualquer forma.</string>
     <string name="plus_badge">Plus</string>
     <string name="plus_locked_cd">%1$s (Haven Plus, pago)</string>
     <string name="plus_learn_more">Conheça o Haven Plus</string>

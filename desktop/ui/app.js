@@ -5368,7 +5368,7 @@ function emojiPicker(anchor, circleId, target, opts) {
     if (it.variants && it.variants.length) {
       b.addEventListener("contextmenu", (ev) => {
         ev.preventDefault();
-        b.after(el("div", { class: "emoji-variants glass" }, ...it.variants.map((v) => el("button", { class: "emoji-cell", onclick: () => pick(v) }, v))));
+        b.after(el("div", { class: "emoji-variants glass" }, ...it.variants.filter((v) => EmojiProbe.canDraw(v)).map((v) => el("button", { class: "emoji-cell", onclick: () => pick(v) }, v))));
       });
     }
     return b;

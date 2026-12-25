@@ -13,19 +13,19 @@ jobs:
         shell: bash
         run: |
           set -o pipefail; set -m
-          xcodegen generate
-          xcodebuild -scheme Harness -destination 'generic/platform=iOS Simulator' ARCHS=arm64 -derivedDataPath dd build 2>&1 | grep -E "error:|BUILD " | sort -u
-          APP=$(find dd/Build/Products -name Harness.app | head -1)
-          UD=$(xcrun simctl list devices available -j | python3 -c 'import json,sys;d=json.load(sys.stdin)["devices"];r=sorted(k for k in d if "iOS" in k)[-1];print([x["udid"] for x in d[r] if "iPhone" in x["name"]][0]);print(r,file=sys.stderr)')
-          xcrun simctl boot $UD; xcrun simctl bootstatus $UD -b >/dev/null
-          xcrun simctl install $UD $APP
+          UD=$(xcrun simctl list devices available -j | python3 -c 'import json,sys;d=json.load(sys.stdin)["devices"];r=sorted(k for k in d if "iOS" in k)[-1];print([x["udid"] for x in d[r] if "iPhone" in x["name"]][0])')
+          xcrun simctl boot $UD & 
           mkdir -p out
-          xcrun simctl io $UD recordVideo --codec h264 -f out/run.mp4 & V=$!
-          sleep 3
-          xcrun simctl launch --console-pty $UD test.harness.Harness > out/log.txt 2>&1 & 
-          for i in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 0.7; xcrun simctl io $UD screenshot out/s$i.png >/dev/null 2>&1; done
-          sleep 6; kill -INT $V; (sleep 10; kill -9 $V 2>/dev/null) & wait $V || true; pkill -f console-pty || true
-          grep QA out/log.txt | head -40
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always()
-        with: { name: out, path: h/out }
+          for v in old new; do rm -rf Haven; cp -r ../$v Haven; xcodegen generate >/dev/null
+            xcodebuild -scheme Harness -destination 'generic/platform=iOS Simulator' ARCHS=arm64 -derivedDataPath dd-$v build 2>&1 | grep -E "error:|BUILD " | sort -u; done
+          xcrun simctl bootstatus $UD -b >/dev/null
+          for v in old new; do
+            xcrun simctl install $UD $(find dd-$v/Build/Products -name Harness.app | head -1)
+            xcrun simctl io $UD recordVideo --codec h264 -f out/$v.mp4 & V=$!
+            sleep 3
+            xcrun simctl launch --console-pty $UD test.harness.Harness > out/$v.txt 2>&1 &
+            sleep 14; kill -INT $V; sleep 3; kill -9 $V 2>/dev/null || true
+            xcrun simctl terminate $UD test.harness.Harness || true
+            echo "== $v"; grep -a QA out/$v.txt | head -24; grep -a DBG out/$v.txt | head -24
+          done
+          ls -la out; for v in old new; do echo "B64 $v"; base64 -b 200 -i out/$v.mp4; echo "END $v"; done

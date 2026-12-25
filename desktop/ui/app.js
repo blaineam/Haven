@@ -4584,7 +4584,7 @@ function plainEmoji(emoji) {
   const e = String(emoji == null ? "" : emoji);
   if (e.startsWith("gif:")) return "GIF";
   const m = EMOJI_TOKEN_ONLY_RE.exec(e);
-  return m ? ":" + m[1] + ":" : e;
+  return m ? ":" + m[1] + ":" : EmojiProbe.canShow(e) ? e : "◌";
 }
 
 /** A suggested emoji name from a file name: lowercase, `[a-z0-9_-]`, at most 32. */

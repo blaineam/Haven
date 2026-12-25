@@ -63,6 +63,9 @@ enum EmojiCatalog {
         return !recent || EmojiDrawProbe.canDraw(s)
     }
 
+    /// `s` for a line of text: an emoji this device cannot draw is its name.
+    static func words(_ s: String) -> String { canShow(s) ? s : (name(of: s) ?? "◌") }
+
     /// The name of an emoji, also of one this device cannot draw yet.
     static func name(of s: String) -> String? {
         for g in EmojiData.groups { for e in g.entries where e.count >= 3 && (e[0] == s || e.dropFirst(3).contains(s)) { return e[1] } }

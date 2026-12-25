@@ -84,12 +84,14 @@ object EmojiCatalog {
 
     /**
      * Whether an emoji that did not come from [groups] (a friend's reaction from a newer system, one typed in, a skin
-     * tone added to an older emoji later) can be drawn here. Only the blocks still being filled, and joined or toned
-     * sequences when [sequences] is asked for, are probed; everything older every supported Android draws.
+     * tone added to an older emoji later) can be drawn here. Only code points from the blocks still being filled are
+     * probed, one by one: everything older every supported Android draws, and a sequence of known ones is at worst drawn
+     * as its parts. [sequences] asks for the whole sequence as one picture, for something offered to pick.
      */
     fun canShow(s: String, sequences: Boolean = false): Boolean {
-        val recent = s.codePoints().anyMatch { it in 0x1FA70..0x1FAFF || it in 0x1F6D5..0x1F6DF || it in 0x1F900..0x1F9FF }
-        return if (!recent && !sequences) true else shown.getOrPut(s) { paint.hasGlyph(s) }
+        fun drawn(g: String) = shown.getOrPut(g) { paint.hasGlyph(g) }
+        if (sequences) return drawn(s)
+        return s.codePoints().allMatch { (it !in 0x1FA70..0x1FAFF && it !in 0x1F6D5..0x1F6DF && it !in 0x1F900..0x1F9FF) || drawn(String(Character.toChars(it))) }
     }
 
     /** [s] for a line of text: an emoji this device cannot draw is its name. */

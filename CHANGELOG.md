@@ -18,6 +18,18 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - Dependencies (core and desktop, both lockfiles together): iroh, iroh-relay, iroh-base, iroh-dns and the noq QUIC crates 1.5.0 to 1.6.0, `rustls` 0.23.49, `rcgen` 0.14.12, `rand` 0.10.5, `tokio-rustls-acme` 0.11.0. iroh 1.7 is held back: its QUIC engine needs `ml-kem` 0.3, and Haven's post-quantum key exchange is still on `ml-kem` 0.2. Third-party notices regenerated. No app, store or version change.
 
 ### Fixed
+- **iPhone, iPad and Mac: a new friend's posts no longer fill the memory or rewrite the whole history again and again.** Found in the code
+  from a disk-writes report (1.1 GB written in 55 minutes, memory over 1 GB); that this is what closed the app is likely, not proven.
+  - *Opening a video from a relay held it about four times over*: sealed, parsed, opened, and copied between Swift and the core. Large media
+    now goes from file to file, and the core decrypts it in the one buffer it was read into. In the core, opening 100 MB raises memory by
+    99 MB, 299 MB before. Android and desktop share the core's half of this.
+  - *Nothing limited how many downloads ran at once.* The missing-media sweep starts at most 2 videos, 6 other files and 24 thumbnails or
+    companions at a time, and no longer asks again for one that is still running.
+  - *Every key change a sync set off, and every 24 posts of a history fetch, saved the whole history at once*, past the pacing other saves
+    follow, and the saves could overlap. They share the paced save now. What must be saved before it is sent still is, and a post is still
+    marked as fetched only once it is saved, so an app that is closed in between fetches it again. Saves past an hourly amount are spaced
+    out, up to 8 minutes apart.
+  - A piece of a video that can't be written because the storage is full is asked for again; it used to close the app.
 - **iPhone, iPad and Mac: animated custom emoji move again on their own and on reaction chips.** They drew their first frame and stayed
   there. Each image reported where it is on screen through a SwiftUI preference whose combine step kept the last value, so a part of the
   same view that set none overwrote it with an empty frame, and the image counted as off screen for good. The frame is now read directly

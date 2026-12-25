@@ -161,7 +161,9 @@ final class NotificationService: UNNotificationServiceExtension {
         return (try? content.updating(from: intent)) ?? content
     }
 
-    /// Best-effort content prefetch bounded to ~10s of the NSE budget; always calls `deliver`.
+    /// Fetch what the push names, then show the banner. Bounded inside the ~30 s the extension gets
+    /// (`PushFetchPlan`); always calls `deliver`, so content that never comes delays an alert but never
+    /// loses it.
     private static func prefetchThenDeliver(_ decoded: Decoded, hasInlineEvent: Bool,
                                             deliver: @escaping () -> Void) {
         guard let plan = NotificationPayloadCodec.prefetchPlan(decoded, hasInlineEvent: hasInlineEvent) else {
@@ -174,7 +176,7 @@ final class NotificationService: UNNotificationServiceExtension {
                     await SharedPushPrefetch.run(circleId: plan.circleId, mailboxKey: plan.mailboxKey,
                                                  mediaRefs: plan.mediaRefs, skipEnvelope: plan.skipEnvelope)
                 }
-                group.addTask { try? await Task.sleep(nanoseconds: 10_000_000_000) }
+                group.addTask { try? await Task.sleep(nanoseconds: UInt64(PushFetchPlan.totalSeconds * 1_000_000_000)) }
                 await group.next()      // whichever finishes first — fetch done, or budget spent
                 group.cancelAll()
             }

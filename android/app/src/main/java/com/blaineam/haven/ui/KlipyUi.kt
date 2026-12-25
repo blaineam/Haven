@@ -116,6 +116,10 @@ fun KlipyCard(link: KlipyLink.Link, modifier: Modifier = Modifier) {
         Box(card.semantics { contentDescription = "GIF" }) {
             Image(p, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
             AnimatedLayer(key = link.url, load = { b }, modifier = Modifier.fillMaxSize(), large = true)
+            // Klipy's mark on shared content (docs.klipy.com/attribution).
+            Text(KlipyLink.WATERMARK, color = androidx.compose.ui.graphics.Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp)
+                    .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.45f), RoundedCornerShape(8.dp)).padding(horizontal = 6.dp, vertical = 2.dp))
         }
     } else {
         Box(
@@ -158,6 +162,8 @@ fun KlipySettingsRow() {
         )
     }
     Text(stringResource(R.string.klipy_settings_footer), color = HavenTheme.textSecondary, fontSize = 12.sp)
+    if (KlipyGifs.isOn && KlipyGifs.searchAvailable) Text(stringResource(R.string.klipy_settings_where), color = HavenTheme.textSecondary, fontSize = 12.sp,
+        modifier = Modifier.padding(top = 4.dp).testTag("klipy:where"))
     if (askConsent) KlipyConsentDialog(onAccept = { askConsent = false }, onDecline = { askConsent = false })
 }
 
@@ -234,16 +240,42 @@ private fun KlipyPickerSheet(onPick: (String) -> Unit, onDismiss: () -> Unit) {
     }
 }
 
-/** One result: a still preview fetched into memory only when it scrolls into view. */
+/** One result: fetched into memory only when it scrolls into view, moving for a moment (Settings ▸ Motion applies). */
 @Composable
 private fun KlipyThumb(item: KlipyLink.Item, modifier: Modifier) {
-    var img by remember(item.previewUrl) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(item.previewUrl) {
-        img = withContext(Dispatchers.IO) { KlipyGifs.fetchMedia(item.previewUrl)?.let { decodePoster(it, 300) } }
-    }
     val aspect = if (item.width != null && item.height != null) (item.width.toFloat() / item.height).coerceIn(0.5f, 2f) else 1f
-    Box(modifier.fillMaxWidth().aspectRatio(aspect).clip(RoundedCornerShape(10.dp)).background(HavenTheme.background)
-        .testTag("klipy:result").semantics { contentDescription = "GIF" }) {
+    KlipyPreview(item.previewUrl, modifier.fillMaxWidth().aspectRatio(aspect)
+        .testTag("klipy:result").semantics { contentDescription = "GIF" })
+}
+
+/** A Klipy preview. Its taps belong to whatever holds it: nothing here is tappable. */
+@Composable
+private fun KlipyPreview(url: String, modifier: Modifier) {
+    var bytes by remember(url) { mutableStateOf<ByteArray?>(null) }
+    var img by remember(url) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(url) {
+        val b = withContext(Dispatchers.IO) { KlipyGifs.fetchMedia(url) } ?: return@LaunchedEffect
+        img = withContext(Dispatchers.IO) { decodePoster(b, 300) }
+        bytes = b
+    }
+    Box(modifier.clip(RoundedCornerShape(10.dp)).background(HavenTheme.background)) {
         img?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        bytes?.let { b ->
+            AnimatedLayer(key = url, load = { b }, modifier = Modifier.fillMaxSize(), large = false,
+                contentScale = ContentScale.Crop, badge = false, tappable = false)
+        }
+    }
+}
+
+/** The picked GIF waiting above the post composer: what will be posted, and a way to take it back. */
+@Composable
+fun KlipyStagedGif(message: String, modifier: Modifier = Modifier, onRemove: () -> Unit) {
+    val link = KlipyLink.parse(message) ?: return
+    androidx.compose.foundation.layout.Row(modifier.fillMaxWidth().testTag("klipy:staged"), verticalAlignment = Alignment.CenterVertically) {
+        KlipyPreview(link.url, Modifier.height(72.dp).aspectRatio(link.aspect.coerceIn(0.5f, 2f)))
+        Text(stringResource(R.string.klipy_card_label), color = HavenTheme.textSecondary, fontSize = 12.sp,
+            modifier = Modifier.weight(1f).padding(horizontal = 10.dp))
+        Text("✕", color = HavenTheme.textSecondary, fontSize = 16.sp,
+            modifier = Modifier.testTag("klipy:unstage").clickable(onClick = onRemove).padding(8.dp))
     }
 }

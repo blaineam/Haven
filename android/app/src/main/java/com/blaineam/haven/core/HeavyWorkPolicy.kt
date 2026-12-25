@@ -72,6 +72,8 @@ object HeavyWorkPolicy {
         /** A friend (a contact in the ref's circle) on the nearby link: the fastest copy there is, and
          *  the only one with no internet. Never sent off to wait for a relay. */
         val requesterNearby: Boolean = false,
+        /** Queued, but its last try reached no relay: nobody should be told to wait for it. */
+        val uploadStalled: Boolean = false,
     )
 
     sealed class ServeDecision {
@@ -82,7 +84,9 @@ object HeavyWorkPolicy {
     }
 
     const val MAX_RELAY_HINTS = 3
-    const val FRESH_RELAY_PATIENCE_MS = 150_000L
+    /** An author whose upload is moving answers an ask with "wait for the relay", so asking costs
+     *  little; waiting is what hurts when that upload is stalled. It was 150 s. */
+    const val FRESH_RELAY_PATIENCE_MS = 60_000L
     const val TARGETED_ASKS_BEFORE_BROADCAST = 2
 
     fun decideServe(r: ServeRequest, c: Conditions): ServeDecision {
@@ -90,14 +94,14 @@ object HeavyWorkPolicy {
         if (c.suspendHeavyIO) return ServeDecision.Decline("suspended(${c.reason})")
         if (r.requesterNearby && !r.isOwnDevice) return ServeDecision.Stream
         if (r.isOwnDevice) {
-            if (r.uploadPending && !r.isHandoffTarget && r.hintsAlreadySent < MAX_RELAY_HINTS) {
+            if (r.uploadPending && !r.uploadStalled && !r.isHandoffTarget && r.hintsAlreadySent < MAX_RELAY_HINTS) {
                 return ServeDecision.HintWhenUploaded
             }
             return ServeDecision.Stream
         }
         if (r.circleHasRelay && r.hintsAlreadySent < MAX_RELAY_HINTS) {
             if (r.onRelay) return ServeDecision.HintRelay
-            if (r.uploadPending) return ServeDecision.HintWhenUploaded
+            if (r.uploadPending && !r.uploadStalled) return ServeDecision.HintWhenUploaded
         }
         return if (c.peerServingAllowedForFriends) ServeDecision.Stream
         else ServeDecision.Decline("friend-serving-off(${c.reason.ifEmpty { "relay-first" }})")
@@ -111,6 +115,7 @@ object HeavyWorkPolicy {
         !r.circleHasRelay -> "circle-has-no-relay"
         r.hintsAlreadySent >= MAX_RELAY_HINTS -> "hints-exhausted"
         !r.onRelay && !r.uploadPending -> "not-on-relay-nor-queued"
+        !r.onRelay && r.uploadStalled -> "upload-stalled"
         else -> "other"
     }
 

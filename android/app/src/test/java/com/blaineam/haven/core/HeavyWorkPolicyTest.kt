@@ -53,6 +53,16 @@ class HeavyWorkPolicyTest {
         assertTrue(HeavyWorkPolicy.decideServe(friend(relay = false), Conditions(heat = Heat.FAIR)) is ServeDecision.Decline)
     }
 
+    @Test fun aStalledUploadIsNotSomethingToWaitFor() {
+        for (r in listOf(friend(pending = true), own(pending = true))) {
+            assertEquals(ServeDecision.HintWhenUploaded, HeavyWorkPolicy.decideServe(r, Conditions()))
+            assertEquals(ServeDecision.Stream, HeavyWorkPolicy.decideServe(r.copy(uploadStalled = true), Conditions()))
+        }
+        assertEquals(ServeDecision.HintRelay,
+            HeavyWorkPolicy.decideServe(friend(onRelay = true, pending = true).copy(uploadStalled = true), Conditions()))
+        assertEquals("upload-stalled", HeavyWorkPolicy.streamReason(friend(pending = true).copy(uploadStalled = true), true))
+    }
+
     @Test fun hint_budget_falls_back_to_direct_only_when_allowed() {
         val spent = HeavyWorkPolicy.MAX_RELAY_HINTS
         assertEquals(ServeDecision.Stream, HeavyWorkPolicy.decideServe(friend(onRelay = true, hints = spent), Conditions()))

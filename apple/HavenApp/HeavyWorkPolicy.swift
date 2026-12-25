@@ -84,6 +84,9 @@ enum HeavyWorkPolicy {
         var onRelay: Bool
         /// The ref is queued or in flight in this device's relay upload queue.
         var uploadPending: Bool
+        /// ...but its last try reached no relay and it is waiting out a retry gap (or trying again).
+        /// Nobody should be told to wait for an upload that is getting nowhere.
+        var uploadStalled = false
         /// The circle the ref belongs to has a relay/mailbox the requester can fetch from.
         var circleHasRelay: Bool
         /// Relay hints (frame 32) already sent to this requester for this ref, recently. A requester
@@ -118,14 +121,14 @@ enum HeavyWorkPolicy {
             // Own devices ride the cheap symmetric-key lane (nearby Multipeer, iroh) — no per-chunk
             // KEM seal — so they are served whenever heavy I/O is allowed. The one exception: our own
             // relay upload is about to land, and a sibling that is not mid-handoff can pull it there.
-            if r.uploadPending, !r.isHandoffTarget, r.hintsAlreadySent < maxRelayHints {
+            if r.uploadPending, !r.uploadStalled, !r.isHandoffTarget, r.hintsAlreadySent < maxRelayHints {
                 return .hintWhenUploaded
             }
             return .stream
         }
         if r.circleHasRelay, r.hintsAlreadySent < maxRelayHints {
             if r.onRelay { return .hintRelay }
-            if r.uploadPending { return .hintWhenUploaded }
+            if r.uploadPending, !r.uploadStalled { return .hintWhenUploaded }
         }
         return c.peerServingAllowedForFriends ? .stream : .decline("friend-serving-off(\(c.reason.isEmpty ? "relay-first" : c.reason))")
     }
@@ -139,6 +142,7 @@ enum HeavyWorkPolicy {
         if !r.circleHasRelay { return "circle-has-no-relay" }
         if r.hintsAlreadySent >= maxRelayHints { return "hints-exhausted" }
         if !r.onRelay && !r.uploadPending { return "not-on-relay-nor-queued" }
+        if !r.onRelay && r.uploadStalled { return "upload-stalled" }
         return "other"
     }
 
@@ -159,12 +163,21 @@ enum HeavyWorkPolicy {
         account.count >= 28 && name.hasPrefix(String(account.prefix(28)) + "-")
     }
 
+    /// Could any of these nearby peers be `account`? Looser than `nearbyPeer`: an older Haven's
+    /// nearby name is the account id alone. When none can be, what is sent to that account must not
+    /// wait for the nearby link's (deliberately small) budget.
+    static func nearbyMayReach(_ names: [String], account: String) -> Bool {
+        account.count >= 28 && names.contains { $0.hasPrefix(String(account.prefix(28))) }
+    }
+
     // MARK: - Requester side
 
     /// How long a FRESH ref waits on the relay before anyone is asked directly. The author's upload
     /// is usually what is still running; asking peers now makes the author's phone stream the whole
-    /// file while its own relay upload competes for the same radio.
-    static let freshRelayPatienceMs: UInt64 = 150_000
+    /// file while its own relay upload competes for the same radio. An author whose upload is moving
+    /// answers an ask with "wait for the relay" (`hintWhenUploaded`), so asking costs little; waiting
+    /// is what hurts when that upload is stalled. It was 150 s.
+    static let freshRelayPatienceMs: UInt64 = 60_000
 
     /// Whether a relay miss may fall through to a direct peer ask.
     ///
@@ -232,6 +245,66 @@ enum HeavyWorkPolicy {
     /// the link improves.
     static func mayMoveOverLink(ultraConstrained: Bool, satelliteSafe: Bool) -> Bool {
         !ultraConstrained || satelliteSafe
+    }
+}
+
+/// Which of an account's devices a media stream over the internet goes to.
+///
+/// A friend is addressed by ACCOUNT id, but only their devices answer, and some of those are asleep:
+/// dialing one costs up to 30 s. So the first piece goes to all of them, and the rest only to the
+/// ones that took it. One that answers late gets what follows and asks again for what it missed; one
+/// that stops answering is dropped; and with none left the stream ends, because reading and sealing
+/// the rest of a video for nobody is pure heat.
+final class DirectStreamTargets: @unchecked Sendable {
+    enum Next: Equatable {
+        case send([String])
+        /// Nobody has answered yet, and somebody still may.
+        case wait
+        case nobody
+    }
+
+    static let maxMisses = 3
+    private let lock = NSLock()
+    private var probing: [String]
+    private var answering: [String] = []
+    private var misses: [String: Int] = [:]
+    private var started = false
+
+    init(_ targets: [String]) { probing = targets }
+
+    /// Who the next piece goes to. The first call is the first piece.
+    func next() -> Next {
+        lock.lock(); defer { lock.unlock() }
+        if !started {
+            started = true
+            return probing.isEmpty ? .nobody : .send(probing)
+        }
+        if !answering.isEmpty { return .send(answering) }
+        return probing.isEmpty ? .nobody : .wait
+    }
+
+    func note(_ target: String, sent: Bool) {
+        lock.lock(); defer { lock.unlock() }
+        if let i = probing.firstIndex(of: target) {
+            probing.remove(at: i)
+            if sent { answering.append(target) }
+            return
+        }
+        if sent { misses[target] = nil; return }
+        let n = (misses[target] ?? 0) + 1
+        misses[target] = n
+        if n >= Self.maxMisses { answering.removeAll { $0 == target } }
+    }
+}
+
+/// The ceiling on a media stream over the internet: the pace a friend in the same room gets. The
+/// link itself is normally the limit; this only keeps a very fast one from running the phone flat out.
+enum DirectStreamPace {
+    static let bytesPerSecond: Double = 3 * 1024 * 1024
+
+    /// Seconds to pause so that `sent` bytes take at least their share of time.
+    static func pause(sent: Int, elapsed: TimeInterval) -> TimeInterval {
+        max(0, Double(sent) / bytesPerSecond - elapsed)
     }
 }
 

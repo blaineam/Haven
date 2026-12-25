@@ -4988,6 +4988,8 @@ const KlipyGif = {
     if (!(await this.consent())) return;
     this.play(box, link);
   },
+  /** Klipy's mark on shared content (docs.klipy.com/attribution). */
+  mark() { return el("span", { class: "klipy-mark", "aria-hidden": "true" }, HavenKlipy.LITERALS.watermark); },
   /** Load the GIF from Klipy. Finite play like every other GIF here (Settings ▸ Motion): it moves for a
    *  few seconds, then rests on the frame it reached (drawn to a canvas: a cross-origin image can be
    *  shown but not read, which is all this needs); tap it to play again. "Never" shows one still. */
@@ -5010,7 +5012,7 @@ const KlipyGif = {
       still.setAttribute("role", "img"); still.setAttribute("aria-label", "GIF");
       still.style.aspectRatio = HavenKlipy.aspect(link);
       if (mode !== "never") still.addEventListener("click", () => this.play(box, link));
-      box.replaceChildren(still);
+      box.replaceChildren(still, this.mark());
     };
     img.addEventListener("load", () => { if (mode === "never") rest(); else timer = setTimeout(rest, animRunMs(0)); });
     img.addEventListener("error", () => {
@@ -5022,7 +5024,7 @@ const KlipyGif = {
     });
     box._klipy = link;
     this.live.add(box);
-    box.replaceChildren(img);
+    box.replaceChildren(img, this.mark());
     img.src = src;
   },
   /** The search panel. `onPick(text)` gets the whole message text (link + #w=&h=). */
@@ -7954,7 +7956,7 @@ async function settingsSheet() {
 
     // Klipy GIFs: off until the one-time consent; device-local, never synced or exported.
     group(klipyToggleRow()),
-    foot(t("klipy_settings_footer")),
+    foot(t("klipy_settings_footer") + (KlipyGif.enabled() && KlipyGif.canSearch() ? " " + t("klipy_settings_where") : "")),
 
     // Feedback & Support — the MillerKit block, one row per guided template. The translation row
     // renders only when the UI is actually displaying one of the non-English languages.

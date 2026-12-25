@@ -262,8 +262,13 @@ final class AnimationCoordinator: ObservableObject {
     var qaCounts: (playing: Int, resting: Int, maxPlayingLarge: Int) { (playing.count, resting.count, maxPlayingLarge) }
 }
 
-/// A preference that carries a view's frame in the window's coordinate space.
-struct AnimFrameKey: PreferenceKey {
-    static var defaultValue: CGRect = .zero
-    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
+extension View {
+    /// Report this view's own frame in the window's coordinate space, now and on every change.
+    ///
+    /// Not a preference: one whose `reduce` keeps the last value is overwritten with the default (`.zero`) by any
+    /// sibling that sets none, so an image with an overlay or a branch inside it reported an empty frame, counted as
+    /// off screen, and an animated emoji never moved.
+    func onGlobalFrameChange(_ action: @escaping (CGRect) -> Void) -> some View {
+        onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { action($0) }
+    }
 }

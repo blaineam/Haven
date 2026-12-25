@@ -367,4 +367,47 @@ final class CustomEmojiTests: XCTestCase {
         await ViewBench.renderDrawn(Text("x").acceptsPastedImages { _ in }, width: 100, height: 40)
         _ = await ViewBench.render(PasteImageChip { _ in }, width: 240, height: 60)   // visible only while the pasteboard holds an image
     }
+
+    /// Every place a custom emoji shows really plays it. Rendering "something" was not enough: chips and
+    /// emoji-only messages drew their first frame and never moved, because the frame they reported was empty.
+    func testAnimatedEmojiPlaysInlineAloneAndOnAReactionChip() async throws {
+        _ = await Harness.feed()
+        ViewBench.reset()
+        try XCTSkipUnless(MotionStore.shared.effective == .autoplay, "Reduce Motion or Low Power is on: nothing plays by itself")
+        let e = await seedSet()
+        let views: [(String, AnyView)] = [
+            ("in a sentence", AnyView(EmojiAwareText(text: "hi \(e.token) there", circleId: viewCircle))),
+            ("on its own", AnyView(EmojiAwareText(text: e.token, circleId: viewCircle))),
+            ("reaction chip", AnyView(ReactionLabel(emoji: e.token, circleId: viewCircle))),
+            ("GIF reaction chip", AnyView(ReactionLabel(emoji: "gif:\(e.ref)", circleId: viewCircle))),
+        ]
+        for (name, view) in views {
+            let before = AnimationCoordinator.shared.qaCounts.playing
+            let host = await ViewBench.render(view, width: 200, height: 80)
+            var played = false
+            for _ in 0..<60 where !played {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+                host.layoutSubtreeIfNeeded()
+                played = AnimationCoordinator.shared.qaCounts.playing > before
+            }
+            XCTAssertTrue(played, "an animated emoji plays \(name)")
+            ViewBench.reset()
+        }
+    }
+
+    /// A Klipy cell is a fixed box: a very wide GIF must not spread over its neighbours and take their taps.
+    func testKlipyCellKeepsItsSizeWhateverTheGif() async throws {
+        let url = try XCTUnwrap(URL(string: "https://static.klipy.com/ii/qa/wide.gif"))
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: 1600, height: 100, bitsPerComponent: 8, bytesPerRow: 0,
+                                          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.setFillColor(NSColor.systemOrange.cgColor); ctx.fill(CGRect(x: 0, y: 0, width: 800, height: 100))
+        let frame = try XCTUnwrap(ctx.makeImage())
+        AnimatedImageCache.shared.insertMemory(AnimatedImage(frames: [frame, frame], delays: [0.1, 0.1], sourceSize: CGSize(width: 1600, height: 100)),
+                                               key: "klipy-thumb:\(url.absoluteString)", maxPixel: KlipyThumb.maxPixel)
+        let host = await ViewBench.render(KlipyThumb(url: url), width: 110, height: 110)
+        for _ in 0..<10 { try? await Task.sleep(nanoseconds: 30_000_000); host.layoutSubtreeIfNeeded() }
+        XCTAssertGreaterThan(ViewBench.colours(host), 1, "the GIF is drawn")
+        XCTAssertLessThanOrEqual(host.fittingSize.width, 110, "the cell's width is the column's, not the GIF's")
+        AnimatedImageCache.shared.clear()
+    }
 }

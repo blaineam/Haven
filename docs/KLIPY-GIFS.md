@@ -32,12 +32,16 @@ and `/gifs/trending` with the same paging. Response `{"result":true,"data":{"dat
 `ITEM.file` is `{hd|md|sm|xs: {gif|webp|jpg|mp4|webm: {url,width,height,size}}}`; `ITEM.id` can exceed 2^53 (read it as a string or int64, or ignore it).
 Haven sends the **`md` `gif`** URL (falling back to `md` `webp`, then `sm`), with its width and height as the fragment, after checking it against the link rules above.
 Not sent, by design: `customer_id`, `locale`, the share-trigger call. No response or media is written to disk (ephemeral session, no URL cache).
-The search field's placeholder is the literal "Search KLIPY" (Klipy's attribution rule); "Powered by KLIPY" sits under the results.
+The search field's placeholder is the literal "Search KLIPY" (Klipy's one required attribution); "Powered by KLIPY" sits under the results
+and a small "KLIPY" mark sits on a loaded GIF (both optional in Klipy's attribution page, both kept).
+Results show in the order and set Klipy returned, in a grid of their own, never mixed with My GIFs. Previews move for a moment as they
+come on screen (Settings > Motion applies). A pick is never dropped into the text box as a raw link: in a message or a reply it is sent at
+once, in the post composer it waits as a removable tile until Post; anything half-typed stays where it was.
 The app key is **not committed**: it comes from the build environment (`KLIPY_APP_KEY`; Android `local.properties`/env; desktop `HAVEN_KLIPY_APP_KEY`)
 and, when empty, the search is hidden while received cards still work. Testing keys are limited to 100 requests an hour (debounce typing ~400 ms).
 
 ## Open items for the owner
-- Klipy Partner Panel: create the app key, request production access, and (their rule) confirm the integration is the "load from their link" kind.
+- Klipy Partner Panel: request production access for the existing key (three-dot menu on the key, "Request Production": app category, estimated monthly users, and a screen recording of the search in Haven, 25 MB at most). The same key then loses its 100-an-hour limit; until then a build with the key shares that limit across everyone. Also (their rule) confirm the integration is the "load from their link" kind.
 - Haven's privacy claims and `docs/GIFS-AND-CUSTOM-EMOJI.md` ("No GIF vendor in the path") are updated: Klipy is now an optional vendor.
 
 ## Desktop and browser client notes

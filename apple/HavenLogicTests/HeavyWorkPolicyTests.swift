@@ -55,6 +55,23 @@ final class HeavyWorkPolicyTests: XCTestCase {
         XCTAssertEqual(HeavyWorkPolicy.decideServe(friend(pending: true), C()), .hintWhenUploaded)
     }
 
+    /// Reported Dec 25 2026: "the videos won't sync p2p or via relay". The author's upload kept
+    /// failing, and everyone who asked for the video was told to wait for it.
+    func testAStalledUploadIsNotSomethingToWaitFor() {
+        for var r in [friend(pending: true), own(pending: true)] {
+            XCTAssertEqual(HeavyWorkPolicy.decideServe(r, C()), .hintWhenUploaded)
+            r.uploadStalled = true
+            XCTAssertEqual(HeavyWorkPolicy.decideServe(r, C()), .stream)
+            XCTAssertNotEqual(HeavyWorkPolicy.decideServe(r, C(havenCall: true)), .stream)
+        }
+        var held = friend(onRelay: true, pending: true)
+        held.uploadStalled = true
+        XCTAssertEqual(HeavyWorkPolicy.decideServe(held, C()), .hintRelay, "one relay holds it already")
+        var stalled = friend(pending: true)
+        stalled.uploadStalled = true
+        XCTAssertEqual(HeavyWorkPolicy.streamReason(stalled, circleKnown: true), "upload-stalled")
+    }
+
     func testNoRelayAtAllStreamsOnlyWhenCool() {
         XCTAssertEqual(HeavyWorkPolicy.decideServe(friend(relay: false), C()), .stream)
         if case .decline = HeavyWorkPolicy.decideServe(friend(relay: false), C(heat: .fair)) {} else {
@@ -121,6 +138,49 @@ final class HeavyWorkPolicyTests: XCTestCase {
         XCTAssertTrue(HeavyWorkPolicy.nearbyPeer(name, isAccount: account))
         XCTAssertFalse(HeavyWorkPolicy.nearbyPeer(name, isAccount: device))
         XCTAssertFalse(HeavyWorkPolicy.nearbyPeer(name, isAccount: String(account.prefix(8))), "a short id matches nobody")
+    }
+
+    func testOnlyAPeerThatCouldBeThemHoldsUpTheInternetCopy() {
+        let friend = String(repeating: "ab", count: 32), mine = String(repeating: "cd", count: 32)
+        let myMac = String(mine.prefix(28)) + "-" + String(repeating: "e", count: 28)
+        XCTAssertFalse(HeavyWorkPolicy.nearbyMayReach([], account: friend))
+        XCTAssertFalse(HeavyWorkPolicy.nearbyMayReach([myMac], account: friend), "my own Mac beside me is not my friend")
+        XCTAssertTrue(HeavyWorkPolicy.nearbyMayReach([myMac], account: mine))
+        XCTAssertTrue(HeavyWorkPolicy.nearbyMayReach([String(friend.prefix(60))], account: friend), "an older Haven's name")
+        XCTAssertFalse(HeavyWorkPolicy.nearbyMayReach([friend], account: "ab"))
+    }
+
+    // MARK: streaming over the internet
+
+    func testAStreamGoesToTheDevicesThatAnswer() {
+        let t = DirectStreamTargets(["phone", "mac"])
+        XCTAssertEqual(t.next(), .send(["phone", "mac"]), "the first piece finds out who is there")
+        XCTAssertEqual(t.next(), .wait)
+        t.note("phone", sent: true)
+        XCTAssertEqual(t.next(), .send(["phone"]), "the Mac is still being dialed; the phone does not wait for it")
+        t.note("mac", sent: false)
+        XCTAssertEqual(t.next(), .send(["phone"]))
+        t.note("phone", sent: false)
+        t.note("phone", sent: false)
+        t.note("phone", sent: true)
+        t.note("phone", sent: false)
+        t.note("phone", sent: false)
+        XCTAssertEqual(t.next(), .send(["phone"]), "only failures in a row count")
+        t.note("phone", sent: false)
+        XCTAssertEqual(t.next(), .nobody)
+    }
+
+    func testAStreamToNobodyEnds() {
+        XCTAssertEqual(DirectStreamTargets([]).next(), .nobody)
+        let t = DirectStreamTargets(["asleep"])
+        _ = t.next()
+        t.note("asleep", sent: false)
+        XCTAssertEqual(t.next(), .nobody)
+    }
+
+    func testAStreamIsPacedOnlyOnAFastLink() {
+        XCTAssertEqual(DirectStreamPace.pause(sent: 1_000_000, elapsed: 10), 0)
+        XCTAssertEqual(DirectStreamPace.pause(sent: 6 * 1024 * 1024, elapsed: 0.5), 1.5, accuracy: 0.001)
     }
 
     // MARK: telling friends only when they can watch

@@ -85,8 +85,16 @@ pub mod historyhandoff;
 pub mod mediakeys;
 #[path = "heldposts.rs"]
 pub mod heldposts;
+/// An alert waits for its content.
+#[path = "alerthold.rs"]
+mod alerthold;
 
 pub const DEFAULT_CIRCLE: &str = "default";
+
+/// The image a GIF reaction (`gif:<ref>`) shows.
+fn reaction_gif(emoji: &str) -> Option<String> {
+    emoji.strip_prefix("gif:").filter(|r| !r.is_empty()).map(str::to_string)
+}
 
 /// The push Worker — also hosts the content-free moderation ledger (`/flag`).
 pub const PUSH_RELAY: &str = "https://haven-push.wemiller.workers.dev";
@@ -678,6 +686,9 @@ pub struct Engine {
     /// App-layer activity rows (deep-linked notifications raised on this device) — the bell's
     /// non-core half, persisted to `activity-app.json` and bounded on append.
     app_activity: StdMutex<Vec<ActivityRow>>,
+    /// Tests: every wake asked for, as (node, sealed banner, silent), before any network switch.
+    #[cfg(test)]
+    wake_log: StdMutex<Vec<(String, Option<String>, bool)>>,
     /// Frame-9 mesh-relay msgIds already seen (dedup / loop protection, parity with iOS seenRelay).
     seen_relay: StdMutex<std::collections::HashSet<String>>,
     /// Circles whose expired events were already really-purged this app session (purging is
@@ -1257,6 +1268,8 @@ impl Engine {
             http_url_bad: StdMutex::new(HashMap::new()),
             relay_interface_refresh_ms: StdMutex::new(HashMap::new()),
             app_activity: StdMutex::new(app_activity),
+            #[cfg(test)]
+            wake_log: StdMutex::new(Vec::new()),
             seen_relay: StdMutex::new(std::collections::HashSet::new()),
             media_purged: StdMutex::new(std::collections::HashSet::new()),
             roster_needed: StdMutex::new(std::collections::HashSet::new()),
@@ -1400,6 +1413,8 @@ impl Engine {
             http_url_bad: StdMutex::new(HashMap::new()),
             relay_interface_refresh_ms: StdMutex::new(HashMap::new()),
             app_activity: StdMutex::new(app_activity),
+            #[cfg(test)]
+            wake_log: StdMutex::new(Vec::new()),
             seen_relay: StdMutex::new(std::collections::HashSet::new()),
             media_purged: StdMutex::new(std::collections::HashSet::new()),
             roster_needed: StdMutex::new(std::collections::HashSet::new()),
@@ -1747,6 +1762,8 @@ impl Engine {
     /// republish traffic). Fire-and-forget — polling still carries everything if push is down.
     /// Parity with iOS `PushManager.wake` / `syncSelf`.
     fn push_wake(&self, node_hex: &str, ciphertext: Option<String>, event: Option<String>, silent: bool) {
+        #[cfg(test)]
+        self.wake_log.lock().push((node_hex.to_string(), ciphertext.clone(), silent));
         if node_hex.is_empty() || crate::netgate::push_off() {
             return;
         }
@@ -5200,15 +5217,17 @@ impl Engine {
         let body = self.rewrite_emoji_body(&circle_id, body);
         let banner = haven_p2p::pushbanner::for_comment(&body, &circle_id, &self.circle_name(&circle_id));
         if let Ok(env) = self.social.comment(circle_id.clone(), target.clone(), body, media.clone(), now_ms()) {
-            self.after_author(&circle_id, &env, Some(banner), Some(target));
+            self.after_author_with_media(&circle_id, &env, Some(banner), Some(target), &media);
             self.upload_authored_media(circle_id, media);
         }
     }
 
     pub fn react(self: &Arc<Self>, circle_id: String, target: String, emoji: String) {
         let banner = haven_p2p::pushbanner::for_reaction(&emoji, &circle_id);
-        if let Ok(env) = self.social.react(circle_id.clone(), target.clone(), emoji, now_ms()) {
-            self.after_author(&circle_id, &env, Some(banner), Some(target)); // `p` = the reacted post
+        if let Ok(env) = self.social.react(circle_id.clone(), target.clone(), emoji.clone(), now_ms()) {
+            // `p` = the reacted post. A GIF reaction is a picture: the alert waits for that too.
+            let gif: Vec<String> = reaction_gif(&emoji).into_iter().collect();
+            self.after_author_with_media(&circle_id, &env, Some(banner), Some(target), &gif);
         }
     }
 
@@ -5856,7 +5875,20 @@ impl Engine {
         banner: Option<haven_p2p::pushbanner::BannerCopy>,
         post_id: Option<String>,
     ) {
-        self.after_author_inner(circle_id, env, banner, post_id, false)
+        self.after_author_inner(circle_id, env, banner, post_id, &[], false)
+    }
+
+    /// [`Self::after_author`] for something that shows media: friends are alerted once there is
+    /// something of it to look at (`alerthold.rs`).
+    fn after_author_with_media(
+        self: &Arc<Self>,
+        circle_id: &str,
+        env: &[u8],
+        banner: Option<haven_p2p::pushbanner::BannerCopy>,
+        post_id: Option<String>,
+        media: &[String],
+    ) {
+        self.after_author_inner(circle_id, env, banner, post_id, media, false)
     }
 
     fn after_author_bulk(
@@ -5866,7 +5898,7 @@ impl Engine {
         banner: Option<haven_p2p::pushbanner::BannerCopy>,
         post_id: Option<String>,
     ) {
-        self.after_author_inner(circle_id, env, banner, post_id, true)
+        self.after_author_inner(circle_id, env, banner, post_id, &[], true)
     }
 
     fn after_author_inner(
@@ -5875,6 +5907,7 @@ impl Engine {
         env: &[u8],
         banner: Option<haven_p2p::pushbanner::BannerCopy>,
         post_id: Option<String>,
+        media: &[String],
         bulk: bool,
     ) {
         self.bump_activity(); // I just posted/messaged → keep sync tight
@@ -5889,39 +5922,25 @@ impl Engine {
         for id_hex in &members {
             self.send_frame(wire::EVENT, &payload, id_hex);
         }
-        // Push leg (the desktop hole until now): a blind wake per member so their PHONES banner /
-        // fetch even when no live path is up, plus a silent syncSelf wake so my own sleeping
-        // devices ingest the inline event without a mailbox round-trip.
+        // My own sleeping devices ingest the inline event without a mailbox round-trip. No alert: silent.
         let event_b64 = base64::engine::general_purpose::STANDARD.encode(env);
         self.push_wake(&self.node_id_hex(), None, Some(event_b64.clone()), true);
-        let notif_json: Option<Vec<u8>> = banner.map(|b| {
-            let my_name = self.prefs.lock().profile.name.clone();
-            let title = if my_name.is_empty() { "Someone".to_string() } else { my_name };
-            // `{t,b,bp,c,k,e?,p?}` — the cross-platform sealed-banner wire (Apple PushBanner.jsonObject).
-            let mut o = serde_json::json!({
-                "t": title, "b": b.body, "bp": b.private_body, "c": circle_id, "k": b.kind,
-                // Send time (unix ms): lets a receiving extension refuse a copy replayed much later.
-                "ts": now_ms(),
+        // Push leg for everyone else: a blind wake per member so their PHONES banner / fetch even when
+        // no live path is up. It waits until the event is in the mailbox, so the alert never sounds
+        // before there is something to open (`alerthold.rs`).
+        let landed = Arc::new(tokio::sync::Notify::new());
+        {
+            let me = self.clone();
+            let cid = circle_id.to_string();
+            let mailbox_key = Self::mailbox_key(circle_id, env);
+            // Only what this device can upload: a blob it does not hold will never land.
+            let mut looks = alerthold::first_looks(media);
+            looks.retain(|any| any.iter().any(|r| self.media.has(r)));
+            let landed = landed.clone();
+            crate::rt::spawn(async move {
+                me.hold_alert(&cid, landed, looks).await;
+                me.wake_members(&cid, &members, banner, post_id, &mailbox_key, &event_b64);
             });
-            if let Some(e) = &b.emoji {
-                o["e"] = e.clone().into();
-            }
-            if let Some(p) = post_id.as_ref().filter(|p| !p.is_empty()) {
-                o["p"] = p.clone().into();
-            }
-            serde_json::to_vec(&o).unwrap_or_default()
-        });
-        for member in &members {
-            let sealed = notif_json.as_ref().filter(|j| !j.is_empty()).and_then(|j| {
-                self.social.seal_signed_notification(member.clone(), j.clone()).ok()
-            });
-            let silent = sealed.is_none();
-            self.push_wake(
-                member,
-                sealed.map(|sd| base64::engine::general_purpose::STANDARD.encode(sd)),
-                Some(event_b64.clone()),
-                silent,
-            );
         }
         // Hand it to MY other devices too while they're online. contact_node_ids deliberately
         // excludes us, so before this a post authored here only reached my other devices via their
@@ -5952,7 +5971,11 @@ impl Engine {
                 for head in heads {
                     ok &= me.upload_event(&cid, &head).await;
                 }
-                ok &= me.upload_event(&cid, &env).await;
+                let in_mailbox = me.upload_event(&cid, &env).await;
+                if in_mailbox {
+                    landed.notify_one();
+                }
+                ok &= in_mailbox;
                 me.flush_seen_mailbox();
                 if ok || delay_secs > 300 {
                     if !ok {
@@ -5964,6 +5987,51 @@ impl Engine {
                 delay_secs *= 3;
             }
         });
+    }
+
+    /// Wake every member about something I authored: the banner sealed+SIGNED to each of them, or a
+    /// silent wake when there is none.
+    fn wake_members(
+        &self,
+        circle_id: &str,
+        members: &[String],
+        banner: Option<haven_p2p::pushbanner::BannerCopy>,
+        post_id: Option<String>,
+        mailbox_key: &str,
+        event_b64: &str,
+    ) {
+        let notif_json: Option<Vec<u8>> = banner.map(|b| {
+            let my_name = self.prefs.lock().profile.name.clone();
+            let title = if my_name.is_empty() { "Someone".to_string() } else { my_name };
+            // `{t,b,bp,c,k,e?,p?,mk}`: the cross-platform sealed-banner wire (Apple PushBanner.jsonObject).
+            let mut o = serde_json::json!({
+                "t": title, "b": b.body, "bp": b.private_body, "c": circle_id, "k": b.kind,
+                // Send time (unix ms): lets a receiving extension refuse a copy replayed much later.
+                "ts": now_ms(),
+                // Where the event is in the mailbox, inside the seal: an iPhone fetches it before the
+                // banner shows. Without it a banner from here had nothing to fetch first.
+                "mk": mailbox_key,
+            });
+            if let Some(e) = &b.emoji {
+                o["e"] = e.clone().into();
+            }
+            if let Some(p) = post_id.as_ref().filter(|p| !p.is_empty()) {
+                o["p"] = p.clone().into();
+            }
+            serde_json::to_vec(&o).unwrap_or_default()
+        });
+        for member in members {
+            let sealed = notif_json.as_ref().filter(|j| !j.is_empty()).and_then(|j| {
+                self.social.seal_signed_notification(member.clone(), j.clone()).ok()
+            });
+            let silent = sealed.is_none();
+            self.push_wake(
+                member,
+                sealed.map(|sd| base64::engine::general_purpose::STANDARD.encode(sd)),
+                Some(event_b64.to_string()),
+                silent,
+            );
+        }
     }
 
     /// The first half of announcing a held post: my own devices get it, friends do not.

@@ -81,7 +81,7 @@ test('contract: hosts, extensions, limits, API shape and strings match docs/klip
   const src = read('desktop/ui/strings.js').replace('window.HAVEN_STRINGS_EN = EN;', 'window.HAVEN_STRINGS_EN = EN; window.__T = T;');
   const mk = (lang) => { const w = { navigator: { language: lang }, document: { readyState: 'complete', querySelectorAll: () => [] } }; w.window = w; vm.runInNewContext(src, w); return w; };
   const keys = { consentTitle: 'klipy_consent_title', consentBody: 'klipy_consent_body', consentAccept: 'klipy_consent_accept', consentDecline: 'klipy_consent_decline',
-    cardLabel: 'klipy_card_label', cardTap: 'klipy_card_tap', loadFailed: 'klipy_load_failed', pickerButton: 'klipy_picker_button', settingsToggle: 'klipy_settings_toggle', settingsFooter: 'klipy_settings_footer' };
+    cardLabel: 'klipy_card_label', cardTap: 'klipy_card_tap', loadFailed: 'klipy_load_failed', pickerButton: 'klipy_picker_button', settingsToggle: 'klipy_settings_toggle', settingsFooter: 'klipy_settings_footer', settingsWhere: 'klipy_settings_where' };
   const T = mk('en').__T;
   assert.deepEqual(Object.keys(T).sort(), ['de', 'es', 'it', 'ja', 'ko', 'pt-BR']);
   for (const [loc, table] of [['en', mk('en').HAVEN_STRINGS_EN], ...Object.entries(T)]) {
@@ -268,4 +268,14 @@ test('declining the consent keeps the search closed', async () => {
   await click(app, dlg(app, /Not now/));
   assert.equal(app.qa('.klipy-search').length, 0);
   assert.equal(fetched, 0);
+});
+
+test('Settings says where to pick a GIF only when the switch is on and this build can search', async () => {
+  const where = /open the attach menu/;
+  for (const [on, key, shown] of [['on', 'KEY_123', true], ['off', 'KEY_123', false], ['on', '', false]]) {
+    const { app } = await boot({ ...feedWith('hi'), local: { 'haven-klipy-gifs': on }, be: { klipy_app_key: key } });
+    await app.ev('settingsSheet()');
+    await app.settle();
+    assert.equal(where.test(app.q('#modal-root').textContent), shown, `${on} ${key}`);
+  }
 });

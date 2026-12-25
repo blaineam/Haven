@@ -135,12 +135,13 @@ class NetEnv(
             "mediaQueueKeys", "restoreInFlight", "fastReq", "mediaReqAt", "resealAskedAt", "resealTries", "unopenableMedia",
             "mediaServedAt", "mediaServing", "announcedMediaAt", "countedArrivals", "requestedRefs", "pendingBackups",
             "probedThisSession", "verifiedOpen", "fetchedFrom", "transferWatch", "waitingForSenderMedia", "unavailableMedia",
-            "forgotAtRelays", "clearedRelayForgets", "suppressedRelays", "announcedRelayNodes", "seenRelay", "incomingMedia", "chunkProgressAt", "servedAt", "servingNow", "hintOnUpload", "heldReofferedAt", "backupReverifiedAt", "serveCircleCache", "serveRoleCache", "purgedMediaCircles", "derpDeadUntilMs", "initiatedAt", "historyAskedBefore")) {
+            "forgotAtRelays", "clearedRelayForgets", "suppressedRelays", "announcedRelayNodes", "seenRelay", "incomingMedia", "chunkProgressAt", "servedAt", "servingNow", "hintOnUpload", "heldReofferedAt", "backupReverifiedAt", "serveCircleCache", "serveRoleCache", "purgedMediaCircles", "derpDeadUntilMs", "initiatedAt", "historyAskedBefore", "heldAlerts", "heldAlertJobs")) {
             when (val v = field(name).get(HavenNet)) {
                 is MutableMap<*, *> -> v.clear()
                 is MutableCollection<*> -> v.clear()
             }
         }
+        (field("heldAlertsResumed").get(HavenNet) as java.util.concurrent.atomic.AtomicBoolean).set(false)
         HavenNet.contacts.clear(); HavenNet.blocked.clear(); HavenNet.pending.clear()
         // The media queue has ONE consumer coroutine, started once per process. settle() cancels it, so the next
         // boot must be allowed to start its own, and nothing the old one left queued may run in the new one.

@@ -34,6 +34,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             // A linked browser or a new device of mine may be waiting for history or media keys.
             // Run the pass here: the worker is what keeps a backgrounded process alive for it.
             HistoryHandoff.shared?.tick(60_000, waitForTurn = true)
+            HavenNet.settleHeldAlerts()   // a banner waiting for its picture still has to be shown
         }
         return Result.success()
     }

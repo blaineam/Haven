@@ -1989,3 +1989,105 @@ async fn an_unflagged_frame_cannot_put_a_derp_name_on_an_owner_added_relay() {
     assert!(!prefs.owner_relay_hosts().contains("derp.evil.example"));
     assert_eq!(e.http_token, "tok2", "a rotated token is still taken");
 }
+
+// ---- an alert waits for its content (`alerthold.rs`) ---------------------------------------------
+
+/// The banners `e` has woken `to` with so far (sealed; silent wakes are left out).
+fn alerts(e: &Arc<Engine>, to: &str) -> Vec<String> {
+    e.wake_log.lock().iter().filter(|(n, _, silent)| n == to && !silent).filter_map(|(_, c, _)| c.clone()).collect()
+}
+
+async fn until(what: &str, mut ok: impl FnMut() -> bool) {
+    for _ in 0..400 {
+        if ok() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    panic!("{what} did not happen within 10 s");
+}
+
+fn open_banner(seed: u8, alert: &str) -> serde_json::Value {
+    let blob = base64::engine::general_purpose::STANDARD.decode(alert).unwrap();
+    let n = haven_ffi::open_signed_notification_with_seed(vec![seed; 32], blob).expect("sealed to this friend");
+    serde_json::from_slice(&n.data).unwrap()
+}
+
+#[tokio::test]
+async fn a_reaction_alerts_the_author_only_once_the_reaction_is_on_the_relay() {
+    let stub = Stub::start().await;
+    let (a, _) = new_engine(181);
+    let (b, _) = new_engine(182);
+    befriend(&a, &b);
+    wire_to(&a, &stub).await;
+    wire_to(&b, &stub).await;
+    a.post(DEFAULT_CIRCLE.into(), "react to me".into(), vec![], None, false, None);
+    until("the post reaches the relay", || !stub.keys_with("haven/mailbox/").is_empty()).await;
+    for _ in 0..40 {
+        b.poll_mailbox().await;
+        if b.feed(DEFAULT_CIRCLE).iter().any(|i| i.body == "react to me") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let target = b.feed(DEFAULT_CIRCLE).into_iter().find(|i| i.body == "react to me").unwrap().id;
+
+    b.react(DEFAULT_CIRCLE.into(), target.clone(), "❤️".into());
+    until("the alert goes out", || !alerts(&b, &a.node_id_hex()).is_empty()).await;
+    let banner = open_banner(181, &alerts(&b, &a.node_id_hex())[0]);
+    assert_eq!((banner["k"].as_str(), banner["p"].as_str()), (Some("react"), Some(target.as_str())));
+    // The banner says where the reaction is, and it is there already: whoever is woken can show it.
+    let key = banner["mk"].as_str().expect("the alert names the event's mailbox key");
+    let env = stub.store.lock().get(key).cloned().expect("on the relay before anyone is alerted");
+    // Too big for the push to carry (about 3.7 KB: a post-quantum signature is most of it), so a phone
+    // that is alerted always has to fetch it.
+    assert!(env.len().div_ceil(3) * 4 > PUSH_INLINE_MAX_B64);
+    a.poll_mailbox().await;
+    assert!(a.feed(DEFAULT_CIRCLE).iter().any(|i| i.id == target && i.reactions.iter().any(|r| r.emoji == "❤️")));
+}
+
+#[tokio::test]
+async fn an_alert_waits_for_a_relay_that_is_down_but_is_never_lost() {
+    let stub = Stub::start().await;
+    let (a, _) = new_engine(183);
+    let (b, _) = new_engine(184);
+    befriend(&a, &b);
+    wire_to(&a, &stub).await;
+    stub.force(Some(500));
+    let friend = b.node_id_hex();
+    let t0 = std::time::Instant::now();
+    a.post(DEFAULT_CIRCLE.into(), "nowhere to put it".into(), vec![], None, false, None);
+    tokio::time::sleep(alerthold::ALERT_HOLD / 2).await;
+    assert!(alerts(&a, &friend).is_empty(), "nothing to open yet, so nothing sounds");
+    until("the alert goes out in the end", || !alerts(&a, &friend).is_empty()).await;
+    assert!(t0.elapsed() >= alerthold::ALERT_HOLD, "only when the wait is spent");
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(alerts(&a, &friend).len(), 1, "and only once");
+}
+
+#[tokio::test]
+async fn a_circle_with_no_relay_alerts_at_once_and_a_photo_waits_for_a_look_at_it() {
+    let (a, _) = new_engine(185);
+    let (b, _) = new_engine(186);
+    befriend(&a, &b);
+    let friend = b.node_id_hex();
+    let t0 = std::time::Instant::now();
+    a.post(DEFAULT_CIRCLE.into(), "no relay here".into(), vec![], None, false, None);
+    until("the alert goes out", || !alerts(&a, &friend).is_empty()).await;
+    assert!(t0.elapsed() < alerthold::ALERT_HOLD, "nothing to wait for");
+
+    // With a relay: the event is in the mailbox, the picture is not there yet.
+    let stub = Stub::start().await;
+    wire_to(&a, &stub).await;
+    let looks = alerthold::first_looks(&["img_pic".to_string(), "thumb:img_pic:img_small".into()]);
+    let landed = Arc::new(tokio::sync::Notify::new());
+    landed.notify_one();
+    let me = a.clone();
+    let waiting = tokio::spawn(async move { me.hold_alert(DEFAULT_CIRCLE, landed, looks).await });
+    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+    assert!(!waiting.is_finished(), "still nothing to look at");
+    a.mark_media_backed_up(RELAY, "img_small");
+    let t1 = std::time::Instant::now();
+    waiting.await.unwrap();
+    assert!(t1.elapsed() < std::time::Duration::from_secs(1), "its thumbnail is enough");
+}

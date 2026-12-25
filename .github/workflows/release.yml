@@ -284,6 +284,8 @@ jobs:
     # gates can test them. All blank until you add the secrets → the Store steps stay inert and
     # normal releases (installers only) are unaffected. See docs/STORE-AUTOPUBLISH.md.
     env:
+      # Klipy GIF search (docs/KLIPY-GIFS.md), baked in at compile time: without the key the search is left out of the build.
+      HAVEN_KLIPY_APP_KEY: ${{ secrets.KLIPY_APP_KEY }}
       # PACKAGING identity — still used, by the "Package MSIX" step.
       STORE_IDENTITY_NAME: ${{ secrets.STORE_IDENTITY_NAME }}
       STORE_PUBLISHER: ${{ secrets.STORE_PUBLISHER }}

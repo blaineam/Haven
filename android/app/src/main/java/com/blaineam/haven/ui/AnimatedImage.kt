@@ -99,6 +99,7 @@ private fun visibleFraction(b: androidx.compose.ui.geometry.Rect, w: Int, h: Int
  * host says it is playing, draws the real animation OVER whatever poster is beneath it. At rest it
  * draws nothing but an optional ▶ (or GIF) badge and — when playback is tap-driven — catches the tap
  * that replays it. While playing it lets taps through (to the viewer). One instance = one id.
+ * [tappable] false: the tap always belongs to the holder (a picker cell).
  */
 @Composable
 fun AnimatedLayer(
@@ -109,6 +110,7 @@ fun AnimatedLayer(
     contentScale: ContentScale = ContentScale.Fit,
     badge: Boolean = large,
     loopMsHint: Long = 0,
+    tappable: Boolean = true,
 ) {
     val id = remember(key) { "a:${instanceSeq.incrementAndGet()}" }
     val view = LocalView.current
@@ -147,7 +149,7 @@ fun AnimatedLayer(
                 modifier = Modifier.matchParentSizeCompat(),
             )
         } else if (mode != MotionSetting.NEVER) {
-            Box(Modifier.matchParentSizeCompat().clickable { AnimationHost.tap(id) }
+            if (tappable) Box(Modifier.matchParentSizeCompat().clickable { AnimationHost.tap(id) }
                 .semantics { contentDescription = "play" })
             if (badge) PlayBadge(Modifier.align(Alignment.BottomStart))
         } else if (badge) {

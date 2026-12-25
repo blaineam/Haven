@@ -156,6 +156,47 @@ fn strike_dial_gate(gate: &mut HashMap<EndpointId, DialGate>, id: EndpointId) {
     }
 }
 
+/// How long a peer may acknowledge nothing at all before a sent frame's connection counts as dead.
+const SEND_SILENCE: std::time::Duration = std::time::Duration::from_secs(20);
+/// The longest one queued frame is waited for, however alive the connection looks.
+const SEND_ACK_MAX: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+/// Run `fut` for as long as the peer keeps acknowledging what we send on `conn`. `None` once it has
+/// acknowledged nothing for `silence`, or `cap` has passed.
+///
+/// The acknowledgements are the only honest progress signal for outbound data: QUIC accepts whole
+/// megabytes into its send buffer at once, and on a one-way-dead path the peer's own keep-alives
+/// still arrive (they carry no acknowledgement of ours).
+pub(crate) async fn while_acked<F: std::future::Future>(
+    conn: &Connection,
+    silence: std::time::Duration,
+    cap: std::time::Duration,
+    fut: F,
+) -> Option<F::Output> {
+    let acks = || {
+        let rx = conn.stats().frame_rx;
+        rx.acks + rx.path_acks
+    };
+    let start = tokio::time::Instant::now();
+    let (mut seen, mut moved) = (acks(), start);
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
+    tokio::pin!(fut);
+    loop {
+        tokio::select! {
+            out = &mut fut => return Some(out),
+            _ = tick.tick() => {
+                let now = acks();
+                if now != seen {
+                    (seen, moved) = (now, tokio::time::Instant::now());
+                }
+                if moved.elapsed() >= silence || start.elapsed() >= cap {
+                    return None;
+                }
+            }
+        }
+    }
+}
+
 /// A peer-to-peer node.
 pub struct Node {
     endpoint: Endpoint,
@@ -687,8 +728,8 @@ impl Node {
     /// fires) every call here "succeeds" into local QUIC buffers forever, which is how an app
     /// could author posts/reactions all day that nobody received until a relaunch replaced the
     /// endpoint. `stopped()` yields `None` once the peer ACKNOWLEDGES all stream data — a real
-    /// transport-level delivery signal — so a stream that is neither acked nor errored within the
-    /// window marks the cached connection dead and the NEXT send re-dials instead of feeding the
+    /// transport-level delivery signal — so a stream still waiting when the peer has acknowledged
+    /// NOTHING on the connection for `SEND_SILENCE` marks the cached connection dead and the NEXT send re-dials instead of feeding the
     /// black hole. Eviction is by `stable_id` so a newer, healthy connection is never removed.
     pub async fn send(&self, to: EndpointAddr, payload: &[u8]) -> Result<()> {
         let peer = to.id;
@@ -699,10 +740,13 @@ impl Node {
         let conns = self.conns.clone();
         let watched = conn.clone();
         tokio::spawn(async move {
-            let acked = tokio::time::timeout(std::time::Duration::from_secs(20), s.stopped()).await;
+            // 20 s of SILENCE, not 20 s in the queue: a video's pieces are all handed over at once, so
+            // on a slow link the later ones wait minutes for their turn. Closing the connection for
+            // that threw away everything still queued, and each retry ended the same way.
+            let acked = while_acked(&watched, SEND_SILENCE, SEND_ACK_MAX, s.stopped()).await;
             match acked {
-                Ok(Ok(_)) => {} // acked (None) or peer-stopped (Some) — either way the path answered
-                Ok(Err(_)) | Err(_) => {
+                Some(Ok(_)) => {} // acked (None) or peer-stopped (Some) — either way the path answered
+                Some(Err(_)) | None => {
                     let evicted = {
                         let mut m = lock(&conns);
                         match m.get(&peer) {
@@ -717,7 +761,7 @@ impl Node {
                         // No peer id in this line: the same node code runs inside a relay, whose
                         // stdout is a service journal, and "who, when" there is exactly the record
                         // a relay promises not to keep.
-                        println!("send watchdog: a peer did not ack in 20s — evicting its cached connection (next send re-dials)");
+                        println!("send watchdog: a peer went silent for 20s — evicting its cached connection (next send re-dials)");
                         watched.close(0u32.into(), b"send-unacked");
                     }
                 }
@@ -1253,6 +1297,61 @@ fn decode_hex32(s: &str) -> Result<[u8; 32]> {
         out[i] = u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).map_err(|_| anyhow!("bad hex"))?;
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod while_acked_tests {
+    use super::*;
+    use std::time::Duration;
+
+    async fn pair() -> (Node, Node, Connection) {
+        let spawn = || {
+            let me = haven_p2p::identity::Identity::generate();
+            Node::spawn(me.node_secret_bytes(), Arc::new(|_: [u8; 32], _: Vec<u8>| {}))
+        };
+        let (a, b) = (spawn().await.unwrap(), spawn().await.unwrap());
+        let conn = a.conn_for(b.local_dial_addr().await.unwrap()).await.unwrap();
+        (a, b, conn)
+    }
+
+    /// Reported Dec 25 2026: a short video took ages. A transfer that is still getting across was cut
+    /// off by a clock that did not look, and every retry started again and met the same clock.
+    #[tokio::test]
+    async fn a_transfer_the_peer_keeps_acknowledging_outlives_the_silence_limit() {
+        let (a, b, conn) = pair().await;
+        let to = b.local_dial_addr().await.unwrap();
+        let slow = async {
+            for _ in 0..12 {
+                a.send(to.clone(), b"piece").await.unwrap();
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        };
+        let done = while_acked(&conn, Duration::from_millis(1500), Duration::from_secs(60), slow).await;
+        assert!(done.is_some(), "3 s of steady progress is not a stall of 1.5 s");
+    }
+
+    #[tokio::test]
+    async fn a_silent_peer_and_an_endless_transfer_are_both_given_up_on() {
+        let (a, b, conn) = pair().await;
+        let never = std::future::pending::<()>();
+        // Keep-alives are acknowledged every 5 s, so "silent" is anything shorter than that here.
+        let quiet = while_acked(&conn, Duration::from_millis(1500), Duration::from_secs(60), never);
+        assert!(tokio::time::timeout(Duration::from_secs(20), quiet).await.expect("gave up").is_none());
+
+        let to = b.local_dial_addr().await.unwrap();
+        let chatter = async {
+            loop {
+                let _ = a.send(to.clone(), b"piece").await;
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        };
+        let start = std::time::Instant::now();
+        let capped = while_acked(&conn, Duration::from_secs(10), Duration::from_secs(2), async {
+            chatter.await
+        });
+        let none: Option<()> = tokio::time::timeout(Duration::from_secs(6), capped).await.expect("the cap holds");
+        assert!(none.is_none() && start.elapsed() >= Duration::from_secs(2));
+    }
 }
 
 #[cfg(test)]

@@ -1144,6 +1144,7 @@ final class FeedStore: ObservableObject {
         ScheduledStore.shared.start()   // one-shot arm only if anything is queued; cheap when empty
         syncHeldEvents()
         announceWatchablePosts()        // a video that finished uploading while Haven was closed
+        resumeHeldAlerts()
         // A real network-path transition (Wi-Fi↔cellular, VPN toggle, sleep/wake) strands every
         // live lane on dead sockets and leaves relay/blob backoffs grown against the old path —
         // with the DERP set unchanged, nothing recovered until the user relaunched the app.
@@ -5509,7 +5510,7 @@ final class FeedStore: ObservableObject {
             }), self.engine === engine else { return }
             let name = self.circles.first(where: { $0.id == circleId })?.name ?? "your circle"
             self.enqueueAuthoredMedia(media, circleId: circleId, engine: engine)   // upload before broadcast
-            self.broadcastEvent(circleId, a, banner: .forPost(circleId: circleId, circleName: name, body: body, media: media, story: false, postId: a.eventId))
+            self.broadcastEvent(circleId, a, banner: .forPost(circleId: circleId, circleName: name, body: body, media: media, story: false, postId: a.eventId), media: media)
             self.postTick += 1
             if circleId == self.activeCircleId { self.refresh() }
         }
@@ -5635,7 +5636,8 @@ final class FeedStore: ObservableObject {
         guard let a = await authorEvent(engine, circleId: circleId, createdAt: nil, { s in
             try s.react(circleId: circleId, target: id, emoji: emoji, createdAt: ts)
         }), self.engine === engine else { return }
-        broadcastEvent(circleId, a, banner: .forReaction(emoji: emoji, circleId: circleId, postId: id))
+        broadcastEvent(circleId, a, banner: .forReaction(emoji: emoji, circleId: circleId, postId: id),
+                       media: AlertHold.reactionMedia(emoji))
         reactionTick += 1; refresh()
     }
     /// Remove my own reaction from a message in a specific (DM) circle. Silent (see `unreact`).
@@ -5667,7 +5669,7 @@ final class FeedStore: ObservableObject {
         }), self.engine === engine else { return }
         let name = circles.first(where: { $0.id == circleId })?.name ?? "your circle"
         enqueueAuthoredMedia(media, circleId: circleId, engine: engine)   // upload before broadcast
-        broadcastEvent(circleId, a, banner: .forComment(body: body, circleId: circleId, circleName: name, postId: id))
+        broadcastEvent(circleId, a, banner: .forComment(body: body, circleId: circleId, circleName: name, postId: id), media: media)
         refresh()
     }
     /// Auto-save freshly-received media to Photos (Haven ▸ Received) when "Save to Photos" is on.
@@ -6616,12 +6618,12 @@ final class FeedStore: ObservableObject {
     enum AuthoredReach { case everyone, mineOnly, everyoneElse }
 
     private func broadcastEvent(_ circleId: String, _ authored: Authored, silent: Bool = false,
-                                banner: PushBanner? = nil, reach: AuthoredReach = .everyone) {
+                                banner: PushBanner? = nil, media: [String] = [], reach: AuthoredReach = .everyone) {
         bumpActivity()   // I just posted/messaged → keep sync tight
         invalidateMessagesCache(circleId)   // own send must not wait for the next ingest to re-read
         invalidateSyncBundle(circleId)      // the cached history bundle no longer has this event
         afterAuthoredStateDurable { [weak self] in
-            self?.sendAuthored(circleId, authored, silent: silent, banner: banner, reach: reach)
+            self?.sendAuthored(circleId, authored, silent: silent, banner: banner, media: media, reach: reach)
         }
     }
 
@@ -6679,7 +6681,7 @@ final class FeedStore: ObservableObject {
                                         story: story, postId: a.eventId)
         let videos = Self.videoRefs(media)
         guard !DemoEnv.isDemo, let eventId = a.eventId, !videos.isEmpty, !friendsCanWatch(videos, circleId: circleId) else {
-            broadcastEvent(circleId, a, banner: banner)
+            broadcastEvent(circleId, a, banner: banner, media: media)
             return
         }
         HeldPostStore.shared.add(HeldPost(eventId: eventId, circleId: circleId, env: a.env, members: a.members,
@@ -6749,7 +6751,7 @@ final class FeedStore: ObservableObject {
         broadcastEvent(post.circleId, authored,
                        banner: .forPost(circleId: post.circleId, circleName: name, body: post.body, media: post.media,
                                         story: post.story, postId: post.eventId),
-                       reach: .everyoneElse)
+                       media: post.media, reach: .everyoneElse)
     }
 
     /// Announce whatever has become watchable. Run when an upload lands, on the heartbeat and at launch.
@@ -6765,8 +6767,57 @@ final class FeedStore: ObservableObject {
         }
     }
 
+    // MARK: - An alert waits for its content (AlertHold)
+
+    /// Wake the members about something I shared, once they can see it.
+    private func holdThenWake(_ a: HeldAlert) {
+        guard !DemoEnv.isDemo, SharedStore.hasMailbox(a.circleId) else {   // no mailbox: nothing to wait for
+            Task { @MainActor in await self.sendWakes(a) }
+            return
+        }
+        HeldAlertStore.shared.add(a)
+        waitThenWake(a)
+    }
+
+    private func waitThenWake(_ a: HeldAlert) {
+        Task { @MainActor [weak self] in
+            // Reacting and leaving the app at once is the normal case: ask iOS for the time to finish.
+            await withBackgroundTime("haven.alert") {
+                let there = await AlertHold.wait { [weak self] in self?.friendsCanSee(a) ?? true }
+                guard let self, self.engine != nil, HeldAlertStore.shared.take(a.key) else { return }
+                if !there { HavenLog.sync("alert for \(a.circleId.prefix(12)) went out before its content was confirmed on a relay") }
+                await self.sendWakes(a)
+                try? await Task.sleep(nanoseconds: 2_000_000_000)   // the requests themselves still have to leave
+            }
+        }
+    }
+
+    /// Alerts that were still waiting when Haven was closed. Their uploads go again at launch too.
+    func resumeHeldAlerts() {
+        for a in HeldAlertStore.shared.items { waitThenWake(a) }
+    }
+
+    /// Is the event in the mailbox, with something to look at for each picture?
+    private func friendsCanSee(_ a: HeldAlert) -> Bool {
+        SharedStore.inFriendsMailbox(circleId: a.circleId, key: a.key) && AlertHold.ready(a.looks) { friendsCanWatch([$0], circleId: a.circleId) }
+    }
+
+    /// Seal + SIGN the banner to each recipient; the relay forwards it blind, their NSE decrypts AND
+    /// verifies it really came from us (audit H2). One signature per member, off the main actor.
+    private func sendWakes(_ a: HeldAlert) async {
+        guard let engine, var banner = (try? JSONSerialization.jsonObject(with: a.banner)) as? [String: Any] else { return }
+        banner["ts"] = now()   // the send time: a recipient refuses a banner that is too old
+        guard let json = try? JSONSerialization.data(withJSONObject: banner) else { return }
+        let members = a.members
+        let sealed: [(hex: String, ciphertext: String?)] = await engine.run { s in
+            members.map { ($0, (try? s.sealSignedNotification(recipientNodeHex: $0, data: json))?.base64EncodedString()) }
+        }
+        let eventB64 = a.env.base64EncodedString()
+        for r in sealed { PushManager.shared.wake(r.hex, ciphertext: r.ciphertext, event: eventB64, silent: false) }
+    }
+
     private func sendAuthored(_ circleId: String, _ authored: Authored, silent: Bool, banner: PushBanner?,
-                              reach: AuthoredReach = .everyone) {
+                              media: [String] = [], reach: AuthoredReach = .everyone) {
         QaMediaStats.broadcast(eventId: authored.eventId)
         let env = authored.env
         let payload = eventPayload(circleId, env)
@@ -6783,9 +6834,9 @@ final class FeedStore: ObservableObject {
         // `mk` (the deterministic mailbox key this envelope uploads under, below) + `p`/`mr` from
         // the banner ride INSIDE the sealed blob — the recipient's NSE fetches the content the
         // moment the banner lands, and the relay never learns what was announced.
+        let mailboxKey = SharedStore.mailboxKeyHint(circleId: circleId, env: env)
         let notifJSON = (try? JSONSerialization.data(
-            withJSONObject: resolved.jsonObject(title: myName, circleId: circleId,
-                                                mailboxKey: SharedStore.mailboxKeyHint(circleId: circleId, env: env)))) ?? Data()
+            withJSONObject: resolved.jsonObject(title: myName, circleId: circleId, mailboxKey: mailboxKey))) ?? Data()
         let eventB64 = env.base64EncodedString()   // the sealed circle event, for push-inline sync
         if reach != .everyoneElse {
             PushManager.shared.syncSelf(event: eventB64)   // multi-device: deliver to my own other devices
@@ -6811,17 +6862,12 @@ final class FeedStore: ObservableObject {
             for nodeHex in members {
                 PushManager.shared.wake(nodeHex, ciphertext: nil, event: eventB64, silent: silent)
             }
-        } else if let engine {
-            // Seal + SIGN the banner to each recipient; the relay forwards it blind, their NSE
-            // decrypts AND verifies it really came from us (audit H2). One signature per member —
-            // engine work, so it rides the actor; the wakes go out as the pass lands. Nothing below
-            // waits on it: the event's own delivery and the mailbox upload are already on their way.
-            Task { @MainActor in
-                let sealed: [(hex: String, ciphertext: String?)] = await engine.run { s in
-                    members.map { ($0, (try? s.sealSignedNotification(recipientNodeHex: $0, data: notifJSON))?.base64EncodedString()) }
-                }
-                for r in sealed { PushManager.shared.wake(r.hex, ciphertext: r.ciphertext, event: eventB64, silent: false) }
-            }
+        } else {
+            // Nobody's phone sounds before there is something to open: the alert waits for the upload
+            // below (AlertHold). The event's own delivery and the upload do not wait for anything.
+            holdThenWake(HeldAlert(key: mailboxKey, circleId: circleId, env: env, members: members, banner: notifJSON,
+                                   // Only what this device can upload: a blob it does not hold will never land.
+                                   looks: AlertHold.firstLooks(media).filter { $0.contains { MediaStore.shared.has($0) } }))
         }
         nearbyBroadcast(1, payload)   // sealed — only members + the user's own devices open it, so a DM syncs to your other device too
         originateRelay(dests: members, inner: frame(1, payload))   // reach members behind a relay
@@ -6940,11 +6986,58 @@ final class FeedStore: ObservableObject {
     /// limits): GET the exact mailbox key the push named + kick the named media fetches, BEFORE
     /// its banner posts, so clicking the notification opens content that is already there.
     /// Envelope path mirrors `consumePushHints` step 1; the caller bounds how long it waits.
-    func prefetchPush(circleId: String, mailboxKey: String?, mediaRefs: [String]) async {
+    ///
+    /// Then it waits, for at most `seconds`, until the content is really in: a sender on an older
+    /// version pushes before its upload is done, so "not there" is asked again rather than believed once.
+    func prefetchPush(circleId: String, mailboxKey: String?, mediaRefs: [String], postId: String? = nil,
+                      waitUpTo seconds: TimeInterval = 0) async {
+        let start = Date()
+        await fetchPushed(circleId: circleId, mailboxKey: mailboxKey, mediaRefs: mediaRefs)
+        guard seconds > 0, engine != nil, circles.contains(where: { $0.id == circleId }) else { return }
+        if let mk = mailboxKey, !mk.isEmpty, SharedStore.hasMailbox(circleId) {
+            var pause = 0.5
+            while !hasLanded(mk), Date().timeIntervalSince(start) + pause < seconds {
+                try? await Task.sleep(nanoseconds: UInt64(pause * 1_000_000_000))
+                pause = min(pause * 2, 2)
+                await fetchPushed(circleId: circleId, mailboxKey: mk, mediaRefs: [])
+            }
+        }
+        // Media rides along only when the push is about the post itself, not a reaction to an old one.
+        guard !mediaRefs.isEmpty, let postId else { return }
+        _ = await AlertHold.wait(max(0, seconds - Date().timeIntervalSince(start))) { [weak self] in
+            guard let self else { return true }
+            guard let item = self.messages(in: circleId).first(where: { $0.id == postId }) else { return false }
+            return self.canSee(item)
+        }
+    }
+
+    /// Mailbox keys whose content reached the engine by a push path. The durable seen marks come later
+    /// (after a save) or not at all (an event that was already here), so a waiting banner asks here too.
+    private var pushLanded: Set<String> = []
+    private func notePushLanded(_ keys: [String]) {
+        if pushLanded.count > 500 { pushLanded.removeAll() }
+        pushLanded.formUnion(keys)
+    }
+    private func hasLanded(_ mailboxKey: String) -> Bool {
+        pushLanded.contains(mailboxKey) || SharedStore.hasIngested(mailboxKey)
+    }
+
+    /// Is there something of every picture in this item to look at on this device? What I removed to
+    /// save space is not coming by itself, so it is not waited for.
+    private func canSee(_ item: FeedItemFfi) -> Bool {
+        let looks = AlertHold.firstLooks(item.media, videoStills: true)
+            .filter { !$0.contains { EvictedMediaStore.shared.contains($0) } }
+        return AlertHold.ready(looks) { MediaStore.shared.has($0) }
+    }
+
+    private func fetchPushed(circleId: String, mailboxKey: String?, mediaRefs: [String]) async {
         guard engine != nil, circles.contains(where: { $0.id == circleId }) else { return }
         if let mk = mailboxKey, !mk.isEmpty,
            let data = await SharedStore.fetchMailboxKey(circleId: circleId, key: mk) {
             await ingestHintedEnvelopes([(cid: circleId, key: mk, env: data)])
+            // Nothing new in it: either it came another way already, or the key that opens it is still in
+            // the mailbox. Take the rest of the circle's mailbox in too.
+            if !SharedStore.hasIngested(mk) { await pullMailbox(circleIds: [circleId]) }
         }
         for ref in mediaRefs.prefix(8)
             where !MediaStore.isSynthetic(ref) && !MediaStore.shared.has(ref) {
@@ -6991,7 +7084,9 @@ final class FeedStore: ObservableObject {
             batch.map { ($0, FeedStore.receiveOutcome(s, circleId: $0.cid, envelope: $0.env)) }
         }
         let ingested = results.filter { $0.outcome.applied }.map(\.item)
-        guard self.engine === engine, !ingested.isEmpty else { return }
+        guard self.engine === engine else { return }
+        notePushLanded(batch.map(\.key))
+        guard !ingested.isEmpty else { return }
         for item in ingested { SharedStore.markSeenPublic(item.key) }
         if results.contains(where: { $0.outcome == .changed }) {
             HavenPerf.shared.noteInboundChange("hinted")
@@ -7006,6 +7101,21 @@ final class FeedStore: ObservableObject {
             scheduleCircleSideEffects(item.cid)
         }
         refresh(); requestMissingMedia()
+    }
+
+    /// A push arrived while Haven is open: put its content on screen, then let the banner sound. The
+    /// extension has usually fetched it already, so this is a fraction of a second. False when it was not
+    /// in within `seconds` (the banner shows anyway).
+    @discardableResult
+    func landPushedContent(_ hint: SharedPushHint?, inline: Bool, within seconds: TimeInterval) async -> Bool {
+        ingestPushInbox()
+        syncBecauseOfPush()
+        if let hint, let mk = hint.mk, !mk.isEmpty {
+            guard circles.contains(where: { $0.id == hint.c }), SharedStore.hasMailbox(hint.c) else { return false }
+            return await AlertHold.wait(seconds, every: 0.1) { [weak self] in self?.hasLanded(mk) ?? true }
+        }
+        if inline { return await AlertHold.wait(seconds, every: 0.1) { [weak self] in self?.pushInboxBusy == 0 } }
+        return true
     }
 
     /// SLIM background sync for BG-refresh and content-available push wakes: push-inbox drain +
@@ -7539,15 +7649,18 @@ final class FeedStore: ObservableObject {
     /// active circle's feed for missing media — so a DM that arrived inline as a push notified
     /// every device, landed on the one that opened the envelope, and left siblings with a banner
     /// and an empty thread (and never asked the mailbox for the attached photo).
+    private var pushInboxBusy = 0   // batches still being opened
     func ingestPushInbox() {
         guard let engine else { return }
         adoptPushMediaScratch()   // NSE-prefetched sealed media → open + store before the feed renders
-        let envs = SharedInbox.drain()
+        let envs = SharedInbox.drain() + SharedPushEnvelopeScratch.drain()
         guard !envs.isEmpty else { return }
         let ids = circles.map { $0.id }
         // Trying every circle per envelope multiplies the receive() crypto — run the whole batch
         // off-main and apply the result in one main-actor hop (same shape as pullMailbox).
+        pushInboxBusy += 1
         Task { @MainActor [weak self] in
+            defer { self?.pushInboxBusy -= 1 }
             let ingestedFinal: [(circleId: String, envelope: Data)] = await engine.run { s in
                 var ingested: [(circleId: String, envelope: Data)] = []
                 for env in envs {
@@ -7568,6 +7681,7 @@ final class FeedStore: ObservableObject {
                 return
             }
             guard !ingestedFinal.isEmpty else { return }
+            self.notePushLanded(ingestedFinal.map { SharedStore.mailboxKeyHint(circleId: $0.circleId, env: $0.envelope) })
             for (cid, env) in ingestedFinal {
                 self.invalidateMessagesCache(cid)
                 self.invalidateSyncBundle(cid)
@@ -10810,6 +10924,7 @@ final class FeedStore: ObservableObject {
                 isHandoffTarget: own && !HistoryHandoff.shared.handoffTargets.isEmpty,
                 onRelay: MediaBackupLedger.hasAnyRemote(ref, ownRelayHex: ownRelay),
                 uploadPending: MediaBackupQueue.shared.hasPending(ref) || self.reverifyInFlight.contains(ref),
+                uploadStalled: MediaBackupBackoff.isStalled(ref),
                 circleHasRelay: cid.map { SharedStore.hasMailbox($0) } ?? false,
                 hintsAlreadySent: self.relayHintCount(ref: ref, requester: requesterHex),
                 requesterNearby: !own && cid != nil && self.isNearbyFriend(requesterHex))
@@ -11260,7 +11375,11 @@ final class FeedStore: ObservableObject {
             // device that just joined, and without its id the only path left was the rate-limited mesh.
             var ownTargetList = myOtherDeviceTargets()
             for t in HistoryHandoff.shared.handoffTargets where !ownTargetList.contains(t) { ownTargetList.append(t) }
-            let ownTargets = ownTargetList   // immutable for the background serve loop
+            let ownTargets = DirectStreamTargets(ownTargetList)
+            // With no sibling on the nearby link, the internet copy must not wait for that link's
+            // budget: it held every piece to 256 KB/s for nobody. (Checked once: a sibling that turns
+            // up mid-stream still gets its pieces over iroh, and asks for any it lacks.)
+            let meshReaches = mesh?.mayReach(account: requesterHex) ?? false
             // BOUNDED in-flight iroh sends. This loop runs on a plain dispatch queue and cannot await,
             // so each chunk's send is a detached Task — and without a gate a 1,231-chunk video spawns
             // 1,231 of them as fast as the file reads, with no backpressure whatsoever. The link then
@@ -11275,6 +11394,8 @@ final class FeedStore: ObservableObject {
                     try? handle.close()
                     Task { @MainActor in self?.servingNow.remove(serveKey) }
                 }
+                let started = Date()
+                var sentBytes = 0
                 for index in 0..<total {
                     if let missing, !missing.contains(index) { continue }   // requester already has it
                     // A call started / Low Power Mode / hot mid-stream: stop here. The sibling holds
@@ -11293,12 +11414,37 @@ final class FeedStore: ObservableObject {
                     // the ACCOUNT-derived key, so only this user's own devices can open it however it
                     // travelled — the two lanes carry identical bytes and whichever arrives first wins
                     // at reassembly (chunks are content-addressed and idempotent).
-                    if let node, !ownTargets.isEmpty {
-                        irohGate.wait()
-                        Task.detached {
-                            defer { irohGate.signal() }
-                            for t in ownTargets { try? await node.sendToNode(nodeIdHex: t, payload: out) }
+                    var next = node == nil ? DirectStreamTargets.Next.nobody : ownTargets.next()
+                    // Only the internet can carry this: wait for the first sibling to answer (or for
+                    // every dial to give up). With the nearby link carrying it too, just go on.
+                    while !meshReaches, next == .wait {
+                        Thread.sleep(forTimeInterval: 0.1)
+                        next = ownTargets.next()
+                    }
+                    if let node, case .send(let live) = next {
+                        let first = sentBytes == 0
+                        if !first { irohGate.wait() }   // the first piece is a dial, maybe a long one
+                        for t in live where first {
+                            Task.detached { ownTargets.note(t, sent: (try? await node.sendToNode(nodeIdHex: t, payload: out)) != nil) }
                         }
+                        if !first {
+                            Task.detached {
+                                defer { irohGate.signal() }
+                                for t in live {
+                                    ownTargets.note(t, sent: (try? await node.sendToNode(nodeIdHex: t, payload: out)) != nil)
+                                }
+                            }
+                        }
+                    }
+                    sentBytes += out.count
+                    if !meshReaches {
+                        if next == .nobody {
+                            HavenLog.net("media serve ref=\(ref.prefix(12)): none of my other devices is reachable at chunk \(index)/\(total)")
+                            break
+                        }
+                        let pause = DirectStreamPace.pause(sent: sentBytes, elapsed: Date().timeIntervalSince(started))
+                        if pause > 0 { Thread.sleep(forTimeInterval: pause) }
+                        continue
                     }
                     // Wait for rate tokens — do NOT abort mid-video after one miss (photos fit the
                     // burst; multi‑MB videos did not and left partial reassemblies).
@@ -11308,7 +11454,7 @@ final class FeedStore: ObservableObject {
                     // `break` abandoned the whole transfer — including the iroh copy that was working.
                     if mesh?.broadcastWaiting(out, class: .bulk, maxWaitMs: 8_000) != true {
                         HavenLog.net("media serve ref=\(ref.prefix(12)): nearby rate-limit at chunk \(index)/\(total)")
-                        if ownTargets.isEmpty { break }
+                        if next == .nobody { break }
                     }
                     // Soft backpressure: pause if Multipeer backlog is high, but keep going.
                     if mesh?.sendBacklogHigh == true {
@@ -11326,6 +11472,15 @@ final class FeedStore: ObservableObject {
         // crawled behind sends that were never going to arrive.
         let toNearby = isNearbyFriend(requesterHex)
         if toNearby { NearbyTransport.friendStream(true) }
+        // An older Haven nearby is not recognised as this friend, so it still gets both copies. When
+        // nobody nearby can be them, the pieces go over the internet alone and do not wait for the
+        // nearby link's budget (256 KB/s, spent on whoever else is in the room).
+        let meshReaches = toNearby || (nearby?.mayReach(account: requesterHex) ?? false)
+        // A friend is addressed by ACCOUNT id and only their DEVICES answer (`DialOrder`), as in
+        // `sendIroh`. These pieces used to go to the account id itself, where a current Haven does not
+        // listen, with the failure ignored: a friend who was not in the room never got one.
+        let cachedIds = deviceIdsCache[requesterHex.lowercased()]
+        let hints = deviceHints(for: requesterHex)
         QaMediaStats.bump("served_direct_friend")
         Task.detached(priority: .utility) { [weak self] in
             defer {
@@ -11340,6 +11495,19 @@ final class FeedStore: ObservableObject {
             let irohWindow = 4
             var irohInFlight: [Task<Void, Never>] = []
             var complete = true
+            var targets = DirectStreamTargets([])
+            if !toNearby, node != nil {
+                var ids = cachedIds ?? []
+                if cachedIds == nil {
+                    ids = await engine.run { $0.deviceNodeIdsFor(accountHex: requesterHex) }
+                    let learned = ids
+                    await MainActor.run { [weak self] in self?.adoptDeviceIds([requesterHex.lowercased(): learned]) }
+                }
+                targets = DirectStreamTargets(DialOrder.targets(account: requesterHex, resolved: ids, hints: hints))
+            }
+            let friendDevices = targets
+            let started = Date()
+            var sentBytes = 0
             for index in 0..<total {
                 if let missing, !missing.contains(index) { continue }   // requester already has it
                 // Friend serving is the first thing the heavy-I/O gate drops (a call, Low Power
@@ -11362,19 +11530,48 @@ final class FeedStore: ObservableObject {
                     break
                 }
                 let out = Data([5]) + Self.chunkFrame(refData: refData, index: index, total: total, sealed: sealed)
-                // Same wait-for-tokens path as own-device serve — friend videos must not abort early.
-                let sent = mesh?.broadcastWaiting(out, class: .bulk, maxWaitMs: 8_000,
-                                                  toAccount: toNearby ? requesterHex : nil) ?? false
-                if !sent {
-                    HavenLog.net("media serve ref=\(ref.prefix(12)) → \(requesterHex.prefix(8)): rate-limit give-up at chunk \(index)/\(total)")
+                var next = toNearby || node == nil ? DirectStreamTargets.Next.nobody : friendDevices.next()
+                while !meshReaches, next == .wait {
+                    try? await Task.sleep(nanoseconds: 100_000_000)
+                    next = friendDevices.next()
+                }
+                if meshReaches {
+                    // Same wait-for-tokens path as own-device serve — friend videos must not abort early.
+                    let sent = mesh?.broadcastWaiting(out, class: .bulk, maxWaitMs: 8_000,
+                                                      toAccount: toNearby ? requesterHex : nil) ?? false
+                    if !sent, next == .nobody {
+                        HavenLog.net("media serve ref=\(ref.prefix(12)) → \(requesterHex.prefix(8)): rate-limit give-up at chunk \(index)/\(total)")
+                        complete = false
+                        break
+                    }
+                } else if next == .nobody {
+                    HavenLog.net("media serve ref=\(ref.prefix(12)) → \(requesterHex.prefix(8)): no device of theirs is reachable at chunk \(index)/\(total)")
                     complete = false
                     break
                 }
-                QaMediaStats.bump("served_direct_friend_bytes", chunk.count)
-                if let node, !toNearby {
-                    if irohInFlight.count >= irohWindow { await irohInFlight.removeFirst().value }
-                    irohInFlight.append(Task.detached { try? await node.sendToNode(nodeIdHex: requesterHex, payload: out) })
+                if let node, case .send(let live) = next {
+                    let send = Task.detached {
+                        await withTaskGroup(of: Void.self) { group in
+                            for t in live {
+                                group.addTask {
+                                    friendDevices.note(t, sent: (try? await node.sendToNode(nodeIdHex: t, payload: out)) != nil)
+                                }
+                            }
+                        }
+                    }
+                    // The first piece dials every device they have, and one that is asleep takes 30 s
+                    // to fail: it must not fill the window of the one that asked.
+                    if sentBytes > 0 {
+                        if irohInFlight.count >= irohWindow { await irohInFlight.removeFirst().value }
+                        irohInFlight.append(send)
+                    }
                 }
+                sentBytes += out.count
+                if !meshReaches {
+                    let pause = DirectStreamPace.pause(sent: sentBytes, elapsed: Date().timeIntervalSince(started))
+                    if pause > 0 { try? await Task.sleep(nanoseconds: UInt64(pause * 1_000_000_000)) }
+                }
+                QaMediaStats.bump("served_direct_friend_bytes", chunk.count)
             }
             for t in irohInFlight { await t.value }
             if let finished {
@@ -11991,9 +12188,27 @@ final class FeedStore: ObservableObject {
                                          body: newest.body,
                                          locked: CircleSettingsStore.shared.biometricRequired(circleId),
                                          detail: SharedNotificationPrivacy.detail)
-        NotificationManager.shared.notify(title: banner.title, body: banner.body, dedupeKey: newest.id,
-                                          deepLink: DeepLink.interactionLink(circleId: circleId, postId: newest.id))
+        let show = {
+            NotificationManager.shared.notify(title: banner.title, body: banner.body, dedupeKey: newest.id,
+                                              deepLink: DeepLink.interactionLink(circleId: circleId, postId: newest.id))
+        }
+        #if os(macOS)
+        // The text is in; its pictures may still be on their way. The Mac keeps running, so its banner
+        // waits for a look at them (bounded). On iPhone the notification extension does this: a
+        // background app is about to be suspended, and a banner held here could come hours late.
+        guard !canSee(newest) else { show(); return }
+        guard heldBanners.insert(newest.id).inserted else { return }
+        Task { @MainActor [weak self] in
+            _ = await AlertHold.wait { [weak self] in self?.canSee(newest) ?? true }
+            self?.heldBanners.remove(newest.id)
+            show()
+        }
+        #else
+        show()
+        #endif
     }
+    /// Items whose banner is waiting for their pictures.
+    private var heldBanners: Set<String> = []
 
     /// Same rules as `bumpUnseen` with a pre-fetched feed.
     private func bumpUnseenFromItems(_ items: [FeedItemFfi], circleId: String) {

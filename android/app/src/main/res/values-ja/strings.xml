@@ -1007,6 +1007,7 @@
     <string name="klipy_picker_button">GIF検索（Klipy）</string>
     <string name="klipy_settings_toggle">Klipy GIF</string>
     <string name="klipy_settings_footer">KlipyのGIFを検索して読み込みます。KlipyにはあなたのIPアドレスと検索・表示した内容が見えますが、Havenには見えません。GIFはタップしたときだけ読み込まれます。</string>
+    <string name="klipy_settings_where">送るには、投稿・返信・メッセージの添付メニューを開いて「GIF検索（Klipy）」を選びます。</string>
     <string name="plus_feature_content">カスタム絵文字とGIFの送信（有料。すでにお使いなら無料のまま）</string>
     <string name="plus_feature_post_media">1投稿あたり最大30枚の写真と動画。無料は10（有料）</string>
     <string name="plus_feature_quality">投稿ごとの高画質写真とオリジナルの送信（有料）</string>

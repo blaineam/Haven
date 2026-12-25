@@ -24,6 +24,34 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - Dependencies (core and desktop, both lockfiles together): iroh, iroh-relay, iroh-base, iroh-dns and the noq QUIC crates 1.5.0 to 1.6.0, `rustls` 0.23.49, `rcgen` 0.14.12, `rand` 0.10.5, `tokio-rustls-acme` 0.11.0. iroh 1.7 is held back: its QUIC engine needs `ml-kem` 0.3, and Haven's post-quantum key exchange is still on `ml-kem` 0.2. Third-party notices regenerated. No app, store or version change.
 
 ### Fixed
+- **iPhone, iPad and Mac: animated custom emoji move again on their own and on reaction chips.** They drew their first frame and stayed
+  there. Each image reported where it is on screen through a SwiftUI preference whose combine step kept the last value, so a part of the
+  same view that set none overwrote it with an empty frame, and the image counted as off screen for good. The frame is now read directly
+  (`onGeometryChange`). An emoji or GIF that comes back on screen in the same place (switching tabs) plays again too.
+- **Klipy GIF search: a pick is sent, not pasted.** On iPhone, iPad and Mac a picked GIF replaced whatever was typed with a raw link. In a
+  message or reply it is now sent at once, as on Android and desktop; in the post composer it waits as a tile with a remove button. Wide GIFs
+  no longer cover their neighbours in the grid and take their taps, and previews move. Android's post composer gained the search. Settings
+  says where to pick a GIF. A loaded GIF carries Klipy's mark. Android (Play) and desktop release builds now take the key from the
+  `KLIPY_APP_KEY` secret; without it the search stays out of the build. See `docs/KLIPY-GIFS.md`.
+- **Videos no longer take ages (or never arrive) away from the relay's own network.** One report, several causes:
+  - *Relay transfers over iroh stopped at 30 seconds whatever their size* (core, every platform). A relay without a public address is
+    reached this way by everyone outside its network, and a video goes up in 8 MB parts, so below about 2.2 Mbps no part ever finished:
+    it was thrown away at 30 s, the connection was closed and the retries backed off to minutes. A transfer now runs for as long as it is
+    moving, up to the time the relay itself allows for that size; 30 s without progress still ends it.
+  - *A direct send on a slow link cut itself off* (core). The check that a peer is still there gave each queued piece 20 s to be
+    acknowledged, so a video queued faster than the link could carry it closed its own connection. It now takes 20 s of silence.
+  - *iPhone and Mac sent a friend's video pieces to their account id*, which no current device listens on, and ignored the failure, so a
+    friend who was not in the room never got a video directly. They go to the friend's devices now, as on Android and desktop.
+  - *Direct sends from iPhone and Mac over the internet waited for the nearby (Bluetooth/Wi-Fi) link's 256 KB/s budget* even with nobody
+    nearby. They run at the speed of the link now, up to 3 MB/s.
+  - An author whose upload is stalled sends the video directly instead of telling the friend to wait for that upload, and a friend asks
+    after 60 s instead of 150 s (iPhone, Mac, Android).
+  - Measured with `Scripts/bench-slow-link.sh` on a 9 MB video (about 30 s): 1.5 Mbps to or from the relay, never finished before, 53 s
+    now; direct at 20 Mbps, 36 s before
+    (at the nearby link's pace), 5 s now; direct at 1 Mbps, broke off before, 79 s now.
+- **An alert no longer sounds before there is something to see (iPhone, Mac, Android, desktop, web).** Every sender pushed the moment something was authored, while the reaction, comment, message or post was still uploading; a reaction is about 3.7 KB sealed (mostly the post-quantum signature), too big for the push to carry, so the alerted phone always had to fetch it and often asked too early. Friends are now woken once the event is in the circle's mailbox and, for photos, voice notes and GIF reactions, once something of each can be fetched. The wait is at most 20 s; then the alert goes out anyway. On iPhone and Mac an alert still waiting when Haven closes is kept, sealed, and goes out on the next launch.
+- **iPhone: the notification extension waits for the content it announces.** It asked the relay once and showed the banner on the first "not here". It now asks again for up to 16 s, keeps envelopes over 8 KB (since 12-08 those were fetched, refused by the push inbox and marked as fetched), and a banner over the open app waits, up to 8 s, until the change is on screen. Android and desktop senders now put the event's mailbox key inside the sealed banner, as Apple does; without it the extension had nothing to fetch first.
+- **Mac and Android: a banner about photos waits for a look at them** (a preview, thumbnail or still, at most 20 s) instead of showing while they download.
 - **Android: echo on speaker in calls is fixed.** The phone's own echo canceller is weak or missing on many Android devices, so the far end heard themselves. Calls now use WebRTC's built-in software echo cancellation and noise suppression, the same canceller iOS runs. Version 2.4.1.
 - **Apple: the backup-exclusion check reads the flag from disk, not from a URL's cached copy.** `BackupPolicy.isExcluded` could answer with the value a URL had read before the flag was changed (seen once as a failed `testSetExcludedRoundTrips` in CI, run 50242729908). It now asks through a URL with no cached values.
 - **Web: scan-to-link from a page served by a relay works again.** The browser's code is made before any account has answered it, so its throwaway node is in no circle or roster, and since the 12-08 members-only DERP a relay refuses such a node: it never came online and the page showed "could not reach the relay" (the browser smoke's last step failed this way once the earlier fix let it get that far). That node now comes up on the public rendezvous relays only and the code names the one it settled on, as a page on an ordinary web site already did. The relay's members-only admission is unchanged.

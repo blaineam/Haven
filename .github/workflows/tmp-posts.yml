@@ -1,8 +1,8 @@
 name: tmp-posts
 on:
-  push: { branches: [tmp/posts-ci] }
+  push: { branches: [tmp/posts-ci2] }
 permissions: { contents: read }
-concurrency: { group: tmp-posts, cancel-in-progress: true }
+concurrency: { group: tmp-posts2, cancel-in-progress: true }
 jobs:
   logic:
     runs-on: macos-26
@@ -51,4 +51,4 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          xcodebuild -scheme Haven -configuration Debug -destination 'generic/platform=iOS Simulator' ARCHS=arm64 -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error:|BUILD |(FeedStore|SelfSync|StateAtRest|Media|MediaSweepGuard|Settings).swift.*warning" | sort -u | head -40
+          xcodebuild -scheme Haven -configuration Debug -destination 'generic/platform=iOS Simulator' ARCHS=arm64 -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error:|BUILD |(FeedStore|SelfSync|StateAtRest|Media|MediaSweepGuard|LostHistory|LostHistoryPlan|StateVault|Settings).swift.*warning" | sort -u | head -40

@@ -215,6 +215,7 @@ struct KlipyCard: View {
     @State private var phase: Phase = .idle
     @State private var askConsent = false
     @State private var onScreen = false
+    @State private var run = 0          // the newest load; one that was scrolled away from says nothing any more
     enum Phase: Equatable { case idle, loading, loaded, failed }
 
     private var key: String { "klipy:\(link.url.absoluteString)" }
@@ -240,7 +241,7 @@ struct KlipyCard: View {
         // Runs again when the card comes on screen and when a setting changes, so GIFs already in a conversation follow too.
         .task(id: loadsItself && onScreen) {
             guard loadsItself, onScreen else { return }
-            if phase == .idle || (phase == .loaded && AnimatedImageCache.shared.cached(.memory(key: key), maxPixel: 800) == nil) { await load() }
+            if phase != .failed { await load() }
         }
         .onChange(of: klipy.accepted) { _, on in if !on { phase = .idle } }
         .alert("Load GIFs from Klipy?", isPresented: $askConsent) {
@@ -284,17 +285,19 @@ struct KlipyCard: View {
 
     private func load() async {
         if AnimatedImageCache.shared.cached(.memory(key: key), maxPixel: 800) != nil { phase = .loaded; return }
+        run += 1; let mine = run
         phase = .loading
         do {
             let data = try await KlipyNet.gif(link)
             let img = await Task.detached(priority: .userInitiated) { AnimatedImageDecoder.decode(data, maxPixel: 800) }.value
+            guard mine == run else { return }
             guard !Task.isCancelled else { phase = .idle; return }
             guard let img else { phase = .failed; return }
             AnimatedImageCache.shared.insertMemory(img, key: key, maxPixel: 800)
             phase = .loaded
         } catch {
             // Scrolled away before it arrived: not a failure, it loads when it is back.
-            phase = Task.isCancelled ? .idle : .failed
+            if mine == run { phase = Task.isCancelled ? .idle : .failed }
         }
     }
 }

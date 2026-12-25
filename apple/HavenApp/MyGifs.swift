@@ -142,23 +142,14 @@ extension View {
 /// "Paste GIF" — appears above a composer while the pasteboard holds an image (which is exactly the
 /// state the system keyboard's GIF search leaves it in) and pastes it in one tap, with no permission
 /// prompt because it is a `PasteButton`. The image is staged like any attachment (16 MB cap).
-///
-/// A composer that repeats down a list (the reply field under every post) passes whether its field is
-/// focused, and the chip shows only there. Losing focus hides it a moment later rather than at once:
-/// where pressing the button itself takes the focus, it would otherwise vanish under the finger. The
-/// view stays in place either way, so a paste already under way still lands and can still say it failed.
 struct PasteImageChip: View {
-    /// Nil: always offered (a screen's own composer). Otherwise only while the field has focus.
-    var focused: Bool? = nil
     let onRef: (String) -> Void
-    static let blurGrace: Duration = .milliseconds(600)
     @State private var hasImage = Clipboard.hasImage
-    @State private var offered = false
     @State private var error: String?
 
     var body: some View {
         Group {
-            if hasImage, focused == nil || offered {
+            if hasImage {
                 HStack {
                     PasteButton(payloadType: PastedImage.self) { items in
                         Task { @MainActor in
@@ -180,15 +171,6 @@ struct PasteImageChip: View {
             }
         }
         .onReceive(Self.changes) { _ in hasImage = Clipboard.hasImage }
-        .task(id: focused) {
-            guard let focused else { return }
-            if focused {
-                hasImage = Clipboard.hasImage   // it may have changed while another app was in front
-                offered = true
-            } else if offered, (try? await Task.sleep(for: Self.blurGrace)) != nil {
-                offered = false
-            }
-        }
         .alert("Can't attach that", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(error ?? "") }

@@ -1429,11 +1429,13 @@ struct PostCommentField: View {
     @State private var showMyGifs = false
     @State private var showKlipy = false
     @FocusState private var focused: Bool
+    /// This field sits under every post, so the one-tap Paste is offered only while a reply is being written.
+    @State private var offersPaste = false
 
     var body: some View {
         VStack(spacing: 6) {
             EmojiSuggestionStrip(text: $text, circleId: FeedStore.shared.activeCircleId)
-            PasteImageChip(focused: focused) { media.append($0) }
+            if offersPaste { PasteImageChip { media.append($0) } }
             if !media.isEmpty || pendingMedia > 0 {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
@@ -1468,6 +1470,12 @@ struct PostCommentField: View {
                     // Report focus up so the feed lifts this post above the keyboard AND hides the
                     // "Share something" composer (which otherwise floats over the comment).
                     .onChange(of: focused) { _, f in onFocus?(f) }
+                    // Gone a moment after the focus is, not at once: where pressing Paste itself takes the focus, the
+                    // button would vanish under the finger. A paste already under way lands either way.
+                    .task(id: focused) {
+                        if focused { offersPaste = true }
+                        else if offersPaste, (try? await Task.sleep(for: .milliseconds(600))) != nil { offersPaste = false }
+                    }
                 Button { send() } label: {
                     Image(systemName: "arrow.up.circle.fill").imageScale(.large).foregroundStyle(HavenTheme.pink)
                 }

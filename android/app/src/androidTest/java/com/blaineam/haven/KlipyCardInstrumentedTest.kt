@@ -1,10 +1,13 @@
 package com.blaineam.haven
 
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -57,14 +60,17 @@ class KlipyCardInstrumentedTest {
         rule.setContent {
             androidx.compose.foundation.layout.Column { shapes.forEach { KlipyCard(KlipyLink.parse("https://static.klipy.com/a.gif#$it")!!) } }
         }
-        val cards = rule.onAllNodesWithTag("klipy:card"); val taps = rule.onAllNodesWithText(res.getString(R.string.klipy_card_tap))
-        val labels = rule.onAllNodesWithText(res.getString(R.string.klipy_card_label))
+        val cards = rule.onAllNodesWithTag("klipy:card"); val taps = rule.onAllNodesWithText(res.getString(R.string.klipy_card_tap), useUnmergedTree = true)
+        val labels = rule.onAllNodesWithText(res.getString(R.string.klipy_card_label), useUnmergedTree = true)
         cards.assertCountEquals(shapes.size)
         for (i in shapes.indices) {
             val c = cards[i].getUnclippedBoundsInRoot(); val l = labels[i].getUnclippedBoundsInRoot(); val t = taps[i].getUnclippedBoundsInRoot()
             assertTrue("${shapes[i]}: space above", l.top - c.top >= 8.dp)
             assertTrue("${shapes[i]}: space below", c.bottom - t.bottom >= 8.dp)
         }
+        // For a person to look at: adb pull of the app's external files folder.
+        val out = java.io.File(ctx.getExternalFilesDir(null), "klipy-cards.png")
+        out.outputStream().use { rule.onRoot().captureToImage().asAndroidBitmap().compress(android.graphics.Bitmap.CompressFormat.PNG, 90, it) }
     }
 
     @Test fun tapping_without_consent_asks_first_and_declining_leaves_the_card_unloaded() {

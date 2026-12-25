@@ -263,11 +263,27 @@ struct SettingsView: View {
     @ObservedObject private var pinnedStore = PinnedMediaStore.shared
     @State private var storageText = "…"
     @State private var cleaningMedia = false
+    @State private var confirmingCleanup = false
     @State private var cleanupResult: String?
     @State private var showInstagramImport = false
     private var pinnedCount: Int { pinnedStore.count }
 
     /// Walk the media dir off the main actor and format the total (e.g. "1.2 GB · 340 files").
+    /// "Clean up unused media", asked for by the person (past the warning when posts are missing here).
+    private func cleanUpMedia() {
+        guard !cleaningMedia else { return }
+        cleaningMedia = true
+        cleanupResult = nil
+        Task {
+            let r = await FeedStore.shared.cleanupUnusedMedia()
+            cleanupResult = r.files == 0
+                ? "Nothing to clean up"
+                : "Freed \(ByteCountFormatter.string(fromByteCount: r.bytes, countStyle: .file)) · \(r.files) file\(r.files == 1 ? "" : "s")"
+            await measureStorage()
+            cleaningMedia = false
+        }
+    }
+
     private func measureStorage() async {
         // diskUsage is nonisolated file I/O; do not touch MediaStore.shared from the detached task.
         let usage = await Task.detached(priority: .utility) {
@@ -474,17 +490,8 @@ struct SettingsView: View {
                     // different blast radius, different reason to reach for them: "my phone is full
                     // now" is not the same problem as "I shared 300 MB of video last year".
                     Button {
-                        guard !cleaningMedia else { return }
-                        cleaningMedia = true
-                        cleanupResult = nil
-                        Task {
-                            let r = await FeedStore.shared.cleanupUnusedMedia()
-                            cleanupResult = r.files == 0
-                                ? "Nothing to clean up"
-                                : "Freed \(ByteCountFormatter.string(fromByteCount: r.bytes, countStyle: .file)) · \(r.files) file\(r.files == 1 ? "" : "s")"
-                            await measureStorage()
-                            cleaningMedia = false
-                        }
+                        // Posts missing on this device make their media look unused: say so first.
+                        if MediaSweepGuard.isHeld() { confirmingCleanup = true } else { cleanUpMedia() }
                     } label: {
                         HStack {
                             Label(cleaningMedia ? "Cleaning up…" : "Clean up unused media", systemImage: "trash")
@@ -496,6 +503,12 @@ struct SettingsView: View {
                         }
                     }
                     .disabled(cleaningMedia)
+                    .alert("Some of your posts may be missing", isPresented: $confirmingCleanup) {
+                        Button("Clean up anyway", role: .destructive) { cleanUpMedia() }
+                        Button("Keep them", role: .cancel) {}
+                    } message: {
+                        Text("Haven lost its saved history on this device. Photos and videos it calls unused may belong to posts that can still come back.")
+                    }
                     ReoptimizeMediaRow(onFinished: { await measureStorage() })
                 } header: { Text("Storage") }
                 footer: {

@@ -38,6 +38,9 @@ final class SelfSyncCoordinator {
     private init() {}
 
     private var inFlight = false
+    /// This device's engine booted without its history (FeedStore.configure): its circles are what the boot
+    /// made, not what the account has. See `SelfSyncRemoval.stamp`.
+    var startedEmpty = false
 
     // MARK: seedless (S4) — seal/open with the granted self-sync key instead of the master seed
     //
@@ -643,10 +646,12 @@ final class SelfSyncCoordinator {
 
         // 1. Base = last converged state (or empty).
         let base: AccountStateHandle
+        var freshBase = false
         if let data = try? Data(contentsOf: baseURL), let h = try? AccountStateHandle.fromBytes(bytes: data) {
             base = h
         } else {
             base = AccountStateHandle()
+            freshBase = true
         }
 
         // 2. Fold in whatever changed locally since last sync (stamp = now, this device). The
@@ -654,23 +659,7 @@ final class SelfSyncCoordinator {
         let now = UInt64(Date().timeIntervalSince1970 * 1000)
         let device = SelfSyncDevice.id
         let reads = await engineReads(engine)
-        let local = currentLocal(snapshot: reads)
-        for (key, value) in local {
-            if let stamp = SyncedContact.valueToStamp(key: key, local: value, base: base.get(key: key)) {
-                _ = try? base.set(key: key, value: stamp, ts: now, device: device)
-            }
-        }
-        // Detect local removals in dynamic namespaces (a contact deleted, a peer unblocked) and
-        // tombstone them so the removal propagates instead of a peer device re-adding them — but ONLY
-        // when the engine isn't freshly-empty (see safeToTombstone: a just-restored device must not
-        // tombstone the whole account).
-        if safeToTombstone(local: local, base: base) {
-            for e in base.entries() where Self.dynamicPrefixes.contains(where: { e.key.hasPrefix($0) }) {
-                if local[e.key] == nil, SyncedContact.mayTombstone(key: e.key, base: e.value) {
-                    _ = try? base.remove(key: e.key, ts: now, device: device)
-                }
-            }
-        }
+        fold(currentLocal(snapshot: reads), reads: reads, into: base, freshBase: freshBase, now: now, device: device)
 
         // Snapshot post-fold so we can tell whether the merge below actually brought anything new.
         let preMerge = base.toBytes()
@@ -746,33 +735,33 @@ final class SelfSyncCoordinator {
         return AccountStateHandle()
     }
 
-    /// Fold local changes (with fresh stamps) into `base`, including removal tombstones. Mirrors the
-    /// relay `sync()`'s steps 1–2.
-    private func foldLocal(into base: AccountStateHandle, reads: EngineReads?) {
-        let now = UInt64(Date().timeIntervalSince1970 * 1000)
-        let device = SelfSyncDevice.id
-        let local = currentLocal(snapshot: reads)
+    /// Fold local changes (with fresh stamps) into `base`, including deliberate removals. Shared by the
+    /// relay `sync()` (its step 2) and the direct lane.
+    private func fold(_ local: [String: Data], reads: EngineReads?, into base: AccountStateHandle, freshBase: Bool,
+                      now: UInt64, device: Data) {
+        let emptyCircles = Set((reads?.circles ?? []).filter { $0.memberBundles.isEmpty }.map { "circle:\($0.id)" })
         for (key, value) in local {
             if let stamp = SyncedContact.valueToStamp(key: key, local: value, base: base.get(key: key)) {
-                _ = try? base.set(key: key, value: stamp, ts: now, device: device)
+                let ts = SelfSyncRemoval.stamp(key: key, now: now, startedEmpty: startedEmpty || freshBase,
+                                               emptyCircleKeys: emptyCircles)
+                _ = try? base.set(key: key, value: stamp, ts: ts, device: device)
             }
         }
-        if safeToTombstone(local: local, base: base) {
-            for e in base.entries() where Self.dynamicPrefixes.contains(where: { e.key.hasPrefix($0) }) {
-                if local[e.key] == nil, SyncedContact.mayTombstone(key: e.key, base: e.value) {
-                    _ = try? base.remove(key: e.key, ts: now, device: device)
-                }
+        // A contact deleted, a circle left, a peer unblocked: say so, or a peer device re-adds them. Only
+        // what the person removed, never what this device merely doesn't hold (see SelfSyncRemoval).
+        for e in base.entries() where Self.dynamicPrefixes.contains(where: { e.key.hasPrefix($0) }) {
+            if local[e.key] == nil, SyncedContact.mayTombstone(key: e.key, base: e.value),
+               SelfSyncRemoval.intended(key: e.key, circleDeleted: { CircleDeletionStore.isDeleted($0) },
+                                        contactRemoved: { ContactsStore.shared.isContactRemoved($0) }) {
+                _ = try? base.remove(key: e.key, ts: now, device: device)
             }
         }
     }
 
-    /// Whether it's safe to emit removal tombstones for dynamic keys. NOT safe when the engine looks
-    /// freshly-empty (no circles) but the base still has circles — that's a just-reset / unready device,
-    /// and tombstoning there is precisely what wiped accounts. In that state we only ADD, never remove.
-    private func safeToTombstone(local: [String: Data], base: AccountStateHandle) -> Bool {
-        let localHasCircle = local.keys.contains { $0.hasPrefix("circle:") }
-        let baseHasCircle = base.entries().contains { $0.key.hasPrefix("circle:") }
-        return localHasCircle || !baseHasCircle
+    private func foldLocal(into base: AccountStateHandle, reads: EngineReads?) {
+        fold(currentLocal(snapshot: reads), reads: reads, into: base,
+             freshBase: !FileManager.default.fileExists(atPath: baseURL.path),
+             now: UInt64(Date().timeIntervalSince1970 * 1000), device: SelfSyncDevice.id)
     }
 
     /// Erase this device's self-sync base. Used when adopting a DIFFERENT identity (restore/link) or on

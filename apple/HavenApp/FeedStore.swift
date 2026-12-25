@@ -754,6 +754,24 @@ final class FeedStore: ObservableObject {
             let loaded: StateLoad = isDemo ? .absent : await Task.detached(priority: .userInitiated) {
                 StateVault.shared.load(stateURL)
             }.value
+            // Before anything can save over what this boot found: is the history gone while its photos
+            // and videos are still here? Then nothing unasked may delete media (MediaSweepGuard).
+            if !isDemo, loaded != .unavailable {
+                let clearedAt = MediaSweepGuard.clearedAt()
+                let missing = await Task.detached(priority: .userInitiated) { () -> Bool in
+                    var boot = MediaSweepGuard.Boot(storedMedia: MediaStore.storedFileCount(), clearedAt: clearedAt)
+                    if case .absent = loaded { boot.stateAbsent = true }
+                    if case .setAside = loaded { boot.setAsideNow = true }
+                    let dir = stateURL.deletingLastPathComponent()
+                    boot.fileNames = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+                    return MediaSweepGuard.historyMissing(boot)
+                }.value
+                if case .plaintext = loaded {} else { SelfSyncCoordinator.shared.startedEmpty = true }
+                if missing {
+                    MediaSweepGuard.hold()
+                    HavenLog.sync("configure: this device's history is missing beside stored media, unasked media cleanup is on hold")
+                }
+            }
             let stateData: Data?
             switch loaded {
             case .absent:
@@ -2479,6 +2497,8 @@ final class FeedStore: ObservableObject {
             // Persist FIRST: once the blobs are gone, the purged events must not resurrect from
             // a stale state file and re-request their (now deleted) media forever.
             self.persist()
+            // With posts missing, "nothing else names it" can't be known: the bytes stay.
+            guard !MediaSweepGuard.isHeld() else { return }
             var freed: Int64 = 0
             for ref in purged where !MediaStore.isSynthetic(ref) {
                 if MediaStore.storedStems(for: ref).isDisjoint(with: inUseFinal) {
@@ -2534,7 +2554,9 @@ final class FeedStore: ObservableObject {
     ///
     /// An hour still covers an export or a download in flight, and it is the same judgement
     /// `sweepStaleScratch` already makes about what counts as live work.
-    func cleanupUnusedMedia(grace: TimeInterval = 3600) async -> (bytes: Int64, files: Int) {
+    /// `unasked` (the weekly sweep) deletes nothing a missing post may still need: see `MediaSweepGuard`.
+    /// Asked for, it does what was asked, and ends the hold the person was warned about.
+    func cleanupUnusedMedia(grace: TimeInterval = 3600, unasked: Bool = false) async -> (bytes: Int64, files: Int) {
         guard let engine, !DemoEnv.isDemo else { return (0, 0) }
         let scheduledRefs = ScheduledStore.shared.items.flatMap(\.media)
         let pinnedStems = PinnedMediaStore.shared.inUseStems()   // device-pinned blobs are cleanup-exempt
@@ -2545,8 +2567,10 @@ final class FeedStore: ObservableObject {
             return inUse
         }
         let result = await Task.detached(priority: .utility) { () -> (Int64, Int) in
-            MediaStore.performOrphanSweep(inUse: inUse, graceSeconds: grace)
+            MediaStore.performOrphanSweep(inUse: inUse, graceSeconds: grace, unasked: unasked,
+                                          historyMissing: MediaSweepGuard.isHeld())
         }.value
+        if !unasked, MediaSweepGuard.isHeld() { MediaSweepGuard.release() }
         if result.1 > 0 {
             MediaStore.shared.clearMemoryCache()   // deleted files may still be decoded in the caches
             HavenLog.sync("media GC sweep: freed \(result.0)B across \(result.1) files")
@@ -2563,7 +2587,7 @@ final class FeedStore: ObservableObject {
         guard Date().timeIntervalSince1970 - last > 7 * 24 * 3600 else { return }
         weeklySweepInFlight = true
         Task { @MainActor in
-            _ = await self.cleanupUnusedMedia(grace: 48 * 3600)   // unasked: keep the long grace
+            _ = await self.cleanupUnusedMedia(grace: 48 * 3600, unasked: true)   // keep the long grace
             UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: key)
             self.weeklySweepInFlight = false
         }
@@ -2740,10 +2764,12 @@ final class FeedStore: ObservableObject {
         lastLimitSweepAt = nowSecs
         limitSweepInFlight = true
         let pinnedStems = PinnedMediaStore.shared.inUseStems()
+        let historyMissing = MediaSweepGuard.isHeld()
         Task { @MainActor [weak self] in
             let inUse = await engine.run { Self.mediaInUseStems($0) }
             let r = await Task.detached(priority: .utility) {
-                MediaStore.performLimitSweep(maxDays: maxDays, maxGB: maxGB, pinnedStems: pinnedStems, inUse: inUse)
+                MediaStore.performLimitSweep(maxDays: maxDays, maxGB: maxGB, pinnedStems: pinnedStems, inUse: inUse,
+                                             keepUnreferenced: historyMissing)
             }.value
             guard let self else { return }
             self.limitSweepInFlight = false

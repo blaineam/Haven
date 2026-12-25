@@ -161,6 +161,11 @@ final class NearbyTransport: NSObject {
         cachedPeers.contains { HeavyWorkPolicy.nearbyPeer($0.displayName, isAccount: account) }
     }
 
+    /// Could one of this account's devices be on the nearby link (older versions included)?
+    func mayReach(account: String) -> Bool {
+        HeavyWorkPolicy.nearbyMayReach(cachedPeers.map(\.displayName), account: account)
+    }
+
     /// While something is waiting to cross to a friend, search even though a link is already up:
     /// one of my own devices being connected must not stop a friend's phone being found.
     private var searchWhileConnected = false

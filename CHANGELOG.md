@@ -18,6 +18,22 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - Dependencies (core and desktop, both lockfiles together): iroh, iroh-relay, iroh-base, iroh-dns and the noq QUIC crates 1.5.0 to 1.6.0, `rustls` 0.23.49, `rcgen` 0.14.12, `rand` 0.10.5, `tokio-rustls-acme` 0.11.0. iroh 1.7 is held back: its QUIC engine needs `ml-kem` 0.3, and Haven's post-quantum key exchange is still on `ml-kem` 0.2. Third-party notices regenerated. No app, store or version change.
 
 ### Fixed
+- **Videos no longer take ages (or never arrive) away from the relay's own network.** One report, several causes:
+  - *Relay transfers over iroh stopped at 30 seconds whatever their size* (core, every platform). A relay without a public address is
+    reached this way by everyone outside its network, and a video goes up in 8 MB parts, so below about 2.2 Mbps no part ever finished:
+    it was thrown away at 30 s, the connection was closed and the retries backed off to minutes. A transfer now runs for as long as it is
+    moving, up to the time the relay itself allows for that size; 30 s without progress still ends it.
+  - *A direct send on a slow link cut itself off* (core). The check that a peer is still there gave each queued piece 20 s to be
+    acknowledged, so a video queued faster than the link could carry it closed its own connection. It now takes 20 s of silence.
+  - *iPhone and Mac sent a friend's video pieces to their account id*, which no current device listens on, and ignored the failure, so a
+    friend who was not in the room never got a video directly. They go to the friend's devices now, as on Android and desktop.
+  - *Direct sends from iPhone and Mac over the internet waited for the nearby (Bluetooth/Wi-Fi) link's 256 KB/s budget* even with nobody
+    nearby. They run at the speed of the link now, up to 3 MB/s.
+  - An author whose upload is stalled sends the video directly instead of telling the friend to wait for that upload, and a friend asks
+    after 60 s instead of 150 s (iPhone, Mac, Android).
+  - Measured with `Scripts/bench-slow-link.sh` on a 9 MB video (about 30 s): 1.5 Mbps to or from the relay, never finished before, 53 s
+    now; direct at 20 Mbps, 36 s before
+    (at the nearby link's pace), 5 s now; direct at 1 Mbps, broke off before, 79 s now.
 - **Android: echo on speaker in calls is fixed.** The phone's own echo canceller is weak or missing on many Android devices, so the far end heard themselves. Calls now use WebRTC's built-in software echo cancellation and noise suppression, the same canceller iOS runs. Version 2.4.1.
 - **Apple: the backup-exclusion check reads the flag from disk, not from a URL's cached copy.** `BackupPolicy.isExcluded` could answer with the value a URL had read before the flag was changed (seen once as a failed `testSetExcludedRoundTrips` in CI, run 50242729908). It now asks through a URL with no cached values.
 - **Web: scan-to-link from a page served by a relay works again.** The browser's code is made before any account has answered it, so its throwaway node is in no circle or roster, and since the 12-08 members-only DERP a relay refuses such a node: it never came online and the page showed "could not reach the relay" (the browser smoke's last step failed this way once the earlier fix let it get that far). That node now comes up on the public rendezvous relays only and the code names the one it settled on, as a page on an ordinary web site already did. The relay's members-only admission is unchanged.

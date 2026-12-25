@@ -648,6 +648,9 @@ enum MediaBackupBackoff {
         return nowMs() < due
     }
 
+    /// The last pass for `ref` reached no destination, and none has since.
+    static func isStalled(_ ref: String) -> Bool { (fails[ref] ?? 0) > 0 }
+
     /// The blob reached at least one destination (or is fully confirmed) — stop backing off.
     static func recordLanded(_ ref: String) {
         nextTry[ref] = nil

@@ -306,9 +306,10 @@ const MAX_DEVROSTER_BLOB: u64 = 256 * 1024;
 /// Bound how long ANY single blob-client op may block. Without this a relay that accepts the QUIC
 /// connection but then never replies hangs the `await` forever — so the caller's serial fan-out
 /// stalls on that one relay and never records a failure (so backoff never engages). One dead/hung
-/// relay could therefore freeze posting/polling for ALL relays. A 30s ceiling on data ops (put/get)
-/// and a faster 12s dial cap bound the hang so a bad relay fails fast, records a strike, and gets
-/// backed off — isolating it from the healthy relays.
+/// relay could therefore freeze posting/polling for ALL relays. A 30s ceiling on small ops, 30s
+/// without progress on a transfer (`with_upload_progress`, `read_while_moving`), and a faster 12s
+/// dial cap bound the hang so a bad relay fails fast, records a strike, and gets backed off —
+/// isolating it from the healthy relays.
 const OP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 const DIAL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(12);
 
@@ -321,6 +322,53 @@ where
     match tokio::time::timeout(OP_TIMEOUT, fut).await {
         Ok(r) => r,
         Err(_) => bail!("relay {what} timed out"),
+    }
+}
+/// How long a transfer may go without the far side showing any sign of receiving (PUT) or sending
+/// (GET) before it is given up as dead.
+const STALL_TIMEOUT: std::time::Duration = OP_TIMEOUT;
+/// The slowest a GET may run on average once its head start is spent (bytes per second). Low on
+/// purpose: a slow link that keeps delivering must finish. It only stops an endless trickle.
+const GET_MIN_RATE: u64 = 16 * 1024;
+
+/// The most time a GET that has received `got` bytes so far may have taken.
+fn get_deadline(got: u64) -> std::time::Duration {
+    OP_TIMEOUT + std::time::Duration::from_secs(got / GET_MIN_RATE)
+}
+
+/// Run the body half of a PUT for as long as it is getting across.
+///
+/// `OP_TIMEOUT` used to cover the whole transfer whatever its size, so an 8 MB part of a video had
+/// to average 2.2 Mbps or be thrown away at 30 s, and every retry met the same wall while the relay
+/// itself allows [`body_deadline`]. QUIC takes the whole body into its send buffer at once, so the
+/// writes say nothing about progress; the acknowledgements coming back do. No acknowledgement for
+/// `STALL_TIMEOUT` = the path is dead; otherwise the relay's own deadline for this size applies
+/// (30 s for a small blob, exactly as before).
+async fn with_upload_progress<F, T>(conn: &Connection, len: u64, fut: F) -> Result<T>
+where
+    F: std::future::Future<Output = Result<T>>,
+{
+    crate::while_acked(conn, STALL_TIMEOUT, body_deadline(len), fut)
+        .await
+        .unwrap_or_else(|| Err(anyhow!("relay put timed out")))
+}
+
+/// Read a GET reply for as long as bytes keep arriving (see [`with_upload_progress`] for why the
+/// transfer is not held to one fixed time).
+async fn read_while_moving(recv: &mut iroh::endpoint::RecvStream) -> Result<Vec<u8>> {
+    let start = tokio::time::Instant::now();
+    let mut out = Vec::new();
+    loop {
+        let left = get_deadline(out.len() as u64).saturating_sub(start.elapsed());
+        let chunk = tokio::time::timeout(left.min(STALL_TIMEOUT), recv.read_chunk(256 * 1024))
+            .await
+            .map_err(|_| anyhow!("relay get timed out"))?
+            .ah()?;
+        let Some(chunk) = chunk else { return Ok(out) };
+        if (out.len() + chunk.len()) as u64 > MAX_BLOB {
+            bail!("blob too large");
+        }
+        out.extend_from_slice(&chunk);
     }
 }
 /// Hard cap on a key length (keys are short content-addressed paths).
@@ -4174,11 +4222,15 @@ impl BlobClient {
     }
 
     async fn put_once(&self, key: &str, body: &[u8]) -> Result<()> {
-        with_timeout("put", async {
+        let (conn, mut send, mut recv) = with_timeout("put", async {
             let conn = self.conn().await?;
-            let (mut send, mut recv) = conn.open_bi().await.ah()?;
+            let (mut send, recv) = conn.open_bi().await.ah()?;
             write_header(&mut send, VERB_PUT, key).await?;
             send.write_u64(body.len() as u64).await.ah()?;
+            Ok((conn, send, recv))
+        })
+        .await?;
+        with_upload_progress(&conn, body.len() as u64, async {
             send.write_all(body).await.ah()?;
             send.finish().ah()?;
             let reply = recv.read_to_end(64).await.ah()?;
@@ -4193,13 +4245,17 @@ impl BlobClient {
 
     /// Fetch the (sealed) blob at `key`, or `None` if the relay doesn't have it.
     pub async fn get(&self, key: &str) -> Result<Option<Vec<u8>>> {
-        let out = with_timeout("get", async {
-            let conn = self.conn().await?;
-            let (mut send, mut recv) = conn.open_bi().await.ah()?;
-            write_header(&mut send, VERB_GET, key).await?;
-            send.write_u64(0).await.ah()?;
-            send.finish().ah()?;
-            let bytes = recv.read_to_end(MAX_BLOB as usize).await.ah()?;
+        let out = async {
+            let mut recv = with_timeout("get", async {
+                let conn = self.conn().await?;
+                let (mut send, recv) = conn.open_bi().await.ah()?;
+                write_header(&mut send, VERB_GET, key).await?;
+                send.write_u64(0).await.ah()?;
+                send.finish().ah()?;
+                Ok(recv)
+            })
+            .await?;
+            let bytes = read_while_moving(&mut recv).await?;
             if bytes == MISS {
                 Ok(None)
             } else if bytes == b"ERR forbidden" {
@@ -4210,7 +4266,7 @@ impl BlobClient {
             } else {
                 Ok(Some(bytes))
             }
-        })
+        }
         .await;
         if let Err(e) = &out {
             if !is_forbidden(e) {
@@ -4528,6 +4584,16 @@ mod tests {
         assert!(!media.join("old.part").exists());
         assert!(media.join("new.part").exists() && media.join("blob").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// One 8 MB part of a video at 1 Mbps takes 67 s. Both directions used to stop at 30 s.
+    #[test]
+    fn a_video_part_has_time_to_cross_a_slow_link() {
+        let part = 8u64 << 20;
+        let at_1_mbps = std::time::Duration::from_secs(part / 125_000);
+        assert!(get_deadline(part) > at_1_mbps && body_deadline(part) > at_1_mbps);
+        assert_eq!(get_deadline(0), OP_TIMEOUT, "a relay that sends nothing is still given up on at 30 s");
+        assert!(body_deadline(2048) <= OP_TIMEOUT + std::time::Duration::from_secs(1), "small blobs too");
     }
 
     #[test]

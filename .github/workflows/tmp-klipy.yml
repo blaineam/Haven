@@ -1,5 +1,5 @@
 name: tmp-klipy
-on: { push: { branches: [tmp/klipy-ci] } }
+on: { push: { branches: [tmp/klipy-android] } }
 permissions: { contents: read }
 jobs:
   android:
@@ -50,57 +50,4 @@ jobs:
       - name: Unit tests and debug APKs
         working-directory: android
         env: { KLIPY_APP_KEY: ci-compile-only }
-        run: ./gradlew testDebugUnitTest assembleDebug assembleDebugAndroidTest
-  logic:
-    runs-on: macos-26
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: { persist-credentials: false }
-      - run: brew install xcodegen; cd apple; mkdir -p Generated; [ -f Generated/haven_ffi.swift ] || echo "//" > Generated/haven_ffi.swift; xcodegen generate
-      - working-directory: apple
-        shell: bash
-        run: set -o pipefail; xcodebuild test -scheme HavenLogicTests -destination 'platform=macOS,arch=arm64' CODE_SIGNING_ALLOWED=NO 2>&1 | grep -E "error:|failed|Executed|TEST " | tail -30
-  apple:
-    runs-on: macos-26
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: { persist-credentials: false }
-      - run: best="$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"; sudo xcode-select -s "$best/Contents/Developer"; brew install xcodegen
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
-      - shell: bash
-        run: |
-          set -o pipefail
-          export RUSTUP="$(command -v rustup)"; export CARGO="$(rustup which cargo)" RUSTC="$(rustup which rustc)"
-          mkdir -p "$HOME/.cargo/bin"
-          bash apple/build-rust-xcframework.sh 2>&1 | tail -20
-          cd apple && xcodegen generate
-      - name: iPhone UI tests
-        working-directory: apple
-        shell: bash
-        run: |
-          set -o pipefail
-          UD=$(xcrun simctl list devices available -j | python3 -c 'import json,sys;d=json.load(sys.stdin)["devices"];r=sorted(k for k in d if "iOS" in k)[-1];print([x["udid"] for x in d[r] if "iPhone" in x["name"] and "Pro" in x["name"]][0])')
-          xcodebuild test -scheme Haven -destination "id=$UD" ARCHS=arm64 -derivedDataPath "$RUNNER_TEMP/dd" -resultBundlePath "$RUNNER_TEMP/ui.xcresult" CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= -only-testing:HavenUITests/KlipyUITests -only-testing:HavenUITests/FeedUITests 2>&1 | grep -E "error:|Test Case.*(passed|failed|skipped)|Executed|BUILD |TEST " | tail -60
-      - name: Pictures
-        if: always()
-        shell: bash
-        run: |
-          mkdir -p "$RUNNER_TEMP/att"; xcrun xcresulttool export attachments --path "$RUNNER_TEMP/ui.xcresult" --output-path "$RUNNER_TEMP/att" || exit 0
-          cd "$RUNNER_TEMP/att"; python3 - <<'P'
-          import json,base64,subprocess,textwrap
-          for t in json.load(open("manifest.json")):
-              for a in t["attachments"]:
-                  n=a.get("suggestedHumanReadableName","")
-                  if n.startswith("klipy-") or t.get("testIdentifier","").startswith("Klipy") and n.lower().endswith(("png","jpg")) and a.get("isAssociatedWithFailure"):
-                      subprocess.run(["sips","-Z","1100","-s","format","jpeg",a["exportedFileName"],"--out","x.jpg"],capture_output=True)
-                      print("B64",n.replace(" ","_")); print("\n".join(textwrap.wrap(base64.b64encode(open("x.jpg","rb").read()).decode(),200))); print("END")
-          P
-      - name: Mac unit tests
-        if: always()
-        working-directory: apple
-        shell: bash
-        run: |
-          set -o pipefail
-          xcodebuild test -scheme HavenMacUnitTests -destination 'platform=macOS,arch=arm64' ARCHS=arm64 -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= -only-testing:HavenMacUnitTests/CustomEmojiTests 2>&1 | grep -E "error:|Test Case.*(passed|failed|skipped)|Executed|TEST " | tail -40
+        run: ./gradlew testDebugUnitTest

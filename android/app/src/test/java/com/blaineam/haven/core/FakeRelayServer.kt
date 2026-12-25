@@ -8,6 +8,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 /**
  * An in-process stand-in for `haven-relay`'s signed-HTTP lane: GET / HEAD / PUT on `/k/<key>` and the
@@ -25,6 +26,8 @@ class FakeRelayServer {
     val getStatus = ConcurrentHashMap<String, Int>()
     /** Keys whose PUT is answered with this status (and not stored). */
     val putStatus = ConcurrentHashMap<String, Int>()
+    /** Keys whose PUT is received but not stored or answered until the latch opens (a slow upload). */
+    val putGate = ConcurrentHashMap<String, CountDownLatch>()
     /** Serve `Range: bytes=-N` as haven-relay does (206 when N is shorter than the body). False =
      *  a relay older than ranges, which sends the whole body. */
     @Volatile var honorsRange = true
@@ -37,6 +40,8 @@ class FakeRelayServer {
     fun start(): FakeRelayServer {
         server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/") { ex -> handle(ex) }
+        // One request at a time, as the default does, except while an upload is held open: the rest must get through.
+        server.setExecutor { r -> if (putGate.isEmpty()) r.run() else thread(isDaemon = true) { r.run() } }
         server.start()
         base = "http://127.0.0.1:${server.address.port}"
         return this
@@ -82,7 +87,7 @@ class FakeRelayServer {
                     out = out.copyOfRange(out.size - suffix, out.size)
                 }
             }
-            ex.requestMethod == "PUT" -> { val forced = putStatus[key]; if (forced != null) status = forced else store[key!!] = body }
+            ex.requestMethod == "PUT" -> { putGate[key]?.await(10, TimeUnit.SECONDS); val forced = putStatus[key]; if (forced != null) status = forced else store[key!!] = body }
         }
         if (ex.requestMethod == "HEAD") ex.sendResponseHeaders(status, -1)
         else if (status == 204) ex.sendResponseHeaders(204, -1)

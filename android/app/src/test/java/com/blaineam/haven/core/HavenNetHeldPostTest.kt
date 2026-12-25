@@ -13,6 +13,7 @@ import org.junit.Test
 import uniffi.haven_ffi.CircleInfoFfi
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
 
 /** A video post reaches friends only once they can play it: what HavenNet sends while it waits, what it
  *  sends on release, and what a friend who is right here is given. */
@@ -148,19 +149,14 @@ class HavenNetHeldPostTest {
     @Test fun a_reaction_wakes_nobody_until_it_is_in_the_mailbox_and_the_banner_says_where() {
         env.social.sealNotification = { _, d -> d }
         val key = HavenKeys.mailboxKey("default", envelope)
-        env.relay.putStatus[key] = 500
+        val upload = CountDownLatch(1)
+        env.relay.putGate[key] = upload
         HavenNet.react("default", "post-9", "\u2764")
-        until { env.relay.hits.any { it.method == "PUT" && it.path.contains(key.substringAfterLast('/')) } }
-        val refused = env.relay.hits.size
-        // The relay takes it on the next try (the retry timer is 5 s; the door is parked, so forgive it).
-        env.relay.putStatus.clear()
-        (NetEnv.field("httpUrlBad").get(HavenNet) as MutableMap<*, *>).clear()
-        (NetEnv.field("relayHealth").get(HavenNet) as MutableMap<*, *>).clear()
+        // The upload is under way and my own devices have been told, which is where the alert used to leave.
+        until { env.relay.hits.any { it.method == "PUT" && it.path.contains(key.substringAfterLast('/')) } && pushesTo(env.me).isNotEmpty() }
+        assertTrue("the relay does not have it yet: no alert", pushesTo(peer).isEmpty())
+        upload.countDown()
         until { pushesTo(peer).isNotEmpty() }
-        val hits = env.relay.hits.toList()
-        val stored = hits.indices.first { it >= refused && hits[it].method == "PUT" && hits[it].path.contains(key.substringAfterLast('/')) }
-        val alert = hits.indexOfFirst { it.path == "/notify" && JSONObject(String(it.body)).optString("nodeId") == peer }
-        assertTrue("the alert left after the relay took the reaction", alert > stored)
         assertTrue(landed(envelope))
         val banner = JSONObject(String(java.util.Base64.getDecoder().decode(pushesTo(peer).single().getString("ciphertext"))))
         assertEquals("react", banner.getString("k"))

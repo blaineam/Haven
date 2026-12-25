@@ -7575,6 +7575,9 @@ object HavenNet : InboundListener {
     private val mediaQueueKeys = LinkedHashSet<String>()   // in-flight/pending de-dup ("B|ref|cid" / "R|ref|cid")
     private val mediaQueueLock = Any()
     @Volatile private var mediaQueueStarted = false
+    /** Refs whose last upload pass reached no relay (Apple `MediaBackupBackoff.isStalled`): a peer
+     *  asking for one is served directly instead of being told to wait for it. */
+    private val stalledBackups: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     /** Start the single drain coroutine that processes media transfers one blob at a time. */
     private fun ensureMediaQueueDraining() {
@@ -7617,6 +7620,11 @@ object HavenNet : InboundListener {
                             // relay even if the app was killed the instant after the post was made.
                             val landed = uploadMedia(job.circleId, job.ref, job.force,
                                 deferMirrorWhenWarm = !job.priority)
+                            if (landed) stalledBackups.remove(job.ref)
+                            else {
+                                if (stalledBackups.size > 2000) stalledBackups.clear()
+                                stalledBackups.add(job.ref)
+                            }
                             if (landed) mediaBackupLanded(job.ref, job.circleId)   // peers told to wait for it
                             // Any landing may be what a held post waits for: a backfill, restart or
                             // promoted job as much as a fresh one, however long it took.
@@ -10556,6 +10564,7 @@ object HavenNet : InboundListener {
                 isHandoffTarget = own && !HistoryHandoff.shared?.handoffTargets.isNullOrEmpty(),
                 onRelay = isBackedUpRemote(ref),
                 uploadPending = hasPendingBackup(ref),
+                uploadStalled = ref in stalledBackups,
                 circleHasRelay = cid?.let { relaysFor(it).isNotEmpty() } ?: false,
                 hintsAlreadySent = relayHintCount(ref, requester),
                 requesterNearby = nearbyFriend,

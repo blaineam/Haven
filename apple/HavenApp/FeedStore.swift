@@ -10810,6 +10810,7 @@ final class FeedStore: ObservableObject {
                 isHandoffTarget: own && !HistoryHandoff.shared.handoffTargets.isEmpty,
                 onRelay: MediaBackupLedger.hasAnyRemote(ref, ownRelayHex: ownRelay),
                 uploadPending: MediaBackupQueue.shared.hasPending(ref) || self.reverifyInFlight.contains(ref),
+                uploadStalled: MediaBackupBackoff.isStalled(ref),
                 circleHasRelay: cid.map { SharedStore.hasMailbox($0) } ?? false,
                 hintsAlreadySent: self.relayHintCount(ref: ref, requester: requesterHex),
                 requesterNearby: !own && cid != nil && self.isNearbyFriend(requesterHex))
@@ -11260,7 +11261,11 @@ final class FeedStore: ObservableObject {
             // device that just joined, and without its id the only path left was the rate-limited mesh.
             var ownTargetList = myOtherDeviceTargets()
             for t in HistoryHandoff.shared.handoffTargets where !ownTargetList.contains(t) { ownTargetList.append(t) }
-            let ownTargets = ownTargetList   // immutable for the background serve loop
+            let ownTargets = DirectStreamTargets(ownTargetList)
+            // With no sibling on the nearby link, the internet copy must not wait for that link's
+            // budget: it held every piece to 256 KB/s for nobody. (Checked once: a sibling that turns
+            // up mid-stream still gets its pieces over iroh, and asks for any it lacks.)
+            let meshReaches = mesh?.mayReach(account: requesterHex) ?? false
             // BOUNDED in-flight iroh sends. This loop runs on a plain dispatch queue and cannot await,
             // so each chunk's send is a detached Task — and without a gate a 1,231-chunk video spawns
             // 1,231 of them as fast as the file reads, with no backpressure whatsoever. The link then
@@ -11275,6 +11280,8 @@ final class FeedStore: ObservableObject {
                     try? handle.close()
                     Task { @MainActor in self?.servingNow.remove(serveKey) }
                 }
+                let started = Date()
+                var sentBytes = 0
                 for index in 0..<total {
                     if let missing, !missing.contains(index) { continue }   // requester already has it
                     // A call started / Low Power Mode / hot mid-stream: stop here. The sibling holds
@@ -11293,12 +11300,37 @@ final class FeedStore: ObservableObject {
                     // the ACCOUNT-derived key, so only this user's own devices can open it however it
                     // travelled — the two lanes carry identical bytes and whichever arrives first wins
                     // at reassembly (chunks are content-addressed and idempotent).
-                    if let node, !ownTargets.isEmpty {
-                        irohGate.wait()
-                        Task.detached {
-                            defer { irohGate.signal() }
-                            for t in ownTargets { try? await node.sendToNode(nodeIdHex: t, payload: out) }
+                    var next = node == nil ? DirectStreamTargets.Next.nobody : ownTargets.next()
+                    // Only the internet can carry this: wait for the first sibling to answer (or for
+                    // every dial to give up). With the nearby link carrying it too, just go on.
+                    while !meshReaches, next == .wait {
+                        Thread.sleep(forTimeInterval: 0.1)
+                        next = ownTargets.next()
+                    }
+                    if let node, case .send(let live) = next {
+                        let first = sentBytes == 0
+                        if !first { irohGate.wait() }   // the first piece is a dial, maybe a long one
+                        for t in live where first {
+                            Task.detached { ownTargets.note(t, sent: (try? await node.sendToNode(nodeIdHex: t, payload: out)) != nil) }
                         }
+                        if !first {
+                            Task.detached {
+                                defer { irohGate.signal() }
+                                for t in live {
+                                    ownTargets.note(t, sent: (try? await node.sendToNode(nodeIdHex: t, payload: out)) != nil)
+                                }
+                            }
+                        }
+                    }
+                    sentBytes += out.count
+                    if !meshReaches {
+                        if next == .nobody {
+                            HavenLog.net("media serve ref=\(ref.prefix(12)): none of my other devices is reachable at chunk \(index)/\(total)")
+                            break
+                        }
+                        let pause = DirectStreamPace.pause(sent: sentBytes, elapsed: Date().timeIntervalSince(started))
+                        if pause > 0 { Thread.sleep(forTimeInterval: pause) }
+                        continue
                     }
                     // Wait for rate tokens — do NOT abort mid-video after one miss (photos fit the
                     // burst; multi‑MB videos did not and left partial reassemblies).
@@ -11308,7 +11340,7 @@ final class FeedStore: ObservableObject {
                     // `break` abandoned the whole transfer — including the iroh copy that was working.
                     if mesh?.broadcastWaiting(out, class: .bulk, maxWaitMs: 8_000) != true {
                         HavenLog.net("media serve ref=\(ref.prefix(12)): nearby rate-limit at chunk \(index)/\(total)")
-                        if ownTargets.isEmpty { break }
+                        if next == .nobody { break }
                     }
                     // Soft backpressure: pause if Multipeer backlog is high, but keep going.
                     if mesh?.sendBacklogHigh == true {
@@ -11326,6 +11358,15 @@ final class FeedStore: ObservableObject {
         // crawled behind sends that were never going to arrive.
         let toNearby = isNearbyFriend(requesterHex)
         if toNearby { NearbyTransport.friendStream(true) }
+        // An older Haven nearby is not recognised as this friend, so it still gets both copies. When
+        // nobody nearby can be them, the pieces go over the internet alone and do not wait for the
+        // nearby link's budget (256 KB/s, spent on whoever else is in the room).
+        let meshReaches = toNearby || (nearby?.mayReach(account: requesterHex) ?? false)
+        // A friend is addressed by ACCOUNT id and only their DEVICES answer (`DialOrder`), as in
+        // `sendIroh`. These pieces used to go to the account id itself, where a current Haven does not
+        // listen, with the failure ignored: a friend who was not in the room never got one.
+        let cachedIds = deviceIdsCache[requesterHex.lowercased()]
+        let hints = deviceHints(for: requesterHex)
         QaMediaStats.bump("served_direct_friend")
         Task.detached(priority: .utility) { [weak self] in
             defer {
@@ -11340,6 +11381,19 @@ final class FeedStore: ObservableObject {
             let irohWindow = 4
             var irohInFlight: [Task<Void, Never>] = []
             var complete = true
+            var targets = DirectStreamTargets([])
+            if !toNearby, node != nil {
+                var ids = cachedIds ?? []
+                if cachedIds == nil {
+                    ids = await engine.run { $0.deviceNodeIdsFor(accountHex: requesterHex) }
+                    let learned = ids
+                    await MainActor.run { [weak self] in self?.adoptDeviceIds([requesterHex.lowercased(): learned]) }
+                }
+                targets = DirectStreamTargets(DialOrder.targets(account: requesterHex, resolved: ids, hints: hints))
+            }
+            let friendDevices = targets
+            let started = Date()
+            var sentBytes = 0
             for index in 0..<total {
                 if let missing, !missing.contains(index) { continue }   // requester already has it
                 // Friend serving is the first thing the heavy-I/O gate drops (a call, Low Power
@@ -11362,19 +11416,48 @@ final class FeedStore: ObservableObject {
                     break
                 }
                 let out = Data([5]) + Self.chunkFrame(refData: refData, index: index, total: total, sealed: sealed)
-                // Same wait-for-tokens path as own-device serve — friend videos must not abort early.
-                let sent = mesh?.broadcastWaiting(out, class: .bulk, maxWaitMs: 8_000,
-                                                  toAccount: toNearby ? requesterHex : nil) ?? false
-                if !sent {
-                    HavenLog.net("media serve ref=\(ref.prefix(12)) → \(requesterHex.prefix(8)): rate-limit give-up at chunk \(index)/\(total)")
+                var next = toNearby || node == nil ? DirectStreamTargets.Next.nobody : friendDevices.next()
+                while !meshReaches, next == .wait {
+                    try? await Task.sleep(nanoseconds: 100_000_000)
+                    next = friendDevices.next()
+                }
+                if meshReaches {
+                    // Same wait-for-tokens path as own-device serve — friend videos must not abort early.
+                    let sent = mesh?.broadcastWaiting(out, class: .bulk, maxWaitMs: 8_000,
+                                                      toAccount: toNearby ? requesterHex : nil) ?? false
+                    if !sent, next == .nobody {
+                        HavenLog.net("media serve ref=\(ref.prefix(12)) → \(requesterHex.prefix(8)): rate-limit give-up at chunk \(index)/\(total)")
+                        complete = false
+                        break
+                    }
+                } else if next == .nobody {
+                    HavenLog.net("media serve ref=\(ref.prefix(12)) → \(requesterHex.prefix(8)): no device of theirs is reachable at chunk \(index)/\(total)")
                     complete = false
                     break
                 }
-                QaMediaStats.bump("served_direct_friend_bytes", chunk.count)
-                if let node, !toNearby {
-                    if irohInFlight.count >= irohWindow { await irohInFlight.removeFirst().value }
-                    irohInFlight.append(Task.detached { try? await node.sendToNode(nodeIdHex: requesterHex, payload: out) })
+                if let node, case .send(let live) = next {
+                    let send = Task.detached {
+                        await withTaskGroup(of: Void.self) { group in
+                            for t in live {
+                                group.addTask {
+                                    friendDevices.note(t, sent: (try? await node.sendToNode(nodeIdHex: t, payload: out)) != nil)
+                                }
+                            }
+                        }
+                    }
+                    // The first piece dials every device they have, and one that is asleep takes 30 s
+                    // to fail: it must not fill the window of the one that asked.
+                    if sentBytes > 0 {
+                        if irohInFlight.count >= irohWindow { await irohInFlight.removeFirst().value }
+                        irohInFlight.append(send)
+                    }
                 }
+                sentBytes += out.count
+                if !meshReaches {
+                    let pause = DirectStreamPace.pause(sent: sentBytes, elapsed: Date().timeIntervalSince(started))
+                    if pause > 0 { try? await Task.sleep(nanoseconds: UInt64(pause * 1_000_000_000)) }
+                }
+                QaMediaStats.bump("served_direct_friend_bytes", chunk.count)
             }
             for t in irohInFlight { await t.value }
             if let finished {

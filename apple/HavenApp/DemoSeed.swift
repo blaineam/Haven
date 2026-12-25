@@ -120,7 +120,11 @@ enum DemoSeeder {
         #if DEBUG
         if KlipyFixture.seeds, let gif = KlipyLink.parse(KlipyFixture.link(0)).map(KlipyFixture.gif) {
             _ = await feed.addCustomEmoji(circleId: "default", name: "charm", imageData: gif, autoFit: false)
-            let token = CustomEmojiStore.shared.circleSet("default").first { $0.name == "charm" }?.token
+            var token: String?
+            for _ in 0..<50 where token == nil {   // the set is re-read from the engine a moment later
+                token = CustomEmojiStore.shared.circleSet("default").first { $0.name == "charm" }?.token
+                if token == nil { try? await Task.sleep(for: .milliseconds(100)) }
+            }
             for e in [KlipyFixture.undrawable, ":gone#00000000:", token].compactMap({ $0 }) { for _ in 0..<5 { EmojiStore.shared.record(e) } }
         }
         #endif
@@ -230,8 +234,8 @@ enum DemoSeedEngine {
         react(main, valid: valid, targets: p5, emoji: "🤤", by: [0, 2])
         #if DEBUG
         if KlipyFixture.seeds {
-            _ = friendPost(main, valid: valid, by: 0, body: KlipyFixture.link(3), at: mins(3))
-            let mine = myPost(main, body: KlipyFixture.link(1), media: [], at: mins(2))
+            _ = friendPost(main, valid: valid, by: 0, body: KlipyFixture.link(3), at: mins(7))
+            let mine = myPost(main, body: KlipyFixture.link(1), media: [], at: mins(6))
             react(main, valid: valid, targets: mine, emoji: KlipyFixture.undrawable, by: [1])
             comment(main, valid: valid, target: mine, by: 2, body: KlipyFixture.link(5), at: mins(1))
         }

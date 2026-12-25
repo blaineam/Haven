@@ -92,6 +92,10 @@ object EmojiCatalog {
         return if (!recent && !sequences) true else shown.getOrPut(s) { paint.hasGlyph(s) }
     }
 
+    /** [s] for a line of text: an emoji this device cannot draw is its name. */
+    fun words(s: String): String = if (canShow(s)) s
+        else EmojiData.groups.firstNotNullOfOrNull { (_, e) -> e.firstOrNull { it.size > 2 && (it[0] == s || it.indexOf(s) > 2) }?.get(1) } ?: "◌"
+
     /** Fold the raw generated data into pickable groups, keeping only what [canDraw] allows. */
     fun build(
         data: List<Pair<String, List<List<String>>>>,

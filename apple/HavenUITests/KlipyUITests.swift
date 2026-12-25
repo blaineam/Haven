@@ -97,7 +97,9 @@ final class KlipyUITests: HavenUITestCase {
             if keep { element(app, "composeSend").tap() } else { remove.tap() }
             XCTAssertTrue(wait(remove, until: "exists == false", timeout: 10))
         }
-        XCTAssertTrue(element(app, "klipy.gif").waitForExistence(timeout: 20), "Post posts the GIF")
+        let posted = element(app, "klipy.gif").waitForExistence(timeout: 20)
+        shoot(app, "klipy-posted")
+        XCTAssertTrue(posted, "Post posts the GIF")
     }
 
     private func shoot(_ app: XCUIApplication, _ name: String) {
@@ -128,7 +130,7 @@ final class KlipyUITests: HavenUITestCase {
         XCTAssertTrue(scroll(app, to: play, max: 14)); play.tap()
         let auto = app.buttons["Automatically"].firstMatch
         XCTAssertTrue(auto.waitForExistence(timeout: 10)); auto.tap()
-        button(app, labeled: "Done").tap()
+        if button(app, labeled: "Done").exists { button(app, labeled: "Done").tap() }
         app.tabBars.buttons["Messages"].firstMatch.exists ? app.tabBars.buttons["Messages"].firstMatch.tap() : app.buttons["Messages"].firstMatch.tap()
         text(app, containing: "Theo").tap()
         XCTAssertTrue(element(app, "klipy.gif").waitForExistence(timeout: 20), "the GIFs already there load by themselves")

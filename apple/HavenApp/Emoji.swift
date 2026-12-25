@@ -56,10 +56,15 @@ enum EmojiCatalog {
     /// Every glyph in a group outside the free set (composer-side gate input only).
     static let lockedGlyphs: Set<String> = Set(groups.filter { !PlusTier.freeEmojiGroups.contains($0.name) }.flatMap { $0.items.map(\.glyph) })
 
-    private static let shown: Set<String> = Set(groups.flatMap { $0.items.flatMap { [$0.glyph] + $0.variants } })
+    /// Whether this device can draw an emoji it was given (a friend's reaction, one you used on another system). Only
+    /// the blocks still being filled are asked about; everything older every supported system draws.
+    static func canShow(_ s: String) -> Bool {
+        let recent = s.unicodeScalars.contains { (0x1FA70...0x1FAFF).contains($0.value) || (0x1F6D5...0x1F6DF).contains($0.value) || (0x1F900...0x1F9FF).contains($0.value) }
+        return !recent || EmojiDrawProbe.canDraw(s)
+    }
 
-    /// Whether this device can draw an emoji it was given (a friend's reaction, one you used on another system).
-    static func canShow(_ s: String) -> Bool { shown.contains(s) || EmojiDrawProbe.canDraw(s) }
+    /// `s` for a line of text: an emoji this device cannot draw is its name.
+    static func words(_ s: String) -> String { canShow(s) ? s : (name(of: s) ?? "◌") }
 
     /// The name of an emoji, also of one this device cannot draw yet.
     static func name(of s: String) -> String? {

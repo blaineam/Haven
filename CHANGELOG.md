@@ -27,6 +27,7 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 ### Fixed
 - **"Frequently used" and the one-tap reactions showed a custom emoji as its code** (`:name#1b87c20b:`) on iPhone, iPad, Mac and desktop. They
   draw its picture, in a cell the size of every other. One whose picture is not on the device, or that the circle does not have, is left out.
+- **Android: the activity list named a custom emoji reaction by its code.** It shows `:name:`, as the notification does.
 - **Emoji the device cannot draw showed as boxed question marks** on iPhone, iPad and Mac. The check asked only whether the font had a glyph,
   and the box is one. It now compares with what the device draws for a code point nothing is assigned to, so newer emoji appear by
   themselves after a system update. A friend's reaction with one shows a quiet dashed stand-in, on every platform.

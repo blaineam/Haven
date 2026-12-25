@@ -1334,9 +1334,9 @@ button.media-mark { cursor: pointer; }
 .emoji-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; }
 .menu .emoji-cell { font-size: 20px; padding: 4px 0; justify-content: center; }
 /* Every reaction cell is the same size whatever is in it: a glyph, a picture, or a picture not here yet. */
-.menu .emoji-cell.custom { height: 36px; min-width: 0; overflow: hidden; }
+.menu .emoji-cell:not(.gif) { height: 38px; padding: 0; min-width: 0; overflow: hidden; }
 .menu .emoji-cell.custom .cemoji { max-width: 100%; }
-.emoji-cell .cemoji:not([src]), .quick .cemoji:not([src]), .emoji-cell .cemoji-slot, .quick .cemoji-slot { display: inline-block; width: 20px; height: 20px; font-size: 0; border: 1px dashed var(--line-strong); border-radius: 50%; }
+.emoji-cell .cemoji:not([src]), .quick .cemoji:not([src]), .emoji-cell .cemoji-slot, .quick .cemoji-slot { box-sizing: border-box; content: url("data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"); display: inline-block; width: 20px; height: 20px; font-size: 0; border: 1px dashed var(--line-strong); border-radius: 50%; }
 /* An emoji only a newer system can draw. */
 .emoji-undrawable { display: inline-block; width: 1em; height: 1em; box-sizing: border-box; border: 1.5px dashed var(--muted); border-radius: 50%; vertical-align: -0.12em; }
 .emoji-variants { grid-column: 1 / -1; display: flex; gap: 2px; padding: 4px; border-radius: 10px; }
@@ -1365,6 +1365,7 @@ button.media-mark { cursor: pointer; }
 .klipy-card { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 12px; overflow: hidden;
   border: 1px dashed var(--line-strong); background: var(--panel2); color: var(--text); text-align: center; font: inherit; cursor: pointer; }
 .klipy-card > svg { width: 22px; height: 22px; flex: none; color: var(--muted); }
+.klipy-card.wide > svg { display: none; }
 .klipy-card:hover { border-style: solid; }
 .klipy-card .klipy-label { font-weight: 600; font-size: 13px; line-height: 1.25; }
 .klipy-card .klipy-tap { font-size: 11px; line-height: 1.25; color: var(--muted); }

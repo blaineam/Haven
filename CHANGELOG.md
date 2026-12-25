@@ -28,8 +28,9 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - **iPhone, iPad and Mac: installing an older version no longer costs the posts, and lost posts are reloaded without asking.**
   - The history is kept under a second name that older versions don't touch (a clone: no extra writing, and no space while the two match). When
     the main file was overwritten or is gone, the next launch goes on from the second one. It is held to the same checks as the main file.
-  - A launch that finds the history missing takes in what an unfinished save left on the device, then reads every circle's relays and asks
-    the account's other devices, until each relay has answered. It only downloads and merges.
+  - A launch that finds the history missing takes in what an unfinished save left on the device, asks the account's other devices, and
+    then reads every circle's relays: DMs first, the default circle last, a few thousand entries per launch, and not on a hot phone, in Low
+    Power Mode or during a call. It only downloads and merges.
   - Deleting the app and installing it again kept the account but no relay address, so there was nowhere to ask. The addresses' public ids now
     stay in the Keychain beside the account, on this device only; a factory reset removes them.
 - **iPhone, iPad and Mac: a device that lost its history no longer tells the account's other devices that its circles were removed.** It held

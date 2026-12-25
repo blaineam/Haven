@@ -1,0 +1,31 @@
+name: tmp-emoji
+on: { push: { branches: [tmp/emoji-ci] } }
+permissions: { contents: read }
+jobs:
+  sim:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - run: ls -d /Applications/Xcode*.app; best="$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"; sudo xcode-select -s "$best/Contents/Developer"; xcrun simctl list runtimes; brew install xcodegen
+      - working-directory: h
+        shell: bash
+        run: |
+          set -o pipefail
+          xcodegen generate
+          xcodebuild -scheme Harness -destination 'generic/platform=iOS Simulator' ARCHS=arm64 -derivedDataPath dd build 2>&1 | grep -E "error:|BUILD " | sort -u
+          APP=$(find dd/Build/Products -name Harness.app | head -1)
+          UD=$(xcrun simctl list devices available -j | python3 -c 'import json,sys;d=json.load(sys.stdin)["devices"];r=sorted(k for k in d if "iOS" in k)[-1];print([x["udid"] for x in d[r] if "iPhone" in x["name"]][0]);print(r,file=sys.stderr)')
+          xcrun simctl boot $UD; xcrun simctl bootstatus $UD -b >/dev/null
+          xcrun simctl install $UD $APP
+          mkdir -p out
+          xcrun simctl io $UD recordVideo --codec h264 -f out/run.mp4 & V=$!
+          sleep 3
+          xcrun simctl launch --console-pty $UD test.harness.Harness > out/log.txt 2>&1 & 
+          for i in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 0.7; xcrun simctl io $UD screenshot out/s$i.png >/dev/null 2>&1; done
+          sleep 6; kill -INT $V; wait $V || true
+          grep QA out/log.txt | head -40
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with: { name: out, path: h/out }

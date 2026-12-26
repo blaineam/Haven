@@ -1,0 +1,27 @@
+name: tmp-no-data-loss-ios
+on: { push: { branches: [tmp/no-data-loss-ios] } }
+permissions: { contents: read }
+env: { CARGO_PROFILE_RELEASE_LTO: "off", CARGO_PROFILE_RELEASE_OPT_LEVEL: "0", CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16" }
+jobs:
+  app:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - run: best="$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"; sudo xcode-select -s "$best/Contents/Developer"; Scripts/install-xcodegen.sh | tail -1 >> "$GITHUB_PATH"
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with: { toolchain: 1.100.1 }
+      - shell: bash
+        run: |
+          set -o pipefail
+          export RUSTUP="$(command -v rustup)"; export CARGO="$(rustup which cargo)" RUSTC="$(rustup which rustc)"
+          bash apple/build-rust-xcframework.sh 2>&1 | tail -20
+      - working-directory: apple
+        run: xcodegen generate
+      - name: iPhone app + extension
+        working-directory: apple
+        shell: bash
+        run: |
+          set -o pipefail
+          xcodebuild -scheme Haven -configuration Debug -destination 'generic/platform=iOS Simulator' ARCHS=arm64 -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error:|BUILD |(FeedStore|StateAtRest|LostHistory|LostHistoryPlan|Networking).swift.*warning" | sort -u | head -40

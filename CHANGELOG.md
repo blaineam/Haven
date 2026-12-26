@@ -32,6 +32,12 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 ### Fixed
 - **"Frequently used" and the one-tap reactions showed a custom emoji as its code** (`:name#1b87c20b:`) on iPhone, iPad, Mac and desktop. They
   draw its picture, in a cell the size of every other. One whose picture is not on the device, or that the circle does not have, is left out.
+- **A single picture, video or GIF in a message could show as a story, or vanish behind "Story no longer available"** (iPhone, iPad, Mac,
+  desktop; the first half also on Android). To cope with story replies from before 1.4.5, which carried only the story's picture, a message with
+  one picture was taken for a reply to whatever story the friend had up, and a day later for a reply to a story that had ended. Replies have
+  carried the story's link since August, so only messages from before 2026-09-12 are still matched by time, and none are guessed by shape or age.
+  Pictures hidden this way come back.
+- **iPhone, iPad, Mac: a GIF in a message shows whole**, in its own shape, with its play button on it, instead of cropped to a tall box.
 - **Desktop: text typed as a secret message went out in the open when a GIF from My GIFs was sent with it.** It goes out as a secret. Picking a
   GIF while a message is being edited no longer sends the edit as a new message.
 - **Android: the activity list named a custom emoji reaction by its code.** It shows `:name:`, as the notification does.

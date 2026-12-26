@@ -265,6 +265,10 @@ object DeepLink {
         )
     }
 
+    /** 2026-09-12, a month after 1.4.5: every version since then puts the story's link in the reply and attaches
+     *  nothing, so a picture, video or GIF in a later message is never taken for a story. */
+    const val LAST_LEGACY_STORY_REPLY_MS = 1_789_171_200_000L
+
     data class LiveStory(
         val authorShort: String,
         val isMe: Boolean,
@@ -298,7 +302,7 @@ object DeepLink {
                 !LocalMedia.isAudio(it) && !LocalMedia.isFile(it) && !it.startsWith("geo:")
             }
         } catch (_: Throwable) { visual }
-        if (display.size != 1) return null
+        if (display.size != 1 || replyAtMs >= LAST_LEGACY_STORY_REPLY_MS) return null
 
         val dayMs = 24L * 60 * 60 * 1000
         val lookingForMine = !messageIsMe

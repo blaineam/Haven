@@ -5,10 +5,11 @@ import ImageIO
 import UniformTypeIdentifiers
 #endif
 
-// Klipy GIFs (docs/KLIPY-GIFS.md). Opt-in: a Klipy GIF is a plain link in message text, and nothing contacts
-// Klipy until the person accepts a one-time consent. From then on a GIF loads as it comes on screen while
-// Settings ▸ Motion ▸ Play GIFs is automatic, and otherwise when it is tapped. Haven never relays,
-// proxies, caches or stores Klipy media (Klipy's integration rules forbid re-hosting): bytes live in memory only.
+// Klipy GIFs (docs/KLIPY-GIFS.md). Opt-in: nothing contacts Klipy until the person accepts a one-time consent. A GIF
+// picked in the search is loaded once, on this device, and attached like any other GIF: encrypted, and whoever gets
+// it never contacts Klipy. Haven used to send a link instead; one in a conversation is still a card that loads as it
+// comes on screen while Settings ▸ Motion ▸ Play GIFs is automatic, and otherwise when it is tapped. No request goes
+// through a server of ours, and apart from the attachment nothing from Klipy is written to disk.
 
 // MARK: - Consent + settings (this device only)
 
@@ -30,7 +31,7 @@ final class KlipyStore: ObservableObject {
         return k
     }
     var canSearch: Bool { Self.appKey != nil }
-    static let consentBody: LocalizedStringKey = "Klipy GIFs load from Klipy, not through Haven, as they come on screen (or when you tap them, if Play GIFs in Settings is not on Automatically). Klipy can see your IP address and which GIFs you search for and view. Haven keeps no record of this. You can turn this off any time in Settings."
+    static let consentBody: LocalizedStringKey = "Klipy GIF search and the GIFs it shows load from Klipy, not through Haven. Klipy can see your IP address and which GIFs you search for and view. A GIF you pick is sent as the GIF itself, so nobody you send it to contacts Klipy. GIFs that were sent as Klipy links load from Klipy as they come on screen, or when you tap them if Play GIFs in Settings is not on Automatically. Haven keeps no record of this. You can turn this off any time in Settings."
 
     private init() {
         #if DEBUG
@@ -71,7 +72,7 @@ struct KlipySection: View {
                 .accessibilityIdentifier("settings.klipy")
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Search and load GIFs from Klipy. Klipy sees your IP address and what you search for and view; Haven does not. GIFs load as they come on screen when Play GIFs is set to Automatically, and otherwise when you tap them.")
+                Text("Search Klipy for GIFs, and load GIFs that were sent as Klipy links. Klipy sees your IP address and what you search for and view; Haven does not. A GIF you pick is sent as the GIF itself. Links load as they come on screen when Play GIFs is set to Automatically, and otherwise when you tap them.")
                 // The switch only allows Klipy; say where the GIFs themselves are.
                 if klipy.accepted, klipy.canSearch {
                     Text("To send one, open the attach menu in a post, reply or message and choose GIF search (Klipy).")
@@ -153,8 +154,8 @@ enum KlipyFixture {
     static func page() -> KlipyResponse.Page {
         let items = widths.enumerated().compactMap { i, w -> KlipyItem? in
             guard let url = URL(string: "https://static.klipy.com/ii/qa/fixture\(i).gif"),
-                  let send = KlipyLink.message(url: url.absoluteString, width: w, height: 120) else { return nil }
-            return KlipyItem(id: "fixture\(i)", title: "Fixture \(i)", thumb: url, send: send)
+                  let source = KlipyLink.message(url: url.absoluteString, width: w, height: 120).flatMap(KlipyLink.parse) else { return nil }
+            return KlipyItem(id: "fixture\(i)", title: "Fixture \(i)", thumb: url, sources: [source])
         }
         return KlipyResponse.Page(items: items, hasNext: false)
     }
@@ -335,7 +336,11 @@ final class KlipySearchModel: ObservableObject {
 }
 
 struct KlipyPicker: View {
+    /// Receives the media ref of the picked GIF, already attached.
     let onPick: (String) -> Void
+    @State private var picking: String?          // the result being loaded and attached
+    @State private var pickTask: Task<Void, Never>?
+    @State private var pickError: String?
     @ObservedObject private var klipy = KlipyStore.shared
     @StateObject private var model = KlipySearchModel()
     @Environment(\.dismiss) private var dismiss
@@ -351,6 +356,30 @@ struct KlipyPicker: View {
         #if os(macOS)
         .frame(minWidth: 460, minHeight: 520)
         #endif
+        .onDisappear { pickTask?.cancel() }
+        .alert("Can't attach that", isPresented: Binding(get: { pickError != nil }, set: { if !$0 { pickError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(pickError ?? "") }
+    }
+
+    private func pick(_ item: KlipyItem) {
+        guard picking == nil else { return }
+        picking = item.id
+        pickTask = Task { @MainActor in
+            defer { picking = nil }
+            do {
+                let ref = try await item.attached(load: { try await KlipyNet.gif($0) }) { data in
+                    switch await AnimatedAttachment.ingest(data) {
+                    case .success(let r): return .success(r.ref)
+                    case .failure(.tooLarge): return .failure(.tooLarge)
+                    case .failure: return .failure(.notLoaded)
+                    }
+                }
+                onPick(ref); dismiss()
+            } catch let f as KlipyItem.AttachFailure {
+                pickError = f == .tooLarge ? AnimatedAttachment.message(.tooLarge(limit: EmojiLimits.attachmentBytes)) : String(localized: "Couldn’t load this GIF")
+            } catch {}   // the sheet was closed meanwhile
+        }
     }
 
     private var consent: some View {
@@ -374,7 +403,11 @@ struct KlipyPicker: View {
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 6)], spacing: 6) {
                     ForEach(model.items) { item in
-                        Button { onPick(item.send); dismiss() } label: { KlipyThumb(url: item.thumb) }
+                        Button { pick(item) } label: {
+                            KlipyThumb(url: item.thumb).overlay {
+                                if picking == item.id { ZStack { Color.black.opacity(0.45); ProgressView().tint(.white) }.clipShape(RoundedRectangle(cornerRadius: 8)) }
+                            }
+                        }
                             .buttonStyle(.plain).accessibilityLabel(Text(item.title)).accessibilityIdentifier("klipy.result")
                             .onAppear { model.more(after: item) }
                     }
@@ -415,25 +448,8 @@ struct KlipyThumb: View {
     }
 }
 
-/// The picked GIF waiting above the post composer: what will be posted, and a way to take it back.
-struct KlipyStagedGif: View {
-    let message: String
-    let onRemove: () -> Void
-    var body: some View {
-        HStack(spacing: 10) {
-            if let link = KlipyLink.parse(message) { KlipyThumb(url: link.url).frame(width: 120) }
-            Text("GIF from Klipy").font(.caption).foregroundStyle(.secondary)
-            Spacer(minLength: 0)
-            Button(action: onRemove) { Image(systemName: "xmark.circle.fill").font(.title3).foregroundStyle(.secondary) }
-                .buttonStyle(.plain).accessibilityLabel("Remove").accessibilityIdentifier("klipy.unstage")
-        }
-        .padding(.horizontal, 4)
-        .accessibilityElement(children: .contain).accessibilityIdentifier("klipy.staged")
-    }
-}
-
 extension View {
-    /// Hosts the Klipy search sheet; `onPick` receives the message text to send.
+    /// Hosts the Klipy search sheet; `onPick` receives the picked GIF as an attached media ref.
     func klipyPicker(isPresented: Binding<Bool>, onPick: @escaping (String) -> Void) -> some View {
         sheet(isPresented: isPresented) { KlipyPicker(onPick: onPick) }
     }

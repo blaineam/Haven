@@ -87,16 +87,6 @@ object KlipyLink {
     /** True for a bare media URL that may be fetched (a card's url or a search result), never anything else. */
     fun isFetchable(url: String): Boolean = parse(url)?.let { it.url == url } == true
 
-    /** The message text for a picked GIF: its url plus the `#w=&h=` fragment, or null if the url is not a Klipy link. */
-    fun messageText(url: String, width: Int?, height: Int?): String? {
-        val link = parse(url) ?: return null
-        if (url.contains('#') || link.url != url.trim { it <= ' ' }) return null
-        val w = width?.takeIf { it in MIN_DIMENSION..MAX_DIMENSION }
-        val h = height?.takeIf { it in MIN_DIMENSION..MAX_DIMENSION }
-        val out = if (w != null && h != null) "${link.url}#w=$w&h=$h" else link.url
-        return out.takeIf { parse(it) != null }
-    }
-
     // ── API shape ──
 
     /** Search (non-blank [query]) or trending (blank) request URL. Sends no customer id, locale or share trigger. */
@@ -111,12 +101,27 @@ object KlipyLink {
         return "https://$API_HOST$path?$params"
     }
 
-    /** One search result: [sendText] is the whole message text to send, [previewUrl] a small still-capable image. */
-    data class Item(val id: String, val sendText: String, val previewUrl: String, val width: Int?, val height: Int?)
+    /** One search result: [sources] are the files to attach from, best first (never empty), [previewUrl] a small still-capable image. */
+    data class Item(val id: String, val sources: List<String>, val previewUrl: String, val width: Int?, val height: Int?)
     data class Page(val items: List<Item>, val hasNext: Boolean, val currentPage: Int)
 
     private val SEND_ORDER = listOf("md" to "gif", "md" to "webp", "sm" to "gif", "sm" to "webp")
     private val PREVIEW_ORDER = listOf("sm" to "gif", "xs" to "gif", "sm" to "webp", "xs" to "webp", "md" to "gif", "md" to "webp")
+
+    /**
+     * The picked GIF as an attachment: the first of [sources] that loads and that [stage] accepts, best size first,
+     * each asked for once. A refusal is told to the person; the GIF is never sent as a link instead.
+     */
+    fun attach(sources: List<String>, load: (String) -> ByteArray?, stage: (ByteArray) -> Ingest): Ingest {
+        var why = Reject.FAILED
+        for (url in sources) {
+            when (val r = stage(load(url) ?: continue)) {
+                is Ingest.Ok -> return r
+                is Ingest.Refused -> if (r.why == Reject.TOO_BIG || r.why == Reject.TOO_LARGE_DIMENSIONS) why = Reject.TOO_BIG
+            }
+        }
+        return Ingest.Refused(why)
+    }
 
     private fun pick(file: JSONObject, order: List<Pair<String, String>>): Triple<String, Int?, Int?>? {
         for ((size, fmt) in order) {
@@ -142,10 +147,10 @@ object KlipyLink {
                 val items = ArrayList<Item>()
                 for (i in 0 until arr.length()) {
                     val file = arr.optJSONObject(i)?.optJSONObject("file") ?: continue
-                    val send = pick(file, SEND_ORDER) ?: continue
-                    val text = messageText(send.first, send.second, send.third) ?: continue
-                    val preview = pick(file, PREVIEW_ORDER)?.first ?: send.first
-                    items += Item(arr.getJSONObject(i).optString("id", text), text, preview, send.second, send.third)
+                    val sources = SEND_ORDER.mapNotNull { pick(file, listOf(it)) }
+                    val best = sources.firstOrNull() ?: continue
+                    val preview = pick(file, PREVIEW_ORDER)?.first ?: best.first
+                    items += Item(arr.getJSONObject(i).optString("id", best.first), sources.map { it.first }, preview, best.second, best.third)
                 }
                 Page(items, data.optBoolean("has_next", false), data.optInt("current_page", 1))
             }

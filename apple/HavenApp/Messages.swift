@@ -1020,6 +1020,7 @@ struct DMThreadView: View {
                                     }
                                     .buttonStyle(.plain)
                                     .padding(2)
+                                    .accessibilityIdentifier("composer.removeAttachment")
                                 }
                             }
                         }
@@ -1101,7 +1102,7 @@ struct DMThreadView: View {
             }.macSheetFrame()
         }
         // A pick is the whole message, sent at once as on Android and desktop; a half-typed message stays in the box.
-        .klipyPicker(isPresented: $showKlipy) { store.sendMessage(to: circleId, $0, media: [], music: nil, retentionSecs: disappearSecs) }
+        .klipyPicker(isPresented: $showKlipy) { attachedMedia.append($0) }
         .sheet(isPresented: $showSongs) {
             SongPicker(onPick: { t in attachedTrack = t },
                        suggestFor: (media: attachedMedia, caption: text)).macSheetFrame()

@@ -19,15 +19,15 @@ import java.net.URL
  * never sent in a frame or to a relay, and never part of a backup. [decision]: null = never asked,
  * true = on, false = off (Settings switch, or "Not now").
  *
- * NOTHING STORED. Responses and media go through [get], which disables every cache, and nothing is written to
- * disk; Klipy's rules forbid caching or re-hosting its media. The GIFs of the last few cards stay in memory
- * ([held]) so that scrolling back does not ask Klipy for the same one again; turning the switch off drops them.
+ * ATTACHED, NOT LINKED. A GIF picked in the search is loaded once, here, and stored like any other attached GIF
+ * ([attach]): encrypted, and whoever gets it never contacts Klipy. Haven used to send a link instead; those in a
+ * conversation are still cards. Apart from the attachment nothing from Klipy is kept: responses and media go through
+ * [get], which disables every cache, and live in memory for as long as something on screen shows them.
  */
 object KlipyGifs {
     private const val PREFS = "klipy_gifs"
     private const val KEY_ON = "on"
-    private const val MAX_MEDIA_BYTES = 12 * 1024 * 1024
-    private const val MAX_HELD_BYTES = 24 * 1024 * 1024
+    private const val MAX_MEDIA_BYTES = 16 * 1024 * 1024   // the attachment limit (EmojiCaps.GIF_COMMENT_BYTES)
     private const val MAX_JSON_BYTES = 2 * 1024 * 1024
 
     private var prefs: android.content.SharedPreferences? = null
@@ -51,7 +51,6 @@ object KlipyGifs {
 
     fun setOn(value: Boolean) {
         state = value
-        if (!value) held.evictAll()
         prefs?.edit()?.putBoolean(KEY_ON, value)?.apply()
     }
 
@@ -81,18 +80,12 @@ object KlipyGifs {
         } catch (_: Exception) { null } finally { conn?.disconnect() }
     }
 
-    private val held = object : android.util.LruCache<String, ByteArray>(MAX_HELD_BYTES) {
-        override fun sizeOf(key: String, value: ByteArray) = value.size
-    }
-
     /** GIF/WebP bytes from an allowlisted Klipy media url, in memory only. Call off main, and only once consent is on. */
-    fun fetchMedia(url: String): ByteArray? {
-        if (!isOn || !KlipyLink.isFetchable(url)) return null
-        held.get(url)?.let { return it }
-        val b = get(url, MAX_MEDIA_BYTES) ?: return null
-        if (isOn) held.put(url, b)
-        return b
-    }
+    fun fetchMedia(url: String): ByteArray? = if (isOn && KlipyLink.isFetchable(url)) get(url, MAX_MEDIA_BYTES) else null
+
+    /** The picked GIF, stored for [circleId] as an attachment. Call off main. */
+    fun attach(circleId: String, item: KlipyLink.Item): Ingest =
+        KlipyLink.attach(item.sources, ::fetchMedia) { EmojiLibrary.stageForAttachment(circleId, it) }
 
     /** Cards load by themselves: accepted, and GIFs play automatically (Reduce Motion and the savers say no). */
     val loadsItself: Boolean get() = isOn && MotionPrefs.effective() == MotionSetting.AUTO

@@ -10,7 +10,12 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 ## Unreleased
 
 ### Changed
-- **Klipy GIFs load by themselves, on every platform.** Once a device has accepted Klipy, a GIF follows Settings > Motion > Play GIFs: on
+- **A GIF picked in the Klipy search is attached as the GIF itself, not sent as a link** (iPhone, iPad, Mac, Android, desktop). The sender's device
+  loads it once from Klipy and attaches it as it does a pasted GIF or one from My GIFs: encrypted, removable before sending, together with what
+  was typed. Whoever gets it never contacts Klipy. If the file will not load or is over the 16 MB limit the next smaller one is tried, and if none
+  works the search says so; a link is never sent instead. No request goes through a Haven server and nothing else from Klipy is kept. Links already
+  in conversations are still cards, as below. The consent and the setting are reworded.
+- **Klipy links load by themselves, on every platform.** Once a device has accepted Klipy, a link follows Settings > Motion > Play GIFs: on
   Automatically it loads as it comes on screen, the ones already in a conversation too; on Tap to play or Never, with Reduce Motion, and
   while a battery or data saver is on, it waits for a tap. The consent and the setting now say so, and that Klipy sees which GIFs you view.
 - **No "KLIPY" mark on a loaded GIF** (optional in Klipy's attribution rules). "Search KLIPY", the one required, and "Powered by KLIPY" stay.
@@ -33,6 +38,16 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   themselves after a system update. A friend's reaction with one shows a quiet dashed stand-in, on every platform.
 - **The Klipy card's words touched its edges, and a post or comment drew the card twice** (iPhone, iPad, Mac). The card and the GIF that
   replaces it now share one size, with room for the words whatever the GIF's shape, on every platform.
+- **iPhone, iPad and Mac: photos and videos are never cleared away while posts are missing.** Installing an older App Store version over a
+  newer one left a phone with no posts (the old version can't read the sealed history, starts empty and saves over it), and every stored
+  photo and video then counted as unused. The weekly cleanup deletes unused media without asking.
+  - A launch that finds the history missing or set aside beside stored media stops every deletion nobody asked for: the weekly cleanup, the
+    clean-up after expired posts, and the age and size limits for media no post names. That lasts until the person cleans up themselves, and
+    Settings first says that posts may be missing.
+  - Whatever the reason, a cleanup nobody asked for never takes more than a quarter of the library.
+- **iPhone, iPad and Mac: a device that lost its history no longer tells the account's other devices that its circles were removed.** It held
+  only the default circle that the launch had just made, and published every other circle as gone, and its own empty copy of the default
+  circle as the newest. Only circles and contacts the person deleted are published as removed now.
 - **iPhone, iPad and Mac: a new friend's posts no longer fill the memory or rewrite the whole history again and again.** Found in the code
   from a disk-writes report (1.1 GB written in 55 minutes, memory over 1 GB); that this is what closed the app is likely, not proven.
   - *Opening a video from a relay held it about four times over*: sealed, parsed, opened, and copied between Swift and the core. Large media

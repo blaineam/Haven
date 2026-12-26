@@ -668,7 +668,7 @@ fun DmThread(circleId: String, partner: Contact, onBack: () -> Unit) {
                 ) { Icon(Icons.AutoMirrored.Filled.Send, stringResource(R.string.common_send), tint = Color.White) }
             }
         }
-        KlipySearchEntry(showKlipy, onPick = { HavenNet.sendDm(circleId, it, emptyList(), null, disappearSecs) }, onDismiss = { showKlipy = false })
+        KlipySearchEntry(showKlipy, circleId, onRef = { pendingMedia = pendingMedia + it }, onDismiss = { showKlipy = false })
         if (showMusicDialog) {
             MusicSearchSheet(onPick = { pendingMusic = it; showMusicDialog = false }, onDismiss = { showMusicDialog = false })
         }

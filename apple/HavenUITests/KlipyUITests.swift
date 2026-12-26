@@ -85,10 +85,11 @@ final class KlipyUITests: HavenUITestCase {
         shoot(app, "klipy-attached")
         element(app, "dmSend").tap()
         XCTAssertTrue(wait(staged, until: "exists == false", timeout: 10))
-        XCTAssertTrue(element(app, "gif.play").waitForExistence(timeout: 30), "the message holds an animated GIF, at rest after playing")
+        let gif = element(app, "gif.play").waitForExistence(timeout: 30)
+        shoot(app, "klipy-sent")
+        XCTAssertTrue(gif, "the message holds an animated GIF, at rest after playing")
         XCTAssertTrue(text(app, containing: "half a thought").exists)
         XCTAssertFalse(element(app, "klipy.card").exists || element(app, "klipy.gif").exists, "not a link to Klipy")
-        shoot(app, "klipy-sent")
     }
 
     /// In the post composer a pick waits as a tile: it can be taken back, and nothing is posted before Post.
@@ -162,8 +163,9 @@ final class KlipyUITests: HavenUITestCase {
         // A friend's emoji no device can draw (nothing is assigned to it): the chip is there, and the picture shows the
         // stand-in; `CustomEmojiTests` checks that what would be a box is never drawn.
         let chip = element(app, "reactionChip.\u{1FAFD}")
-        XCTAssertTrue(scroll(app, to: chip), "the friend's reaction is shown")
+        let shown = scroll(app, to: chip)
         shoot(app, "klipy-undrawable")
+        XCTAssertTrue(shown, "the friend's reaction is shown")
     }
 
     /// "Frequently used" shows a custom emoji as its picture, in a cell like the others; never its code.
@@ -199,10 +201,11 @@ final class KlipyUITests: HavenUITestCase {
         let before = paste.count
         XCTAssertFalse((0..<before).contains { abs(paste.element(boundBy: $0).frame.midY - reply.frame.midY) < 70 }, "none beside a reply field")
         reply.tap()
+        if !app.keyboards.firstMatch.waitForExistence(timeout: 5) { reply.tap() }   // the first tap can land while the feed settles
         let mine = { (0..<paste.count).map { paste.element(boundBy: $0) }.first { abs($0.frame.midY - reply.frame.midY) < 90 } }
-        let shown = expectation(for: NSPredicate { _, _ in mine() != nil }, evaluatedWith: nil)
-        wait(for: [shown], timeout: 10)
+        for _ in 0..<20 where mine() == nil { usleep(500_000) }
         shoot(app, "klipy-paste-replying")
+        XCTAssertNotNil(mine(), "Paste sits by the reply while it is being written")
         mine()?.tap()
         XCTAssertTrue(element(app, "reply.attachment").waitForExistence(timeout: 15), "the image is attached to the reply")
     }

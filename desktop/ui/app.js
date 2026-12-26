@@ -1058,6 +1058,9 @@ const DeepLink = {
     const visual = displayMediaRefs(msg.media || []).filter((r) => !isAudioRef(r) && !String(r).startsWith("geo:"));
     if (visual.length !== 1) return null;
     const replyAt = Number(msg.created_at) || 0;
+    // 2026-09-12, a month after 1.4.5: every version since then puts the story's link in the reply and attaches
+    // nothing, so a picture, video or GIF in a later message is never taken for a story.
+    if (replyAt >= 1789171200000) return null;
     const dayMs = 24 * 60 * 60 * 1000;
     const lookingForMine = !msg.is_me;
     const peer = (peerHex || "").toLowerCase();
@@ -6683,14 +6686,6 @@ function storyReplyCard(circleId, postId) {
   return card;
 }
 
-function storyNoLongerAvailableCard() {
-  return el("div", {
-    style: "width:128px;aspect-ratio:9/16;border-radius:14px;background:var(--card);display:flex;align-items:center;justify-content:center;padding:10px;text-align:center;font-size:12px;line-height:1.3;color:var(--muted,#888);border:1px solid color-mix(in srgb, var(--text) 10%, transparent)",
-  }, el("div", {},
-    el("div", { style: "font-size:18px;margin-bottom:6px" }, "⏱"),
-    t("story_no_longer_available")));
-}
-
 // ---- Messages --------------------------------------------------------------------------
 async function renderMessages() {
   const root = $("#view-messages");
@@ -6879,8 +6874,6 @@ async function renderThread(root, dm) {
     if (storyHit && storyHit.raw) {
       bodyText = bodyText.replace(storyHit.raw, "").replace(/[ \t]{2,}/g, " ").replace(/\n{3,}/g, "\n\n").trim();
     }
-    const storyVisualOnly = !storyHit && mediaEls.length === 1
-      && displayMediaRefs(m.media || []).filter((r) => !isAudioRef(r) && !String(r).startsWith("geo:")).length === 1;
 
     // An unsent message is a TOMBSTONE, not a hidden row — macOS renders "Message unsent" in
     // italic on the secondary surface, so the thread still reads as a conversation.
@@ -6895,21 +6888,6 @@ async function renderThread(root, dm) {
     if (isGroup && !m.is_me && !m.unsent) col.append(el("div", { class: "chat-sender" }, m.author_name || t("someone")));
     if (storyHit) {
       col.append(storyReplyCard(storyHit.circleId, storyHit.postId));
-    } else if (storyVisualOnly && isPastStoryWindow(m.created_at)) {
-      // Legacy story reply whose event is gone — never keep the resealed media forever.
-      col.append(storyNoLongerAvailableCard());
-    } else if (storyVisualOnly) {
-      // Young unmatched attach: tall crop until the story window passes.
-      const wrap = el("div", { class: "bubble-media story-tall" });
-      mediaEls.forEach((n) => {
-        n.style.maxWidth = "128px";
-        n.style.width = "128px";
-        n.style.aspectRatio = "9/16";
-        n.style.objectFit = "cover";
-        n.style.borderRadius = "14px";
-        wrap.append(n);
-      });
-      col.append(wrap);
     } else if (mediaEls.length && !isSecret(m.body)) {
       col.append(el("div", { class: "bubble-media" }, ...mediaEls));
     }
@@ -7042,6 +7020,12 @@ async function renderThread(root, dm) {
     input.value = ""; autoGrow();
   };
   input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendText(); } });
+  // A picked GIF goes out at once, with what was typed (as a secret when that is on); an edit in progress is left alone.
+  const sendGif = async (ref) => {
+    const typed = editingId ? "" : input.value.trim();
+    await invoke("send_dm", { circleId: dm.id, body: typed && secretOn ? SECRET_MARKER + typed : typed, media: [ref], music: null, retentionSecs: dmRetentionSecs });
+    if (!editingId) { input.value = ""; autoGrow(); }
+  };
 
   const setSecret = (on) => {
     secretOn = on;
@@ -7054,14 +7038,12 @@ async function renderThread(root, dm) {
     { label: t("gif_my_gifs"), icon: "play.rectangle", on: () => myGifsPopup(plus, async (u8) => {
       try {
         const r = await invoke("stage_gif", { circleId: dm.id, dataBase64: bytesToB64(u8) });
-        await invoke("send_dm", { circleId: dm.id, body: input.value.trim(), media: [r.ref], music: null, retentionSecs: dmRetentionSecs });
-        input.value = ""; autoGrow();
+        await sendGif(r.ref);
       } catch (err) { toast(String(err && err.message || err)); }
     }) },
     KlipyGif.canSearch() ? { label: t("klipy_picker_button"), icon: "play.rectangle", on: () => KlipyGif.picker(dm.id, async (r) => {
       try {
-        await invoke("send_dm", { circleId: dm.id, body: input.value.trim(), media: [r.ref], music: null, retentionSecs: dmRetentionSecs });
-        input.value = ""; autoGrow();
+        await sendGif(r.ref);
       } catch (err) { toast(String(err && err.message || err)); }
     }) } : null,
     { label: t("voice_message_menu"), icon: "mic", on: async () => { const r = await recordVoice(dm.id); if (r) await invoke("send_dm", { circleId: dm.id, body: "", media: [r], music: null, retentionSecs: dmRetentionSecs }); } },

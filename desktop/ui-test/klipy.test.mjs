@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { boot, post, click, BO_POST } from './uiharness.mjs';
+import { boot, post, click, BO_POST, withDm, tab } from './uiharness.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = (p) => readFileSync(join(root, p), 'utf8');
@@ -335,6 +335,45 @@ test('a GIF that will not load or fit falls to the next size; when none does the
   noLink(none);
   await click(none, none.q('.klipy-cell'));
   assert.ok(calls(none, 'klipy_gif').length > 4, 'it can be tried again');
+});
+
+test('a pick in a reply waits as a chip and goes out with the reply', async () => {
+  const { app } = await boot({ ...feedWith('hi'), local: consented, be: { ...staging, media_data_url: 'data:image/gif;base64,AAAA' } });
+  await search(app, app.q('.reply-row .icon-btn'));
+  await click(app, app.q('.klipy-cell'));
+  await app.settle();
+  assert.equal(calls(app, 'comment_media').length, 0, 'nothing is sent by picking');
+  app.q('.reply-row input').value = 'look';
+  await click(app, app.q('.send-sm'));
+  const c = calls(app, 'comment_media')[0].args;
+  assert.equal(c.body, 'look');
+  assert.deepEqual([...c.media], ['img_picked']);
+  noLink(app);
+});
+
+test('a pick in a message is sent as the GIF, with what was typed, and as a secret when that is on', async () => {
+  const { app } = await boot(withDm({ local: consented, be: staging }));
+  await tab(app, 'messages');
+  await click(app, '.thread-item');
+  const ta = app.q('.dm-composer textarea');
+  ta.value = 'half a thought';
+  await search(app, app.q('.dm-composer .composer-plus'));
+  await click(app, app.q('.klipy-cell'));
+  await app.settle();
+  let sent = calls(app, 'send_dm').at(-1).args;
+  assert.equal(sent.body, 'half a thought');
+  assert.deepEqual([...sent.media], ['img_picked']);
+  assert.equal(ta.value, '');
+  app.q('.dm-composer .composer-plus').click();
+  await app.settle();
+  await click(app, app.qa('#menu-root button').find((b) => /secretly/i.test(b.textContent)));
+  ta.value = 'shh';
+  await search(app, app.q('.dm-composer .composer-plus'));
+  await click(app, app.q('.klipy-cell'));
+  await app.settle();
+  sent = calls(app, 'send_dm').at(-1).args;
+  assert.equal(sent.body, '\u0002shh');
+  noLink(app);
 });
 
 test('declining the consent keeps the search closed', async () => {

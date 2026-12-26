@@ -436,6 +436,35 @@ struct FeedMediaImage<Placeholder: View>: View {
     }
 }
 
+/// A lone picture in a message: a GIF shows whole, in its own shape inside `box`, with its play button on it; anything
+/// else is drawn as before by `still`.
+struct MessageGifTile<Still: View>: View {
+    let ref: String
+    var circleId: String?
+    let box: CGSize
+    let corner: CGFloat
+    @ViewBuilder var still: () -> Still
+    @State private var animated: Bool?
+
+    var body: some View {
+        Group {
+            if animated ?? (AnimatedRefIndex.shared.cached(ref) == true) {
+                let px = MediaStore.shared.pixelSize(ref) ?? CGSize(width: 4, height: 3)
+                let scale = min(box.width / max(px.width, 1), box.height / max(px.height, 1))
+                AnimatedImageView(source: .media(ref: ref, circleId: circleId), role: .large, contentMode: .fit, maxPixel: 900, corner: corner)
+                    .frame(width: px.width * scale, height: max(px.height * scale, 44))
+            } else {
+                still()
+            }
+        }
+        .task(id: ref) { animated = await AnimatedRefIndex.shared.isAnimated(ref) }
+        .onReceive(MediaArrivals.shared.$generation) { _ in
+            guard animated != true else { return }
+            Task { if await AnimatedRefIndex.shared.isAnimated(ref) { animated = true } }
+        }
+    }
+}
+
 // MARK: - Reply attachments
 
 /// A reply's image attachment: the usual 56 pt thumb, except an animated image (a GIF a person sent

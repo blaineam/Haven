@@ -54,10 +54,13 @@ final class RelayHistoryResync: ObservableObject {
     /// `unaskedBudget`: Haven started this pass itself (`LostHistory`) and reads at most that many entries, so
     /// a circle with a hundred thousand of them does not keep a phone busy for an hour nobody asked for. The
     /// journal carries the rest over to the next pass.
-    func start(unaskedBudget: Int? = nil) {
+    ///
+    /// `cursors`: circle → the last entry an earlier unasked pass read, where this one goes on.
+    func start(unaskedBudget: Int? = nil, cursors: [String: String] = [:]) {
         guard task == nil, unavailableReason == nil else { return }
         progress = RelayHistoryProgress(phase: .scanning, startedAtMs: Self.nowMs())
         leftOver = []
+        self.cursors = cursors
         HavenLog.relay("relay history: start\(unaskedBudget.map { " (unasked, up to \($0))" } ?? "")")
         task = Task { @MainActor [weak self] in
             await self?.run(entryBudget: unaskedBudget ?? .max)
@@ -67,6 +70,11 @@ final class RelayHistoryResync: ObservableObject {
 
     /// Circles the last unasked pass did not read to the end: over its budget, or a relay did not answer.
     private(set) var leftOver = Set<String>()
+    /// Circle → the last entry read AND saved, for the circles that did not fit the budget. Kept as the pass
+    /// goes, so one that ends with the app being closed still moved on.
+    private(set) var cursors: [String: String] = [:] {
+        didSet { if cursors != oldValue { LostHistory.remember(cursors: cursors) } }
+    }
 
     func cancel() {
         task?.cancel()
@@ -120,16 +128,23 @@ final class RelayHistoryResync: ObservableObject {
             }
             if !listedAny { progress.relayErrors += 1; leftOver.insert(cid) }
             var work = RelayHistoryPlan.merge(perRelay).map { Pending(circle: cid, key: $0.key, nodes: $0.nodes) }
-            if work.count > budget { work = LostHistoryPlan.take(work, budget: budget); leftOver.insert(cid) }
+            let inParts = work.count > budget
+            if inParts {
+                work = LostHistoryPlan.take(work, key: \.key, after: cursors[cid], budget: budget)
+                leftOver.insert(cid)
+            }
             budget -= work.count
             progress.entriesFound += work.count
+            var reached: String?
             for batch in RelayHistoryPlan.batches(work, size: Self.batchSize) {
                 if Task.isCancelled { break }
                 let r = await ingest(batch, engine: engine)
                 retry += r.retry
                 if r.changed { landed.insert(cid) }
-                await saveIfDue()
+                if inParts, r.fetched { reached = batch.last?.key }
+                if await saveIfDue(), let reached { cursors[cid] = reached }
             }
+            if let reached, await saveIfDue(finished: true) { cursors[cid] = reached }
             progress.circlesDone += 1
             if landed.contains(cid) { store.relayHistoryLanded(circleIds: [cid]) }   // paint as we go
         }
@@ -165,7 +180,7 @@ final class RelayHistoryResync: ObservableObject {
     }
 
     /// Fetch one batch, ingest it, save the engine, then commit. Returns what still needs a retry.
-    private func ingest(_ batch: [Pending], engine: Engine, counting: Bool = true) async -> (retry: [Pending], changed: Bool) {
+    private func ingest(_ batch: [Pending], engine: Engine, counting: Bool = true) async -> (retry: [Pending], changed: Bool, fetched: Bool) {
         let got: [Data?] = await SharedStore.fanOut(batch, limit: Self.fetchConcurrency) { p -> Data? in
             for node in p.nodes {
                 if let d = await SharedStore.historyGet(node: node, key: p.key) { return d }
@@ -191,7 +206,7 @@ final class RelayHistoryResync: ObservableObject {
         }
         if counting { progress.entriesChecked += batch.count }
         if resets == runResets { unsaved += processed }
-        return (retry, changed)
+        return (retry, changed, !byCircle.isEmpty)
     }
 
     /// Keys ingested since the last save.
@@ -205,16 +220,19 @@ final class RelayHistoryResync: ObservableObject {
     ///
     /// Mark-after-persist: the journal and the seen-set only learn a key once the engine state
     /// holding its event is on disk. A failed save drops the staged keys — the next run re-fetches.
-    private func saveIfDue(finished: Bool = false) async {
-        guard resets == runResets, !unsaved.isEmpty, finished || PersistCadence.due else { return }
+    /// True when it saved.
+    @discardableResult
+    private func saveIfDue(finished: Bool = false) async -> Bool {
+        guard resets == runResets, !unsaved.isEmpty, finished || PersistCadence.due else { return false }
         let keys = unsaved
         unsaved = []
         if await FeedStore.shared.relayHistorySave(), resets == runResets {
             if !planner.commitStaged() { planner.discardStaged() }
             for k in keys { SharedStore.markSeenPublic(k) }
-        } else {
-            planner.discardStaged()
+            return true
         }
+        planner.discardStaged()
+        return false
     }
 
     /// Every media candidate each circle's feed names (posts and comments, plus small companions),

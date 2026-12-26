@@ -18,8 +18,11 @@ enum LostHistoryPlan {
 
     /// Relay entries read in one launch without being asked (about 14 KB each).
     static let entriesPerLaunch = 4000
-    /// Launches after which an unfinished reload is left to "Load history from your relays".
-    static let maxLaunches = 40
+    /// The same with the device on power.
+    static let entriesPerLaunchOnPower = 16000
+    /// Launches after which an unfinished reload is left to "Load history from your relays". Enough to walk a
+    /// circle of 115,000 entries twice without power: what a friend wrote may come before the key to it.
+    static let maxLaunches = 90
 
     /// Give the account's other devices a head start: five minutes to answer, half an hour once one is sending.
     static func waitForDevices(askedAt: TimeInterval, now: TimeInterval, receiving: Bool) -> Bool {
@@ -27,10 +30,16 @@ enum LostHistoryPlan {
         return now - askedAt < (receiving ? 1800 : 300)
     }
 
-    /// The entries of one circle to read now. Not the first ones: the listing comes back in the same order
-    /// every time, and entries that still wait for their key would take up the budget for good.
-    static func take<T>(_ work: [T], budget: Int) -> [T] {
-        work.count <= budget ? work : Array(work.shuffled().prefix(max(0, budget)))
+    /// The entries of one circle to read now, in the order of their keys, from where the last pass stopped
+    /// and around again. Not simply the first ones: entries that still wait for their key stay due and would
+    /// take up the budget for good. Not a random part either, which this once was: an entry nobody can tell
+    /// from the rest is the key to everything a friend wrote, and forty random parts of a circle with 115,000
+    /// entries missed any given one 24 times in 100.
+    static func take<T>(_ work: [T], key: (T) -> String, after cursor: String?, budget: Int) -> [T] {
+        guard work.count > budget else { return work }
+        let sorted = work.sorted { key($0) < key($1) }
+        let start = cursor.flatMap { c in sorted.firstIndex { key($0) > c } } ?? 0
+        return Array((sorted[start...] + sorted[..<start]).prefix(max(0, budget)))
     }
 
     /// DMs first (small, and what a person misses first), the default circle last (by far the largest).

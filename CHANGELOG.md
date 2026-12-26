@@ -36,6 +36,10 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
     the friends' handshakes on the relay again (they were marked as fetched).
   - Deleting the app and installing it again kept the account but no relay address, so there was nowhere to ask. The addresses' public ids now
     stay in the Keychain beside the account, on this device only; a factory reset removes them.
+  - A circle too large for one launch is read in order, from where the last launch stopped, instead of a random part each time. The keys that open
+    a friend's posts sit unmarked among all other entries, and forty random parts of a circle with 115,000 entries missed a given one 24 times in
+    100. On power a launch reads four times as much.
+  - The reload no longer starts on a mobile connection, and neither does the history it asks the other devices for, which brings photos and videos.
 - **iPhone, iPad and Mac: every direct message shows the person it is with.** A DM opened with a contact whose keys this device doesn't hold yet
   (after a reinstall or a lost history, until their Haven answers) read "Direct message" and showed the first contact's photo, so several new
   DMs all looked the same. The name and the picture now come from the DM's own id, which always names its people.

@@ -7,6 +7,7 @@
 mod common;
 use common::*;
 
+use haven_ffi::history_resync::{RelayHistoryItem, RelayHistoryPlanner};
 use haven_ffi::HavenSocial;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -139,11 +140,44 @@ fn history_from_the_other_device_brings_friends_posts_back_without_their_keys() 
     assert_eq!(bodies(&phone), ["mine", "theirs-0", "theirs-1", "theirs-2"], "the friend isn't even known yet");
 }
 
+/// The app's unasked reload over one large circle (`LostHistory` / `LostHistoryPlan.take`).
+struct Reload {
+    planner: Arc<RelayHistoryPlanner>,
+    store: BTreeMap<String, Vec<u8>>,
+    cursor: String,
+}
+
+impl Reload {
+    fn new(name: &str, mb: &Mailbox) -> Self {
+        let journal = std::env::temp_dir().join(format!("haven-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_file(&journal);
+        let name = |k: &[u8; 32]| k.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        Self {
+            planner: RelayHistoryPlanner::new(journal.to_string_lossy().into_owned()),
+            store: mb.iter().map(|(k, e)| (format!("haven/mailbox/default/{}", name(k)), e.clone())).collect(),
+            cursor: String::new(),
+        }
+    }
+
+    fn launch(&mut self, phone: &Arc<HavenSocial>, budget: usize) {
+        let work = self.planner.plan(DEFAULT_CIRCLE.into(), self.store.keys().cloned().collect());
+        let start = work.iter().position(|k| *k > self.cursor).unwrap_or(0);
+        let mut now: Vec<String> = work[start..].iter().chain(&work[..start]).take(budget).cloned().collect();
+        let Some(last) = now.last() else { return };
+        self.cursor = last.clone();
+        for _ in 0..2 {
+            // The second time: what only waited, now that the rest of this part is in.
+            let items = now.iter().map(|k| RelayHistoryItem { key: k.clone(), envelope: self.store[k].clone() }).collect();
+            now = self.planner.ingest(phone.clone(), DEFAULT_CIRCLE.into(), items).retry;
+        }
+        assert!(self.planner.commit_staged());
+    }
+}
+
 /// `LostHistory`: a launch reads a part of a large circle, in key order, from where the last one stopped and
 /// around again. Posts come up before the key that opens them; none may be written off for that.
 #[test]
 fn read_in_parts_every_friends_post_opens_within_two_rounds() {
-    use haven_ffi::history_resync::{RelayHistoryItem, RelayHistoryPlanner};
     let me = person(33, 2);
     let mac = &me.devices[1];
     let friends: Vec<Person> = (0..3).map(|i| person(51 + i, 1)).collect();
@@ -163,34 +197,14 @@ fn read_in_parts_every_friends_post_opens_within_two_rounds() {
     let phone = emptied(&me, 0);
     lists_back(mac, &phone);
 
-    let journal = std::env::temp_dir().join(format!("haven-parts-{}", std::process::id()));
-    let _ = std::fs::remove_file(&journal);
-    let planner = RelayHistoryPlanner::new(journal.to_string_lossy().into_owned());
-    let store: BTreeMap<String, Vec<u8>> = mb
-        .iter()
-        .map(|(k, e)| (format!("haven/mailbox/default/{}", k.iter().map(|b| format!("{b:02x}")).collect::<String>()), e.clone()))
-        .collect();
+    let mut reload = Reload::new("parts", &mb);
     let part = 10;
-    let launches = 2 * store.len().div_ceil(part);
-    let mut cursor = String::new();
+    let launches = 2 * mb.len().div_ceil(part);
     for _ in 0..launches {
-        let work = planner.plan(DEFAULT_CIRCLE.into(), store.keys().cloned().collect());
-        let start = work.iter().position(|k| *k > cursor).unwrap_or(0);
-        let now: Vec<String> = work[start..].iter().chain(&work[..start]).take(part).cloned().collect();
-        let Some(last) = now.last() else { break };
-        cursor = last.clone();
-        let items: Vec<RelayHistoryItem> =
-            now.iter().map(|k| RelayHistoryItem { key: k.clone(), envelope: store[k].clone() }).collect();
-        let r = planner.ingest(phone.clone(), DEFAULT_CIRCLE.into(), items);
-        let again: Vec<RelayHistoryItem> =
-            r.retry.iter().map(|k| RelayHistoryItem { key: k.clone(), envelope: store[k].clone() }).collect();
-        planner.ingest(phone.clone(), DEFAULT_CIRCLE.into(), again);
-        assert!(planner.commit_staged());
+        reload.launch(&phone, part);
     }
-    let _ = std::fs::remove_file(&journal);
     let mut want: Vec<String> = (0..3).flat_map(|n| (0..7).map(move |r| format!("f{n}-{r}"))).collect();
     want.sort();
-    println!("{} entries, {launches} launches", store.len());
     assert_eq!(bodies(&phone), want);
 }
 
@@ -240,4 +254,76 @@ fn a_linked_devices_history_holds_no_friends_posts_and_the_relay_gives_them_back
 
     take(&phone, mb.values().cloned());
     assert_eq!(bodies(&phone), all);
+}
+
+/// The owner's phone on Dec 26, 2026. Of three friends the emptied phone knows one again; the second is in the
+/// list a linked Mac left on the relay; the third is only known once their old handshake is read, after the
+/// circle was already gone through. The Mac can't vouch for friends' posts, so all of them come from the relay,
+/// in parts, out of entries this phone had fetched before the loss.
+#[test]
+fn a_phone_that_knows_some_friends_gets_everyones_posts_from_the_relay_alone() {
+    let me = person(35, 2);
+    let friends: Vec<Person> = (0..3).map(|i| person(61 + i, 1)).collect();
+    let old_phone = &me.devices[0];
+    let mac = linked_without_the_account_key(&me, 1);
+    let mut mb = Mailbox::new();
+    for p in &friends {
+        let f = &p.devices[0];
+        meet(old_phone, f);
+        for r in old_phone.export_own_roster() {
+            f.ingest_roster_wire_status(r.wire);
+        }
+    }
+    // The Mac knows the first two friends (the third came after it was last open).
+    for p in &friends[..2] {
+        mac.add_contact_bundle(DEFAULT_CIRCLE.into(), p.devices[0].my_bundle()).unwrap();
+        for r in p.devices[0].export_own_roster() {
+            mac.ingest_roster_wire_status(r.wire);
+        }
+    }
+    for (n, p) in friends.iter().enumerate() {
+        let f = &p.devices[0];
+        for round in 0..6u64 {
+            f.post(DEFAULT_CIRCLE.into(), format!("f{n}-{round}"), vec![], None, None, false, false, 1_000 + round).unwrap();
+            upload(f, &mut mb);
+            if round < 5 {
+                f.rotate_circle(DEFAULT_CIRCLE.into());
+            }
+        }
+    }
+    old_phone.post(DEFAULT_CIRCLE.into(), "mine".into(), vec![], None, None, false, false, 2_000).unwrap();
+    upload(old_phone, &mut mb);
+    take(old_phone, mb.values().cloned());
+    assert_eq!(bodies(old_phone).len(), 19, "before the loss");
+    let of = |n: usize, b: &[String]| b.iter().filter(|x| x.starts_with(&format!("f{n}-"))).count();
+
+    let phone = emptied(&me, 0);
+    phone.add_contact_bundle(DEFAULT_CIRCLE.into(), friends[0].devices[0].my_bundle()).unwrap();
+    let part = 10;
+    let round = mb.len().div_ceil(part);
+    let mut reload = Reload::new("some-friends", &mb);
+
+    // One round over the circle before the lists are back: nobody's posts are written off.
+    for _ in 0..round {
+        reload.launch(&phone, part);
+    }
+    let b = bodies(&phone);
+    assert_eq!((of(1, &b), of(2, &b)), (0, 0), "not known yet: {b:?}");
+
+    lists_back(&mac, &phone);
+    for _ in 0..2 * round {
+        reload.launch(&phone, part);
+    }
+    let b = bodies(&phone);
+    assert_eq!((of(0, &b), of(1, &b), of(2, &b)), (6, 6, 0), "{b:?}");
+
+    // The third friend's handshake carries who they are and their devices.
+    phone.add_contact_bundle(DEFAULT_CIRCLE.into(), friends[2].devices[0].my_bundle()).unwrap();
+    for _ in 0..2 * round {
+        reload.launch(&phone, part);
+    }
+    let b = bodies(&phone);
+    assert_eq!((of(0, &b), of(1, &b), of(2, &b)), (6, 6, 6), "{b:?}");
+    assert!(b.contains(&"mine".to_string()));
+    assert_eq!(b.len(), 19);
 }

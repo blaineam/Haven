@@ -327,6 +327,7 @@ enum DemoSeedEngine {
             ensureHasCircleHistory(main: main, friend: engine)
             if let env = try? engine.react(circleId: "default", target: id, emoji: emoji, createdAt: msAgo(mins(5))) {
                 _ = try? main.receive(circleId: "default", envelope: env)
+                replayIntoMain(main, from: engine)   // their key may have rolled since their last post: bring the commit too
             }
         }
     }
@@ -337,6 +338,7 @@ enum DemoSeedEngine {
         ensureHasCircleHistory(main: main, friend: engine)
         if let env = try? engine.comment(circleId: "default", target: id, body: body, media: [], createdAt: msAgo(minutesAgo)) {
             _ = try? main.receive(circleId: "default", envelope: env)
+            replayIntoMain(main, from: engine)
         }
     }
 

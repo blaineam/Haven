@@ -13,6 +13,8 @@ extension DeepLink {
             StoryReplyAssociationStore.shared.remember(messageId: message.id, circleId: s.circleId, postId: s.postId)
             return (s.circleId, s.postId)
         }
+        // Checked before what was remembered: older builds also remembered wrong guesses about ordinary pictures.
+        if singleStoryLikeVisual(in: message.media) != nil, !LegacyStoryMatch.couldBe(replyAt: message.createdAt) { return nil }
         if let remembered = StoryReplyAssociationStore.shared.lookup(messageId: message.id) {
             return remembered
         }
@@ -29,24 +31,6 @@ extension DeepLink {
         StoryLinkView.resolve(circleId: circleId, postId: postId) != nil
     }
 
-    /// A DM that is (or was) a story reply: deep link, remembered association, successful
-    /// inference, or a legacy single story-shaped visual attach (the pre-1.4.5 shape).
-    @MainActor
-    static func isStoryReplyMessage(_ message: FeedItemFfi, dmCircleId: String) -> Bool {
-        if firstStory(in: message.body) != nil { return true }
-        if StoryReplyAssociationStore.shared.lookup(messageId: message.id) != nil { return true }
-        if storyReplyTarget(message: message, dmCircleId: dmCircleId) != nil { return true }
-        // Legacy: one visual resealed into the DM — after the story window has passed relative to
-        // the reply, treat it as a story reply even when we can no longer name the event (so we
-        // swap the eternal media thumbnail for "Story no longer available").
-        guard singleStoryLikeVisual(in: message.media) != nil,
-              let ref = singleStoryLikeVisual(in: message.media),
-              prefersStoryCrop(ref: ref, postMedia: message.media) else { return false }
-        // Young messages may still be a normal photo share — only lock in "story reply" once the
-        // original story would have expired if the reply was to a brand-new story (24h after reply).
-        return isPastStoryWindow(createdAt: message.createdAt)
-    }
-
     /// Visual refs only (not audio/file/geo) — a legacy story reply attached exactly one of these.
     @MainActor
     static func singleStoryLikeVisual(in media: [String]) -> String? {
@@ -56,20 +40,8 @@ extension DeepLink {
         return visual.count == 1 ? visual[0] : nil
     }
 
-    /// True when a lone DM visual should use the tall story crop even without a recoverable story id
-    /// (portrait still / any video — the shape of a story canvas attach).
-    @MainActor
-    static func prefersStoryCrop(ref: String, postMedia: [String]) -> Bool {
-        if MediaKind(ref: ref) == .video { return true }
-        let poster = MediaVariants.poster(for: ref, in: postMedia)
-        let size = MediaStore.shared.pixelSize(ref)
-            ?? poster.flatMap { MediaStore.shared.pixelSize($0) }
-        guard let size, size.width > 0, size.height > 0 else { return true } // unknown → story-shaped
-        return size.height >= size.width * 0.95 // square-ish or portrait
-    }
-
-    /// Recover a story id for a media-only legacy reply. Best-effort; nil means "show tall crop of
-    /// the attachment, but don't claim expiry of a specific story".
+    /// Recover a story id for a media-only legacy reply. Best-effort; nil means it is shown
+    /// as the picture or video it is.
     @MainActor
     private static func inferLegacyStoryReply(message: FeedItemFfi, dmCircleId: String) -> (circleId: String, postId: String)? {
         guard !message.unsent,

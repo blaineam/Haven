@@ -1033,7 +1033,7 @@ O que já tentei:
     <string name="plus_title">Haven Plus</string>
     <!-- Klipy GIFs (docs/KLIPY-GIFS.md, docs/klipy-gifs.json): optional, tap to load -->
     <string name="klipy_consent_title">Carregar GIFs do Klipy?</string>
-    <string name="klipy_consent_body">Os GIFs do Klipy são carregados do Klipy, não pelo Haven. O Klipy pode ver seu endereço IP e quais GIFs você busca e visualiza. O Haven não guarda nenhum registro disso. Você pode desativar isso quando quiser em Ajustes.</string>
+    <string name="klipy_consent_body">A busca de GIFs do Klipy e os GIFs que ela mostra são carregados do Klipy, não pelo Haven. O Klipy pode ver seu endereço IP e quais GIFs você busca e visualiza. O GIF que você escolhe é enviado como o próprio GIF, então ninguém que o recebe se conecta ao Klipy. GIFs enviados como links do Klipy são carregados do Klipy quando aparecem na tela, ou quando você toca neles se “Reproduzir GIFs” não estiver em Automaticamente nos Ajustes. O Haven não guarda nenhum registro disso. Você pode desativar isso quando quiser em Ajustes.</string>
     <string name="klipy_consent_accept">Aceitar e continuar</string>
     <string name="klipy_consent_decline">Agora não</string>
     <string name="klipy_card_label">GIF do Klipy</string>
@@ -1041,7 +1041,7 @@ O que já tentei:
     <string name="klipy_load_failed">Não foi possível carregar este GIF</string>
     <string name="klipy_picker_button">Buscar GIF (Klipy)</string>
     <string name="klipy_settings_toggle">GIFs do Klipy</string>
-    <string name="klipy_settings_footer">Busque e carregue GIFs do Klipy. O Klipy vê seu endereço IP e o que você busca e visualiza; o Haven não. Os GIFs só são carregados quando você toca neles.</string>
+    <string name="klipy_settings_footer">Busque GIFs no Klipy e carregue GIFs enviados como links do Klipy. O Klipy vê seu endereço IP e o que você busca e visualiza; o Haven não. O GIF que você escolhe é enviado como o próprio GIF. Os links são carregados quando aparecem na tela se “Reproduzir GIFs” estiver em Automaticamente; caso contrário, quando você toca neles.</string>
     <string name="klipy_settings_where">Para enviar um, abra o menu de anexos em uma publicação, resposta ou mensagem e escolha Buscar GIF (Klipy).</string>
     <string name="plus_feature_content">Enviar emojis personalizados e GIFs (pago; grátis se você já os usava)</string>
     <string name="plus_feature_post_media">Até 30 fotos e vídeos por publicação; no grátis, 10 (pago)</string>

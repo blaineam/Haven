@@ -771,13 +771,19 @@ struct DMThreadView: View {
         let stillRef: String? = hasFile ? ref
             : posterRef.flatMap { MediaStore.shared.hasLocalFile($0) ? $0 : nil }
         if let stillRef {
-            FeedMediaImage(ref: stillRef, circleId: circleId, maxDimension: max(maxW, maxH) * 3, contentMode: .fill,
-                           allowAnimation: maxW >= 200 && !isVid) {
+            let still = FeedImage(ref: stillRef, maxDimension: max(maxW, maxH) * 3, contentMode: .fill) {
                 RoundedRectangle(cornerRadius: corner).fill(Color(.secondarySystemFill))
             }
                 .frame(maxWidth: maxW, maxHeight: maxH)
                 .frame(width: maxW == 104 ? 104 : nil, height: maxH == 104 ? 104 : nil)
                 .clipShape(RoundedRectangle(cornerRadius: corner))
+            Group {
+                if maxW >= 200 && !isVid {
+                    MessageGifTile(ref: stillRef, circleId: circleId, box: CGSize(width: maxW, height: maxH), corner: corner) { still }
+                } else {
+                    still
+                }
+            }
                 .overlay(alignment: .center) {
                     if isVid {
                         Image(systemName: "play.circle.fill")
@@ -834,19 +840,14 @@ struct DMThreadView: View {
                     Text(senderName(m)).font(.caption2.weight(.semibold))
                         .foregroundStyle(HavenTheme.pink).padding(.leading, 4)
                 }
-                // Story reply: never keep showing resealed media after the story is gone.
-                // Explicit link / association / inference → StoryReplyCard (live thumb or
-                // "Story no longer available"). Legacy single story-shaped attach past 24h with
-                // no recoverable event → unavailable tile (not the eternal media crop).
+                // Story reply: explicit link / association / inference (pre-1.4.5 only) → StoryReplyCard (live
+                // thumb or "Story no longer available"). Never guessed from a picture's shape or age: that hid
+                // every ordinary single photo, video or GIF a day after it was sent (Android found this first).
                 let storyTarget = !m.unsent ? DeepLink.storyReplyTarget(message: m, dmCircleId: circleId) : nil
                 let explicitStory = DeepLink.firstStory(in: m.body)
-                let isStoryReply = !m.unsent && DeepLink.isStoryReplyMessage(m, dmCircleId: circleId)
 
                 if let storyTarget {
                     StoryReplyCard(circleId: storyTarget.circleId, postId: storyTarget.postId)
-                } else if isStoryReply {
-                    // Classified as a story reply but no openable story (expired + purged, not kept).
-                    StoryNoLongerAvailableCard()
                 } else if !m.media.isEmpty {
                     dmMedia(m)
                 }
@@ -946,7 +947,7 @@ struct DMThreadView: View {
                     // Flat rows, each reacting on TAP. A ControlGroup here collapsed into a
                     // "❤️ 😎 👍 ›" SUBMENU on macOS: it showed the emoji, then made you open a
                     // second menu to actually pick one.
-                    ForEach(EmojiStore.shared.frequent(3), id: \.self) { e in
+                    ForEach(EmojiStore.shared.frequentForMenu(3), id: \.self) { e in
                         Button("React \(e)") { EmojiStore.shared.record(e); store.reactMessage(in: circleId, m.id, e) }
                     }
                     Button { reactTarget = ReactTarget(id: m.id) } label: {
@@ -1020,6 +1021,7 @@ struct DMThreadView: View {
                                     }
                                     .buttonStyle(.plain)
                                     .padding(2)
+                                    .accessibilityIdentifier("composer.removeAttachment")
                                 }
                             }
                         }
@@ -1101,7 +1103,7 @@ struct DMThreadView: View {
             }.macSheetFrame()
         }
         // A pick is the whole message, sent at once as on Android and desktop; a half-typed message stays in the box.
-        .klipyPicker(isPresented: $showKlipy) { store.sendMessage(to: circleId, $0, media: [], music: nil, retentionSecs: disappearSecs) }
+        .klipyPicker(isPresented: $showKlipy) { attachedMedia.append($0) }
         .sheet(isPresented: $showSongs) {
             SongPicker(onPick: { t in attachedTrack = t },
                        suggestFor: (media: attachedMedia, caption: text)).macSheetFrame()

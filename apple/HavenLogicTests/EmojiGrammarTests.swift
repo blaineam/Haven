@@ -10,6 +10,20 @@ final class EmojiGrammarTests: XCTestCase {
                              author: "a", token: EmojiToken.make(name: name, ref: rr) ?? "")
     }
 
+    // MARK: most used
+
+    /// "Frequently used" once drew a custom emoji as its code (":charm#1b87c20b:"). It is offered only where it can be
+    /// drawn as its picture, and nothing else that would read as code ever is.
+    func testFrequentEmojiOffersOnlyWhatCanBeDrawn() {
+        let counts = [":charm#1b87c20b:": 9, "\u{1FAEB}": 8, "gif:img_ab": 7, ":half": 6, "🎉": 5, "🦊": 5, "": 4]
+        let none = FrequentEmoji.rank(counts, limit: 4, canDraw: { $0 != "\u{1FAEB}" }) { _, _ in false }
+        XCTAssertEqual(none, ["🎉", "🦊", "❤️", "😂"], "without its picture it is left out, and the defaults top up without repeating")
+        let with = FrequentEmoji.rank(counts, limit: 3, canDraw: { $0 != "\u{1FAEB}" }) { name, ref8 in name == "charm" && ref8 == "1b87c20b" }
+        XCTAssertEqual(with, [":charm#1b87c20b:", "🎉", "🦊"])
+        XCTAssertEqual(FrequentEmoji.rank(["\u{1FAEB}": 2], limit: 1) { _, _ in false }, ["\u{1FAEB}"], "a newer system draws it")
+        XCTAssertEqual(FrequentEmoji.rank([:], limit: 10) { _, _ in false }, FrequentEmoji.defaults)
+    }
+
     // MARK: names
 
     func testNameRules() {

@@ -428,6 +428,8 @@ test('deep links: a media-only story reply is matched back to the right story by
   const kept = R(reply, { peerHex: peer, liveStories: [], keptMine: [{ id: 'k1', createdAt: T0 - 3 * 86_400_000 }] });
   assert.equal(kept.postId, 'k1', 'a kept story stays matchable for a week');
   assert.equal(R(reply, { peerHex: peer, liveStories: [], keptMine: [{ id: 'k2', createdAt: T0 - 9 * 86_400_000 }] }), null);
+  const NOW_MS = 1_800_000_000_000;
+  assert.equal(R({ ...mine, created_at: NOW_MS }, { peerHex: peer, liveStories: [{ ...live[1], created_at: NOW_MS - 1000 }] }), null, 'a picture sent today is a picture, not a story');
   const linked = R({ ...reply, body: 'haven://s/default/zz' }, { peerHex: peer });
   assert.equal(linked.postId, 'zz', 'an explicit pointer wins over inference');
 });

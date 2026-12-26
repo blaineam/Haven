@@ -97,7 +97,6 @@ final class DeepLinkRouterTests: XCTestCase {
         let withLink = message(id: id, isMe: true, at: 1_000, body: "love this \(target)")
         let t = DeepLink.storyReplyTarget(message: withLink, dmCircleId: "dm:aa-bb")
         XCTAssertEqual(t?.circleId, "default"); XCTAssertEqual(t?.postId, "story-7")
-        XCTAssertTrue(DeepLink.isStoryReplyMessage(withLink, dmCircleId: "dm:aa-bb"))
         // Edited to remove the link: the remembered association still answers.
         let bare = message(id: id, isMe: true, at: 1_000, body: "love this")
         XCTAssertEqual(DeepLink.storyReplyTarget(message: bare, dmCircleId: "dm:aa-bb")?.postId, "story-7")
@@ -107,7 +106,7 @@ final class DeepLinkRouterTests: XCTestCase {
         XCTAssertFalse(DeepLink.storyReplyAvailable(circleId: "default", postId: "no-such-story"))
     }
 
-    func testALegacyMediaOnlyReplyIsMatchedToTheStoryThatWasLive() async throws {
+    func testAPictureSentTodayIsNeverTakenForAStoryAndALegacyReplyStillIs() async throws {
         let store = await Harness.feed()
         let ann = Peer(byte: 0x3C, name: "Ann")
         await ann.befriend(store)
@@ -121,23 +120,25 @@ final class DeepLinkRouterTests: XCTestCase {
         let dm = store.startDM(with: ann.hex, name: "Ann")
         await Harness.until(store, "the thread knows its partner") { store.dmPartnerHex(dm) == ann.hex }
 
-        // I replied with just the story's picture, a minute after it went up: it's about that story.
-        let reply = message(isMe: true, at: story.createdAt + 60_000, media: [imgRef("d")])
-        let found = DeepLink.storyReplyTarget(message: reply, dmCircleId: dm)
-        XCTAssertEqual(found?.postId, story.id)
-        XCTAssertEqual(found?.circleId, "default")
-        XCTAssertTrue(DeepLink.isStoryReplyMessage(reply, dmCircleId: dm))
-        XCTAssertEqual(DeepLink.singleStoryLikeVisual(in: reply.media), imgRef("d"))
+        // A picture, video or GIF I send today while her story is up is just that; replies carry the story's link now.
+        let picture = message(isMe: true, at: story.createdAt + 60_000, media: [imgRef("d")])
+        XCTAssertNil(DeepLink.storyReplyTarget(message: picture, dmCircleId: dm))
+        StoryReplyAssociationStore.shared.remember(messageId: picture.id, circleId: "default", postId: story.id)
+        XCTAssertNil(DeepLink.storyReplyTarget(message: picture, dmCircleId: dm), "nor is a wrong guess an older build remembered believed")
+
+        // From before the links: her picture-only reply is matched to the story of mine that was up, which I kept.
+        let then = LegacyStoryMatch.lastMs - 2 * LegacyStoryMatch.dayMs
+        let keptId = "kept-\(UUID().uuidString.prefix(8))"
+        KeptStoriesStore.shared.keep(id: keptId, body: "mine", media: [imgRef("a")], createdAt: then, music: nil)
+        defer { KeptStoriesStore.shared.unkeep(keptId) }
+        XCTAssertEqual(DeepLink.storyReplyTarget(message: message(isMe: false, at: then + 60_000, media: [imgRef("d")]), dmCircleId: dm)?.postId, keptId)
+        XCTAssertEqual(DeepLink.singleStoryLikeVisual(in: [imgRef("d")]), imgRef("d"))
         XCTAssertNil(DeepLink.singleStoryLikeVisual(in: [imgRef("d"), imgRef("e")]), "two pictures are a share, not a reply")
 
         // A reply sent before the story existed, or an unsent one, or a multi-file send, is nobody's reply.
-        XCTAssertNil(DeepLink.storyReplyTarget(message: message(isMe: true, at: story.createdAt - 5_000, media: [imgRef("f")]), dmCircleId: dm))
-        XCTAssertNil(DeepLink.storyReplyTarget(message: message(isMe: true, at: story.createdAt + 60_000, media: [imgRef("f")], unsent: true), dmCircleId: dm))
-        XCTAssertNil(DeepLink.storyReplyTarget(message: message(isMe: true, at: story.createdAt + 60_000, media: [imgRef("f"), "file_" + String(repeating: "1", count: 64)]), dmCircleId: dm))
-
-        // A video, or a picture of unknown shape, is read as story-shaped.
-        XCTAssertTrue(DeepLink.prefersStoryCrop(ref: "vid_" + String(repeating: "a", count: 64), postMedia: []))
-        XCTAssertTrue(DeepLink.prefersStoryCrop(ref: imgRef("9"), postMedia: [imgRef("9")]), "unknown size → story-shaped")
+        XCTAssertNil(DeepLink.storyReplyTarget(message: message(isMe: false, at: then - 5_000, media: [imgRef("f")]), dmCircleId: dm))
+        XCTAssertNil(DeepLink.storyReplyTarget(message: message(isMe: false, at: then + 60_000, media: [imgRef("f")], unsent: true), dmCircleId: dm))
+        XCTAssertNil(DeepLink.storyReplyTarget(message: message(isMe: false, at: then + 60_000, media: [imgRef("f"), "file_" + String(repeating: "1", count: 64)]), dmCircleId: dm))
     }
 
     func testAStoryOpensWhileLiveOrKeptAndNotOnceExpired() async throws {

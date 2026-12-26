@@ -36,6 +36,7 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -263,6 +264,15 @@ fun ReactionLabel(circleId: String, emoji: String, count: Any?, fontSize: TextUn
             GifChip(circleId, k.contentRef, 28.dp)
             if (suffix.isNotEmpty()) Text(suffix.trim(), color = color, fontSize = fontSize)
         }
-        else -> Text("$emoji$suffix", color = color, fontSize = fontSize)
+        // A friend's newer system has an emoji this one cannot draw: a quiet stand-in, never an empty box.
+        else -> if (EmojiCatalog.canShow(emoji)) Text("$emoji$suffix", color = color, fontSize = fontSize)
+        else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            androidx.compose.foundation.Canvas(Modifier.size(16.dp).semantics { contentDescription = emoji }.testTag("reaction:undrawable")) {
+                val w = 1.5.dp.toPx()
+                drawCircle(color.copy(alpha = 0.6f), radius = (size.minDimension - w) / 2, style = androidx.compose.ui.graphics.drawscope.Stroke(w,
+                    pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(2.5.dp.toPx(), 2.dp.toPx()))))
+            }
+            if (suffix.isNotEmpty()) Text(suffix.trim(), color = color, fontSize = fontSize)
+        }
     }
 }

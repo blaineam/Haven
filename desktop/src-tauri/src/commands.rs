@@ -165,6 +165,46 @@ pub fn klipy_app_key() -> String {
     clean_klipy_key(option_env!("HAVEN_KLIPY_APP_KEY"))
 }
 
+/// One GIF file of a Klipy search result, as base64, for `stage_gif` to attach. Loaded here and not in the webview
+/// because a page may show Klipy's images but not read their bytes. Nothing is kept.
+#[tauri::command]
+pub async fn klipy_gif(url: String) -> Result<String, String> {
+    const MAX: usize = 16 * 1024 * 1024; // the attachment limit
+    if !is_klipy_media(&url) {
+        return Err("not a Klipy GIF".into());
+    }
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none()) // a redirect could leave the allowed hosts
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut resp = client.get(&url).send().await.map_err(|e| e.without_url().to_string())?;
+    if resp.status() != reqwest::StatusCode::OK {
+        return Err(format!("Klipy answered {}", resp.status().as_u16()));
+    }
+    let mut out = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|e| e.without_url().to_string())? {
+        if out.len() + chunk.len() > MAX {
+            return Err("too big".into());
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok(base64::engine::general_purpose::STANDARD.encode(&out))
+}
+
+/// The link rules of docs/klipy-gifs.json for a file's address (no size fragment).
+pub(crate) fn is_klipy_media(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else { return false };
+    let Some((host, path)) = rest.split_once('/') else { return false };
+    let name = path.rsplit('/').next().unwrap_or("");
+    url.len() <= 512
+        && matches!(host, "static.klipy.com" | "static1.klipy.com" | "static2.klipy.com")
+        && path.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'.' | b'-'))
+        && !path.contains("..")
+        && [".gif", ".webp"].iter().any(|e| name.len() > e.len() && name.ends_with(e))
+}
+
 pub(crate) fn clean_klipy_key(raw: Option<&str>) -> String {
     let k = raw.unwrap_or("").trim();
     if !k.is_empty() && k.len() <= 128 && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {

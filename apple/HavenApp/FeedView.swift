@@ -300,7 +300,6 @@ struct FeedView: View {
     @State private var showMediaFull = false
     @State private var showMyGifs = false
     @State private var showKlipy = false
-    @State private var stagedKlipy: String?   // a picked Klipy GIF (its link), waiting for Post
     @State private var showAudioRecorder = false
     @State private var showCamera = false
     @State private var showSongPicker = false
@@ -630,7 +629,7 @@ struct FeedView: View {
                     Task { @MainActor in if case .success(let r) = await AnimatedAttachment.ingest(data) { attachedMedia.append(r.ref) } }
                 }.macSheetFrame()
             }
-            .klipyPicker(isPresented: $showKlipy) { stagedKlipy = $0 }
+            .klipyPicker(isPresented: $showKlipy) { attachedMedia.append($0) }
             .alert("That's the most for one post", isPresented: $showMediaFull) {
                 Button("OK", role: .cancel) {}
             } message: { Text("A post can have up to \(PlusTier.paidMediaPerPost) photos and videos.") }
@@ -807,7 +806,6 @@ struct FeedView: View {
                 MediaProcessingCard()   // spinner while a video encodes — see MediaProcessing
                 EmojiSuggestionStrip(text: $compose, circleId: store.activeCircleId)
                 PasteImageChip { attachedMedia.append($0) }
-                if let gif = stagedKlipy { KlipyStagedGif(message: gif) { stagedKlipy = nil } }
                 if !attachedMedia.isEmpty || pendingMedia > 0 || attachedTrack != nil || composeRetention != nil { attachmentTray }
                 // Opt-in location tag — only when a photo/video with GPS is attached. Default off.
                 if MediaStore.shared.anyLocated(attachedMedia) {
@@ -1049,7 +1047,7 @@ struct FeedView: View {
                         // clip is attached either way, so its controls apply either way.
                         if MediaKind(ref: ref) == .video { videoEditMenu(ref) }
                     }
-                removeChip { removeAttachment(ref) }
+                removeChip { removeAttachment(ref) }.accessibilityIdentifier("composer.removeAttachment")
             }
         }
     }
@@ -1130,7 +1128,7 @@ struct FeedView: View {
     private func openCirclePicker() {
         guard store.feedCircles.count >= 2 else { return }   // one circle: nothing to choose
         let text = compose.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty || !attachedMedia.isEmpty || attachedTrack != nil || stagedKlipy != nil else { return }
+        guard !text.isEmpty || !attachedMedia.isEmpty || attachedTrack != nil else { return }
         multiHintShown = true
         showCirclePicker = true
     }
@@ -1138,13 +1136,6 @@ struct FeedView: View {
     private func send() {
         let text = compose.trimmingCharacters(in: .whitespacesAndNewlines)
         guard pendingMedia == 0 else { return }   // the button is disabled; belt and braces for the keyboard path
-        // A picked Klipy GIF is a whole post of its own (the text must be exactly its link); what was typed stays in the box.
-        if let gif = stagedKlipy {
-            let targets = MultiCirclePost.targets(picked: sendTargets, active: store.activeCircleId)
-            stagedKlipy = nil; sendTargets = nil; composeFocused = false
-            store.post(gif, retentionSecs: composeRetention, toCircles: targets)
-            return
-        }
         guard !text.isEmpty || !attachedMedia.isEmpty || attachedTrack != nil else { return }
         // Sender-side check: if on-device Sensitive Content Analysis flags an attachment, ask before
         // sending. (Only when the user has SCA on; otherwise post straight away.)
@@ -1391,8 +1382,9 @@ struct PostReactionsRow: View {
                     .transition(.scale.combined(with: .opacity))
             }
             Spacer(minLength: 8)
-            ForEach(EmojiStore.shared.frequent(3), id: \.self) { e in
-                Button(e) { react(e) }.font(.body).buttonStyle(PressableStyle())
+            ForEach(EmojiStore.shared.frequent(3, circleId: FeedStore.shared.activeCircleId), id: \.self) { e in
+                Button { react(e) } label: { ReactionLabel(emoji: e, circleId: FeedStore.shared.activeCircleId, font: .body, height: 18) }
+                    .buttonStyle(PressableStyle())
             }
             Button { showPicker = true } label: {
                 Image(systemName: "plus.circle").font(.body).foregroundStyle(.secondary)
@@ -1428,11 +1420,13 @@ struct PostCommentField: View {
     @State private var showMyGifs = false
     @State private var showKlipy = false
     @FocusState private var focused: Bool
+    /// This field sits under every post, so the one-tap Paste is offered only while a reply is being written.
+    @State private var offersPaste = false
 
     var body: some View {
         VStack(spacing: 6) {
             EmojiSuggestionStrip(text: $text, circleId: FeedStore.shared.activeCircleId)
-            PasteImageChip { media.append($0) }
+            if offersPaste { PasteImageChip { media.append($0) } }
             if !media.isEmpty || pendingMedia > 0 {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
@@ -1467,6 +1461,12 @@ struct PostCommentField: View {
                     // Report focus up so the feed lifts this post above the keyboard AND hides the
                     // "Share something" composer (which otherwise floats over the comment).
                     .onChange(of: focused) { _, f in onFocus?(f) }
+                    // Gone a moment after the focus is, not at once: where pressing Paste itself takes the focus, the
+                    // button would vanish under the finger. A paste already under way lands either way.
+                    .task(id: focused) {
+                        if focused { offersPaste = true }
+                        else if offersPaste, (try? await Task.sleep(for: .milliseconds(600))) != nil { offersPaste = false }
+                    }
                 Button { send() } label: {
                     Image(systemName: "arrow.up.circle.fill").imageScale(.large).foregroundStyle(HavenTheme.pink)
                 }
@@ -1490,7 +1490,7 @@ struct PostCommentField: View {
             }.macSheetFrame()
         }
         // A pick is the whole reply, sent at once; a half-typed reply stays in the box.
-        .klipyPicker(isPresented: $showKlipy) { onSubmit($0, []) }
+        .klipyPicker(isPresented: $showKlipy) { media.append($0) }
     }
 
     private func attachChip(_ ref: String) -> some View {
@@ -1504,6 +1504,7 @@ struct PostCommentField: View {
             Button { media.removeAll { $0 == ref } } label: {
                 Image(systemName: "xmark.circle.fill").foregroundStyle(.white).background(Circle().fill(.black.opacity(0.5)))
             }
+            .accessibilityIdentifier("reply.attachment")
         }
     }
 
@@ -1811,7 +1812,6 @@ struct PostCommentsList: View {
                     Text("unsent").font(.caption).italic().foregroundStyle(.secondary)
                 } else if !c.body.isEmpty {
                     LinkedText(text: c.body, font: .caption)
-                    if let url = LinkScanner.urls(in: c.body).first { LinkPreviewCard(url: url).padding(.top, 6) }
                 }
                 if !c.unsent && !c.media.isEmpty { commentMediaRow(c.media) }
                 if !c.unsent { commentReactionsRow(c) }
@@ -1831,7 +1831,7 @@ struct PostCommentsList: View {
                 // Flat rows, each reacting on TAP. A ControlGroup here collapsed into a
                 // "❤️ 😎 👍 ›" SUBMENU on macOS: it showed the emoji, then made you open a
                 // second menu to actually pick one.
-                ForEach(EmojiStore.shared.frequent(3), id: \.self) { e in
+                ForEach(EmojiStore.shared.frequentForMenu(3), id: \.self) { e in
                     Button("React \(e)") { EmojiStore.shared.record(e); FeedStore.shared.react(c.id, e) }
                 }
                 Button { commentReactTarget = PostCard.CommentReactTarget(id: c.id) } label: { Label("More reactions…", systemImage: "face.smiling") }
@@ -2347,14 +2347,8 @@ struct PostCard: View {
                 Label("Message unsent", systemImage: "minus.circle")
                     .font(.subheadline).italic().foregroundStyle(.secondary)
             } else {
+                // Includes the card for the first link in the text (a link preview, or a Klipy GIF).
                 if !item.body.isEmpty { LinkedText(text: item.body) }
-                // Rich Open Graph preview for the first link in a text post (no media of its own).
-                if item.media.isEmpty, let url = LinkScanner.urls(in: item.body).first {
-                    LinkPreviewCard(url: url)
-                        .frame(maxWidth: .infinity)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .padding(.top, 8).padding(.horizontal, 2)
-                }
                 if !item.media.isEmpty {
                     // For a single-video post the GestureVideoPlayer owns tap/double-tap/hold/
                     // scrub itself (so its hold-to-pause and drag-to-scrub aren't stolen). For

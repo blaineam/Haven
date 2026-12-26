@@ -126,24 +126,6 @@ class KlipyLinkTest {
         assertEquals(0.4f, KlipyLink.Link(ok, 1, 4000).aspect, 0.001f)
     }
 
-    // ── message text ──
-
-    @Test fun message_text_is_the_url_plus_size_fragment_and_round_trips() {
-        val t = KlipyLink.messageText(ok, 498, 280)!!
-        assertEquals("$ok#w=498&h=280", t)
-        assertEquals(KlipyLink.Link(ok, 498, 280), KlipyLink.parse(t))
-        assertEquals(ok, KlipyLink.messageText(ok, null, null))
-        assertEquals(ok, KlipyLink.messageText(ok, 0, 280))
-        assertEquals(ok, KlipyLink.messageText(ok, 5000, 280))
-    }
-
-    @Test fun message_text_refuses_anything_off_the_allowlist() {
-        assertNull(KlipyLink.messageText("https://evil.com/a.gif", 1, 1))
-        assertNull(KlipyLink.messageText("$ok?x=1", 1, 1))
-        assertNull(KlipyLink.messageText("$ok#w=1&h=1", 1, 1))
-        assertNull(KlipyLink.messageText("hello", 1, 1))
-    }
-
     // ── API url ──
 
     @Test fun api_url_has_no_customer_id_locale_or_share_trigger() {
@@ -172,7 +154,7 @@ class KlipyLinkTest {
         val p = KlipyLink.parsePage(page(listOf(item("1234567890123456789012345678901234567890"), item("42"))))!!
         assertEquals(2, p.items.size)
         assertTrue(p.hasNext); assertEquals(1, p.currentPage)
-        assertEquals("https://static.klipy.com/md.gif#w=498&h=280", p.items[0].sendText)
+        assertEquals("best first", listOf("https://static.klipy.com/md.gif", "https://static1.klipy.com/sm.gif"), p.items[0].sources)
         assertEquals("https://static1.klipy.com/sm.gif", p.items[0].previewUrl)
         assertEquals(498, p.items[0].width)
         assertTrue(p.items[0].id.isNotEmpty())
@@ -186,12 +168,28 @@ class KlipyLinkTest {
         val noFile = """{"id":5}"""
         val p = KlipyLink.parsePage(page(listOf(webpOnly, smOnly, evilMd, allEvil, noFile), hasNext = false))!!
         assertEquals(
-            listOf("https://static.klipy.com/m.webp#w=10&h=20", "https://static2.klipy.com/s.gif#w=30&h=40", "https://static.klipy.com/ok.gif#w=5&h=6"),
-            p.items.map { it.sendText },
+            listOf("https://static.klipy.com/m.webp", "https://static2.klipy.com/s.gif", "https://static.klipy.com/ok.gif"),
+            p.items.map { it.sources.single() },
         )
         assertFalse(p.hasNext)
         val both = KlipyLink.parsePage(page(listOf(item("9", mdWebp = "https://static.klipy.com/md.webp")))) !!
-        assertTrue(both.items[0].sendText.startsWith("https://static.klipy.com/md.gif#"))
+        assertEquals(listOf("https://static.klipy.com/md.gif", "https://static.klipy.com/md.webp", "https://static1.klipy.com/sm.gif"), both.items[0].sources)
+    }
+
+    // ── attaching a pick ──
+
+    @Test fun a_pick_is_the_first_file_that_loads_and_fits_and_never_a_link() {
+        val asked = ArrayList<String>()
+        fun pick(vararg fits: String): Ingest {
+            asked.clear()
+            return KlipyLink.attach(listOf("big", "gone", "ok", "later"),
+                load = { asked += it; if (it == "gone") null else it.toByteArray() },
+                stage = { b -> String(b).let { if (it in fits) Ingest.Ok("img_$it", true, 1) else Ingest.Refused(Reject.TOO_BIG) } })
+        }
+        assertEquals("img_ok", (pick("ok", "later") as Ingest.Ok).ref)
+        assertEquals("the next size only when one does not do, and nothing after it", listOf("big", "gone", "ok"), asked)
+        assertEquals(Ingest.Refused(Reject.TOO_BIG), pick())
+        assertEquals("nothing loads", Ingest.Refused(Reject.FAILED), KlipyLink.attach(listOf("a"), { null }, { error("not staged") }))
     }
 
     @Test fun malformed_or_failed_responses_give_null() {
@@ -226,7 +224,6 @@ class KlipyLinkTest {
         val lit = c.getJSONObject("literalStrings")
         assertEquals(lit.getString("searchPlaceholder"), KlipyLink.SEARCH_PLACEHOLDER)
         assertEquals(lit.getString("poweredBy"), KlipyLink.POWERED_BY)
-        assertEquals(lit.getString("watermark"), KlipyLink.WATERMARK)
     }
 
     /** Folder name per locale in the contract. */

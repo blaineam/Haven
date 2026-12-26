@@ -22,7 +22,7 @@
     formatFilter: "gif,webp",
   };
   // Klipy's attribution rules: these two are literal (never translated).
-  const LITERALS = { searchPlaceholder: "Search KLIPY", poweredBy: "Powered by KLIPY", watermark: "KLIPY" };
+  const LITERALS = { searchPlaceholder: "Search KLIPY", poweredBy: "Powered by KLIPY" };
 
   // https only; host exactly one of HOSTS (no userinfo, no port, no wildcard); path chars
   // [A-Za-z0-9/_.-] ending in .gif / .webp; optional #w=<int>&h=<int> fragment and nothing else.
@@ -90,22 +90,22 @@
     return f && typeof f === "object" ? f : null;
   }
 
-  /** What to send for one API item: md gif, then md webp, then sm gif, sm webp. Null if none is a
-   *  valid link. `preview` is the smallest valid still-animated file, for the results grid. */
+  /** One API item: `sources` are the files to attach from, best first (md gif, md webp, sm gif, sm webp),
+   *  valid ones only; null if there is none. `preview` is the smallest one, for the results grid. */
   function pickItem(item) {
-    let send = null;
+    const sources = [];
     for (const [size, ext] of [["md", "gif"], ["md", "webp"], ["sm", "gif"], ["sm", "webp"]]) {
       const f = fileOf(item, size, ext);
       const text = f ? linkText(f.url, f.width, f.height) : null;
-      if (text) { send = { text, w: Math.round(Number(f.width)), h: Math.round(Number(f.height)) }; break; }
+      if (text) sources.push(parseLink(text).src);
     }
-    if (!send) return null;
-    let preview = parseLink(send.text).src;
+    if (!sources.length) return null;
+    let preview = sources[0];
     for (const [size, ext] of [["xs", "gif"], ["xs", "webp"], ["sm", "gif"], ["sm", "webp"]]) {
       const f = fileOf(item, size, ext);
       if (f && imageSrc(f.url + "#w=1&h=1")) { preview = imageSrc(f.url + "#w=1&h=1"); break; }
     }
-    return { text: send.text, w: send.w, h: send.h, preview };
+    return { sources, preview };
   }
 
   /** Parse a search / trending response BODY (text). Never reads `item.id`: it can exceed 2^53 and

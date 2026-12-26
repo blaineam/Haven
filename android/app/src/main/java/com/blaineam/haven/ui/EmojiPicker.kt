@@ -57,6 +57,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** A sheet's search field: a filled capsule, like the composer's message box. */
+@Composable
+internal fun searchPillColors() = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = HavenTheme.pink, cursorColor = HavenTheme.pink,
+    unfocusedBorderColor = HavenTheme.textPrimary.copy(alpha = 0.16f),
+    focusedContainerColor = HavenTheme.textPrimary.copy(alpha = 0.08f),
+    unfocusedContainerColor = HavenTheme.textPrimary.copy(alpha = 0.08f),
+)
+
 /** One pickable emoji: base glyph, search name, and skin-tone / gender variants. */
 data class EmojiItem(val glyph: String, val name: String, val variants: List<String>)
 
@@ -70,6 +79,24 @@ object EmojiCatalog {
     private val paint by lazy { Paint() }
 
     private fun deviceCanDraw(s: String, version: Double) = version <= ALWAYS_DRAWABLE || paint.hasGlyph(s)
+
+    private val shown = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+    /**
+     * Whether an emoji that did not come from [groups] (a friend's reaction from a newer system, one typed in, a skin
+     * tone added to an older emoji later) can be drawn here. Only code points from the blocks still being filled are
+     * probed, one by one: everything older every supported Android draws, and a sequence of known ones is at worst drawn
+     * as its parts. [sequences] asks for the whole sequence as one picture, for something offered to pick.
+     */
+    fun canShow(s: String, sequences: Boolean = false): Boolean {
+        fun drawn(g: String) = shown.getOrPut(g) { paint.hasGlyph(g) }
+        if (sequences) return drawn(s)
+        return s.codePoints().allMatch { (it !in 0x1FA70..0x1FAFF && it !in 0x1F6D5..0x1F6DF && it !in 0x1F900..0x1F9FF) || drawn(String(Character.toChars(it))) }
+    }
+
+    /** [s] for a line of text: an emoji this device cannot draw is its name. */
+    fun words(s: String): String = if (canShow(s)) s
+        else EmojiData.groups.firstNotNullOfOrNull { (_, e) -> e.firstOrNull { it.size > 2 && (it[0] == s || it.indexOf(s) > 2) }?.get(1) } ?: "◌"
 
     /** Fold the raw generated data into pickable groups, keeping only what [canDraw] allows. */
     fun build(
@@ -119,9 +146,8 @@ fun UnicodeEmojiPanel(quick: List<String>, onPick: (String) -> Unit, modifier: M
             placeholder = { Text(stringResource(R.string.circle_any_emoji_placeholder), fontSize = 13.sp) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-            shape = RoundedCornerShape(18.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = HavenTheme.pink, cursorColor = HavenTheme.pink),
+            shape = CircleShape,
+            colors = searchPillColors(),
         )
         val searching = query.isNotBlank()
         val hits = remember(query, tier) {
@@ -129,7 +155,7 @@ fun UnicodeEmojiPanel(quick: List<String>, onPick: (String) -> Unit, modifier: M
         }
         // A glyph typed or pasted into the box that is not in the catalog (a future emoji, a
         // keyboard sticker) is still offered as-is — the old free-text behaviour.
-        val literal = query.trim().takeIf { searching && hits.isEmpty() && it.any { c -> !c.isLetterOrDigit() } }
+        val literal = query.trim().takeIf { searching && hits.isEmpty() && it.any { c -> !c.isLetterOrDigit() } && EmojiCatalog.canShow(it) }
         LazyVerticalGrid(
             columns = GridCells.Adaptive(44.dp),
             modifier = Modifier.fillMaxWidth().height(260.dp),
@@ -177,7 +203,8 @@ private fun EmojiCell(item: EmojiItem, onPick: (String) -> Unit) {
     ) {
         Text(item.glyph, fontSize = 24.sp)
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            item.variants.forEach { v ->
+            val variants = remember(item) { item.variants.filter { EmojiCatalog.canShow(it, sequences = true) } }
+            variants.forEach { v ->
                 DropdownMenuItem(text = { Text(v, fontSize = 24.sp) }, onClick = { menu = false; onPick(v) })
             }
         }

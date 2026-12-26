@@ -235,6 +235,11 @@ enum LegacyStoryMatch {
     static let dayMs: UInt64 = 24 * 60 * 60 * 1000
     /// A kept snapshot may be older than the live window: the author pinned it.
     static let keptWindowMs: UInt64 = dayMs * 7
+    /// 2026-09-12, a month after 1.4.5: every version since then puts the story's link in the reply and attaches nothing.
+    /// So a picture, video or GIF in a later message is just that, and is never taken for a story.
+    static let lastMs: UInt64 = 1_789_171_200_000
+
+    static func couldBe(replyAt: UInt64) -> Bool { replyAt < lastMs }
 
     /// A story must already exist when the reply was sent, and still be inside the window then
     /// (otherwise it would not have been on the tray).

@@ -1,7 +1,7 @@
 import XCTest
 
-/// Klipy GIFs: a received link is a tap-to-load card, never a load on receipt; the first tap asks for consent; declining
-/// loads nothing. (No Klipy key or network is needed: the card is decided by the link alone, and a link that is not on the
+/// Klipy GIFs: before consent a link is a card that loads nothing, and the first tap asks; declining loads nothing. Once
+/// accepted, a GIF loads by itself when Play GIFs is automatic, and otherwise on a tap. (No Klipy key or network is needed: the card is decided by the link alone, and a link that is not on the
 /// Klipy allowlist stays ordinary text.) `HAVEN_KLIPY=accepted` pins a device that already accepted (DEBUG, UI-test mode only).
 final class KlipyUITests: HavenUITestCase {
     private let link = "https://static.klipy.com/ii/qa/fixture.gif#w=498&h=280"
@@ -63,8 +63,9 @@ final class KlipyUITests: HavenUITestCase {
         XCTAssertTrue(app.staticTexts["Powered by KLIPY"].exists)
     }
 
-    /// Every result can be picked, the ones beside a very wide GIF too; the pick is sent, and a half-typed message stays.
-    func testPickInAMessageIsSentAndKeepsTheDraft() {
+    /// Every result can be picked, the ones beside a very wide GIF too. The pick is attached to the message being written
+    /// as the GIF itself, like one from My GIFs: no link, and what was typed stays.
+    func testPickInAMessageIsAttachedAsTheGifItself() {
         let app = launch(tab: "messages", env: fixture)
         XCTAssertTrue(text(app, containing: "Theo").waitForExistence(timeout: 40))
         text(app, containing: "Theo").tap()
@@ -76,14 +77,19 @@ final class KlipyUITests: HavenUITestCase {
         let grid = (0..<6).map { results.element(boundBy: $0).frame }
         for (a, b) in zip(grid, grid.dropFirst()) { XCTAssertTrue(a.intersection(b).isEmpty, "cells never overlap: \(a) \(b)") }
         sleep(2)
-        let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "klipy-search"; shot.lifetime = .keepAlways; add(shot)
+        shoot(app, "klipy-search")
         results.element(boundBy: 4).tap()
-        let card = element(app, "klipy.card")
-        XCTAssertTrue(card.waitForExistence(timeout: 20), "the pick is sent at once, as a tap-to-load card")
+        let staged = app.buttons["composer.removeAttachment"].firstMatch
+        XCTAssertTrue(staged.waitForExistence(timeout: 20), "the pick is attached")
         XCTAssertEqual(field.value as? String, "half a thought", "what was typed is still there, with no link in it")
-        card.tap()
-        XCTAssertTrue(element(app, "klipy.gif").waitForExistence(timeout: 20))
-        let sent = XCTAttachment(screenshot: app.screenshot()); sent.name = "klipy-sent"; sent.lifetime = .keepAlways; add(sent)
+        shoot(app, "klipy-attached")
+        element(app, "dmSend").tap()
+        XCTAssertTrue(wait(staged, until: "exists == false", timeout: 10))
+        let gif = element(app, "gif.play").waitForExistence(timeout: 30)
+        shoot(app, "klipy-sent")
+        XCTAssertTrue(gif, "the message holds an animated GIF, at rest after playing")
+        XCTAssertTrue(text(app, containing: "half a thought").exists)
+        XCTAssertFalse(element(app, "klipy.card").exists || element(app, "klipy.gif").exists, "not a link to Klipy")
     }
 
     /// In the post composer a pick waits as a tile: it can be taken back, and nothing is posted before Post.
@@ -94,13 +100,114 @@ final class KlipyUITests: HavenUITestCase {
             openSearch(app, menu: "attachMenu")
             let result = app.buttons.matching(identifier: "klipy.result").firstMatch
             XCTAssertTrue(result.waitForExistence(timeout: 20)); result.tap()
-            let remove = app.buttons["klipy.unstage"].firstMatch
-            XCTAssertTrue(remove.waitForExistence(timeout: 10), "the pick waits above the composer")
-            XCTAssertFalse(element(app, "klipy.card").exists, "nothing is posted by picking")
+            let remove = app.buttons["composer.removeAttachment"].firstMatch
+            XCTAssertTrue(remove.waitForExistence(timeout: 20), "the pick waits above the composer")
+            XCTAssertFalse(element(app, "gif.play").exists, "nothing is posted by picking")
             if keep { element(app, "composeSend").tap() } else { remove.tap() }
             XCTAssertTrue(wait(remove, until: "exists == false", timeout: 10))
         }
-        XCTAssertTrue(element(app, "klipy.card").waitForExistence(timeout: 20), "Post posts the GIF")
+        let posted = element(app, "gif.play").waitForExistence(timeout: 30)
+        shoot(app, "klipy-posted")
+        XCTAssertTrue(posted, "Post posts the GIF")
+        XCTAssertFalse(element(app, "klipy.card").exists || element(app, "klipy.gif").exists, "not a link to Klipy")
+    }
+
+    private func shoot(_ app: XCUIApplication, _ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = name; shot.lifetime = .keepAlways; add(shot)
+    }
+
+    /// Set to tap, received and sent GIFs of every shape are cards with their words inside them. Turning Play GIFs to
+    /// Automatically loads the ones already in the conversation.
+    func testCardsInAConversationFollowPlayGifs() {
+        let app = launch(tab: "messages", env: fixture.merging(["HAVEN_KLIPY_SEED": "1", "HAVEN_MOTION": "tap"]) { $1 })
+        XCTAssertTrue(text(app, containing: "Theo").waitForExistence(timeout: 40))
+        text(app, containing: "Theo").tap()
+        let cards = app.buttons.matching(identifier: "klipy.card")
+        XCTAssertTrue(cards.element(boundBy: 2).waitForExistence(timeout: 20))
+        sleep(1)
+        XCTAssertEqual(cards.count, 3)
+        XCTAssertFalse(element(app, "klipy.gif").exists, "nothing loads before a tap")
+        for i in 0..<3 {
+            let f = cards.element(boundBy: i).frame
+            XCTAssertTrue((72...321).contains(f.height) && (149...321).contains(f.width), "\(f)")
+        }
+        shoot(app, "klipy-cards")
+        app.buttons["BackButton"].firstMatch.exists ? app.buttons["BackButton"].firstMatch.tap() : app.navigationBars.buttons.firstMatch.tap()
+        app.tabBars.buttons["You"].firstMatch.exists ? app.tabBars.buttons["You"].firstMatch.tap() : app.buttons["You"].firstMatch.tap()
+        let gear = element(app, "settingsButton")
+        XCTAssertTrue(gear.waitForExistence(timeout: 20)); gear.tap()
+        let play = element(app, "settings.motion.playGifs")
+        XCTAssertTrue(scroll(app, to: play, max: 14)); play.tap()
+        let auto = app.buttons["Automatically"].firstMatch
+        XCTAssertTrue(auto.waitForExistence(timeout: 10)); auto.tap()
+        if button(app, labeled: "Done").exists { button(app, labeled: "Done").tap() }
+        app.tabBars.buttons["Messages"].firstMatch.exists ? app.tabBars.buttons["Messages"].firstMatch.tap() : app.buttons["Messages"].firstMatch.tap()
+        text(app, containing: "Theo").tap()
+        XCTAssertTrue(element(app, "klipy.gif").waitForExistence(timeout: 20), "the GIFs already there load by themselves")
+        sleep(2)
+        XCTAssertEqual(cards.count, 0, "all of them")
+        shoot(app, "klipy-loaded")
+    }
+
+    /// In the feed: one card per post and comment (it was once drawn twice), and a friend's too-new emoji is a stand-in.
+    func testPostsAndCommentsDrawOneCard() {
+        let app = launch(env: fixture.merging(["HAVEN_KLIPY_SEED": "1", "HAVEN_MOTION": "tap"]) { $1 })
+        waitForFeed(app)
+        let cards = app.buttons.matching(identifier: "klipy.card")
+        XCTAssertTrue(cards.firstMatch.waitForExistence(timeout: 20))
+        sleep(2)
+        shoot(app, "klipy-feed")
+        let frames = cards.allElementsBoundByIndex.map(\.frame)
+        for (i, a) in frames.enumerated() { for b in frames.dropFirst(i + 1) { XCTAssertTrue(a.intersection(b).isEmpty, "\(a) \(b)") } }
+        XCTAssertLessThanOrEqual(frames.count, 3, "a post, a post and its comment")
+        // A friend's emoji no device can draw (nothing is assigned to it): the chip is there, and the picture shows the
+        // stand-in; `CustomEmojiTests` checks that what would be a box is never drawn.
+        let chip = element(app, "reactionChip.\u{1FAFD}")
+        let shown = scroll(app, to: chip)
+        shoot(app, "klipy-undrawable")
+        XCTAssertTrue(shown, "the friend's reaction is shown")
+    }
+
+    /// "Frequently used" shows a custom emoji as its picture, in a cell like the others; never its code.
+    func testFrequentlyUsedShowsACustomEmojiAsItsPicture() {
+        let app = launch(env: fixture.merging(["HAVEN_KLIPY_SEED": "1"]) { $1 })
+        waitForFeed(app)
+        let add = element(app, "reactionAdd")
+        XCTAssertTrue(scroll(app, to: add)); add.tap()
+        XCTAssertTrue(app.navigationBars["React"].waitForExistence(timeout: 10))
+        let charm = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'reaction.:charm#'")).firstMatch
+        XCTAssertTrue(charm.waitForExistence(timeout: 10), "the custom emoji is among the most used")
+        let heart = app.buttons["reaction.❤️"].firstMatch
+        sleep(1)
+        shoot(app, "klipy-emoji-picker")
+        XCTAssertEqual(charm.frame.midY, heart.frame.midY, accuracy: 3, "in line with the others"); XCTAssertLessThanOrEqual(charm.frame.height, 41)
+        XCTAssertFalse(text(app, containing: "#").exists, "no code anywhere")
+        XCTAssertFalse(app.buttons["reaction.:gone#00000000:"].exists)
+    }
+
+    /// With an image on the clipboard, the Paste button sits under a post only while its reply is being written, and pastes.
+    func testPasteButtonShowsOnlyWhileReplying() {
+        UIPasteboard.general.image = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 40)).image { UIColor.red.setFill(); $0.fill(CGRect(x: 0, y: 0, width: 40, height: 40)) }
+        defer { UIPasteboard.general.items = [] }
+        let app = launch()
+        waitForFeed(app)
+        let reply = element(app, "replyField")
+        XCTAssertTrue(scroll(app, to: reply))
+        let paste = app.descendants(matching: .any).matching(identifier: "composer.pasteImage")
+        sleep(1)
+        shoot(app, "klipy-paste-idle")
+        // The post composer's own button stays as it was; under the posts there is none.
+        XCTAssertLessThanOrEqual(paste.count, 1)
+        let before = paste.count
+        XCTAssertFalse((0..<before).contains { abs(paste.element(boundBy: $0).frame.midY - reply.frame.midY) < 70 }, "none beside a reply field")
+        reply.tap()
+        if !app.keyboards.firstMatch.waitForExistence(timeout: 5) { reply.tap() }   // the first tap can land while the feed settles
+        let mine = { (0..<paste.count).map { paste.element(boundBy: $0) }.first { abs($0.frame.midY - reply.frame.midY) < 90 } }
+        for _ in 0..<20 where mine() == nil { usleep(500_000) }
+        shoot(app, "klipy-paste-replying")
+        XCTAssertNotNil(mine(), "Paste sits by the reply while it is being written")
+        mine()?.tap()
+        XCTAssertTrue(element(app, "reply.attachment").waitForExistence(timeout: 15), "the image is attached to the reply")
     }
 
     /// With the switch on, Settings says where to pick a GIF.
@@ -111,7 +218,7 @@ final class KlipyUITests: HavenUITestCase {
         XCTAssertTrue(scroll(app, to: text(app, containing: "open the attach menu"), max: 14))
     }
 
-    /// LIVE (needs a build made with HAVEN_KLIPY_APP_KEY and a network): search, pick, the sent link becomes a card, a tap loads the GIF.
+    /// LIVE (needs a build made with HAVEN_KLIPY_APP_KEY and a network): search, pick, and the GIF is attached and sent.
     func testLiveSearchPickAndLoad() throws {
         let app = launch(tab: "messages", env: ["HAVEN_KLIPY": "accepted"])
         XCTAssertTrue(text(app, containing: "Theo").waitForExistence(timeout: 40))
@@ -131,11 +238,10 @@ final class KlipyUITests: HavenUITestCase {
         sleep(3)
         XCTAssertTrue(results.firstMatch.waitForExistence(timeout: 45), "search results arrive")
         results.firstMatch.tap()
-        // A pick is sent at once; no raw link ever lands in the message box.
+        // The pick is attached; no raw link ever lands in the message box.
+        XCTAssertTrue(app.buttons["composer.removeAttachment"].firstMatch.waitForExistence(timeout: 45))
         XCTAssertFalse((app.textFields["dmComposeField"].value as? String ?? "").contains("klipy.com"))
-        let card = element(app, "klipy.card")
-        XCTAssertTrue(card.waitForExistence(timeout: 20), "the picked GIF is sent as a tap-to-load card")
-        card.tap()
-        XCTAssertTrue(element(app, "klipy.gif").waitForExistence(timeout: 45), "tapping loads the GIF from Klipy")
+        element(app, "dmSend").tap()
+        XCTAssertTrue(element(app, "gif.play").waitForExistence(timeout: 45), "the picked GIF is sent as a GIF")
     }
 }

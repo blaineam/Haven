@@ -222,7 +222,7 @@ fun SettingsScreen(onBack: () -> Unit) {
             }
 
             Spacer(Modifier.height(16.dp))
-            // Klipy GIFs: opt-in, device-local, tap to load (docs/KLIPY-GIFS.md).
+            // Klipy GIFs: opt-in, device-local (docs/KLIPY-GIFS.md).
             Column(Modifier.fillMaxWidth().havenCard().padding(16.dp)) { KlipySettingsRow() }
             Spacer(Modifier.height(16.dp))
             Column(Modifier.fillMaxWidth().havenCard().padding(16.dp)) {

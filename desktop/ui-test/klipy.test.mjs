@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { boot, post, click, BO_POST } from './uiharness.mjs';
+import { boot, post, click, BO_POST, withDm, tab } from './uiharness.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = (p) => readFileSync(join(root, p), 'utf8');
@@ -119,7 +119,7 @@ const item = (over = {}) => ({
 });
 const body = (items, extra = {}) => JSON.stringify({ result: true, data: { data: items, current_page: 1, per_page: 24, has_next: true, ...extra } });
 
-test('response: picks md gif, then md webp, then sm; sends the url + #w=&h=; never reads id', () => {
+test('response: picks md gif, then md webp, then sm; never reads id', () => {
   const raw = body([item()]).replace(/"id":\d+/, '"id":9223372036854775807');
   assert.ok(raw.includes('"id":9223372036854775807'), 'the wire text carries the exact int64');
   assert.notEqual(String(JSON.parse(raw).data.data[0].id), '9223372036854775807', 'JSON.parse would have rounded it');
@@ -127,13 +127,14 @@ test('response: picks md gif, then md webp, then sm; sends the url + #w=&h=; nev
   assert.equal(r.hasNext, true);
   assert.equal(r.page, 1);
   assert.equal(r.items.length, 1);
-  assert.equal(r.items[0].text, 'https://static.klipy.com/md/a.gif#w=480&h=270');
+  assert.equal(r.items[0].sources[0], 'https://static.klipy.com/md/a.gif');
+  assert.ok(r.items[0].sources.length > 1, 'with the next sizes behind it');
   assert.equal(r.items[0].preview, 'https://static.klipy.com/xs/a.gif');
   assert.ok(!('id' in r.items[0]));
   const noMdGif = item(); delete noMdGif.file.md.gif;
-  assert.equal(K.parseResponse(body([noMdGif])).items[0].text, 'https://static1.klipy.com/md/a.webp#w=480&h=270');
+  assert.equal(K.parseResponse(body([noMdGif])).items[0].sources[0], 'https://static1.klipy.com/md/a.webp');
   const smOnly = item(); delete smOnly.file.md;
-  assert.equal(K.parseResponse(body([smOnly])).items[0].text, 'https://static.klipy.com/sm/a.gif#w=240&h=135');
+  assert.equal(K.parseResponse(body([smOnly])).items[0].sources[0], 'https://static.klipy.com/sm/a.gif');
 });
 
 test('response: an item whose files are not valid links is dropped, the rest survive', () => {
@@ -151,6 +152,12 @@ const TEXT = OK + '#w=480&h=270';
 const cards = (app) => app.qa('.klipy-card');
 const imgs = (app) => app.qa('.klipy-img');
 const feedWith = (body, over = {}) => ({ state: { feeds: { default: [post({ id: 'g1', body })] } }, ...over });
+/** Everything on the page counts as on screen from here on (the harness has no layout). */
+const show = async (app) => {
+  app.ctx.IntersectionObserver = class { constructor(cb) { this.cb = cb; } observe(b) { this.cb([{ isIntersecting: true, target: b }]); } unobserve() {} disconnect() {} };
+  app.ev('KlipyGif.io = null; KlipyGif.wake()');
+  await app.settle();
+};
 const dlg = (app, re) => app.qa('#modal-root button').find((b) => re.test(b.textContent));
 
 test('a received Klipy link is a placeholder card and loads nothing', async () => {
@@ -160,7 +167,7 @@ test('a received Klipy link is a placeholder card and loads nothing', async () =
   assert.match(app.q('.post-body').textContent, /GIF from Klipy/);
   assert.match(app.q('.post-body').textContent, /Tap to load/);
   assert.doesNotMatch(app.q('.post-body').textContent, /static\.klipy\.com/);
-  assert.equal(app.q('.klipy-card').getAttribute('style'), 'aspect-ratio:480 / 270');
+  assert.equal(app.q('.klipy-card').getAttribute('style'), '--ar:480 / 270');
 });
 
 test('not a card: other hosts, extra text and lookalikes render as ordinary text', async () => {
@@ -194,9 +201,41 @@ test('accepting loads that GIF, from the validated address only, and is remember
   assert.equal(app.calls.filter((c) => c.cmd !== 'klipy_app_key' && /klipy/i.test(JSON.stringify(c.args))).length, 0, 'nothing about it goes to the engine or a relay');
 });
 
-test('once accepted, every card is still tap to load, and Settings off puts loaded ones back', async () => {
+test('once accepted, a GIF loads by itself when GIFs play automatically, with nothing drawn over it', async () => {
   const { app } = await boot(feedWith(TEXT, { local: { 'haven-klipy-gifs': 'on' } }));
+  assert.doesNotMatch(app.q('.post-body').textContent, /Tap to load/, 'it does not ask for a tap it does not need');
+  await show(app);
+  assert.equal(imgs(app).length, 1, 'no tap');
+  assert.equal(imgs(app)[0].src ?? imgs(app)[0].getAttribute('src'), OK);
+  assert.equal(app.q('.post-body').textContent, '', 'no mark, no words over the GIF');
+});
+
+test('it waits until the card is on screen', async () => {
+  const { app } = await boot(feedWith('hi', { local: { 'haven-klipy-gifs': 'on' } }));
+  app.ev(`globalThis.__io = []; globalThis.IntersectionObserver = class { constructor(cb) { this.cb = cb; __io.push(this); } observe(b) { this.box = b; } unobserve() {} disconnect() {} };
+    KlipyGif.io = null; globalThis.__box = el('div', { class: 'klipy-block' }); KlipyGif.placeholder(__box, HavenKlipy.parseLink(${JSON.stringify(TEXT)}));`);
+  assert.equal(app.ev(`__box.querySelectorAll('.klipy-img').length`), 0, 'off screen: nothing requested');
+  app.ev('__io[0].cb([{ isIntersecting: false, target: __box }])');
+  assert.equal(app.ev(`__box.querySelectorAll('.klipy-img').length`), 0);
+  app.ev('__io[0].cb([{ isIntersecting: true, target: __box }])');
+  assert.equal(app.ev(`__box.querySelectorAll('.klipy-img').length`), 1);
+});
+
+test('set to tap, every card waits for its tap; Automatically then loads the ones already in the conversation; off puts them back', async () => {
+  const { app } = await boot(feedWith(TEXT, { local: { 'haven-klipy-gifs': 'on' }, be: { motion_mode: 'tap' } }));
+  assert.equal(app.ev('Anim.effective()'), 'tap');
+  await show(app);
   assert.equal(imgs(app).length, 0, 'nothing loads on render, even after consent');
+  assert.match(app.q('.post-body').textContent, /Tap to load/);
+  app.ev('Anim.setMode("auto", false)');
+  await app.settle();
+  assert.equal(imgs(app).length, 1, 'the one already there loads');
+  app.ev('KlipyGif.set(false)');
+  await app.settle();
+  assert.equal(imgs(app).length, 0);
+  app.ev('Anim.setMode("tap", false); KlipyGif.set(true)');
+  await app.settle();
+  assert.equal(imgs(app).length, 0);
   await click(app, cards(app)[0]);
   assert.equal(app.q('#modal-root').children.length, 0, 'no second consent');
   assert.equal(imgs(app).length, 1);
@@ -229,7 +268,7 @@ test('the search is hidden without a build key and offered with one', async () =
   assert.ok(!none.app.qa('#menu-root button').some((b) => /Klipy/.test(b.textContent)));
 });
 
-test('the search panel: literal placeholder, 400 ms debounce, trending first, md gif sent as the whole text', async () => {
+test('the search panel: literal placeholder, 400 ms debounce, trending first', async () => {
   const { app } = await boot({ ...feedWith('hi'), local: { 'haven-klipy-gifs': 'on' }, be: { klipy_app_key: 'KEY_123' } });
   const urls = [];
   app.ctx.fetch = async (u) => { urls.push(u); return { ok: true, text: async () => body([item()]) }; };
@@ -252,11 +291,89 @@ test('the search panel: literal placeholder, 400 ms debounce, trending first, md
   assert.equal(urls.length, 2, 'one search for the whole burst');
   assert.match(urls[1], /\/gifs\/search\?q=cat&page=1/);
   assert.ok(!/customer|locale/.test(urls.join(' ')));
+});
+
+/** Open the search from `plus` and wait for its first result. */
+const search = async (app, plus) => {
+  app.ctx.fetch = async () => ({ ok: true, text: async () => body([item()]) });
+  plus.click();
+  await app.settle();
+  await click(app, app.qa('#menu-root button').find((b) => /GIF search \(Klipy\)/.test(b.textContent)));
+};
+const staging = { klipy_app_key: 'KEY_123', klipy_gif: () => 'R0lG', stage_gif: { ref: 'img_picked', animated: true, bytes: 3 } };
+const consented = { 'haven-klipy-gifs': 'on' };
+const calls = (app, cmd) => app.calls.filter((c) => c.cmd === cmd);
+const noLink = (app) => assert.ok(!app.calls.some((c) => /post|comment|send_dm/.test(c.cmd) && JSON.stringify(c.args || {}).includes('klipy.com')), 'no Klipy link is ever sent');
+
+test('a pick in the post composer is attached as the GIF itself, and what was typed stays', async () => {
+  const { app } = await boot({ ...feedWith('hi'), local: consented, be: staging });
+  const ta = app.q('.composer textarea');
+  ta.value = 'half a thought';
+  await search(app, app.q('.composer-plus'));
   await click(app, app.q('.klipy-cell'));
+  await app.settle();
   assert.equal(app.q('#modal-root').children.length, 0);
-  const sent = app.calls.filter((c) => c.cmd === 'post' || c.cmd === 'create_post' || /post/.test(c.cmd)).at(-1);
-  assert.ok(sent, 'a post was made');
-  assert.equal(JSON.stringify(sent.args).includes('https://static.klipy.com/md/a.gif#w=480&h=270'), true);
+  assert.deepEqual(calls(app, 'klipy_gif').map((c) => c.args.url), ['https://static.klipy.com/md/a.gif'], 'asked for once');
+  assert.equal(calls(app, 'stage_gif')[0].args.dataBase64, 'R0lG');
+  assert.equal(ta.value, 'half a thought');
+  noLink(app);
+});
+
+test('a GIF that will not load or fit falls to the next size; when none does the panel says so and nothing is sent', async () => {
+  const { app } = await boot({ ...feedWith('hi'), local: consented, be: { ...staging, klipy_gif: ({ url }) => { if (/\/md\//.test(url)) throw new Error('too big'); return 'R0lG'; } } });
+  await search(app, app.q('.composer-plus'));
+  await click(app, app.q('.klipy-cell'));
+  await app.settle();
+  assert.equal(calls(app, 'klipy_gif').at(-1).args.url, 'https://static.klipy.com/sm/a.gif');
+  assert.equal(calls(app, 'stage_gif').length, 1);
+  const none = (await boot({ ...feedWith('hi'), local: consented, be: { ...staging, klipy_gif: () => { throw new Error('offline'); } } })).app;
+  await search(none, none.q('.composer-plus'));
+  await click(none, none.q('.klipy-cell'));
+  await none.settle();
+  assert.match(none.q('#modal-root').textContent, /Couldn\u2019t load this GIF/);
+  assert.equal(calls(none, 'stage_gif').length, 0);
+  noLink(none);
+  await click(none, none.q('.klipy-cell'));
+  assert.ok(calls(none, 'klipy_gif').length > 4, 'it can be tried again');
+});
+
+test('a pick in a reply waits as a chip and goes out with the reply', async () => {
+  const { app } = await boot({ ...feedWith('hi'), local: consented, be: { ...staging, media_data_url: 'data:image/gif;base64,AAAA' } });
+  await search(app, app.q('.reply-row .icon-btn'));
+  await click(app, app.q('.klipy-cell'));
+  await app.settle();
+  assert.equal(calls(app, 'comment_media').length, 0, 'nothing is sent by picking');
+  app.q('.reply-row input').value = 'look';
+  await click(app, app.q('.send-sm'));
+  const c = calls(app, 'comment_media')[0].args;
+  assert.equal(c.body, 'look');
+  assert.deepEqual([...c.media], ['img_picked']);
+  noLink(app);
+});
+
+test('a pick in a message is sent as the GIF, with what was typed, and as a secret when that is on', async () => {
+  const { app } = await boot(withDm({ local: consented, be: staging }));
+  await tab(app, 'messages');
+  await click(app, '.thread-item');
+  const ta = app.q('.dm-composer textarea');
+  ta.value = 'half a thought';
+  await search(app, app.q('.dm-composer .composer-plus'));
+  await click(app, app.q('.klipy-cell'));
+  await app.settle();
+  let sent = calls(app, 'send_dm').at(-1).args;
+  assert.equal(sent.body, 'half a thought');
+  assert.deepEqual([...sent.media], ['img_picked']);
+  assert.equal(ta.value, '');
+  app.q('.dm-composer .composer-plus').click();
+  await app.settle();
+  await click(app, app.qa('#menu-root button').find((b) => /secretly/i.test(b.textContent)));
+  ta.value = 'shh';
+  await search(app, app.q('.dm-composer .composer-plus'));
+  await click(app, app.q('.klipy-cell'));
+  await app.settle();
+  sent = calls(app, 'send_dm').at(-1).args;
+  assert.equal(sent.body, '\u0002shh');
+  noLink(app);
 });
 
 test('declining the consent keeps the search closed', async () => {

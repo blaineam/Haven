@@ -230,6 +230,12 @@ final class DeepLinkTests: XCTestCase {
                                                     windowMs: LegacyStoryMatch.keptWindowMs))
     }
 
+    func testOnlyMessagesFromBeforeStoryLinksCanBeLegacyReplies() {
+        XCTAssertTrue(LegacyStoryMatch.couldBe(replyAt: 1_786_500_000_000), "August 2026")
+        XCTAssertFalse(LegacyStoryMatch.couldBe(replyAt: LegacyStoryMatch.lastMs))
+        XCTAssertFalse(LegacyStoryMatch.couldBe(replyAt: UInt64(Date().timeIntervalSince1970 * 1000)), "a picture or GIF sent today is just that")
+    }
+
     func testAuthorIsPeer() {
         let peer = "ABCDEF0123456789ABCDEF0123456789"
         XCTAssertTrue(LegacyStoryMatch.authorIsPeer("abcdef012345", peerHex: peer), "12-char short form")

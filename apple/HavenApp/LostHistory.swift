@@ -26,6 +26,7 @@ enum LostHistory {
     private static let launchesKey = "haven.lostHistory.launches"
     private static let mergedKey = "haven.lostHistory.mergedCopies"
     private static let cursorsKey = "haven.lostHistory.cursors"
+    private static let triesKey = "haven.lostHistory.mergeTries"
     private static var driver: Task<Void, Never>?
 
     static var isPending: Bool { UserDefaults.standard.bool(forKey: pendingKey) }
@@ -76,10 +77,19 @@ enum LostHistory {
             return
         }
         driver = Task { @MainActor in
-            await FeedStore.shared.mergeLeftoverHistory(alreadyMerged: UserDefaults.standard.stringArray(forKey: mergedKey) ?? []) { name in
-                let d = UserDefaults.standard
-                d.set((d.stringArray(forKey: mergedKey) ?? []) + [name], forKey: mergedKey)
-            }
+            // Per account: a copy that is not this one's may be the next one's.
+            let d = UserDefaults.standard, mine = String(FeedStore.shared.myNodeHex.prefix(16)) + "|"
+            let tries = d.dictionary(forKey: triesKey) as? [String: Int] ?? [:]
+            let over = Set(d.stringArray(forKey: mergedKey) ?? [])
+                .union(tries.filter { $0.value >= LostHistoryPlan.maxMergeTries }.keys)
+            await FeedStore.shared.mergeLeftoverHistory(
+                skipping: Set(over.filter { $0.hasPrefix(mine) }.map { String($0.dropFirst(mine.count)) }),
+                trying: { name in
+                    var t = d.dictionary(forKey: triesKey) as? [String: Int] ?? [:]
+                    t[mine + name, default: 0] += 1
+                    d.set(t, forKey: triesKey)
+                },
+                done: { d.set((d.stringArray(forKey: mergedKey) ?? []) + [mine + $0], forKey: mergedKey) })
             await drive()
             driver = nil
         }
@@ -217,6 +227,6 @@ enum LostHistory {
         lastRemembered = nil
         oldHellos = nil
         SecItemDelete(query() as CFDictionary)
-        [pendingKey, coveredKey, askedKey, launchesKey, lossKey, hellosKey, mergedKey, cursorsKey].forEach { UserDefaults.standard.removeObject(forKey: $0) }
+        [pendingKey, coveredKey, askedKey, launchesKey, lossKey, hellosKey, mergedKey, cursorsKey, triesKey].forEach { UserDefaults.standard.removeObject(forKey: $0) }
     }
 }

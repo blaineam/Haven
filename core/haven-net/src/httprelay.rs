@@ -755,7 +755,7 @@ async fn handle_conn(
                 let file = match safe_path(root, &key) {
                     Ok(path) => match tokio::fs::File::open(&path).await {
                         Ok(f) => match f.metadata().await {
-                            Ok(m) if m.is_file() => {
+                            Ok(m) if m.is_file() && m.len() > 0 => {
                                 note_media_read(&path, &key);
                                 Some((f, m.len()))
                             }

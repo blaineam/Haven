@@ -68,7 +68,8 @@ impl DeviceRoster {
 
     pub fn save(&self, paths: &Paths) -> std::io::Result<()> {
         let _ = crate::fs::create_dir_all(&paths.root);
-        crate::fs::write(Self::file(paths), serde_json::to_vec(self).unwrap_or_default())
+        // Atomically: a torn file mints a new device key at the next start.
+        crate::store::write_atomic(&Self::file(paths), &serde_json::to_vec(self)?)
     }
 
     fn device_account(&self) -> std::sync::Arc<haven_ffi::Account> {
@@ -276,7 +277,7 @@ impl Seedless {
     pub fn save(&self, paths: &Paths) -> std::io::Result<()> {
         let _ = crate::fs::create_dir_all(&paths.root);
         let file = Self::file(paths);
-        crate::fs::write(&file, serde_json::to_vec(self).unwrap_or_default())?;
+        crate::store::write_atomic(&file, &serde_json::to_vec(self)?)?;
         // 0600 — the granted self-sync key is seed-grade; treat like the account seed on disk.
         #[cfg(unix)]
         {

@@ -487,7 +487,7 @@ impl Engine {
             return (retry, changed);
         }
         // Mark-after-persist: journal + seen-set learn a key only once its event is on disk.
-        if store::write_state(&self.paths, &self.social.export_state()).is_ok() {
+        if self.persist() {
             if !planner.commit_staged() {
                 planner.discard_staged();
             }

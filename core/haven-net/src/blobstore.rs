@@ -1582,16 +1582,45 @@ pub(crate) fn local_put(root: &Path, key: &str, data: &[u8]) -> Result<()> {
         std::fs::create_dir_all(parent).ok();
     }
     let tmp = unique_tmp(&path);
-    if let Err(e) = std::fs::write(&tmp, data).and_then(|_| std::fs::rename(&tmp, &path)) {
+    if let Err(e) = write_then_rename(&tmp, &path, data, must_reach_disk(key)) {
         let _ = std::fs::remove_file(&tmp);
         return Err(e.into());
     }
     Ok(())
 }
 
+/// Write `data` to `tmp`, then rename it over `path`. With `durable` the bytes reach the disk
+/// BEFORE the rename does: without that a power cut can keep the new name and drop the contents,
+/// leaving an empty file where the previous good one was.
+fn write_then_rename(tmp: &Path, path: &Path, data: &[u8], durable: bool) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut f = std::fs::File::create(tmp)?;
+    f.write_all(data)?;
+    if durable {
+        f.sync_all()?;
+    }
+    drop(f); // Windows renames only a closed file
+    std::fs::rename(tmp, path)
+}
+
+/// Does a write of `key` have to be on the disk before the caller hears "stored"? Everything but
+/// media: posts, messages, keys and self-sync slots are small and rare, and a phone that was told
+/// "stored" stops offering them. Media is large, arrives in long runs, and a copy lost to a power
+/// cut reads as absent ([`holds_blob`]), so the member's next check uploads it again.
+fn must_reach_disk(key: &str) -> bool {
+    !key.starts_with(MEDIA_PREFIX)
+}
+
+/// Is there a stored blob at `path`? An EMPTY file is not one: nothing Haven stores is empty, so it
+/// is what a power cut left of a write. Answering "held" for it would stop the one person who still
+/// has the bytes from sending them again.
+fn holds_blob(path: &Path) -> bool {
+    std::fs::metadata(path).map(|m| m.is_file() && m.len() > 0).unwrap_or(false)
+}
+
 /// True if a relay root already holds `key` (content-addressed → idempotent puts).
 pub(crate) fn local_has(root: &Path, key: &str) -> bool {
-    safe_path(root, key).map(|p| p.exists()).unwrap_or(false)
+    safe_path(root, key).map(|p| holds_blob(&p)).unwrap_or(false)
 }
 
 /// How stale a media file's liveness stamp must be before a READ moves it. A day: age limits are
@@ -1667,10 +1696,10 @@ pub(crate) fn local_touch(root: &Path, keys: &[String], mailbox_ttl: Option<Mail
     let mut misses = Vec::new();
     for key in keys {
         match safe_path(root, key) {
-            Ok(p) if p.is_file() && mailbox_expired(root, key, &p, mailbox_ttl) => misses.push(key.clone()),
+            Ok(p) if holds_blob(&p) && mailbox_expired(root, key, &p, mailbox_ttl) => misses.push(key.clone()),
             // Control-plane entries are held (no re-PUT invited) but never refreshed: their
             // retention is their own (see `ControlClass`), not "someone still TOUCHes it".
-            Ok(p) if p.is_file() => {
+            Ok(p) if holds_blob(&p) => {
                 if control_class(key).is_none() {
                     touch_now(&p)
                 }
@@ -1768,7 +1797,18 @@ pub fn gc_sweep_with(root: &Path, retention: &Retention, grace: std::time::Durat
 /// runs on the GC thread (see `Node::enable_relay_with_retention`). Cheap: a stat per marker, plus
 /// a mailbox emptiness probe only on the store's very first enable (marker missing). Idempotent;
 /// [`gc_sweep_with`] calls it too, so the semantics are unchanged whichever runs first.
+///
+/// It also restarts the grace after the relay was OFF for a long time ([`SWEEP_CLOCK`]). An entry's
+/// age counts the time since a member last touched it, and nobody can touch anything on a relay
+/// that is switched off. So a relay that came back after a month found its whole mailbox "idle"
+/// past the limit and deleted all of it in the first sweep, before a single member had connected.
+/// The same goes for a clock that jumped ahead.
 pub fn plant_gc_markers(root: &Path, retention: &Retention, grace: std::time::Duration) {
+    let clock = root.join(SWEEP_CLOCK);
+    let off_for = clock.is_file().then(|| idle_age_secs(&clock));
+    restart_grace_after_gap(&root.join(".haven-gc-enabled"), off_for, retention.mailbox_ttl);
+    let media_limit = retention.media_max_age.unwrap_or(MAILBOX_TTL);
+    restart_grace_after_gap(&root.join(".haven-media-gc-enabled"), off_for, media_limit);
     // The grace protects entries that predate the sweep. A store with no mailbox at all when the
     // marker is first planted has nothing to protect, so its marker starts already past the grace
     // — otherwise a brand-new relay spent its first 48 h treating long-dead entries (a sibling's
@@ -1789,6 +1829,29 @@ pub fn plant_gc_markers(root: &Path, retention: &Retention, grace: std::time::Du
     // The media marker only exists once a media limit is active (see `gc_sweep_with`).
     if retention.media_limited() && safe_path(root, MEDIA_PREFIX).is_ok() {
         let _ = marker_past_grace(&root.join(".haven-media-gc-enabled"), grace);
+    }
+    let _ = std::fs::write(&clock, b"");
+    touch_now(&clock);
+}
+
+/// Stamped at every attach and every sweep: how long ago it was stamped is how long the relay was off.
+const SWEEP_CLOCK: &str = ".haven-gc-last";
+
+/// Start `marker`'s grace again when the relay was off (`off_for`, None = never recorded, i.e. a
+/// store last run by a version that did not keep the stamp) for a real part of `limit`. A third of
+/// it, because members touch what they still want every day or so: anything still wanted then has
+/// the other two thirds left. Never under 6 hours, so an hourly sweep is not itself a gap.
+fn restart_grace_after_gap(marker: &Path, off_for: Option<u64>, limit: std::time::Duration) {
+    if !marker.is_file() {
+        return; // first enable: planted, with its own rules, by the caller
+    }
+    let gap = (limit.as_secs() / 3).max(6 * 3600);
+    let ahead = std::fs::metadata(marker)
+        .and_then(|m| m.modified())
+        .is_ok_and(|t| t > std::time::SystemTime::now() + std::time::Duration::from_secs(3600));
+    // `ahead`: planted while the clock was wrong. Left alone, that relay would not sweep for years.
+    if ahead || off_for.is_none_or(|s| s >= gap) {
+        touch_now(marker);
     }
 }
 
@@ -2436,7 +2499,7 @@ pub(crate) async fn pull_missing_from_peer(
             std::fs::create_dir_all(parent).ok();
         }
         let tmp = unique_tmp(&local);
-        if std::fs::write(&tmp, &blob).and_then(|_| std::fs::rename(&tmp, &local)).is_ok() {
+        if write_then_rename(&tmp, &local, &blob, must_reach_disk(&key)).is_ok() {
             backdate(&local, age);
             pulled += 1;
         } else {
@@ -2899,7 +2962,7 @@ pub(crate) fn save_devroster_devices(root: &Path, auth: &Arc<Mutex<RelayAuth>>) 
         let _ = std::fs::create_dir_all(parent);
     }
     let tmp = path.with_extension("part");
-    if std::fs::write(&tmp, &bytes).and_then(|_| std::fs::rename(&tmp, &path)).is_err() {
+    if write_then_rename(&tmp, &path, &bytes, true).is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
 }
@@ -3015,6 +3078,12 @@ pub fn load_learned_revocations(root: &Path) -> Vec<(String, Vec<String>)> {
 /// [`save_learned_grant`], also recording the circle's revocations when `revoked` is given (an
 /// existing record is kept otherwise).
 pub fn save_learned_grant_with(root: &Path, circle: &str, members: &[String], revoked: Option<&[String]>) {
+    // A file that cannot be read says nothing about who was enrolled, and this write would replace
+    // it with one circle. Keep the old one beside it so an operator can still recover the rest.
+    let current = learned_grants_path(root);
+    if std::fs::read(&current).is_ok_and(|b| serde_json::from_slice::<serde_json::Value>(&b).is_err()) {
+        let _ = std::fs::rename(&current, current.with_extension("json.damaged"));
+    }
     let mut grants = load_learned_grants(root);
     let mut revs: std::collections::BTreeMap<String, Vec<String>> = load_learned_revocations(root).into_iter().collect();
     match grants.iter_mut().find(|(c, _)| c == circle) {
@@ -3040,7 +3109,7 @@ pub fn save_learned_grant_with(root: &Path, circle: &str, members: &[String], re
         let _ = std::fs::create_dir_all(parent);
     }
     let tmp = path.with_extension("part");
-    if std::fs::write(&tmp, &bytes).and_then(|_| std::fs::rename(&tmp, &path)).is_err() {
+    if write_then_rename(&tmp, &path, &bytes, true).is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
 }
@@ -3134,7 +3203,10 @@ pub fn save_learned_siblings(root: &Path, circle: Option<&str>, relays: &[String
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let _ = std::fs::write(path, bytes);
+    let tmp = path.with_extension("part");
+    if write_then_rename(&tmp, &path, &bytes, true).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
 }
 
 fn sibling_teachers_path(root: &Path) -> PathBuf {
@@ -3197,7 +3269,7 @@ pub fn save_sibling_teacher(root: &Path, circle: &str, relays: &[String], teache
         let _ = std::fs::create_dir_all(dir);
     }
     let tmp = path.with_extension("part");
-    if std::fs::write(&tmp, &bytes).and_then(|_| std::fs::rename(&tmp, &path)).is_err() {
+    if write_then_rename(&tmp, &path, &bytes, true).is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
 }
@@ -3644,11 +3716,7 @@ pub(crate) async fn handle_request(
                 std::fs::create_dir_all(parent).ok();
             }
             let tmp = unique_tmp(&path);
-            let write_res = (|| -> std::io::Result<()> {
-                std::fs::write(&tmp, &body)?;
-                std::fs::rename(&tmp, &path)?;
-                Ok(())
-            })();
+            let write_res = write_then_rename(&tmp, &path, &body, must_reach_disk(&key));
             match write_res {
                 Ok(()) => {
                     if let Some(hold) = shelf_hold.take() {
@@ -3686,8 +3754,9 @@ pub(crate) async fn handle_request(
             // large blobs cost a small buffer each instead of the whole blob each.
             match tokio::task::spawn_blocking(move || {
                 let f = std::fs::File::open(&path)?;
-                if !f.metadata()?.is_file() {
-                    return Err(std::io::Error::other("not a file"));
+                let m = f.metadata()?;
+                if !m.is_file() || m.len() == 0 {
+                    return Err(std::io::Error::other("no stored blob")); // see `holds_blob`
                 }
                 note_media_read(&path, &read_key);
                 Ok(f)
@@ -3720,8 +3789,8 @@ pub(crate) async fn handle_request(
             let ttl = auth.lock().map(|a| a.mailbox_ttl()).unwrap_or(None);
             let exists = match safe_path(&root, &key) {
                 // Expired-but-unswept: a MISS, never a revival (see `local_touch`).
-                Ok(p) if p.is_file() && mailbox_expired(&root, &key, &p, ttl) => false,
-                Ok(p) if p.is_file() => {
+                Ok(p) if holds_blob(&p) && mailbox_expired(&root, &key, &p, ttl) => false,
+                Ok(p) if holds_blob(&p) => {
                     // A HAS hit is proof the caller still cares about this entry —
                     // refresh its liveness stamp so mailbox GC keeps it. Not a control-plane
                     // entry's: those age on their own clock (see `ControlClass`).
@@ -4710,7 +4779,76 @@ mod tests {
             std::fs::write(dir.join(marker), b"").unwrap();
             backdate(&dir.join(marker), GC_GRACE.as_secs() + 3600);
         }
+        std::fs::write(dir.join(SWEEP_CLOCK), b"").unwrap(); // running until just now
         dir
+    }
+
+    /// A relay that was switched off for longer than the mailbox limit deleted its whole mailbox in
+    /// the first sweep after it came back: nobody could touch anything while it was off.
+    #[test]
+    fn a_relay_that_was_off_for_weeks_waits_for_its_members_before_it_deletes() {
+        let ttl = MAILBOX_TTL.as_secs();
+        let entries: &[(&str, &[u8], u64)] =
+            &[("haven/mailbox/fam/post", b"x", ttl + 5 * 86_400), ("haven/media/photo", b"x", ttl + 5 * 86_400)];
+        let retention = Retention { media_max_age: Some(MAILBOX_TTL), ..Retention::default() };
+        // `None`: the store was last run by a version that kept no stamp.
+        for off_for in [Some(ttl + 5 * 86_400), None] {
+            let dir = retention_store("off-for-weeks", entries);
+            match off_for {
+                Some(age) => backdate(&dir.join(SWEEP_CLOCK), age),
+                None => std::fs::remove_file(dir.join(SWEEP_CLOCK)).unwrap(),
+            }
+            plant_gc_markers(&dir, &retention, GC_GRACE); // attach
+            for _ in 0..3 {
+                let s = gc_sweep_with(&dir, &retention, GC_GRACE);
+                assert_eq!((s.mailbox_deleted, s.media_deleted_age), (0, 0), "off for {off_for:?}");
+            }
+            // A member comes back and touches what they still want; it is held, not a miss.
+            let keys = vec!["haven/mailbox/fam/post".to_string()];
+            let expiry = Some(MailboxExpiry { ttl: MAILBOX_TTL, grace: GC_GRACE });
+            assert!(local_touch(&dir, &keys, expiry).is_empty());
+            // Once the grace is over (and the relay stayed up) only what nobody wanted goes.
+            for m in [".haven-gc-enabled", ".haven-media-gc-enabled"] {
+                backdate(&dir.join(m), GC_GRACE.as_secs() + 3600);
+            }
+            let s = gc_sweep_with(&dir, &retention, GC_GRACE);
+            assert_eq!((s.mailbox_deleted, s.media_deleted_age), (0, 1));
+            assert!(local_has(&dir, "haven/mailbox/fam/post"));
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// Off overnight or for a weekend is not a gap: such a relay must still clean up.
+    #[test]
+    fn a_relay_that_is_off_now_and_then_still_sweeps() {
+        let dir = retention_store("off-weekend", &[("haven/mailbox/fam/dead", b"x", MAILBOX_TTL.as_secs() + 86_400)]);
+        backdate(&dir.join(SWEEP_CLOCK), 3 * 86_400);
+        assert_eq!(gc_sweep(&dir, MAILBOX_TTL, GC_GRACE), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What a power cut leaves of a write is an empty file. It must read as absent, so the person
+    /// who still has the bytes sends them again.
+    #[test]
+    fn an_empty_file_is_not_a_stored_blob() {
+        let dir = retention_store("empty-blob", &[("haven/mailbox/fam/cut", b"x", 0)]);
+        let key = "haven/mailbox/fam/cut".to_string();
+        std::fs::write(safe_path(&dir, &key).unwrap(), b"").unwrap();
+        assert!(!local_has(&dir, &key));
+        assert_eq!(local_touch(&dir, &[key.clone()], None), vec![key.clone()], "reported as missing");
+        local_put(&dir, &key, b"sealed").unwrap();
+        assert_eq!(local_get(&dir, &key).as_deref(), Some(&b"sealed"[..]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_damaged_grants_file_is_kept_beside_the_new_one() {
+        let dir = retention_store("damaged-grants", &[]);
+        std::fs::write(learned_grants_path(&dir), b"{\"v\":1,\"grants\":[{\"c\":\"fam\"").unwrap();
+        save_learned_grant(&dir, "new", &["ab".repeat(32)]);
+        assert_eq!(load_learned_grants(&dir).len(), 1);
+        assert!(std::fs::read(dir.join("enrolled-circles.json.damaged")).unwrap().ends_with(b"\"fam\""));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// e2e `multirelay` ("an expired key on R_C is never pulled into R_A"): a member TOUCHes every

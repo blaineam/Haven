@@ -1272,6 +1272,13 @@ object LocalMedia {
         return freed
     }
 
+    /** (files past the grace window that [keepKeys] does not name, all stored files), partials and temp files aside. */
+    fun orphanCount(keepKeys: Set<String>, graceMs: Long = 48L * 3600 * 1000): Pair<Int, Int> {
+        val cutoff = System.currentTimeMillis() - graceMs
+        val stored = dir.listFiles()?.filter { it.isFile && !it.name.startsWith("incoming_") && !it.name.endsWith(".tmp") } ?: emptyList()
+        return stored.count { it.lastModified() <= cutoff && it.name !in keepKeys } to stored.size
+    }
+
     /** Delete every stored file whose key is not in [keepKeys] (built by the caller from every
      *  circle's feed + comments + scheduled sends via [normalizedKeys]). A GRACE window skips
      *  anything modified recently — media staged in a composer but not yet posted and in-flight

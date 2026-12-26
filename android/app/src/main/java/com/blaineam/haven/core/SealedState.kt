@@ -26,6 +26,9 @@ import javax.crypto.spec.SecretKeySpec
  *    existing sealed data (that would make it unreadable for good);
  *  * if the Keystore cannot unwrap the key, sealed state is reported UNREADABLE and every write is
  *    refused for the rest of the process, so an empty engine can never overwrite the real state;
+ *  * a file the key can never open (damaged), or one older than what this device last wrote, is MOVED
+ *    ASIDE under a new name and the load says the history is MISSING. It used to stay in place with every
+ *    write refused, at every launch: whatever arrived or was written from then on was gone at the next one;
  *  * with no Keystore at all and no sealed state yet, it keeps working on the legacy plaintext file
  *    (today's behaviour) rather than failing.
  *
@@ -239,8 +242,11 @@ internal class SealedStateFile(
         data object Absent : Load
         /** [bytes] are the plaintext state; [fromLegacy] when they came from the unsealed file. */
         class Loaded(val bytes: ByteArray, val fromLegacy: Boolean) : Load
-        /** Sealed state exists but could not be opened. Writes are refused from here on. */
+        /** Sealed state exists and can't be opened NOW (the Keystore refused, the file can't be read). Writes are refused from here on. */
         data object Unreadable : Load
+        /** This device had a history and starts without it; the file is kept beside. [earlier] is its content
+         *  when it opened but is older than what this device last wrote (to be merged, never booted on). */
+        class Missing(val earlier: ByteArray?) : Load
     }
 
     /** Set once a sealed file failed to open: from then on nothing may be written over it. */
@@ -250,23 +256,44 @@ internal class SealedStateFile(
     fun load(): Load {
         if (sealedFile.exists()) {
             val k = key.get()
-            val opened = if (k == null) null else runCatching { SealedState.openGen(k, sealedFile.readBytes()) }.getOrNull()
+            val raw = if (k == null) null else runCatching { sealedFile.readBytes() }.getOrNull()
+            if (k == null || raw == null) {
+                // The quarantine may have moved it while getting the key: then there is nothing to protect.
+                if (!sealedFile.exists()) return Load.Missing(null)
+                writesBlocked = true
+                return Load.Unreadable
+            }
+            val opened = runCatching { SealedState.openGen(k, raw) }.getOrNull()
             val verdict = SealedState.checkLoad(true, opened?.generation, record.generation(), record.sealedOnce())
             if (opened != null && verdict == SealedState.Verdict.USE_SEALED) return Load.Loaded(opened.plain, fromLegacy = false)
-            // Unopenable, or older than what this device last wrote: never fall back, never overwrite.
-            writesBlocked = true
-            return Load.Unreadable
+            return missing(sealedFile, opened?.plain)
         }
         if (legacyFile.exists()) {
             // A plaintext file after this device has sealed is a downgrade (or damage), not a migration.
             if (SealedState.checkLoad(false, null, record.generation(), record.sealedOnce()) != SealedState.Verdict.MIGRATE_PLAINTEXT) {
-                writesBlocked = true
-                return Load.Unreadable
+                return missing(legacyFile, null)
             }
             return Load.Loaded(legacyFile.readBytes(), fromLegacy = true)
         }
         return Load.Absent
     }
+
+    private fun missing(file: File, earlier: ByteArray?): Load {
+        if (setAside(file)) return Load.Missing(earlier)
+        writesBlocked = true
+        return Load.Unreadable
+    }
+
+    /** The loaded bytes opened and yet the engine could make nothing of them: keep the files under another
+     *  name before anything is saved. False = could not be moved, and writes are refused from here on. */
+    fun setAsideLoaded(): Boolean {
+        val ok = listOf(sealedFile, legacyFile).filter { it.exists() }.all(::setAside)
+        if (!ok) writesBlocked = true
+        return ok
+    }
+
+    private fun setAside(f: File): Boolean =
+        f.renameTo(File(f.parentFile, "${f.nameWithoutExtension}.unreadable-${System.currentTimeMillis()}-${f.extension}"))
 
     /**
      * Persist [produce]'s snapshot. Sealed when a key is available; the legacy plaintext file is then
@@ -274,7 +301,10 @@ internal class SealedStateFile(
      * (no Keystore) and with no sealed file yet, falls back to the plaintext file. THROWS when the write is
      * refused or fails, so callers that need durability (history resync) can tell.
      */
-    fun save(produce: () -> ByteArray) {
+    @Synchronized fun save(snapshot: () -> ByteArray) {
+        // (One at a time, record included: two savers numbering at once could leave the file behind the record,
+        // which the next load refuses.) Nothing at all is never an engine's state.
+        val produce = { snapshot().also { check(it.isNotEmpty()) { "empty engine state; not saved" } } }
         if (writesBlocked) throw IllegalStateException("sealed state is unreadable; refusing to overwrite it")
         val k = key.get()
         if (k == null) {

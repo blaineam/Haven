@@ -47,7 +47,8 @@ actor StatePersister {
         let startedAtMs = HavenPerf.nowMs()
         guard let (data, generation) = await engine.exportIfChanged() else { return true }
         HavenPerf.shared.notePersistExport(reason: reason, startedAtMs: startedAtMs)
-        guard let url = await destination() else { return false }
+        // Nothing at all is never an engine's state (the core answers that when it can't write one out).
+        guard !data.isEmpty, let url = await destination() else { return false }
         // Sealed at rest (StateAtRest): temp file → read back + open (first write per destination) →
         // atomic rename. False when the sealing key is unavailable (locked) or anything failed: the
         // old file is untouched and the engine stays dirty, so the next persist tries again.

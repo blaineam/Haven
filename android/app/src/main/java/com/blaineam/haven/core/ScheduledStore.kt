@@ -26,8 +26,7 @@ object ScheduledStore {
     fun init(context: Context) {
         if (file != null) return
         file = File(context.filesDir, "scheduled.json")
-        load()
-        fireDue()
+        load()   // fired once the engine is up (HavenNet.init), on resume, and as each one is added
     }
 
     fun schedule(circleId: String, body: String, media: List<String>, retentionSecs: ULong?, sendAtMs: Long) {
@@ -41,10 +40,14 @@ object ScheduledStore {
 
     /** Post anything now due, in order; called on app resume + the sync tick. */
     fun fireDue() {
+        // Without an engine a post goes nowhere, and the item used to be dropped all the same.
+        if (!HavenNet.isReady) return
         val now = System.currentTimeMillis()
-        val due = items.filter { it.sendAtMs <= now }.sortedBy { it.sendAtMs }
+        val here = runCatching { HavenNet.engine.circles().map { it.id }.toSet() }.getOrNull() ?: return
+        // A circle this device doesn't hold (its history is still coming back) can't take a post: the item waits.
+        val due = items.filter { it.sendAtMs <= now && (it.circleId in here || CircleDeletion.isDeleted(it.circleId)) }.sortedBy { it.sendAtMs }
         if (due.isEmpty()) return
-        due.forEach { runCatching { HavenNet.post(it.circleId, it.body, it.media, null, it.retentionSecs) } }
+        due.filter { it.circleId in here }.forEach { runCatching { HavenNet.post(it.circleId, it.body, it.media, null, it.retentionSecs) } }
         items.removeAll(due)
         save()
     }
@@ -62,7 +65,7 @@ object ScheduledStore {
                 val ret = if (o.isNull("retentionSecs")) null else o.getLong("retentionSecs").toULong()
                 items.add(Item(o.getString("id"), o.getString("circleId"), o.getString("body"), media, ret, o.getLong("sendAtMs")))
             }
-        }
+        }.onFailure { f.renameTo(File(f.path + ".unreadable-" + System.currentTimeMillis())) }   // kept: the next save would replace it
     }
 
     private fun save() {
@@ -77,7 +80,7 @@ object ScheduledStore {
                     put("sendAtMs", it.sendAtMs)
                 })
             }
-            f.writeText(arr.toString())
+            StateFiles.writeAtomic(f, arr.toString().toByteArray())
         }
     }
 }

@@ -754,7 +754,9 @@ async fn local_limits_evict_old_media_but_never_pinned_and_record_referenced_one
     let old = e.add_local_media(DEFAULT_CIRCLE, b"old and unused", false);
     let pinned = e.add_local_media(DEFAULT_CIRCLE, b"old but pinned", false);
     let used = e.add_local_media(DEFAULT_CIRCLE, b"old but in a post", false);
-    e.post(DEFAULT_CIRCLE.into(), "p".into(), vec![used.clone()], None, false, None);
+    let only_copy = e.add_local_media(DEFAULT_CIRCLE, b"old, mine, and on no relay", false);
+    e.post(DEFAULT_CIRCLE.into(), "p".into(), vec![used.clone(), only_copy.clone()], None, false, None);
+    e.dyn_state.lock().media_backed_up.insert(format!("{R1}|{used}"));
     e.pin_media(vec![pinned.clone()]);
     age_all(&e, 90 * 24 * 3600);
     e.set_media_limits(30, 0);                            // enforces immediately, off-thread
@@ -770,6 +772,7 @@ async fn local_limits_evict_old_media_but_never_pinned_and_record_referenced_one
     wait_until("the referenced blob to be recorded as evicted", || e.evicted_contains(&used));
     assert!(!e.media_present(&used));
     assert!(!e.evicted_contains(&old), "a pure orphan just goes");
+    assert!(e.media_present(&only_copy), "nothing could bring this one back");
 }
 
 // ── re-optimize ─────────────────────────────────────────────────────────────────────────────────
@@ -1163,6 +1166,7 @@ async fn seen_mailbox_keys_survive_a_relaunch_via_the_append_journal() {
     let text = std::fs::read_to_string(paths.root.join("mailbox-seen.txt")).unwrap();
     let distinct: std::collections::HashSet<_> = text.lines().filter(|l| !l.is_empty()).collect();
     assert_eq!(distinct.len(), 6, "every key is on disk: {text:?}");
+    assert!(e.persist());                                                  // marks count only beside the history they were fetched into
     let again = Engine::new(paths, [150u8; 32]).unwrap();
     assert_eq!(again.dyn_state.lock().seen_mailbox.len(), 6);
     assert!(again.dyn_state.lock().seen_mailbox.contains("haven/mailbox/c/5"));

@@ -528,7 +528,9 @@ fun SettingsScreen(onBack: () -> Unit) {
             QrScannerScreen(
                 onResult = { text ->
                     showRestore = false
-                    if (text.startsWith("haven-seed:") && com.blaineam.haven.core.HavenCore.get(context).importSeed(text)) {
+                    // This account's own code: nothing to adopt, and the reset would erase its history.
+                    val core = com.blaineam.haven.core.HavenCore.get(context)
+                    if (text.startsWith("haven-seed:") && !core.isOwnSeed(text) && core.importSeed(text)) {
                         HavenNet.reset()
                         com.blaineam.haven.core.restartApp(context)
                     }

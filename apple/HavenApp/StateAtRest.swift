@@ -142,10 +142,24 @@ final class StateAtRest: @unchecked Sendable {
         guard fm.fileExists(atPath: url.path) else {
             // Gone, but this device saved one: only the spare can say so. (A switch of identity and a factory
             // reset remove the spare with the file.)
-            guard usesGenerations(url), let g = generations, case .found(let once, let n) = g.read(),
-                  let plain = openSpare(beside: url, record: (once, n)) else { return .absent }
-            lastLoadUsedSpare = true
-            return .plaintext(plain, wasSealed: true)
+            guard usesGenerations(url), let g = generations, fm.fileExists(atPath: Self.spareURL(in: url.deletingLastPathComponent()).path)
+            else { return .absent }
+            var record: (once: Bool, generation: UInt64) = (false, 0)
+            switch g.read() {
+            case .found(let once, let n): record = (once, n)
+            case .notFound: break
+            case .unavailable: return .unavailable
+            }
+            switch openSpare(beside: url, record: record) {
+            case .usable(let plain):
+                lastLoadUsedSpare = true
+                return .plaintext(plain, wasSealed: true)
+            case .locked: return .unavailable
+            case .unusable:
+                guard let moved = setAside(Self.spareURL(in: url.deletingLastPathComponent())) else { return .unavailable }
+                return .setAside(movedTo: moved)
+            case .none: return .absent
+            }
         }
         // A file that exists but won't read is protected data on a locked device (or an I/O error):
         // booting on "no state" would let the next export overwrite it.
@@ -191,19 +205,56 @@ final class StateAtRest: @unchecked Sendable {
     /// The live file can't be used: move it aside, and answer with the spare if that passes the same rules
     /// as the live file (opens with our key, not older than what this device last recorded).
     private func replaceWithSpare(_ url: URL, record: (once: Bool, generation: UInt64)) -> StateLoad {
-        let spare = openSpare(beside: url, record: record)
-        guard let moved = setAside(url, superseded: spare != nil) else { return .unavailable }
-        guard let spare else { return .setAside(movedTo: moved) }
-        lastLoadUsedSpare = true
-        return .plaintext(spare, wasSealed: true)
+        switch openSpare(beside: url, record: record) {
+        case .usable(let spare):
+            guard setAside(url, superseded: true) != nil else { return .unavailable }
+            lastLoadUsedSpare = true
+            return .plaintext(spare, wasSealed: true)
+        case .locked:
+            return .unavailable   // the spare may be the history: decide once it can be read
+        case .unusable:
+            // Behind the record (a version that keeps no spare saved in between) it is no answer for the live
+            // file, but it still holds nearly everything. The next save would replace it: keep it, and
+            // `newestLeftover` finds it for the merge.
+            guard setAside(Self.spareURL(in: url.deletingLastPathComponent())) != nil else { return .unavailable }
+        case .none: break
+        }
+        return setAside(url).map { .setAside(movedTo: $0) } ?? .unavailable
     }
 
-    private func openSpare(beside url: URL, record: (once: Bool, generation: UInt64)) -> Data? {
+    private enum Spare { case none, usable(Data), unusable, locked }
+    private func openSpare(beside url: URL, record: (once: Bool, generation: UInt64)) -> Spare {
+        let file = Self.spareURL(in: url.deletingLastPathComponent())
         guard usesGenerations(url), let openGen = sealer.openGen, let check = sealer.check,
-              let raw = try? Data(contentsOf: Self.spareURL(in: url.deletingLastPathComponent())), sealer.isSealed(raw),
-              case .found(let key) = keys.read(), let o = openGen(key, raw),
-              check(true, Int64(clamping: o.generation), record.generation, record.once) == 0 else { return nil }
-        return o.plaintext
+              FileManager.default.fileExists(atPath: file.path) else { return .none }
+        guard let raw = try? Data(contentsOf: file) else { return .locked }
+        guard sealer.isSealed(raw) else { return .unusable }
+        switch keys.read() {
+        case .unavailable: return .locked
+        case .notFound: return .unusable
+        case .found(let key):
+            guard let o = openGen(key, raw),
+                  check(true, Int64(clamping: o.generation), record.generation, record.once) == 0 else { return .unusable }
+            return .usable(o.plaintext)
+        }
+    }
+
+    /// The bytes `load` answered with opened, and yet the core could make nothing of them. Keep the file (and
+    /// its spare) under another name before the app goes on without it, or its next save would be the end of
+    /// both. False: something could not be moved, so nothing may be saved here.
+    func setAsideUnusable(_ url: URL) -> Bool {
+        [url, Self.spareURL(in: url.deletingLastPathComponent())]
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
+            .allSatisfy { setAside($0) != nil }
+    }
+
+    /// Bring an identity's shelved state back as the live file. Sealed again, so that it carries this
+    /// device's next generation: the shelved file's own is older than what another identity has saved
+    /// since, and the live file's rule would refuse it as rolled back. False: nothing changed.
+    func unshelve(_ shelf: URL, to live: URL) -> Bool {
+        guard let plain = readPlaintext(shelf), !plain.isEmpty, write(plain, to: live) else { return false }
+        try? FileManager.default.removeItem(at: shelf)
+        return true
     }
 
     /// Point the spare at what was just saved. Best effort: a volume that can't clone keeps no spare.
@@ -219,24 +270,32 @@ final class StateAtRest: @unchecked Sendable {
     /// The newest history an interrupted save (or a sealed copy moved aside) still holds, for a device whose
     /// own is missing. Opened with this device's key, so nobody else can have planted it. Nothing is moved or
     /// deleted, and the caller MERGES it: it may be older than what the device last saved.
-    func newestLeftover(in dir: URL, limit: Int = 6) -> (name: String, plaintext: Data)? {
+    ///
+    /// `skipping`: names already dealt with. It says nothing about WHOSE history it is: a device can have held
+    /// more than one account, and all of them are sealed with the same key (the core's `importEarlierCopy` tells).
+    func newestLeftover(in dir: URL, limit: Int = 6, skipping: Set<String> = []) -> (name: String, plaintext: Data)? {
         guard case .found(let key) = keys.read(), let openGen = sealer.openGen else { return nil }
         let fm = FileManager.default
         let names = ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).filter {
             ($0.hasPrefix(".haven-feed.json.sealing-") || Self.isSetAsideFileName($0)) && !$0.contains(".id-")
+                && !skipping.contains($0)
         }
         func modified(_ n: String) -> Date {
             (try? fm.attributesOfItem(atPath: dir.appendingPathComponent(n).path)[.modificationDate]) as? Date ?? .distantPast
         }
-        var best: (name: String, generation: UInt64, plaintext: Data)?
-        for name in names.sorted(by: { modified($0) > modified($1) }).prefix(limit) {
-            autoreleasepool {
-                guard let raw = try? Data(contentsOf: dir.appendingPathComponent(name)), sealer.isSealed(raw),
-                      let o = openGen(key, raw), o.generation > (best?.generation ?? 0) else { return }
-                best = (name, o.generation, o.plaintext)
-            }
+        func opened(_ name: String) -> (generation: UInt64, plaintext: Data)? {
+            guard let raw = try? Data(contentsOf: dir.appendingPathComponent(name)), sealer.isSealed(raw) else { return nil }
+            return openGen(key, raw)
         }
-        return best.map { ($0.name, $0.plaintext) }
+        // One copy in memory at a time: each may be the whole history.
+        var found: [(name: String, generation: UInt64)] = []
+        for name in names.sorted(by: { modified($0) > modified($1) }).prefix(limit) {
+            autoreleasepool { if let o = opened(name), o.generation > 0 { found.append((name, o.generation)) } }
+        }
+        for f in found.sorted(by: { $0.generation > $1.generation }) {
+            if let plain = autoreleasepool(invoking: { opened(f.name)?.plaintext }) { return (f.name, plain) }
+        }
+        return nil
     }
 
     /// Remove temp files of saves that never finished. Only for a device whose history is fine.
@@ -302,6 +361,12 @@ final class StateAtRest: @unchecked Sendable {
                 return false
             }
         }
+        // The bytes first, then the name: after a dead battery the new name must never point at a file that
+        // was still on its way (and the spare is a clone of the very same file).
+        guard Self.flush(tmp) else {
+            try? fm.removeItem(at: tmp)
+            return false
+        }
         guard rename(tmp.path, url.path) == 0 else {
             try? fm.removeItem(at: tmp)
             return false
@@ -313,6 +378,13 @@ final class StateAtRest: @unchecked Sendable {
         if gen { refreshSpare(from: url) }
         afterWrite(url)
         return true
+    }
+
+    private static func flush(_ url: URL) -> Bool {
+        let fd = open(url.path, O_RDONLY)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        return fcntl(fd, F_BARRIERFSYNC) == 0 || fsync(fd) == 0
     }
 
     /// The key to seal with. Mints one ONLY on a definite "not found" — and then first moves aside

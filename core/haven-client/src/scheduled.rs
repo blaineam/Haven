@@ -58,14 +58,16 @@ pub struct ScheduledStore {
 impl ScheduledStore {
     pub fn load(file: &Path) -> Self {
         match fs::read(file) {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
+            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|_| {
+                let _ = crate::store::at_rest::set_aside(file);
+                ScheduledStore::default()
+            }),
             Err(_) => ScheduledStore::default(),
         }
     }
 
     pub fn save(&self, file: &Path) -> std::io::Result<()> {
-        let bytes = serde_json::to_vec_pretty(self).unwrap_or_default();
-        fs::write(file, bytes)
+        crate::store::write_atomic(file, &serde_json::to_vec_pretty(self)?)
     }
 
     pub fn add(&mut self, item: ScheduledItem) {

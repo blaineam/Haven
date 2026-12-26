@@ -823,9 +823,22 @@ final class FeedStore: ObservableObject {
             var snapshot: BootSnapshot?
             if let core {
                 let e = Engine(core)
-                await e.run { s in
+                let imported = await e.run { s in
                     Self.bootEngine(s, mode: mode, deviceSeed: deviceSeed, deviceBundle: deviceBundle, deviceName: deviceName,
                                     rosterWire: rosterWire, stateData: stateData)
+                }
+                if !imported {
+                    // The file opened, and the core could make nothing of it. This engine is empty, and its
+                    // first save would replace that file (and the spare): move it out of the way first.
+                    guard await Task.detached(operation: { StateVault.shared.setAsideUnusable(stateURL) }).value else {
+                        HavenLog.net("configure: saved state unusable and could not be moved aside, not booting")
+                        self?.configureInFlight = false
+                        return
+                    }
+                    HavenLog.net("configure: saved state unusable, moved aside, booting without it")
+                    SelfSyncCoordinator.shared.startedEmpty = true
+                    MediaSweepGuard.hold()
+                    LostHistory.begin()
                 }
                 snapshot = await e.run { s in Self.postBootPass(s, inputs) }
                 engine = e
@@ -844,10 +857,12 @@ final class FeedStore: ObservableObject {
         }
     }
 
+    /// False: there was a saved state and it could not be imported.
+    ///
     /// Identity + import + register, on the engine actor. The ORDER is unchanged from the
     /// synchronous version and matters — see the comments inline.
     nonisolated private static func bootEngine(_ social: HavenSocial, mode: BootMode, deviceSeed: Data, deviceBundle: Data,
-                                               deviceName: String, rosterWire: Data?, stateData: Data?) {
+                                               deviceName: String, rosterWire: Data?, stateData: Data?) -> Bool {
         let seedless: Bool
         switch mode {
         case .seeded:
@@ -876,7 +891,12 @@ final class FeedStore: ObservableObject {
         // (or, later, persist) engine state — otherwise the synthetic posts/DMs/contacts compound
         // across the many per-scene launches the screenshot harness makes.
         // `stateData` is nil in demo mode and when there is no (readable) state file.
-        if let stateData, !stateData.isEmpty { social.importState(data: stateData) }
+        var imported = true
+        if let stateData {
+            let r = social.importStateChecked(data: stateData)
+            imported = r.usable
+            if r.unread > 0 { HavenLog.net("configure: \(r.unread) part(s) of the saved state are from another version, kept unread") }
+        }
         // Self-register THIS device AFTER importing persisted state. Registering first wrote a fresh
         // v1 roster that import_state's higher-version-wins restore then CLOBBERED with the persisted
         // roster — so if that roster carried a (stale) revocation of our own device id, the device
@@ -891,6 +911,7 @@ final class FeedStore: ObservableObject {
             _ = social.registerDevice(deviceBundle: deviceBundle, name: deviceName,
                                       createdAt: UInt64(Date().timeIntervalSince1970))
         }
+        return imported
     }
 
     /// Main-actor state the post-boot engine pass needs, snapshotted before it runs.
@@ -2587,6 +2608,9 @@ final class FeedStore: ObservableObject {
                 }
             }
         }
+        // The pictures of custom emoji (and GIF reactions) belong to no post. Not counted here, every one
+        // of them was deleted by the weekly sweep and the emoji showed as a blank from then on.
+        for r in social.emojiMediaRefs() { stems.formUnion(MediaStore.storedStems(for: r)) }
         return stems
     }
 
@@ -3058,11 +3082,13 @@ final class FeedStore: ObservableObject {
         let fm = FileManager.default
         let live = liveStateURL
         guard fm.fileExists(atPath: live.path) else { return }
-        let dest = shelfURL(ownerHex: ownerHex)
-        try? fm.removeItem(at: dest)
-        try? fm.moveItem(at: live, to: dest)
-        // The spare is the live file's twin, and the live file is about to be another identity's.
+        // The spare is the live file's twin, and the live file is about to be another identity's. First, so
+        // that no launch ever finds this identity's spare and no live file.
         try? fm.removeItem(at: StateAtRest.spareURL(in: live.deletingLastPathComponent()))
+        // Replaces an older shelf copy in one step: there is always one or the other.
+        if rename(live.path, shelfURL(ownerHex: ownerHex).path) != 0 {
+            HavenLog.net("shelveLiveState: could not shelve the outgoing state (errno \(errno))")
+        }
     }
 
     /// Bring `ownerHex`'s shelved state back live, if there is one and nothing is live.
@@ -3071,6 +3097,8 @@ final class FeedStore: ObservableObject {
         let fm = FileManager.default
         let shelf = shelvedStateURL(ownerHex: ownerHex)
         guard fm.fileExists(atPath: shelf.path), !fm.fileExists(atPath: liveStateURL.path) else { return }
+        if StateVault.shared.unshelve(shelf, to: liveStateURL) { return }
+        // Can't be opened now: the load rules keep it aside, and what it holds is merged later.
         try? fm.moveItem(at: shelf, to: liveStateURL)
     }
 
@@ -3117,24 +3145,30 @@ final class FeedStore: ObservableObject {
         return count
     }
 
-    /// This device's history is missing: merge the newest sealed copy an interrupted save left behind, if there
-    /// is one. Posts, members and friends' keys only, as in `recoverSetAsideState`: the copy is older than the
-    /// running engine. `done` hears the name once the merged state is on disk, so it is taken in once.
-    func mergeLeftoverHistory(alreadyMerged: [String], done: (String) -> Void) async {
+    /// This device's history is missing: merge the newest sealed copy of it that an interrupted save (or a
+    /// refused file) left behind, if there is one. Posts, members and friends' keys only, as in
+    /// `recoverSetAsideState`: the copy is older than the running engine. A copy of another account's history is
+    /// passed over. `trying` hears each name before it is read, `done` once the merged state is on disk.
+    func mergeLeftoverHistory(skipping: Set<String>, trying: (String) -> Void, done: (String) -> Void) async {
         guard let engine else { return }
         let dir = stateURL.deletingLastPathComponent()
-        let found: (name: String, data: Data, events: Int)? = await Task.detached(priority: .utility) {
-            guard let copy = StateVault.shared.newestLeftover(in: dir), !alreadyMerged.contains(copy.name),
-                  let (data, events) = Self.stripOwnIdentityMaterial(copy.plaintext, dropping: []) else { return nil }
-            return (copy.name, data, events)
-        }.value
-        guard let found else { return }
-        await engine.run { $0.importState(data: found.data) }
-        guard self.engine === engine, await relayHistorySave() else { return }
-        done(found.name)
-        await reloadCircles()
-        refresh()
-        HavenLog.sync("lost history: merged \(found.events) events from an unfinished save")
+        var skip = skipping
+        while let copy = await Task.detached(priority: .utility, operation: { [skip] in
+            StateVault.shared.newestLeftover(in: dir, skipping: skip)
+        }).value {
+            guard self.engine === engine else { return }
+            skip.insert(copy.name)
+            trying(copy.name)
+            // The core passes over a copy that is another account's.
+            let usable = await engine.run { $0.importEarlierCopy(data: copy.plaintext).usable }
+            guard usable else { continue }
+            guard self.engine === engine, await relayHistorySave() else { return }
+            done(copy.name)
+            await reloadCircles()
+            refresh()
+            HavenLog.sync("lost history: merged an earlier copy on this device")
+            return
+        }
     }
 
     nonisolated private static func stripOwnIdentityMaterial(_ raw: Data, dropping own: Set<String>) -> (Data, Int)? {

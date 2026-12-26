@@ -2557,6 +2557,8 @@ struct NetState {
     /// The primary mints + caches it in `my_signed_profile`; a seedless device receives the primary's card
     /// via self-sync / full-state push and installs it with `set_cached_profile`. `None` until first set.
     cached_profile: Option<Vec<u8>>,
+    /// Parts of the saved state this build could not read (see [`UnreadState`]), carried along unchanged.
+    unread: Vec<UnreadState>,
     /// This DEVICE's identity (Option 1). `None` until the app calls `use_device_identity` (then every
     /// device on the account has a distinct transport id and opens content sealed to its own bundle, so a
     /// revoked device is cut off cryptographically). Content is dual-opened: device key first, then `me`.
@@ -6970,6 +6972,15 @@ struct PersistCircle {
     #[serde(default)]
     #[serde(with = "persist_bytes")]
     web_policies: Vec<Vec<u8>>,
+    /// Verified upgrade offers, and the one I followed (`Circle::upgrade_offers` / `followed_upgrade`). Not
+    /// written while empty.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(with = "persist_bytes")]
+    upgrade_offers: Vec<Vec<u8>>,
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    followed_upgrade: Option<String>,
 }
 /// One persisted roster: `(account_bundle, device_list_bytes, credential_bytes)`.
 type PersistRoster = (Vec<u8>, Vec<u8>, Vec<Vec<u8>>);
@@ -7146,6 +7157,122 @@ struct PersistState {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(with = "persist_bytes")]
     item_keys: Option<Vec<u8>>,
+    /// What this device could not read of its own saved state (see [`UnreadState`]). Not written while
+    /// empty; a build from before it ignores the field.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    unread: Vec<UnreadState>,
+}
+
+/// A part of the saved state this build could not read: an event kind a newer build added, or a damaged
+/// field. `doc` is a `PersistState` document of its own holding just that part, so whichever build can read
+/// it later merges it like any other saved state. Until then it is written back with every save: an older
+/// build run once over a newer one's state must not cost what it doesn't know.
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct UnreadState {
+    /// The circle it belongs to; leaving the circle drops it. Empty: the account itself.
+    #[serde(default)]
+    circle: String,
+    doc: String,
+}
+
+/// What became of a saved state handed to [`HavenSocial::import_state_checked`].
+#[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
+pub struct StateImport {
+    /// `false`: nothing in these bytes was usable and NOTHING was imported. The engine doesn't hold what
+    /// the file held, so the caller must not save over that file: keep it under another name first.
+    pub usable: bool,
+    /// Parts this build could not read. They are kept and written back by `export_state`.
+    pub unread: u32,
+}
+
+type ParsedState = (PersistState, Vec<Vec<ParkedEpoch>>);
+
+/// Decode a saved state for import, its parked envelopes included.
+fn parse_state(data: &[u8]) -> Option<ParsedState> {
+    serde_json::from_slice::<PersistState>(data).ok().or_else(|| salvage_state(data)).map(take_parked)
+}
+
+fn take_parked(mut ps: PersistState) -> ParsedState {
+    let parked = ps
+        .circles
+        .iter_mut()
+        .map(|pc| std::mem::take(&mut pc.pending_epoch).into_iter().map(ParkedEpoch::from_raw).collect())
+        .collect();
+    (ps, parked)
+}
+
+/// Read a state whose strict decode failed, part by part. One event kind this build doesn't know used to
+/// fail the whole document, and the app then started empty and saved that over everything. `None` when it is
+/// no state document at all (truncated, or not ours).
+fn salvage_state(data: &[u8]) -> Option<PersistState> {
+    use serde_json::{json, Map, Value};
+    let Ok(Value::Object(mut root)) = serde_json::from_slice::<Value>(data) else { return None };
+    let Some(Value::Array(circles)) = root.remove("circles") else { return None };
+    let mut unread: Vec<UnreadState> = vec![];
+    let mut keep = |circle: &str, doc: Value| unread.push(UnreadState { circle: circle.to_string(), doc: doc.to_string() });
+    // Fields of `whole` that don't decode on top of `base` are moved out; what is left decodes.
+    fn readable<T: serde::de::DeserializeOwned>(base: Map<String, Value>, whole: Map<String, Value>) -> (Option<T>, Map<String, Value>) {
+        let mut all = base.clone();
+        all.extend(whole.clone());
+        if let Ok(t) = serde_json::from_value(Value::Object(all)) {
+            return (Some(t), Map::new());
+        }
+        let (mut good, mut bad) = (base.clone(), Map::new());
+        for (k, v) in whole {
+            let mut one = base.clone();
+            one.insert(k.clone(), v.clone());
+            if serde_json::from_value::<T>(Value::Object(one)).is_ok() { good.insert(k, v); } else { bad.insert(k, v); }
+        }
+        (serde_json::from_value(Value::Object(good)).ok(), bad)
+    }
+    let mut read: Vec<PersistCircle> = vec![];
+    for c in circles {
+        let Value::Object(mut c) = c else { keep("", json!({ "circles": [c] })); continue };
+        let Some(id) = c.get("id").and_then(Value::as_str).map(str::to_string) else {
+            keep("", json!({ "circles": [c] }));
+            continue;
+        };
+        let name = c.get("name").and_then(Value::as_str).unwrap_or("Circle").to_string();
+        let base = json!({ "id": id, "name": name, "members": [], "events": [] });
+        let Value::Object(base) = base else { continue };
+        let part = |extra: Map<String, Value>| {
+            let mut m = base.clone();
+            m.extend(extra);
+            json!({ "circles": [m] })
+        };
+        let mut events: Vec<Event> = vec![];
+        if let Some(Value::Array(all)) = c.remove("events") {
+            for e in all {
+                match <Event as serde::Deserialize>::deserialize(&e) {
+                    Ok(e) => events.push(e),
+                    Err(_) => keep(&id, part(Map::from_iter([("events".to_string(), Value::Array(vec![e]))]))),
+                }
+            }
+        }
+        c.remove("id");
+        c.remove("name");
+        let (pc, bad) = readable::<PersistCircle>(base.clone(), c);
+        for (k, v) in bad {
+            keep(&id, part(Map::from_iter([(k, v)])));
+        }
+        if let Some(mut pc) = pc {
+            pc.events = events;
+            read.push(pc);
+        }
+    }
+    let Value::Object(base) = json!({ "circles": [] }) else { return None };
+    let (ps, bad) = readable::<PersistState>(base.clone(), root);
+    for (k, v) in bad {
+        let mut m = base.clone();
+        m.insert(k, v);
+        keep("", Value::Object(m));
+    }
+    let mut ps = ps?;
+    ps.circles = read;
+    ps.unread.extend(unread);
+    tracing::warn!(target: "haven_ffi::state", "saved state read in part: {} part(s) kept unread", ps.unread.len());
+    Some(ps)
 }
 /// Legacy single-circle on-disk form — migrated into the default circle on load.
 #[derive(serde::Deserialize)]
@@ -7410,6 +7537,7 @@ impl HavenSocial {
                 mls_keying: false,
                 live_lane_circles: std::collections::HashSet::new(),
                 item_keys: HashMap::new(),
+                unread: vec![],
             }),
             seen_envelopes: Mutex::new(std::collections::HashMap::new()),
             saved_key_digest: Mutex::new(None),
@@ -7478,6 +7606,7 @@ impl HavenSocial {
                 mls_keying: false,
                 live_lane_circles: std::collections::HashSet::new(),
                 item_keys: HashMap::new(),
+                unread: vec![],
             }),
             seen_envelopes: Mutex::new(std::collections::HashMap::new()),
             saved_key_digest: Mutex::new(None),
@@ -7712,6 +7841,14 @@ impl HavenSocial {
             c.events = events;
             c.seen = seen;
             st.circles.push(c);
+        } else if let Some(c) = st.circles.iter_mut().find(|c| c.id == new_circle_id) {
+            // It may be here already (another device of mine followed first, and self-sync made it, empty).
+            // The old circle leaves the list next, so its history has to be on this one either way.
+            for e in events {
+                if c.seen.insert(e.id.clone()) {
+                    c.events.push(e);
+                }
+            }
         }
         // Record MY act — this, and only this, hides the offer from now on.
         st.circles[idx].followed_upgrade = Some(new_circle_id.clone());
@@ -8029,6 +8166,9 @@ impl HavenSocial {
     pub fn leave_circle(&self, id: String) {
         let mut st = self.state.lock().unwrap();
         st.circles.retain(|c| c.id != id || c.id == DEFAULT_CIRCLE);
+        if !st.circles.iter().any(|c| c.id == id) {
+            st.unread.retain(|u| u.circle != id);
+        }
         drop(st);
         // Re-joining must be able to re-ingest the history this circle held.
         self.seen_envelopes.lock().unwrap().remove(&id);
@@ -8697,6 +8837,24 @@ impl HavenSocial {
             name: e.name, content_ref: e.content_ref, animated: e.animated, w: e.w, h: e.h,
             bytes: e.bytes, author: e.author, token: e.token,
         }).collect()
+    }
+    /// Stored media that posts and comments don't name but people still see: the pictures of the circles'
+    /// custom emoji, and GIFs used as a reaction. A cleanup that keeps only what posts name deletes them, and
+    /// for an emoji added on this device that can be the only copy.
+    pub fn emoji_media_refs(&self) -> Vec<String> {
+        let st = self.state.lock().unwrap();
+        let mut refs: Vec<String> = vec![];
+        for c in &st.circles {
+            refs.extend(haven_p2p::emoji::circle_emoji(&c.events).into_iter().map(|e| e.content_ref));
+            refs.extend(c.events.iter().filter_map(|e| match &e.kind {
+                EventKind::Reaction { emoji, .. } => emoji.strip_prefix("gif:").map(str::to_string),
+                _ => None,
+            }));
+        }
+        refs.retain(|r| !r.is_empty());
+        refs.sort();
+        refs.dedup();
+        refs
     }
     /// File a report against event `target` (objectionable content / abuse). The reported author's
     /// FULL node hex is resolved from the local event log and embedded in the report, then the
@@ -9878,9 +10036,12 @@ impl HavenSocial {
                 creator_pinned: c.creator_pinned,
                 admin_grants: c.admin_grants.clone(),
                 web_policies: c.web_policies.clone(),
+                upgrade_offers: c.upgrade_offers.clone(),
+                followed_upgrade: c.followed_upgrade.clone(),
             }).collect(),
             seedless_roster_wire: st.seedless_roster_wire.clone(),
             cached_profile: st.cached_profile.clone(),
+            unread: st.unread.clone(),
             item_keys: (!st.item_keys.is_empty()).then(|| {
                 let mut v: Vec<(&[u8; 32], &[u8; 32])> = st.item_keys.iter().collect();
                 v.sort();
@@ -9941,20 +10102,81 @@ impl HavenSocial {
     /// Merge a previously-exported store back in (dedup by event id / member node id),
     /// so circles, posts, and connections survive restarts and updates. Migrates the
     /// legacy single-circle format into the default circle.
+    ///
+    /// Says nothing about how that went: use [`Self::import_state_checked`] wherever the engine is
+    /// saved over the same file afterwards.
     pub fn import_state(&self, data: Vec<u8>) {
+        let _ = self.import_state_checked(data);
+    }
+
+    /// [`Self::import_state`], and whether it worked. What this build can't read is skipped, kept and
+    /// written back by every later save (see [`UnreadState`]); the rest is imported.
+    pub fn import_state_checked(&self, data: Vec<u8>) -> StateImport {
         // Decode the blob — and every parked envelope in it — BEFORE taking the engine lock, and let
         // the restore's drains open what they unlock with the lock released (`RecvCtx`).
-        let current = serde_json::from_slice::<PersistState>(&data).ok().map(|mut ps| {
-            let parked: Vec<Vec<ParkedEpoch>> = ps
-                .circles
-                .iter_mut()
-                .map(|pc| std::mem::take(&mut pc.pending_epoch).into_iter().map(ParkedEpoch::from_raw).collect())
-                .collect();
-            (ps, parked)
-        });
+        let mut current = parse_state(&data);
+        let unread = current.as_mut().map(|(ps, _)| std::mem::take(&mut ps.unread)).unwrap_or_default();
+        // A part an earlier build left unread may be readable by this one.
+        let (mut again, mut still) = (vec![], vec![]);
+        for u in unread {
+            match serde_json::from_str::<PersistState>(&u.doc) {
+                Ok(ps) => again.push(take_parked(ps)),
+                Err(_) => still.push(u),
+            }
+        }
+        let legacy = if current.is_none() { serde_json::from_slice::<LegacyPersistState>(&data).ok() } else { None };
+        if current.is_none() && legacy.is_none() {
+            tracing::error!(target: "haven_ffi::state", "saved state unusable: {} bytes", data.len());
+            return StateImport { usable: false, unread: 0 };
+        }
         let _ctx = RecvCtxScope::install();
-        self.import_state_locked(current, &data);
+        let count = self.import_state_locked(current, again, still, legacy);
         self.finish_deferred_opens();
+        StateImport { usable: true, unread: count }
+    }
+
+    /// Merge an EARLIER copy of this account's own saved state into a running engine: one an interrupted save
+    /// left behind, or one refused because this device has saved newer ones since. Posts, members and the
+    /// keys to what friends wrote come back; this account's own keys, trees and device lists do not, because
+    /// the running engine's are newer. Only ever adds, and never anybody removed since.
+    ///
+    /// `usable: false`, and nothing merged, when the bytes are no saved state or not this account's: a device
+    /// may have held another one, and what that one read must not turn up here.
+    pub fn import_earlier_copy(&self, data: Vec<u8>) -> StateImport {
+        let refused = StateImport { usable: false, unread: 0 };
+        let Some((mut ps, parked)) = parse_state(&data) else { return refused };
+        let (me, me_hex) = {
+            let st = self.state.lock().unwrap();
+            (st.me().node_id_bytes(), hex(&st.me().node_id_bytes()))
+        };
+        let is_me = |bundle: &[u8]| HavenId::from_bytes(bundle).map(|m| m.node_id_bytes() == me).unwrap_or(false);
+        // An account never lists itself: finding me among the members means a friend's view of me.
+        let theirs = ps.circles.iter().any(|c| c.members.iter().any(|m| is_me(m)));
+        let mine = ps.circles.iter().any(|c| c.events.iter().any(|e| e.author == me_hex))
+            || ps.device_rosters.iter().any(|(account, _, _)| is_me(account));
+        if theirs || !mine {
+            return refused;
+        }
+        for c in &mut ps.circles {
+            c.my_epoch = 0;
+            c.my_epoch_keys.clear();
+            c.my_epoch_keys_alt.clear();
+            c.my_circle_secret = [0u8; 32];
+            c.rotated_at = 0;
+            c.cached_commit = None;
+            c.pending_tree.clear();
+        }
+        ps.device_rosters.clear();
+        ps.roster_ties.clear();
+        ps.shadow_trees.clear();
+        ps.shadow_trees_v2.clear();
+        ps.seedless_roster_wire = None;
+        ps.cached_profile = None;
+        ps.unread.clear();
+        let _ctx = RecvCtxScope::install();
+        let count = self.import_state_locked(Some((ps, parked)), vec![], vec![], None);
+        self.finish_deferred_opens();
+        StateImport { usable: true, unread: count }
     }
 }
 
@@ -10608,50 +10830,35 @@ impl HavenSocial {
         })
     }
 
-    /// The locked half of `import_state` (the blob already decoded).
-    fn import_state_locked(&self, current: Option<(PersistState, Vec<Vec<ParkedEpoch>>)>, data: &[u8]) {
+    /// The locked half of `import_state` (the blob already decoded). `again`: parts an earlier build could
+    /// not read and this one can. Returns how many parts are still unread.
+    fn import_state_locked(
+        &self,
+        current: Option<ParsedState>,
+        again: Vec<ParsedState>,
+        still: Vec<UnreadState>,
+        legacy: Option<LegacyPersistState>,
+    ) -> u32 {
         let mut st = self.state.lock().unwrap();
-        if let Some((ps, parked)) = current {
-            for (pc, parked) in ps.circles.into_iter().zip(parked) {
-                Self::merge_circle(&mut st, pc, parked);
-            }
-            // Restore device rosters AFTER circles (no epoch rotation — the restored epochs already
-            // reflect them; re-verified against the carried account bundle, higher-version-wins).
-            for (acct, list, creds) in ps.device_rosters {
-                restore_roster(&mut st, &acct, &list, &creds);
-            }
-            for (acct, list, _) in ps.roster_ties {
-                restore_roster_tie(&mut st, &acct, &list);
-            }
-            // The circles' TreeKEM state — BEFORE anything can build a genesis on an empty tree.
-            for sh in ps.shadow_trees {
-                if st.circles.iter().any(|c| c.id == sh.circle) {
-                    sh.restore(&mut st, false);
+        if let Some(state) = current {
+            Self::apply_state(&mut st, state);
+        }
+        for (mut ps, parked) in again {
+            for pc in &mut ps.circles {
+                // Whoever was removed since stays removed, with what they wrote.
+                if let Some(c) = st.circles.iter().find(|c| c.id == pc.id) {
+                    let gone: HashSet<String> = c.removed_members.iter().map(|m| hex(&m.node_id_bytes())).collect();
+                    pc.events.retain(|e| !gone.contains(&e.author));
                 }
             }
-            for sh in ps.shadow_trees_v2 {
-                if st.circles.iter().any(|c| c.id == sh.circle) {
-                    sh.restore(&mut st, true);
-                }
+            Self::apply_state(&mut st, (ps, parked));
+        }
+        for u in still {
+            if !st.unread.contains(&u) {
+                st.unread.push(u);
             }
-            // A3/D8: restore the seedless verbatim roster wire + cached profile card (additive — never
-            // clobber one we already hold this session with a `None` from an older-format state file).
-            if let Some(wire) = ps.seedless_roster_wire {
-                st.seedless_roster_wire = Some(wire);
-            }
-            if let Some(card) = ps.cached_profile {
-                st.cached_profile = Some(card);
-            }
-            for rec in ps.item_keys.unwrap_or_default().chunks_exact(64) {
-                if st.item_keys.len() >= MAX_ITEM_KEYS {
-                    break;
-                }
-                let (id, key) = rec.split_at(32);
-                st.item_keys.insert(id.try_into().expect("32"), key.try_into().expect("32"));
-            }
-            // A restored buffer may already be openable with the keys/rosters we just loaded.
-            drain_all_pending(&mut st);
-        } else if let Ok(old) = serde_json::from_slice::<LegacyPersistState>(data) {
+        }
+        if let Some(old) = legacy {
             Self::merge_circle(&mut st, PersistCircle {
                 id: DEFAULT_CIRCLE.to_string(),
                 name: "My Circle".to_string(),
@@ -10674,8 +10881,53 @@ impl HavenSocial {
                 creator_pinned: false,
                 admin_grants: vec![],
                 web_policies: vec![],
+                upgrade_offers: vec![],
+                followed_upgrade: None,
             }, vec![]);
         }
+        st.unread.len() as u32
+    }
+
+    fn apply_state(st: &mut NetState, (ps, parked): ParsedState) {
+        for (pc, parked) in ps.circles.into_iter().zip(parked) {
+            Self::merge_circle(st, pc, parked);
+        }
+        // Restore device rosters AFTER circles (no epoch rotation — the restored epochs already
+        // reflect them; re-verified against the carried account bundle, higher-version-wins).
+        for (acct, list, creds) in ps.device_rosters {
+            restore_roster(st, &acct, &list, &creds);
+        }
+        for (acct, list, _) in ps.roster_ties {
+            restore_roster_tie(st, &acct, &list);
+        }
+        // The circles' TreeKEM state — BEFORE anything can build a genesis on an empty tree.
+        for sh in ps.shadow_trees {
+            if st.circles.iter().any(|c| c.id == sh.circle) {
+                sh.restore(st, false);
+            }
+        }
+        for sh in ps.shadow_trees_v2 {
+            if st.circles.iter().any(|c| c.id == sh.circle) {
+                sh.restore(st, true);
+            }
+        }
+        // A3/D8: restore the seedless verbatim roster wire + cached profile card (additive — never
+        // clobber one we already hold this session with a `None` from an older-format state file).
+        if let Some(wire) = ps.seedless_roster_wire {
+            st.seedless_roster_wire = Some(wire);
+        }
+        if let Some(card) = ps.cached_profile {
+            st.cached_profile = Some(card);
+        }
+        for rec in ps.item_keys.unwrap_or_default().chunks_exact(64) {
+            if st.item_keys.len() >= MAX_ITEM_KEYS {
+                break;
+            }
+            let (id, key) = rec.split_at(32);
+            st.item_keys.insert(id.try_into().expect("32"), key.try_into().expect("32"));
+        }
+        // A restored buffer may already be openable with the keys/rosters we just loaded.
+        drain_all_pending(st);
     }
 
     /// `parked` is `pc.pending_epoch`, already decoded (the caller took it out of `pc`).
@@ -10827,6 +11079,14 @@ impl HavenSocial {
         // a newer "no").
         for w in pc.web_policies {
             let _ = store_web_policy(st, idx, &w);
+        }
+        for w in pc.upgrade_offers {
+            if !st.circles[idx].upgrade_offers.contains(&w) {
+                st.circles[idx].upgrade_offers.push(w);
+            }
+        }
+        if st.circles[idx].followed_upgrade.is_none() {
+            st.circles[idx].followed_upgrade = pc.followed_upgrade;
         }
         // §6.3-5: import UNIONS epoch keys, so an OLD exported blob could re-inject keys the pruner
         // already deleted — benign redundancy today, but a regression under the one-way-schedule

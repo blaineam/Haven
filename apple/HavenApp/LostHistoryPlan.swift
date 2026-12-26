@@ -8,6 +8,10 @@ enum LostHistoryPlan {
         var relays: [String]
     }
 
+    /// Times one copy may be tried. Reading a large one takes a lot of memory: if that is what closes the app,
+    /// it must not close it at every launch.
+    static let maxMergeTries = 2
+
     /// The relays to go back to: only for the account they were kept for, and only when this install knows
     /// none (one that has relays was not just installed, and its list is the newer truth).
     static func relaysToRestore(_ kept: Relays, account: String, known: [String]) -> [String]? {

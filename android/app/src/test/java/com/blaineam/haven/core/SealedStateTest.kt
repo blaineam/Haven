@@ -205,11 +205,59 @@ class SealedStateTest {
         val first = st.sealedFile.readBytes()
         st.save { "two".toByteArray() }
         assertEquals(2L, r.gen)
-        // An attacker puts the older sealed file back.
+        // The older sealed file is back (put there, or a restore): never booted on, handed over to be merged.
         st.sealedFile.writeBytes(first)
         val again = gstore(r)
-        assertEquals(SealedStateFile.Load.Unreadable, again.load())
-        assertTrue(again.writesBlocked)
+        val missing = again.load() as SealedStateFile.Load.Missing
+        assertArrayEquals("one".toByteArray(), missing.earlier)
+        assertArrayEquals("the file is kept", first, setAside().single().readBytes())
+        // ...and what comes next is saved, and loads. It used to be refused at every launch from then on.
+        assertFalse(again.writesBlocked)
+        again.save { "three".toByteArray() }
+        assertArrayEquals("three".toByteArray(), (gstore(r).load() as SealedStateFile.Load.Loaded).bytes)
+    }
+
+    private fun setAside() = dir.listFiles()!!.filter { ".unreadable-" in it.name }
+
+    @Test fun a_damaged_file_is_kept_aside_and_the_next_save_works() {
+        val r = MemRecord()
+        gstore(r).save { "history".toByteArray() }
+        val st = gstore(r)
+        val damaged = st.sealedFile.readBytes().also { it[it.size - 1] = (it[it.size - 1].toInt() xor 1).toByte() }
+        st.sealedFile.writeBytes(damaged)
+        assertNull((st.load() as SealedStateFile.Load.Missing).earlier)
+        assertArrayEquals(damaged, setAside().single().readBytes())
+        st.save { "since then".toByteArray() }
+        assertArrayEquals("since then".toByteArray(), (gstore(r).load() as SealedStateFile.Load.Loaded).bytes)
+    }
+
+    @Test fun bytes_the_engine_cannot_use_are_kept_before_anything_is_saved() {
+        val r = MemRecord()
+        gstore(r).save { "from a newer version".toByteArray() }
+        val st = gstore(r)
+        assertTrue(st.load() is SealedStateFile.Load.Loaded)
+        assertTrue(st.setAsideLoaded())
+        assertFalse(st.sealedFile.exists())
+        assertEquals(1, setAside().size)
+        st.save { "new".toByteArray() }
+        assertEquals("the kept copy is untouched by the save", 1, setAside().size)
+    }
+
+    @Test fun an_empty_engine_state_is_never_saved() {
+        val r = MemRecord()
+        val st = gstore(r)
+        st.save { "history".toByteArray() }
+        assertFails { st.save { ByteArray(0) } }
+        assertArrayEquals("history".toByteArray(), (gstore(r).load() as SealedStateFile.Load.Loaded).bytes)
+    }
+
+    @Test fun savers_at_the_same_moment_leave_a_file_that_loads() {
+        val r = MemRecord()
+        val st = gstore(r)
+        (1..8).map { n -> Thread { repeat(20) { st.save { "state $n".toByteArray() } } } }
+            .onEach { it.start() }.forEach { it.join() }
+        assertTrue(gstore(r).load() is SealedStateFile.Load.Loaded)
+        assertEquals(160L, r.gen)
     }
 
     @Test fun plaintext_dropped_in_after_sealing_is_refused_but_a_first_migration_works() {
@@ -220,6 +268,9 @@ class SealedStateTest {
         st.save { legacyBytes }
         st.sealedFile.delete()
         st.legacyFile.writeBytes("{\"evil\":1}".toByteArray())
-        assertEquals(SealedStateFile.Load.Unreadable, gstore(r).load())
+        val again = gstore(r)
+        assertNull("nothing of it is handed over", (again.load() as SealedStateFile.Load.Missing).earlier)
+        assertFalse(again.legacyFile.exists())
+        assertEquals(1, setAside().size)
     }
 }

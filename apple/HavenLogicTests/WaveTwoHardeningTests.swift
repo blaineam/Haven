@@ -443,8 +443,8 @@ final class RelayAnnounceTrustTests: XCTestCase {
 final class StateGenerationTests: XCTestCase {
     private var dir: URL!
     private final class Keys: StateKeyStoring {
-        var stored: Data?
-        func read() -> StateKeyRead { stored.map { .found($0) } ?? .notFound }
+        var stored: Data?; var locked = false
+        func read() -> StateKeyRead { locked ? .unavailable : (stored.map { .found($0) } ?? .notFound) }
         func create(_ key: Data) -> Bool { stored = key; return true }
     }
     private final class Gens: StateGenerationStoring {
@@ -576,8 +576,75 @@ final class StateGenerationTests: XCTestCase {
         try plain.write(to: live)
         guard case .setAside = v.load(live) else { return XCTFail("a spare older than the record is not used") }
         XCTAssertFalse(v.lastLoadUsedSpare)
+        XCTAssertEqual(try asides("unreadable").count, 2, "both are kept, the old spare too")
+        XCTAssertEqual(v.newestLeftover(in: dir)?.plaintext, plain, "and what it holds can be merged")
+        XCTAssertTrue(v.write(newer, to: live))
+        XCTAssertEqual(v.newestLeftover(in: dir)?.plaintext, plain, "the next save does not replace it")
+        try FileManager.default.removeItem(at: live)
         try Data("not sealed".utf8).write(to: spare)
+        guard case .setAside = v.load(live) else { return XCTFail("a foreign spare is no history") }
         XCTAssertEqual(v.load(live), .absent)
+    }
+
+    /// 723 keeps no spare: run after 724 it saves on, so the spare stays behind the record. Then 2.2.8 saves
+    /// over the live file.
+    func testASpareLeftBehindByAVersionThatKeepsNoneIsNotThrownAway() throws {
+        let k = Keys(), g = Gens(), v = vault(k, g)
+        XCTAssertTrue(v.write(plain, to: live))
+        let kept = try Data(contentsOf: spare)
+        XCTAssertTrue(v.write(plain, to: live))
+        try FileManager.default.removeItem(at: spare)
+        try kept.write(to: spare)
+        try Data("{}".utf8).write(to: live, options: .atomic)
+        guard case .setAside = v.load(live) else { return XCTFail("starts without it") }
+        XCTAssertTrue(v.write(Data(#"{"empty":1}"#.utf8), to: live), "the first save of an empty engine")
+        XCTAssertEqual(v.newestLeftover(in: dir)?.plaintext, plain)
+    }
+
+    func testASpareThatCannotBeReadYetIsWaitedFor() throws {
+        let k = Keys(), g = Gens(), v = vault(k, g)
+        XCTAssertTrue(v.write(plain, to: live))
+        try Data("{}".utf8).write(to: live, options: .atomic)
+        k.locked = true
+        XCTAssertEqual(v.load(live), .unavailable)
+        try FileManager.default.removeItem(at: live)
+        XCTAssertEqual(v.load(live), .unavailable)
+        k.locked = false
+        XCTAssertEqual(v.load(live), .plaintext(plain, wasSealed: true))
+    }
+
+    /// Account A → B → A. A's file waited on its shelf while B saved: its generation is behind the record.
+    func testSwitchingAccountsAndBackBringsTheFirstOnesHistoryBack() throws {
+        let k = Keys(), g = Gens(), v = vault(k, g)
+        let shelf = dir.appendingPathComponent("haven-feed.id-aaaa.json")
+        XCTAssertTrue(v.write(plain, to: live))
+        try FileManager.default.removeItem(at: spare)
+        try FileManager.default.moveItem(at: live, to: shelf)
+        for i in 0..<3 { XCTAssertTrue(v.write(Data("B\(i)".utf8), to: live)) }
+        try FileManager.default.removeItem(at: live)
+        try FileManager.default.removeItem(at: spare)
+        XCTAssertTrue(v.unshelve(shelf, to: live))
+        XCTAssertEqual(v.load(live), .plaintext(plain, wasSealed: true))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: shelf.path))
+        XCTAssertTrue(try asides("unreadable").isEmpty)
+        // A shelf that can't be opened stays where it is.
+        try Data("HSS1".utf8).write(to: shelf)
+        XCTAssertFalse(v.unshelve(shelf, to: live))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: shelf.path))
+        XCTAssertEqual(v.load(live), .plaintext(plain, wasSealed: true))
+    }
+
+    func testAStateTheCoreCannotUseIsMovedAwayWithItsSpareBeforeAnythingIsSaved() throws {
+        let k = Keys(), g = Gens(), v = vault(k, g)
+        XCTAssertTrue(v.setAsideUnusable(live), "nothing there, nothing to lose")
+        XCTAssertTrue(v.write(plain, to: live))
+        XCTAssertTrue(v.setAsideUnusable(live))
+        XCTAssertEqual(v.load(live), .absent)
+        XCTAssertEqual(try asides("unreadable").count, 2)
+        XCTAssertTrue(v.write(newer, to: live))
+        XCTAssertEqual(v.newestLeftover(in: dir)?.plaintext, plain)
+        let name = try XCTUnwrap(v.newestLeftover(in: dir)).name
+        XCTAssertNotEqual(v.newestLeftover(in: dir, skipping: [name])?.name, name)
     }
 
     func testNewestInterruptedSaveIsFoundAndNothingIsMoved() throws {

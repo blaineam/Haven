@@ -367,6 +367,31 @@ fn load_app_activity(paths: &Paths) -> Vec<ActivityRow> {
 /// (`/__relay__/` keys need no repair — the pre-fix build fed them to `receive()`, which refused
 /// them, so they were never marked seen.) Latch v2: installs that latched v1 under the
 /// account-only claim filter must forget once more.
+/// Load the saved history before anything else reads this identity's files. True when this device's history is
+/// missing: then what it remembers having fetched is forgotten too (the posts those marks speak of are gone,
+/// and no poll would ask for them again), and nothing unasked deletes media until the person cleans up.
+fn open_history(paths: &Paths, social: &HavenSocial) -> Result<bool> {
+    store::remove_unfinished_writes(&paths.root);
+    let marks = [paths.root.join("mailbox-seen.txt"), paths.root.join("relay-history.journal")];
+    let missing = match store::restore_state(paths, social)? {
+        store::Restored::Loaded => false,
+        store::Restored::Missing => true,
+        // No state, and yet a record of what was fetched into it.
+        store::Restored::Fresh => crate::fs::metadata(&marks[0]).map(|m| m.len() > 0).unwrap_or(false),
+    };
+    if missing {
+        log::error!("this device's history is missing: reading the relays again, unasked media cleanup is on hold");
+        for f in &marks {
+            store::remove_if_exists(f);
+        }
+        let _ = store::write_atomic(&paths.root.join(HISTORY_MISSING), now_ms().to_string().as_bytes());
+    }
+    Ok(missing)
+}
+
+/// Marker file: posts may be missing on this device, so "no post names it" says nothing about a media file.
+const HISTORY_MISSING: &str = "history-missing";
+
 fn load_seen_mailbox(paths: &Paths) -> HashSet<String> {
     let (mut set, compact) = crate::seenjournal::load(&paths.root.join("mailbox-seen.txt"));
     if compact {
@@ -577,6 +602,13 @@ impl Default for HostingOptions {
 pub struct Engine {
     /// A coalesced state write is already scheduled — see `persist_coalesced`.
     persist_pending: std::sync::atomic::AtomicBool,
+    /// Held from the export to the end of the write, so that saves reach the disk in the order of what they
+    /// hold: two at once could end with the older one on disk.
+    persist_order: parking_lot::Mutex<()>,
+    /// The last save did not reach the disk.
+    persist_failed: std::sync::atomic::AtomicBool,
+    /// This start found the history missing: its circles are what the start made, not what the account has.
+    started_empty: bool,
     /// The host has been told this device was removed from its account (once is enough).
     revoked_told: std::sync::atomic::AtomicBool,
     /// The last mailbox pass stopped at its per-pass cap with more waiting: poll again at once.
@@ -1122,9 +1154,7 @@ impl Engine {
     pub fn new(paths: Paths, seed: [u8; 32]) -> Result<Arc<Self>> {
         let social = HavenSocial::new(seed.to_vec())
             .map_err(|e| anyhow::anyhow!("HavenSocial::new: {e}"))?;
-        if let Some(state) = store::read_state(&paths) {
-            social.import_state(state);
-        }
+        let history_missing = open_history(&paths, &social)?;
         let prefs = Prefs::load(&paths);
         let media = LocalMedia::new(paths.media_dir());
         let scheduled = crate::scheduled::ScheduledStore::load(&paths.scheduled_file());
@@ -1210,6 +1240,9 @@ impl Engine {
         };
         Ok(Arc::new(Self {
             persist_pending: std::sync::atomic::AtomicBool::new(false),
+            persist_order: Default::default(),
+            persist_failed: std::sync::atomic::AtomicBool::new(false),
+            started_empty: history_missing,
             revoked_told: std::sync::atomic::AtomicBool::new(false),
             mailbox_backlog: std::sync::atomic::AtomicBool::new(false),
             key_handoff_asked: StdMutex::new(0),
@@ -1300,9 +1333,7 @@ impl Engine {
         };
         let social = HavenSocial::new_seedless(account_bundle, roster.device_seed.clone())
             .map_err(|e| anyhow::anyhow!("HavenSocial::new_seedless: {e}"))?;
-        if let Some(state) = store::read_state(&paths) {
-            social.import_state(state);
-        }
+        let history_missing = open_history(&paths, &social)?;
         // Rebroadcast the primary's roster wire VERBATIM (A3) — installs our credential + capability
         // trailer without re-signing (a seedless device cannot mint a roster).
         if seedless.linked && !seedless.roster_wire.is_empty() {
@@ -1355,6 +1386,9 @@ impl Engine {
         };
         Ok(Arc::new(Self {
             persist_pending: std::sync::atomic::AtomicBool::new(false),
+            persist_order: Default::default(),
+            persist_failed: std::sync::atomic::AtomicBool::new(false),
+            started_empty: history_missing,
             revoked_told: std::sync::atomic::AtomicBool::new(false),
             mailbox_backlog: std::sync::atomic::AtomicBool::new(false),
             key_handoff_asked: StdMutex::new(0),
@@ -2676,9 +2710,20 @@ impl Engine {
 
     /// Send everything whose time has arrived, then persist the remaining queue.
     pub fn fire_due_scheduled(self: &Arc<Self>) {
-        let due = self.scheduled.lock().take_due(now_ms());
+        let mut due = self.scheduled.lock().take_due(now_ms());
         if due.is_empty() {
             return;
+        }
+        // A circle this device doesn't hold (its history is still coming back) can't take a post: the item
+        // waits, unless the person deleted that circle.
+        let here: HashSet<String> = self.social.circles().into_iter().map(|c| c.id).collect();
+        let waiting: Vec<_> = {
+            let prefs = self.prefs.lock();
+            due.iter().filter(|it| !here.contains(&it.circle_id) && !prefs.is_circle_deleted(&it.circle_id)).cloned().collect()
+        };
+        due.retain(|it| here.contains(&it.circle_id));
+        for it in waiting {
+            self.scheduled.lock().add(it);
         }
         for it in due {
             let music = it.music.map(|m| TrackRefFfi {
@@ -4007,6 +4052,9 @@ impl Engine {
                 add(&mut names, r);
             }
         }
+        for r in self.social.emoji_media_refs() {
+            add(&mut names, &r);
+        }
         // Device-pinned blobs (#2) are cleanup-exempt everywhere: fold their storage names into the
         // keep-set so neither the orphan sweep nor the purge-linked GC can ever delete a pinned blob,
         // whatever its age or referencedness. CRITICAL: this union is what makes "Keep on this device"
@@ -4043,7 +4091,24 @@ impl Engine {
     /// Delete every stored blob no event anywhere references (Settings' "Clean up unused media"
     /// and the weekly sweep). Blocking. Returns (bytes_freed, files_removed).
     pub fn cleanup_unused_media(&self) -> (u64, usize) {
+        let r = self.sweep_unused_media(false);
+        store::remove_if_exists(&self.paths.root.join(HISTORY_MISSING)); // asked for: housekeeping is theirs again
+        r
+    }
+
+    /// `unasked` (the weekly sweep): "no post names it" is only believed while the history itself is
+    /// believable. Nothing goes while posts may be missing, nor when it would take a large share of the library
+    /// at once (Apple's `MediaSweepGuard`, same numbers).
+    fn sweep_unused_media(&self, unasked: bool) -> (u64, usize) {
         let keep = self.media_in_use_names();
+        if unasked {
+            let (orphans, stored) = self.media.orphan_count(&keep, 48 * 3600);
+            let missing = crate::fs::exists(self.paths.root.join(HISTORY_MISSING));
+            if orphans > 0 && (missing || (orphans >= 10 && orphans * 4 > stored)) {
+                log::warn!("media GC: kept {orphans} of {stored} files that no post names (history missing: {missing})");
+                return (0, 0);
+            }
+        }
         // Expire first, THEN sweep with what's left alive. Order matters both ways: expiring first
         // means `live_parts` can't name a partial the sweep should have reclaimed, and sweeping
         // against that map means the sweep can't delete a 99%-complete download a record still
@@ -4107,7 +4172,7 @@ impl Engine {
         }
         let me = self.clone();
         crate::rt::spawn_blocking(move || {
-            let _ = me.cleanup_unused_media();
+            let _ = me.sweep_unused_media(true);
             me.media.touch_gc_stamp();
         });
     }
@@ -4127,6 +4192,27 @@ impl Engine {
             .filter(|r| !LocalMedia::is_synthetic(r))
             .map(|r| LocalMedia::storage_name(r))
             .collect()
+    }
+
+    /// What a storage limit must not take because no download would bring it back: media of a post still
+    /// waiting to be sent, and my own that no relay has confirmed.
+    fn only_copy_names(&self) -> std::collections::HashSet<String> {
+        let mut refs: Vec<String> = self.scheduled.lock().items.iter().flat_map(|s| s.media.iter().cloned()).collect();
+        let stored: HashSet<String> = {
+            let st = self.dyn_state.lock();
+            st.media_backed_up.iter().filter_map(|k| k.split_once('|').map(|(_, r)| r.to_string())).collect()
+        };
+        for c in self.social.circles() {
+            for item in self.social.feed(c.id, now_ms(), None) {
+                if item.is_me && !item.unsent {
+                    refs.extend(item.media.iter().filter(|r| !stored.contains(*r)).cloned());
+                }
+                for cm in item.comments.iter().filter(|c| c.is_me && !c.unsent) {
+                    refs.extend(cm.media.iter().filter(|r| !stored.contains(*r)).cloned());
+                }
+            }
+        }
+        refs.iter().filter(|r| !LocalMedia::is_synthetic(r)).map(|r| LocalMedia::storage_name(r)).collect()
     }
 
     /// True if the ref (or its bare-hash storage name) is device-pinned.
@@ -4972,7 +5058,8 @@ impl Engine {
         }
         let me = self.clone();
         crate::rt::spawn_blocking(move || {
-            let pinned = me.pinned_names();
+            let mut pinned = me.pinned_names();
+            pinned.extend(me.only_copy_names());
             let in_use = me.media_referenced_names();
             let (bytes, files, evict) = me.media.perform_limit_sweep(max_days, max_gb, &pinned, &in_use, 48 * 3600);
             me.dyn_state.lock().limit_sweep_in_flight = false;
@@ -5039,7 +5126,8 @@ impl Engine {
                 }
                 st.last_web_budget_sweep_ms = now;
             }
-            let pinned = self.pinned_names();
+            let mut pinned = self.pinned_names();
+            pinned.extend(self.only_copy_names());
             let in_use = self.media_referenced_names();
             let (bytes, files, evict) =
                 self.media.perform_size_sweep(Self::WEB_MEDIA_BUDGET_BYTES, &pinned, &in_use, 600);
@@ -11520,6 +11608,11 @@ impl Engine {
         //
         // What actually protects the content is NOT burning the key commit — see the Ok(false)
         // control-blob arm above, which leaves it unseen so a later pass can apply it.
+        if !pending_marks.is_empty() && self.persist_failed.load(std::sync::atomic::Ordering::SeqCst) && !self.persist() {
+            // A full disk, or a file that can't be written: what this pass fetched is only in memory. Left
+            // unmarked, it is fetched again; marked, it would be gone at the next start.
+            return;
+        }
         for k in pending_marks {
             self.mark_mailbox_seen(k);
         }
@@ -15132,10 +15225,16 @@ impl Engine {
         }
     }
 
-    fn persist(&self) {
-        if let Err(e) = store::write_state(&self.paths, &self.social.export_state()) {
+    /// False when it did not reach the disk: whatever is only true once it is saved (a post counted as
+    /// fetched) must then wait.
+    fn persist(&self) -> bool {
+        let _order = self.persist_order.lock();
+        let r = store::write_state(&self.paths, &self.social.export_state());
+        if let Err(e) = &r {
             log::error!("persist failed: {e}");
         }
+        self.persist_failed.store(r.is_err(), std::sync::atomic::Ordering::SeqCst);
+        r.is_ok()
     }
 
     // ---- demo/screenshot seeding (debug builds only — see demo.rs) ----------------------
@@ -15325,10 +15424,9 @@ impl Engine {
         }
 
         // 1. Base = last converged state (or empty).
-        let mut base = match crate::fs::read(self.paths.selfsync_state_file()) {
-            Ok(bytes) => AccountState::from_bytes(&bytes).unwrap_or_default(),
-            Err(_) => AccountState::default(),
-        };
+        let saved_base = crate::fs::read(self.paths.selfsync_state_file()).ok().and_then(|b| AccountState::from_bytes(&b).ok());
+        let fresh_base = saved_base.is_none();
+        let mut base = saved_base.unwrap_or_default();
 
         // 2. Fold in whatever changed locally since last sync (stamp = now, this device). Only
         //    stamp a key when its value actually differs from base, so stamps advance on real
@@ -15343,27 +15441,33 @@ impl Engine {
             let prefs = self.prefs.lock();
             crate::selfsync::current_local(&prefs, &self.social)
         };
+        let empty_circles: std::collections::HashSet<String> = self
+            .social
+            .circles()
+            .into_iter()
+            .filter(|c| self.social.contact_node_ids(c.id.clone()).is_empty())
+            .map(|c| format!("circle:{}", c.id))
+            .collect();
         for (key, value) in &local {
             if let Some(value) = crate::selfsync::fold_value(key, value, base.get(key)) {
-                base.set(key, value, stamp);
+                let first = (self.started_empty || fresh_base) && empty_circles.contains(key.as_str());
+                base.set(key, value, if first { Stamp::new(1, device) } else { stamp });
             }
         }
-        // Detect local removals in dynamic namespaces and tombstone them — BUT NOT when the engine
-        // looks freshly-empty (no circles locally while the base still has circles). That signature is
-        // a just-restored / unready device, and tombstoning there is exactly what wiped accounts; in
-        // that state we only ADD, never remove.
-        let local_has_circle = local.keys().any(|k| k.starts_with("circle:"));
-        let base_has_circle = base.entries().any(|(k, _)| k.starts_with("circle:"));
-        if local_has_circle || !base_has_circle {
-            let present_keys: Vec<String> = base.entries().map(|(k, _)| k.to_string()).collect();
-            for key in present_keys {
-                if crate::selfsync::DYNAMIC_PREFIXES.iter().any(|p| key.starts_with(p))
-                    && !local.contains_key(&key)
-                    && crate::selfsync::may_tombstone(&key, base.get(&key))
-                {
-                    base.remove(&key, stamp);
-                }
-            }
+        // A contact deleted, a circle left, a peer unblocked: say so, or a sibling re-adds them. Only what the
+        // person removed, never what this device merely doesn't hold (see `removal_intended`).
+        let gone: Vec<String> = {
+            let prefs = self.prefs.lock();
+            base.entries()
+                .map(|(k, _)| k)
+                .filter(|k| crate::selfsync::DYNAMIC_PREFIXES.iter().any(|p| k.starts_with(p)))
+                .filter(|k| !local.contains_key(*k) && crate::selfsync::may_tombstone(k, base.get(k)))
+                .filter(|k| crate::selfsync::removal_intended(k, &prefs))
+                .map(str::to_string)
+                .collect()
+        };
+        for key in gone {
+            base.remove(&key, stamp);
         }
 
         // Snapshot post-fold so we can tell whether the merge below actually brought anything new.
@@ -15639,6 +15743,9 @@ impl Engine {
         }
         self.media.clear();
         store::remove_if_exists(&self.paths.state_file());
+        store::remove_history_copies(&self.paths);
+        store::remove_if_exists(&self.paths.root.join("relay-history.journal"));
+        store::remove_if_exists(&self.paths.root.join(HISTORY_MISSING));
         // A new identity must not inherit the old ingestion cursor.
         store::remove_if_exists(&self.paths.root.join("mailbox-seen.txt"));
         // Clear the self-sync base too, so adopting a new identity doesn't diff an empty engine against
@@ -15741,6 +15848,9 @@ pub mod cov_engine_http_tests;
 #[cfg(test)]
 #[path = "tests_engine_peermedia.rs"]
 mod cov_engine_peermedia_tests;
+#[cfg(test)]
+#[path = "tests_nodataloss.rs"]
+mod no_data_loss_tests;
 
 #[cfg(test)]
 mod flag_tests {

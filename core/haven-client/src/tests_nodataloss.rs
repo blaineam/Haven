@@ -81,7 +81,7 @@ async fn with_no_copy_left_it_starts_over_reads_everything_again_and_can_save() 
     replace(&paths.state_spare_file(), b"damaged too");
     let e = open(&paths, 173);
     assert!(bodies(&e).is_empty());
-    assert!(e.started_empty.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(e.started_empty);
     assert_eq!(kept_aside(&paths).len(), 2);
     assert!(e.dyn_state.lock().seen_mailbox.is_empty(), "what was fetched into the lost history is fetched again");
     assert!(!paths.root.join("relay-history.journal").exists());

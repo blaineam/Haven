@@ -489,8 +489,14 @@ pub fn run() {
     let builder = match existing {
         Some(startup) => {
             let engine = match startup {
-                Startup::Seeded { seed, paths } => Engine::new(paths, seed).expect("build engine"),
-                Startup::Seedless { paths } => Engine::new_seedless(paths).expect("build seedless engine"),
+                Startup::Seeded { seed, paths } => Engine::new(paths, seed),
+                Startup::Seedless { paths } => Engine::new_seedless(paths),
+            };
+            // The history is there and can't be read right now (the key store is locked, or another
+            // program holds the file). Going on would show an empty Haven, so say so and close.
+            let engine = match engine {
+                Ok(e) => e,
+                Err(e) => return explain_and_close(builder, &e),
             };
             let setup_engine = engine.clone();
             builder.manage(engine).setup(move |app| {
@@ -654,6 +660,28 @@ pub fn run() {
         });
 }
 
+/// No engine could be started for an identity that exists: one message, nothing else, and the app ends.
+/// The window stays hidden, since without an engine it would offer to create a new identity.
+fn explain_and_close(builder: tauri::Builder<tauri::Wry>, why: &anyhow::Error) {
+    log::error!("not starting: {why:#}");
+    let text = format!(
+        "Haven can't open your posts and messages right now, so it has not started. Nothing was changed or \
+         deleted.\n\nUnlock your computer's password store or restart the computer, then open Haven again.\n\n{why:#}"
+    );
+    builder
+        .setup(move |app| {
+            use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.hide();
+            }
+            let handle = app.handle().clone();
+            app.dialog().message(text).title("Haven").kind(MessageDialogKind::Error).show(move |_| handle.exit(1));
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("error while showing why Haven did not start");
+}
+
 /// Run with no window. Serves the circle relay/mailbox (E2E-sealed blobs it can never read) AND
 /// runs the active identity's engine so **scheduled messages dispatch and the mailbox syncs even
 /// with the GUI closed** — leave this running on an always-on machine and "send later" works
@@ -683,7 +711,13 @@ pub fn run_headless() {
         // Build + start the engine for the active identity: this brings up the messaging node,
         // the 15s mailbox poll, and the scheduled-message dispatcher (which also flushes anything
         // overdue on launch). No AppHandle → notifications/UI events are simply no-ops.
-        let engine = Engine::new(paths.clone(), seed).expect("build engine");
+        let engine = match Engine::new(paths.clone(), seed) {
+            Ok(e) => e,
+            Err(e) => {
+                eprintln!("Haven did not start, and changed nothing: {e:#}");
+                std::process::exit(1);
+            }
+        };
         engine.start().await;
         // Attach the relay to the engine's messaging node (ONE iroh node, two ALPNs) — a separate relay
         // node in the same process is what made iroh churn paths unboundedly (the tens-of-GB leak).

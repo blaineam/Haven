@@ -4,7 +4,7 @@ Haven is free software under its own licence (see the `LICENSE` file). It is bui
 Each component is used under its own licence; the copyright notices and licence texts that those licences ask to be reproduced are below.
 This file is generated from the project's lockfiles by `Scripts/gen-third-party-notices.mjs` and is shown in the apps under Settings > About > Open source licenses.
 
-Input digest: fd9a2826bd0f639a693fb605d775a53adfb15fde0b9238d686ff1f203d480c68
+Input digest: a537d6e211108fd7b2c02baab18fcc4431fdbab3cc3912f33932a77da7d59a1f
 
 ## Source code
 
@@ -12,7 +12,7 @@ Haven's complete source code, including the build scripts, is public at https://
 
 ## Components
 
-### Rust crates (core engine, relay, desktop and web) (789)
+### Rust crates (core engine, relay, desktop and web) (793)
 
 | Component | Version | Licence |
 |---|---|---|
@@ -328,8 +328,8 @@ Haven's complete source code, including the build scripts, is public at https://
 | [lebe](https://github.com/johannesvollmer/lebe) | 0.5.3 | BSD-3-Clause |
 | [libappindicator-sys](https://crates.io/crates/libappindicator-sys) | 0.10.0 | Apache-2.0 OR MIT |
 | [libappindicator](https://crates.io/crates/libappindicator) | 0.10.0 | Apache-2.0 OR MIT |
-| [libc](https://github.com/rust-lang/libc) | 0.2.189 | MIT OR Apache-2.0 |
 | [libc](https://github.com/rust-lang/libc) | 0.2.191 | MIT OR Apache-2.0 |
+| [libc](https://github.com/rust-lang/libc) | 0.2.192 | MIT OR Apache-2.0 |
 | [libdbus-sys](https://github.com/diwic/dbus-rs) | 0.2.7 | Apache-2.0/MIT |
 | [libfuzzer-sys](https://github.com/rust-fuzz/libfuzzer) | 0.4.13 | (MIT OR Apache-2.0) AND NCSA |
 | [libloading](https://github.com/nagisa/rust_libloading/) | 0.9.1 | ISC |
@@ -338,6 +338,7 @@ Haven's complete source code, including the build scripts, is public at https://
 | [linux-raw-sys](https://github.com/sunfishcode/linux-raw-sys) | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
 | [litemap](https://github.com/unicode-org/icu4x) | 0.8.3 | Unicode-3.0 |
 | [lock_api](https://github.com/Amanieu/parking_lot) | 0.4.14 | MIT OR Apache-2.0 |
+| [lock_api](https://github.com/Amanieu/parking_lot) | 0.5.0 | MIT OR Apache-2.0 |
 | [log](https://github.com/rust-lang/log) | 0.4.35 | MIT OR Apache-2.0 |
 | [loom](https://github.com/tokio-rs/loom) | 0.7.3 | MIT |
 | [loop9](https://gitlab.com/kornelski/loop9.git) | 0.1.5 | MIT |
@@ -356,8 +357,8 @@ Haven's complete source code, including the build scripts, is public at https://
 | [minimal-lexical](https://github.com/Alexhuszagh/minimal-lexical) | 0.2.1 | MIT/Apache-2.0 |
 | [miniz_oxide](https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide) | 0.8.9 | MIT OR Zlib OR Apache-2.0 |
 | [miniz_oxide](https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide) | 0.9.1 | MIT OR Zlib OR Apache-2.0 |
-| [mio](https://github.com/tokio-rs/mio) | 1.2.1 | MIT |
 | [mio](https://github.com/tokio-rs/mio) | 1.2.5 | MIT |
+| [mio](https://github.com/tokio-rs/mio) | 1.2.6 | MIT |
 | [ml-dsa](https://github.com/RustCrypto/signatures) | 0.1.3 | Apache-2.0 OR MIT |
 | [ml-kem](https://github.com/RustCrypto/KEMs) | 0.2.3 | Apache-2.0 OR MIT |
 | [module-lattice](https://github.com/RustCrypto/KEMs) | 0.2.7 | Apache-2.0 OR MIT |
@@ -433,8 +434,10 @@ Haven's complete source code, including the build scripts, is public at https://
 | [pango-sys](https://github.com/gtk-rs/gtk-rs-core) | 0.22.11 | MIT |
 | [pango](https://github.com/gtk-rs/gtk-rs-core) | 0.22.9 | MIT |
 | [papaya](https://github.com/ibraheemdev/papaya) | 0.2.5 | MIT |
+| [parking_lot_core](https://github.com/Amanieu/parking_lot) | 0.10.0 | MIT OR Apache-2.0 |
 | [parking_lot_core](https://github.com/Amanieu/parking_lot) | 0.9.12 | MIT OR Apache-2.0 |
 | [parking_lot](https://github.com/Amanieu/parking_lot) | 0.12.5 | MIT OR Apache-2.0 |
+| [parking_lot](https://github.com/Amanieu/parking_lot) | 0.13.0 | MIT OR Apache-2.0 |
 | [parking](https://github.com/smol-rs/parking) | 2.2.1 | Apache-2.0 OR MIT |
 | [paste](https://github.com/dtolnay/paste) | 1.0.15 | MIT OR Apache-2.0 |
 | [pastey](https://github.com/as1100k/pastey) | 0.1.1 | MIT OR Apache-2.0 |
@@ -497,6 +500,7 @@ Haven's complete source code, including the build scripts, is public at https://
 | [rayon](https://github.com/rayon-rs/rayon) | 1.12.0 | MIT OR Apache-2.0 |
 | [rcgen](https://github.com/rustls/rcgen) | 0.14.12 | MIT OR Apache-2.0 |
 | [redox_syscall](https://gitlab.redox-os.org/redox-os/syscall) | 0.5.18 | MIT |
+| [redox_syscall](https://gitlab.redox-os.org/redox-os/kernel) | 0.9.5 | MIT |
 | [redox_users](https://gitlab.redox-os.org/redox-os/users) | 0.5.3 | MIT |
 | [regex-automata](https://github.com/rust-lang/regex) | 0.4.19 | MIT OR Apache-2.0 |
 | [regex-syntax](https://github.com/rust-lang/regex) | 0.8.12 | MIT OR Apache-2.0 |
@@ -619,9 +623,9 @@ Haven's complete source code, including the build scripts, is public at https://
 | [termcolor](https://github.com/BurntSushi/termcolor) | 1.4.1 | Unlicense OR MIT |
 | [textwrap](https://github.com/mgeisler/textwrap) | 0.16.4 | MIT |
 | [thiserror-impl](https://github.com/dtolnay/thiserror) | 1.0.69 | MIT OR Apache-2.0 |
-| [thiserror-impl](https://github.com/dtolnay/thiserror) | 2.0.21 | MIT OR Apache-2.0 |
+| [thiserror-impl](https://github.com/dtolnay/thiserror) | 2.0.24 | MIT OR Apache-2.0 |
 | [thiserror](https://github.com/dtolnay/thiserror) | 1.0.69 | MIT OR Apache-2.0 |
-| [thiserror](https://github.com/dtolnay/thiserror) | 2.0.21 | MIT OR Apache-2.0 |
+| [thiserror](https://github.com/dtolnay/thiserror) | 2.0.24 | MIT OR Apache-2.0 |
 | [thread_local](https://github.com/Amanieu/thread_local-rs) | 1.1.10 | MIT OR Apache-2.0 |
 | [tiff](https://github.com/image-rs/image-tiff) | 0.11.3 | MIT |
 | [time-core](https://github.com/time-rs/time) | 0.1.9 | MIT OR Apache-2.0 |
@@ -636,7 +640,7 @@ Haven's complete source code, including the build scripts, is public at https://
 | [tokio-stream](https://github.com/tokio-rs/tokio) | 0.1.19 | MIT |
 | [tokio-util](https://github.com/tokio-rs/tokio) | 0.7.20 | MIT |
 | [tokio-websockets](https://github.com/Gelbpunkt/tokio-websockets/) | 0.13.3 | MIT |
-| [tokio](https://github.com/tokio-rs/tokio) | 1.54.2 | MIT |
+| [tokio](https://github.com/tokio-rs/tokio) | 1.55.0 | MIT |
 | [toml_datetime](https://github.com/toml-rs/toml) | 1.1.3+spec-1.1.0 | MIT OR Apache-2.0 |
 | [toml_edit](https://github.com/toml-rs/toml) | 0.25.21+spec-1.1.0 | MIT OR Apache-2.0 |
 | [toml_parser](https://github.com/toml-rs/toml) | 1.1.7+spec-1.1.0 | MIT OR Apache-2.0 |
@@ -795,7 +799,7 @@ Haven's complete source code, including the build scripts, is public at https://
 | [zerotrie](https://github.com/unicode-org/icu4x) | 0.2.5 | Unicode-3.0 |
 | [zerovec-derive](https://github.com/unicode-org/icu4x) | 0.11.7 | Unicode-3.0 |
 | [zerovec](https://github.com/unicode-org/icu4x) | 0.11.9 | Unicode-3.0 |
-| [zip](https://github.com/zip-rs/zip2) | 9.9.0 | MIT |
+| [zip](https://github.com/zip-rs/zip2) | 9.10.1 | MIT |
 | [zlib-rs](https://github.com/trifectatechfoundation/zlib-rs) | 0.6.9 | Zlib |
 | [zmij](https://github.com/dtolnay/zmij) | 1.0.23 | MIT |
 | [zruntime](https://github.com/z-galaxy/zruntime) | 0.2.4 | MIT |
@@ -1063,7 +1067,7 @@ Haven's complete source code, including the build scripts, is public at https://
 
 ### Rust crates
 
-The following crates: aligned 0.4.3, arbitrary 1.5.0, arc-swap 1.9.5, arrayvec 0.7.9, as-slice 0.2.1, asn1-rs-derive 0.6.0, asn1-rs 0.7.2, async-channel 2.5.0, async-compat 0.2.7, async-executor 1.14.1, async-io 2.6.0, async-lock 3.5.0, async-process 2.5.0, async-recursion 1.2.0, async-signal 0.2.14, async-task 4.7.1, atomic-waker 1.1.2, base64 0.21.7, base64 0.22.1, base64 0.23.1, bitflags 1.3.2, bitflags 2.13.2, bitstream-io 4.10.0, blocking 1.7.0, bumpalo 3.20.4, camino 1.2.6, cfg-if 1.0.5, concurrent-queue 2.5.0, const-random-macro 0.1.18, const-random 0.1.20, core-foundation-sys 0.8.7, core-foundation 0.10.1, core-foundation 0.9.4, core-graphics-types 0.2.0, core-graphics 0.25.0, crossbeam-channel 0.5.17, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-utils 0.8.23, curve25519-dalek-derive 0.1.1, dbus-secret-service 4.1.0, dbus-secret-service 4.2.0, der-parser 10.0.0, displaydoc 0.2.7, either 1.19.0, embedded-io 0.4.0, embedded-io 0.6.1, equivalent 1.0.3, errno 0.3.15, event-listener-strategy 0.5.4, event-listener 5.4.2, fastrand 2.5.0, fixedbitset 0.5.9, flate2 1.1.11, fnv 1.0.7, form_urlencoded 1.2.3, fs-err 3.3.2, futures-lite 2.6.1, gif 0.14.2, glob 0.3.4, hashbrown 0.12.3, hashbrown 0.14.5, hashbrown 0.17.2, heck 0.5.0, hermit-abi 0.5.3, html5ever 0.40.1, httparse 1.10.1, hyper-rustls 0.27.10, idna_adapter 1.2.2, idna 1.1.0, indexmap 1.9.3, indexmap 2.14.2, ipconfig 0.3.4, itertools 0.14.0, jni 0.21.1, js-sys 0.3.107, keyboard-types 0.8.3, lazy_static 1.5.1, libappindicator 0.10.0, libfuzzer-sys 0.4.13, linux-raw-sys 0.12.1, lock_api 0.4.14, log 0.4.35, markup5ever 0.40.0, mime 0.3.18, muda 0.22.0, num-bigint 0.4.8, num-derive 0.4.2, num-integer 0.1.47, num-rational 0.4.2, num-traits 0.2.19, oid-registry 0.8.1, once_cell 1.21.4, openssl-probe 0.2.2, ordered-stream 0.2.0, parking_lot_core 0.9.12, parking_lot 0.12.5, parking 2.2.1, percent-encoding 2.3.2, piper 0.2.5, plain 0.2.3, png 0.18.1, polling 3.11.0, postcard-derive 0.2.3, postcard 1.2.0, rayon-core 1.13.0, rayon 1.12.0, regex-automata 0.4.19, regex-syntax 0.8.12, regex 1.13.2, rusticata-macros 4.1.0, rustix 1.1.6, rustls-native-certs 0.8.5, rustls 0.23.49, scoped-tls 1.0.1, scopeguard 1.2.0, security-framework-sys 2.17.0, security-framework 2.11.1, security-framework 3.7.0, send_wrapper 0.6.0, serde_with_macros 3.25.0, serde_with 3.25.0, servo_arc 0.5.0, signal-hook-registry 1.4.8, simd_cesu8 1.2.0, smallvec 1.16.6, socket2 0.6.5, stable_deref_trait 1.2.1, string_cache 0.11.0, stun 0.17.4, system-configuration-sys 0.6.0, system-configuration 0.8.0, tao-macros 0.1.4, tempfile 3.27.0, tendril 0.5.1, thread_local 1.1.10, tokio-rustls-acme 0.11.0, tray-icon 0.27.0, turn 0.17.4, unicode-normalization 0.1.26, unicode-segmentation 1.13.3, unicode-width 0.2.3, unicode-xid 0.2.6, url 2.5.9, uuid 1.29.3, wasi 0.11.1+wasi-snapshot-preview1, wasip2 1.0.4+wasi-0.2.12, wasm-bindgen-futures 0.4.80, wasm-bindgen-macro-support 0.2.130, wasm-bindgen-macro 0.2.130, wasm-bindgen-shared 0.2.130, wasm-bindgen 0.2.130, web_atoms 0.3.0, web-sys 0.3.107, webrtc-util 0.17.4, weezl 0.1.12, window-vibrancy 0.8.1, wit-bindgen 0.57.1, wmi 0.18.4, wry 0.58.2, x509-parser 0.18.1, yasna 0.6.0
+The following crates: aligned 0.4.3, arbitrary 1.5.0, arc-swap 1.9.5, arrayvec 0.7.9, as-slice 0.2.1, asn1-rs-derive 0.6.0, asn1-rs 0.7.2, async-channel 2.5.0, async-compat 0.2.7, async-executor 1.14.1, async-io 2.6.0, async-lock 3.5.0, async-process 2.5.0, async-recursion 1.2.0, async-signal 0.2.14, async-task 4.7.1, atomic-waker 1.1.2, base64 0.21.7, base64 0.22.1, base64 0.23.1, bitflags 1.3.2, bitflags 2.13.2, bitstream-io 4.10.0, blocking 1.7.0, bumpalo 3.20.4, camino 1.2.6, cfg-if 1.0.5, concurrent-queue 2.5.0, const-random-macro 0.1.18, const-random 0.1.20, core-foundation-sys 0.8.7, core-foundation 0.10.1, core-foundation 0.9.4, core-graphics-types 0.2.0, core-graphics 0.25.0, crossbeam-channel 0.5.17, crossbeam-deque 0.8.8, crossbeam-epoch 0.9.21, crossbeam-utils 0.8.23, curve25519-dalek-derive 0.1.1, dbus-secret-service 4.1.0, dbus-secret-service 4.2.0, der-parser 10.0.0, displaydoc 0.2.7, either 1.19.0, embedded-io 0.4.0, embedded-io 0.6.1, equivalent 1.0.3, errno 0.3.15, event-listener-strategy 0.5.4, event-listener 5.4.2, fastrand 2.5.0, fixedbitset 0.5.9, flate2 1.1.11, fnv 1.0.7, form_urlencoded 1.2.3, fs-err 3.3.2, futures-lite 2.6.1, gif 0.14.2, glob 0.3.4, hashbrown 0.12.3, hashbrown 0.14.5, hashbrown 0.17.2, heck 0.5.0, hermit-abi 0.5.3, html5ever 0.40.1, httparse 1.10.1, hyper-rustls 0.27.10, idna_adapter 1.2.2, idna 1.1.0, indexmap 1.9.3, indexmap 2.14.2, ipconfig 0.3.4, itertools 0.14.0, jni 0.21.1, js-sys 0.3.107, keyboard-types 0.8.3, lazy_static 1.5.1, libappindicator 0.10.0, libfuzzer-sys 0.4.13, linux-raw-sys 0.12.1, lock_api 0.4.14, lock_api 0.5.0, log 0.4.35, markup5ever 0.40.0, mime 0.3.18, muda 0.22.0, num-bigint 0.4.8, num-derive 0.4.2, num-integer 0.1.47, num-rational 0.4.2, num-traits 0.2.19, oid-registry 0.8.1, once_cell 1.21.4, openssl-probe 0.2.2, ordered-stream 0.2.0, parking_lot_core 0.10.0, parking_lot_core 0.9.12, parking_lot 0.12.5, parking_lot 0.13.0, parking 2.2.1, percent-encoding 2.3.2, piper 0.2.5, plain 0.2.3, png 0.18.1, polling 3.11.0, postcard-derive 0.2.3, postcard 1.2.0, rayon-core 1.13.0, rayon 1.12.0, regex-automata 0.4.19, regex-syntax 0.8.12, regex 1.13.2, rusticata-macros 4.1.0, rustix 1.1.6, rustls-native-certs 0.8.5, rustls 0.23.49, scoped-tls 1.0.1, scopeguard 1.2.0, security-framework-sys 2.17.0, security-framework 2.11.1, security-framework 3.7.0, send_wrapper 0.6.0, serde_with_macros 3.25.0, serde_with 3.25.0, servo_arc 0.5.0, signal-hook-registry 1.4.8, simd_cesu8 1.2.0, smallvec 1.16.6, socket2 0.6.5, stable_deref_trait 1.2.1, string_cache 0.11.0, stun 0.17.4, system-configuration-sys 0.6.0, system-configuration 0.8.0, tao-macros 0.1.4, tempfile 3.27.0, tendril 0.5.1, thread_local 1.1.10, tokio-rustls-acme 0.11.0, tray-icon 0.27.0, turn 0.17.4, unicode-normalization 0.1.26, unicode-segmentation 1.13.3, unicode-width 0.2.3, unicode-xid 0.2.6, url 2.5.9, uuid 1.29.3, wasi 0.11.1+wasi-snapshot-preview1, wasip2 1.0.4+wasi-0.2.12, wasm-bindgen-futures 0.4.80, wasm-bindgen-macro-support 0.2.130, wasm-bindgen-macro 0.2.130, wasm-bindgen-shared 0.2.130, wasm-bindgen 0.2.130, web_atoms 0.3.0, web-sys 0.3.107, webrtc-util 0.17.4, weezl 0.1.12, window-vibrancy 0.8.1, wit-bindgen 0.57.1, wmi 0.18.4, wry 0.58.2, x509-parser 0.18.1, yasna 0.6.0
 
 ```text
 Apache License
@@ -1269,7 +1273,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-The following crates: adler2 2.0.1, anyhow 1.0.105, async-channel 2.5.0, async-compat 0.2.7, async-executor 1.14.1, async-io 2.6.0, async-lock 3.5.0, async-process 2.5.0, async-recursion 1.2.0, async-signal 0.2.14, async-task 4.7.1, async-trait 0.1.92, atomic-waker 1.1.2, basic-toml 0.1.10, blocking 1.7.0, camino 1.2.6, cargo_metadata 0.23.1, cargo-platform 0.3.3, concurrent-queue 2.5.0, curve25519-dalek-derive 0.1.1, displaydoc 0.2.7, dtoa 1.0.11, dyn-clone 1.0.20, endi 1.1.1, erased-serde 0.4.11, event-listener-strategy 0.5.4, event-listener 5.4.2, fastrand 2.5.0, fs-err 3.3.2, futures-lite 2.6.1, hermit-abi 0.5.3, itoa 1.0.19, lazy_static 1.5.1, linux-raw-sys 0.12.1, minimal-lexical 0.2.1, num_enum_derive 0.7.6, num_enum 0.7.6, once_cell 1.21.4, ordered-stream 0.2.0, parking 2.2.1, paste 1.0.15, pastey 0.1.1, pin-project-internal 1.2.0, pin-project-lite 0.2.19, pin-project 1.2.0, piper 0.2.5, polling 3.11.0, portable-atomic 1.15.0, proc-macro-crate 3.5.0, proc-macro2 1.0.107, quote 1.0.47, rustc-hash 2.1.3, rustix 1.1.6, rustversion 1.0.23, semver 1.0.28, send_wrapper 0.6.0, serde_bytes 0.11.19, serde_core 1.0.230, serde_derive_internals 0.29.1, serde_derive 1.0.230, serde_json 1.0.157, serde_repr 0.1.21, serde-untagged 0.1.9, serde 1.0.230, servo_arc 0.5.0, simd_cesu8 1.2.0, syn 2.0.119, syn 3.0.10, thiserror-impl 1.0.69, thiserror-impl 2.0.21, thiserror 1.0.69, thiserror 2.0.21, tokio-rustls-acme 0.11.0, typed-path 0.13.0, typeid 1.0.3, unicode-ident 1.0.27, wasi 0.11.1+wasi-snapshot-preview1, wasip2 1.0.4+wasi-0.2.12, wasm-streams 0.5.0, wit-bindgen 0.57.1, wmi 0.18.4, x11-dl 2.21.0, x11 2.21.0, zmij 1.0.23, zvariant_utils 4.2.0
+The following crates: adler2 2.0.1, anyhow 1.0.105, async-channel 2.5.0, async-compat 0.2.7, async-executor 1.14.1, async-io 2.6.0, async-lock 3.5.0, async-process 2.5.0, async-recursion 1.2.0, async-signal 0.2.14, async-task 4.7.1, async-trait 0.1.92, atomic-waker 1.1.2, basic-toml 0.1.10, blocking 1.7.0, camino 1.2.6, cargo_metadata 0.23.1, cargo-platform 0.3.3, concurrent-queue 2.5.0, curve25519-dalek-derive 0.1.1, displaydoc 0.2.7, dtoa 1.0.11, dyn-clone 1.0.20, endi 1.1.1, erased-serde 0.4.11, event-listener-strategy 0.5.4, event-listener 5.4.2, fastrand 2.5.0, fs-err 3.3.2, futures-lite 2.6.1, hermit-abi 0.5.3, itoa 1.0.19, lazy_static 1.5.1, linux-raw-sys 0.12.1, minimal-lexical 0.2.1, num_enum_derive 0.7.6, num_enum 0.7.6, once_cell 1.21.4, ordered-stream 0.2.0, parking 2.2.1, paste 1.0.15, pastey 0.1.1, pin-project-internal 1.2.0, pin-project-lite 0.2.19, pin-project 1.2.0, piper 0.2.5, polling 3.11.0, portable-atomic 1.15.0, proc-macro-crate 3.5.0, proc-macro2 1.0.107, quote 1.0.47, rustc-hash 2.1.3, rustix 1.1.6, rustversion 1.0.23, semver 1.0.28, send_wrapper 0.6.0, serde_bytes 0.11.19, serde_core 1.0.230, serde_derive_internals 0.29.1, serde_derive 1.0.230, serde_json 1.0.157, serde_repr 0.1.21, serde-untagged 0.1.9, serde 1.0.230, servo_arc 0.5.0, simd_cesu8 1.2.0, syn 2.0.119, syn 3.0.10, thiserror-impl 1.0.69, thiserror-impl 2.0.24, thiserror 1.0.69, thiserror 2.0.24, tokio-rustls-acme 0.11.0, typed-path 0.13.0, typeid 1.0.3, unicode-ident 1.0.27, wasi 0.11.1+wasi-snapshot-preview1, wasip2 1.0.4+wasi-0.2.12, wasm-streams 0.5.0, wit-bindgen 0.57.1, wmi 0.18.4, x11-dl 2.21.0, x11 2.21.0, zmij 1.0.23, zvariant_utils 4.2.0
 
 ```text
 Permission is hereby granted, free of charge, to any
@@ -1735,7 +1739,7 @@ MIT License
     SOFTWARE
 ```
 
-The following crates: anyhow 1.0.105, async-trait 0.1.92, basic-toml 0.1.10, constant_time_eq 0.6.2, dlv-list 0.5.2, dtoa 1.0.11, dyn-clone 1.0.20, erased-serde 0.4.11, itoa 1.0.19, libc 0.2.189, libc 0.2.191, num_enum_derive 0.7.6, num_enum 0.7.6, paste 1.0.15, pastey 0.1.1, proc-macro2 1.0.107, quote 1.0.47, rustc-hash 2.1.3, rustversion 1.0.23, ryu 1.0.23, semver 1.0.28, serde_bytes 0.11.19, serde_core 1.0.230, serde_derive_internals 0.29.1, serde_derive 1.0.230, serde_json 1.0.157, serde_repr 0.1.21, serde_urlencoded 0.7.1, serde-untagged 0.1.9, serde 1.0.230, syn 2.0.119, syn 3.0.10, thiserror-impl 1.0.69, thiserror-impl 2.0.21, thiserror 1.0.69, thiserror 2.0.21, typed-path 0.13.0, typeid 1.0.3, unicode-ident 1.0.27, utf8parse 0.2.2, wasm-streams 0.5.0
+The following crates: anyhow 1.0.105, async-trait 0.1.92, basic-toml 0.1.10, constant_time_eq 0.6.2, dlv-list 0.5.2, dtoa 1.0.11, dyn-clone 1.0.20, erased-serde 0.4.11, itoa 1.0.19, libc 0.2.191, libc 0.2.192, num_enum_derive 0.7.6, num_enum 0.7.6, paste 1.0.15, pastey 0.1.1, proc-macro2 1.0.107, quote 1.0.47, rustc-hash 2.1.3, rustversion 1.0.23, ryu 1.0.23, semver 1.0.28, serde_bytes 0.11.19, serde_core 1.0.230, serde_derive_internals 0.29.1, serde_derive 1.0.230, serde_json 1.0.157, serde_repr 0.1.21, serde_urlencoded 0.7.1, serde-untagged 0.1.9, serde 1.0.230, syn 2.0.119, syn 3.0.10, thiserror-impl 1.0.69, thiserror-impl 2.0.24, thiserror 1.0.69, thiserror 2.0.24, typed-path 0.13.0, typeid 1.0.3, unicode-ident 1.0.27, utf8parse 0.2.2, wasm-streams 0.5.0
 
 ```text
 Apache License
@@ -3221,6 +3225,36 @@ This project is dual-licensed under the Unlicense and MIT licenses.
 You may use this code under the terms of either license.
 ```
 
+The following crates: lock_api 0.4.14, lock_api 0.5.0, parking_lot_core 0.10.0, parking_lot_core 0.9.12, parking_lot 0.12.5, parking_lot 0.13.0, thread_local 1.1.10
+
+```text
+Copyright (c) 2016 The Rust Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
 The following crates: tauri-plugin-autostart 2.7.0, tauri-plugin-deep-link 2.6.3, tauri-plugin-dialog 2.9.0, tauri-plugin-fs 2.8.0, tauri-plugin-notification 2.8.1, tauri-plugin-opener 2.7.3, tauri-plugin-single-instance 2.5.5
 
 ```text
@@ -4600,36 +4634,6 @@ The following crates: iroh-base 1.6.0, iroh-dns 1.6.0, netwatch 0.20.3, portmapp
 
 ```text
 (No licence file is shipped in this crate's package. Declared licence: MIT OR Apache-2.0. Authors: n0 team. The standard text of the declared licence applies; see the standard texts at the end of this file.)
-```
-
-The following crates: lock_api 0.4.14, parking_lot_core 0.9.12, parking_lot 0.12.5, thread_local 1.1.10
-
-```text
-Copyright (c) 2016 The Rust Project Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
 ```
 
 The following crates: phf_generator 0.14.0, phf_macros 0.14.0, phf_shared 0.14.0, phf 0.14.0
@@ -6348,7 +6352,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-The following crates: tokio-stream 0.1.19, tokio-util 0.7.20, tokio 1.54.2
+The following crates: tokio-stream 0.1.19, tokio-util 0.7.20, tokio 1.55.0
 
 ```text
 MIT License
@@ -7750,7 +7754,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-The following crates: libc 0.2.189, libc 0.2.191
+The following crates: libc 0.2.191, libc 0.2.192
 
 ```text
 Copyright (c) The Rust Project Developers
@@ -7914,7 +7918,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-The following crates: mio 1.2.1, mio 1.2.5
+The following crates: mio 1.2.5, mio 1.2.6
 
 ```text
 Copyright (c) 2014 Carl Lerche and other MIO contributors
@@ -8344,6 +8348,33 @@ The following crates: r-efi 5.3.0, r-efi 6.0.0
 (No licence file is shipped in this crate's package. Declared licence: MIT OR Apache-2.0 OR LGPL-2.1-or-later. Authors: not stated. The standard text of the declared licence applies; see the standard texts at the end of this file.)
 ```
 
+The following crates: redox_syscall 0.5.18, redox_syscall 0.9.5
+
+```text
+Copyright (c) 2017 Redox OS Developers
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
 The following crates: reqwest 0.12.28, reqwest 0.13.5
 
 ```text
@@ -8691,7 +8722,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-The following crates: spin 0.10.1, zip 9.9.0
+The following crates: spin 0.10.1, zip 9.10.1
 
 ```text
 The MIT License (MIT)
@@ -19825,33 +19856,6 @@ Apache License, version 2.0
       of your accepting any such warranty or additional liability.
 
    END OF TERMS AND CONDITIONS
-```
-
-The following crates: redox_syscall 0.5.18
-
-```text
-Copyright (c) 2017 Redox OS Developers
-
-MIT License
-
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of this software and associated documentation files (the
-"Software"), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish,
-distribute, sublicense, and/or sell copies of the Software, and to
-permit persons to whom the Software is furnished to do so, subject to
-the following conditions:
-
-The above copyright notice and this permission notice shall be
-included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
-LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
-WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
 The following crates: redox_users 0.5.3

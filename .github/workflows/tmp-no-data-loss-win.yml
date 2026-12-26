@@ -1,0 +1,13 @@
+name: tmp-no-data-loss-win
+on: { push: { branches: [tmp/no-data-loss-win] } }
+permissions: { contents: read }
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with: { toolchain: 1.100.1 }
+      - run: cargo test --manifest-path core/Cargo.toml -p haven-net --lib -- blobstore

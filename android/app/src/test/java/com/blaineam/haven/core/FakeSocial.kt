@@ -36,6 +36,10 @@ class FakeSocial : HavenSocial(NoHandle) {
     override fun `circleAdmins`(`circleId`: String): List<String> { check(); return admins[circleId] ?: emptyList() }
     override fun `pendingCircleUpgrades`(`circleId`: String): List<CircleUpgradeOffer> { check(); return offers[circleId] ?: emptyList() }
 
+    /** Pictures custom emoji and GIF reactions use: no post names them. */
+    var emojiRefs: List<String> = emptyList()
+    override fun `emojiMediaRefs`(): List<String> { check(); return emojiRefs }
+
     val members = HashMap<String, List<String>>()
     var superseded: List<String> = emptyList()
     val successors = HashMap<String, String>()

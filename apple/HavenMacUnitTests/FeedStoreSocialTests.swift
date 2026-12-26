@@ -48,6 +48,68 @@ final class FeedStoreSocialTests: XCTestCase {
         XCTAssertEqual(store.unreadMessages(in: dm), 0)
     }
 
+    /// Dec 25, 2026: a phone that had lost its history. The contacts were there, their keys were not, and every new
+    /// DM read "Direct message" with the first contact's photo.
+    func testNewDMsWithContactsWhoseKeysAreMissingShowTheRightPersonAndFillInLater() async {
+        let store = await Harness.feed()
+        let contacts = ContactsStore.shared
+        let photo = jpeg("first").data.base64EncodedString()
+        let peers = [Peer(byte: 0x61, name: "Ann"), Peer(byte: 0x62, name: "Bea"), Peer(byte: 0x63, name: "Cal")]
+        for (i, p) in peers.enumerated() {
+            contacts.add(name: p.name, idHex: p.hex)
+            // Only the first one's profile has a picture so far.
+            contacts.setCard(idHex: p.hex, name: p.name, bio: "", link: "", avatar: i == 0 ? photo : "")
+        }
+        let dms = peers.map { store.startDM(with: $0.hex, name: $0.name) }   // in a row, without waiting
+        await Harness.until(store, "the DMs exist") { dms.allSatisfy { id in store.circles.contains { $0.id == id } } }
+        for (p, dm) in zip(peers, dms) {
+            XCTAssertEqual(store.dmMemberHexes(dm), [], "their keys aren't here")
+            XCTAssertEqual(store.dmPartnerName(dm), p.name)
+            XCTAssertEqual(store.dmPartnerHex(dm), p.hex)
+        }
+        XCTAssertNotNil(contacts.avatarImage(forNodePrefix: store.dmPartnerHex(dms[0]) ?? ""))
+        XCTAssertNil(contacts.avatarImage(forNodePrefix: store.dmPartnerHex(dms[1]) ?? ""), "never the first contact's photo")
+        XCTAssertNil(contacts.avatarImage(forNodePrefix: ""), "no id is nobody")
+        XCTAssertNil(contacts.contact(forNodePrefix: ""))
+
+        // A profile that arrives later.
+        contacts.setCard(idHex: peers[1].hex, name: "Bea Two", bio: "", link: "", avatar: photo)
+        XCTAssertEqual(store.dmPartnerName(dms[1]), "Bea Two")
+        XCTAssertNotNil(contacts.avatarImage(forNodePrefix: store.dmPartnerHex(dms[1]) ?? ""))
+
+        // Bea's Haven answers in the shared circle only: her DM gets her, the others' stay as they are.
+        await peers[1].befriend(store)
+        await Harness.until(store, "Bea is in her DM") { store.dmMemberHexes(dms[1]) == [peers[1].hex] }
+        XCTAssertEqual(store.dmMemberHexes(dms[0]), [])
+        XCTAssertEqual(store.dmMemberHexes(dms[2]), [])
+    }
+
+    /// A DM that came from another of my devices, before that person's contact did.
+    func testADMWithSomebodyWhoIsNoContactYetNamesNobodyElse() async {
+        let store = await Harness.feed()
+        let first = Peer(byte: 0x64, name: "First")
+        ContactsStore.shared.add(name: "First", idHex: first.hex)
+        let stranger = Peer(byte: 0x65, name: "Later")
+        let dm = store.dmCircleId(with: stranger.hex)
+        XCTAssertEqual(store.dmPartnerHex(dm), stranger.hex)
+        XCTAssertEqual(store.dmPartnerName(dm), "Someone (\(stranger.hex.prefix(6)))")
+        ContactsStore.shared.add(name: "Later", idHex: stranger.hex)
+        XCTAssertEqual(store.dmPartnerName(dm), "Later")
+    }
+
+    func testABlockedPersonDoesNotJoinADM() async {
+        let store = await Harness.feed()
+        let zed = Peer(byte: 0x66, name: "Zed")
+        ContactsStore.shared.add(name: "Zed", idHex: zed.hex)
+        let dm = store.startDM(with: zed.hex, name: "Zed")
+        await Harness.until(store, "dm exists") { store.circles.contains { $0.id == dm } }
+        ConnectionsStore.shared.block(zed.hex)
+        defer { ConnectionsStore.shared.unblock(zed.hex) }
+        await zed.befriend(store)
+        await store.reloadCircles()
+        XCTAssertEqual(store.dmMemberHexes(dm), [])
+    }
+
     func testEditReactCommentAndDeleteInAThread() async {
         let store = await Harness.feed()
         let eli = Peer(byte: 0x52, name: "Eli")

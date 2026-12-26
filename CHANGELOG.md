@@ -18,6 +18,12 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - Dependencies (core and desktop, both lockfiles together): iroh, iroh-relay, iroh-base, iroh-dns and the noq QUIC crates 1.5.0 to 1.6.0, `rustls` 0.23.49, `rcgen` 0.14.12, `rand` 0.10.5, `tokio-rustls-acme` 0.11.0. iroh 1.7 is held back: its QUIC engine needs `ml-kem` 0.3, and Haven's post-quantum key exchange is still on `ml-kem` 0.2. Third-party notices regenerated. No app, store or version change.
 
 ### Fixed
+- **iPhone, iPad and Mac: every direct message shows the person it is with.** A DM opened with a contact whose keys this device doesn't hold yet
+  (after a reinstall or a lost history, until their Haven answers) read "Direct message" and showed the first contact's photo, so several new
+  DMs all looked the same. The name and the picture now come from the DM's own id, which always names its people.
+  - A lookup with no person's id matches nobody. It used to answer with the first contact in the list.
+  - Such a DM now gets its person as soon as their keys arrive, and is greeted again, so what was written meanwhile reaches them. Until now it
+    waited for them to open the same DM, or for the DM to be opened again from the pencil.
 - **iPhone, iPad and Mac: photos and videos are never cleared away while posts are missing.** Installing an older App Store version over a
   newer one left a phone with no posts (the old version can't read the sealed history, starts empty and saves over it), and every stored
   photo and video then counted as unused. The weekly cleanup deletes unused media without asking.

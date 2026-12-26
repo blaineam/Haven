@@ -48,12 +48,35 @@ final class LostHistoryPlanTests: XCTestCase {
     }
 
     func testAHugeCircleIsReadInParts() {
-        let work = Array(0..<100)
-        XCTAssertEqual(LostHistoryPlan.take(work, budget: 100), work)
-        XCTAssertEqual(LostHistoryPlan.take(work, budget: .max), work)
-        let part = LostHistoryPlan.take(work, budget: 30)
-        XCTAssertEqual(Set(part).count, 30)
-        XCTAssertTrue(LostHistoryPlan.take(work, budget: 0).isEmpty)
-        XCTAssertTrue(LostHistoryPlan.take(work, budget: -1).isEmpty)
+        let work = (0..<100).map { String(format: "%03d", $0) }.shuffled()
+        func take(_ after: String?, _ budget: Int) -> [String] {
+            LostHistoryPlan.take(work, key: { $0 }, after: after, budget: budget)
+        }
+        XCTAssertEqual(take(nil, 100), work)
+        XCTAssertEqual(take("050", .max), work)
+        XCTAssertEqual(take(nil, 3), ["000", "001", "002"])
+        XCTAssertEqual(take("002", 3), ["003", "004", "005"])
+        XCTAssertEqual(take("0025", 2), ["003", "004"], "the entry it stopped at is done with meanwhile")
+        XCTAssertEqual(take("098", 3), ["099", "000", "001"], "around again")
+        XCTAssertEqual(take("099", 2), ["000", "001"])
+        XCTAssertTrue(take(nil, 0).isEmpty)
+        XCTAssertTrue(take(nil, -1).isEmpty)
+    }
+
+    /// One entry in 115,413 is the key to what a friend wrote. Most others stay due, waiting for such a key.
+    func testEveryEntryOfAHugeCircleIsReadOnceBeforeAnyIsReadAgain() {
+        let work = (0..<115_413).map { String(format: "%06d", $0) }
+        var seen = Set<String>(), cursor: String?, launches = 0
+        while seen.count < work.count {
+            let part = LostHistoryPlan.take(work, key: { $0 }, after: cursor, budget: LostHistoryPlan.entriesPerLaunch)
+            let new = seen.union(part).count - seen.count
+            XCTAssertTrue(new == part.count || new + seen.count == work.count, "nothing twice in one round")
+            seen.formUnion(part)
+            cursor = part.last
+            launches += 1
+            guard launches < 100 else { return XCTFail("not all read") }
+        }
+        XCTAssertEqual(launches, 29)
+        XCTAssertLessThanOrEqual(2 * launches, LostHistoryPlan.maxLaunches, "a friend's posts may come before their key")
     }
 }

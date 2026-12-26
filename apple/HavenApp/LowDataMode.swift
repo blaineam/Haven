@@ -53,6 +53,8 @@ final class LowDataMonitor: ObservableObject {
     /// trigger a rebind — stays identical, wedging all delivery until an app relaunch.
     static let pathChangedNotification = Notification.Name("haven.networkPathChanged")
     private var pathSignature: String?
+    /// On a mobile connection now. For big transfers nobody asked for.
+    var onCellular: Bool { pathSignature == "cell" }
 
     /// Begin watching. Idempotent; safe to call from app launch.
     func start() {

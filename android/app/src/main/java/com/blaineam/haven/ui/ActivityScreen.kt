@@ -144,7 +144,7 @@ private fun ActivityRow(row: ActivityStore.Row, unseen: Boolean, onTap: () -> Un
         else -> HavenNet.displayName(row.actorShort).ifEmpty { someone }
     }
     val line = when (row.kind) {
-        "react" -> stringResource(R.string.activity_reacted_fmt, row.emoji ?: "❤️")
+        "react" -> stringResource(R.string.activity_reacted_fmt, EmojiCatalog.words(com.blaineam.haven.core.EmojiTokens.displayText(row.emoji ?: "❤️")))
         "comment" -> if (row.snippet.isBlank()) stringResource(R.string.activity_commented_on_post) else stringResource(R.string.activity_commented_fmt, row.snippet)
         "vote" -> stringResource(R.string.activity_voted)
         "story" -> stringResource(R.string.activity_shared_story)

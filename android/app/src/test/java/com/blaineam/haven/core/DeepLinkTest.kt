@@ -131,6 +131,14 @@ class DeepLinkTest {
         assertEquals(DeepLink.Story(DEFAULT_CIRCLE, "kept-1"), target(stories = s, kept = kept))
     }
 
+    @Test fun a_picture_or_gif_sent_today_is_never_taken_for_a_story() {
+        val at = DeepLink.LAST_LEGACY_STORY_REPLY_MS
+        fun s(now: Long) = listOf(Triple("c1", "live", live("abcdef01", false, now - 1000)))
+        assertNull(target(isMe = true, at = at, stories = s(at)))
+        assertEquals(DeepLink.Story("c1", "live"), target(isMe = true, at = at - 1, stories = s(at - 1)))
+        assertEquals("a link still counts", DeepLink.Story("c", "s"), target(body = DeepLink.storyUrl("c", "s")!!, at = at))
+    }
+
     @Test fun reply_i_sent_never_matches_my_own_stories() {
         val s = listOf(Triple("c1", "live-mine", live("me", true, 10 * day - 3000)))
         assertNull(target(isMe = true, stories = s))

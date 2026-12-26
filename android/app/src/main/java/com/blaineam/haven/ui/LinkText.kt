@@ -105,7 +105,7 @@ fun openExternal(context: Context, url: String) {
  */
 @Composable
 fun LinkedText(text: String, color: Color, fontSize: TextUnit, modifier: Modifier = Modifier, circleId: String? = null) {
-    // A body that is exactly one valid Klipy link is a tap-to-load card; anything else renders as text as before.
+    // A body that is exactly one valid Klipy link is a GIF card; anything else renders as text as before.
     KlipyLink.parse(text)?.let { KlipyCard(it, modifier); return }
     val context = LocalContext.current
     val cid = circleId

@@ -614,6 +614,7 @@ pub fn run() {
             commands::needs_onboarding,
             commands::demo_mode,
             commands::klipy_app_key,
+            commands::klipy_gif,
             commands::qa_fleet,
             commands::onboard_create,
             commands::onboard_link,

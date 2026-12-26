@@ -998,7 +998,7 @@
     <string name="plus_title">Haven Plus</string>
     <!-- Klipy GIFs (docs/KLIPY-GIFS.md, docs/klipy-gifs.json): optional, tap to load -->
     <string name="klipy_consent_title">Caricare le GIF da Klipy?</string>
-    <string name="klipy_consent_body">Le GIF di Klipy vengono caricate da Klipy, non tramite Haven. Klipy può vedere il tuo indirizzo IP e quali GIF cerchi e guardi. Haven non conserva alcuna traccia di questo. Puoi disattivarlo in qualsiasi momento nelle Impostazioni.</string>
+    <string name="klipy_consent_body">La ricerca di GIF di Klipy e le GIF che mostra vengono caricate da Klipy, non tramite Haven. Klipy può vedere il tuo indirizzo IP e quali GIF cerchi e guardi. La GIF che scegli viene inviata come GIF vera e propria, quindi chi la riceve non contatta Klipy. Le GIF inviate come link di Klipy vengono caricate da Klipy quando appaiono sullo schermo, o quando le tocchi se nelle Impostazioni la riproduzione delle GIF non è su Automaticamente. Haven non conserva alcuna traccia di questo. Puoi disattivarlo in qualsiasi momento nelle Impostazioni.</string>
     <string name="klipy_consent_accept">Accetta e continua</string>
     <string name="klipy_consent_decline">Non ora</string>
     <string name="klipy_card_label">GIF da Klipy</string>
@@ -1006,7 +1006,7 @@
     <string name="klipy_load_failed">Impossibile caricare questa GIF</string>
     <string name="klipy_picker_button">Cerca GIF (Klipy)</string>
     <string name="klipy_settings_toggle">GIF di Klipy</string>
-    <string name="klipy_settings_footer">Cerca e carica GIF da Klipy. Klipy vede il tuo indirizzo IP e ciò che cerchi e guardi; Haven no. Le GIF si caricano solo quando le tocchi.</string>
+    <string name="klipy_settings_footer">Cerca GIF su Klipy e carica le GIF inviate come link di Klipy. Klipy vede il tuo indirizzo IP e ciò che cerchi e guardi; Haven no. La GIF che scegli viene inviata come GIF vera e propria. I link si caricano quando appaiono sullo schermo se la riproduzione delle GIF è su Automaticamente, altrimenti quando li tocchi.</string>
     <string name="klipy_settings_where">Per inviarne una, apri il menu degli allegati in un post, una risposta o un messaggio e scegli Cerca GIF (Klipy).</string>
     <string name="plus_feature_content">Inviare emoji personalizzate e GIF (a pagamento; gratis se li usavi già)</string>
     <string name="plus_feature_post_media">Fino a 30 foto e video per post; con il gratuito, 10 (a pagamento)</string>

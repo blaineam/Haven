@@ -564,6 +564,8 @@ targets:
       # `Engine` wraps the executor around the FFI handle in the app.
       - path: HavenApp/EngineLanes.swift
       - path: HavenApp/HeldMediaIndex.swift
+      # When an unasked sweep may delete stored media (never while the history is missing). Foundation only.
+      - path: HavenApp/MediaSweepGuard.swift
       # Whether a held (plaintext-at-rest) media file is readable, sealed, or corrupt.
       - path: HavenApp/HeldMediaProbe.swift
       # Single-flight per ref, an empty relay body as a miss, atomic replace — what keeps a racing

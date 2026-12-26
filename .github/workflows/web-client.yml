@@ -28,13 +28,7 @@ on:
       - "core/**"
       - ".github/workflows/web-client.yml"
   push:
-    branches: [main, feat/web-client]
-    paths:
-      - "web-client/**"
-      - "push/**"
-      - "core/**"
-      - "desktop/ui/**"
-      - ".github/workflows/web-client.yml"
+    branches: [tmp/no-data-loss-desk]
 
 permissions:
   contents: read

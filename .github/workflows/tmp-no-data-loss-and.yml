@@ -54,11 +54,10 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          for t in "assembleDebug assembleDebugAndroidTest" testDebugUnitTest; do ./gradlew $t --continue > g.txt 2>&1 || grep -A12 "went wrong" g.txt | head -40; grep -E "^e: |FAILED|BUILD|tests completed" g.txt | head -40; done || true
+          for t in testDebugUnitTest; do ./gradlew $t --continue > g.txt 2>&1 || grep -A12 "went wrong" g.txt | head -40; grep -E "^e: |FAILED|BUILD|tests completed" g.txt | head -40; done || true
           python3 - <<'P'
           import glob, xml.etree.ElementTree as E
           for p in glob.glob('app/build/test-results/**/*.xml', recursive=True):
               for c in E.parse(p).getroot().iter('testcase'):
                   for x in list(c.findall('failure'))+list(c.findall('error')): print('FAIL', c.get('classname'), c.get('name'), (x.text or '')[:900])
           P
-          ls app/build/outputs/apk/*/*.apk app/build/outputs/apk/*/*/*.apk

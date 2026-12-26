@@ -183,7 +183,7 @@ dependencies {
     implementation(composeBom)
 
     implementation("androidx.core:core-telecom:1.1.0")
-    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.core:core-ktx:1.20.0")
     // AVIF encode + decode for the 512px preview tier (docs/PREVIEW-TIER-DESIGN.md).
     // Bundled rather than relying on the platform: AVIF is native only from API 31 and minSdk is 29,
     // and Android has no public AVIF ENCODER at any level — every client must be able to WRITE
@@ -218,7 +218,7 @@ dependencies {
     implementation("androidx.security:security-crypto:1.1.0")
 
     // QR: generate + decode with zxing-core; scan with a custom in-app CameraX UI.
-    implementation("com.google.zxing:core:3.5.4")
+    implementation("com.google.zxing:core:3.6.0")
     // 1.4.2, not 1.3.4: camera-core ships libimage_processing_util_jni.so, and 1.3.4's is 4 KB
     // aligned (0x1000) on both 64-bit ABIs — the same 16 KB-page hazard Play flagged for JNA, just
     // not called out yet. Verified from the artifacts: 1.4.2's segments are 0x4000. Staying on the
@@ -250,7 +250,7 @@ dependencies {
     // Force a modern Fragment: biometric 1.1.0 drags in fragment 1.2.5, whose legacy 16-bit
     // requestCode check crashes Compose's ActivityResultRegistry permission launcher
     // ("Can only use lower 16 bits for requestCode") on every fresh Android 13+ launch.
-    implementation("androidx.fragment:fragment-ktx:1.9.1")
+    implementation("androidx.fragment:fragment-ktx:1.9.2")
 
     // Android Auto CAR APP (docs/ANDROID-CALLS.md): Haven draws a Calls screen on the head unit with the
     // Car App Library's templates (Recents / Contacts, tap a person to call). Messaging stays

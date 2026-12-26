@@ -7042,6 +7042,12 @@ async function renderThread(root, dm) {
     input.value = ""; autoGrow();
   };
   input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendText(); } });
+  // A picked GIF goes out at once, with what was typed (as a secret when that is on); an edit in progress is left alone.
+  const sendGif = async (ref) => {
+    const typed = editingId ? "" : input.value.trim();
+    await invoke("send_dm", { circleId: dm.id, body: typed && secretOn ? SECRET_MARKER + typed : typed, media: [ref], music: null, retentionSecs: dmRetentionSecs });
+    if (!editingId) { input.value = ""; autoGrow(); }
+  };
 
   const setSecret = (on) => {
     secretOn = on;
@@ -7054,14 +7060,12 @@ async function renderThread(root, dm) {
     { label: t("gif_my_gifs"), icon: "play.rectangle", on: () => myGifsPopup(plus, async (u8) => {
       try {
         const r = await invoke("stage_gif", { circleId: dm.id, dataBase64: bytesToB64(u8) });
-        await invoke("send_dm", { circleId: dm.id, body: input.value.trim(), media: [r.ref], music: null, retentionSecs: dmRetentionSecs });
-        input.value = ""; autoGrow();
+        await sendGif(r.ref);
       } catch (err) { toast(String(err && err.message || err)); }
     }) },
     KlipyGif.canSearch() ? { label: t("klipy_picker_button"), icon: "play.rectangle", on: () => KlipyGif.picker(dm.id, async (r) => {
       try {
-        await invoke("send_dm", { circleId: dm.id, body: input.value.trim(), media: [r.ref], music: null, retentionSecs: dmRetentionSecs });
-        input.value = ""; autoGrow();
+        await sendGif(r.ref);
       } catch (err) { toast(String(err && err.message || err)); }
     }) } : null,
     { label: t("voice_message_menu"), icon: "mic", on: async () => { const r = await recordVoice(dm.id); if (r) await invoke("send_dm", { circleId: dm.id, body: "", media: [r], music: null, retentionSecs: dmRetentionSecs }); } },

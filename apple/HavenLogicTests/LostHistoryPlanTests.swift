@@ -35,6 +35,18 @@ final class LostHistoryPlanTests: XCTestCase {
         XCTAssertFalse(LostHistoryPlan.waitForDevices(askedAt: 1000, now: 2800, receiving: true))
     }
 
+    func testOnlyAReceivedHandshakeNamesItsSender() {
+        XCTAssertEqual(LostHistoryPlan.helloSender("haven/mailbox/default/__hello__/me/FRIEND/d1"), "friend")
+        XCTAssertNil(LostHistoryPlan.helloSender("hello@node|haven/mailbox/default/__hello__/friend/me/d1"), "one I sent")
+        XCTAssertNil(LostHistoryPlan.helloSender("haven/mailbox/default/d1"))
+        XCTAssertNil(LostHistoryPlan.helloSender("haven/mailbox/default/__hello__/me"))
+    }
+
+    func testACircleThatGainedAMemberIsDueAgain() {
+        XCTAssertNotEqual(LostHistoryPlan.coverKey("default", members: 1), LostHistoryPlan.coverKey("default", members: 2))
+        XCTAssertNotEqual(LostHistoryPlan.coverKey("dm:a", members: 2), LostHistoryPlan.coverKey("dm:b", members: 2))
+    }
+
     func testAHugeCircleIsReadInParts() {
         let work = Array(0..<100)
         XCTAssertEqual(LostHistoryPlan.take(work, budget: 100), work)

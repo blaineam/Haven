@@ -19,6 +19,7 @@ enum LostHistory {
     private static let coveredKey = "haven.lostHistory.coveredCircles"
     private static let askedKey = "haven.lostHistory.askedDevices"
     private static let lossKey = "haven.lostHistory.lossAt"
+    private static let hellosKey = "haven.lostHistory.oldHellos"
     private static let launchesKey = "haven.lostHistory.launches"
     private static let mergedKey = "haven.lostHistory.mergedCopies"
     private static var driver: Task<Void, Never>?
@@ -39,16 +40,36 @@ enum LostHistory {
         d.removeObject(forKey: coveredKey)
         d.removeObject(forKey: askedKey)
         d.removeObject(forKey: launchesKey)
+        oldHellos = nil
         // The journal says which relay entries this device has taken in. The posts it speaks of are gone, so
         // believing it would answer "everything was already on this device" over an empty feed.
         RelayHistoryResync.shared.resetJournal()
-        SharedStore.forgetHellosAfterLoss()
+        let again = SharedStore.forgetHellosAfterLoss(from: Set(ContactsStore.shared.contacts.map { $0.idHex.lowercased() }))
+        d.set(Array(Set(d.stringArray(forKey: hellosKey) ?? []).union(again.map(helloMark))), forKey: hellosKey)
         HavenLog.sync("lost history: reload is due")
     }
+
+    /// A handshake from before the loss, read a second time: it says who is in a circle, and nothing else in it
+    /// is news (the name and picture may be years old, and it needs no answer).
+    static func isOldHello(_ key: String) -> Bool {
+        guard isPending else { return false }
+        if oldHellos == nil { oldHellos = Set(UserDefaults.standard.stringArray(forKey: hellosKey) ?? []) }
+        return oldHellos?.contains(helloMark(key)) ?? false
+    }
+    private static var oldHellos: Set<String>?
+    /// The end of the key is a digest of the handshake itself.
+    private static func helloMark(_ key: String) -> String { String(key.suffix(24)) }
 
     /// After every boot: carry on where the last launch stopped.
     static func resume() {
         guard isPending, driver == nil, !DemoEnv.isDemo else { return }
+        let launches = UserDefaults.standard.integer(forKey: launchesKey) + 1
+        UserDefaults.standard.set(launches, forKey: launchesKey)
+        guard launches <= LostHistoryPlan.maxLaunches else {
+            UserDefaults.standard.set(false, forKey: pendingKey)
+            HavenLog.sync("lost history: not finished after \(LostHistoryPlan.maxLaunches) launches, stopping")
+            return
+        }
         driver = Task { @MainActor in
             await FeedStore.shared.mergeLeftoverHistory(alreadyMerged: UserDefaults.standard.stringArray(forKey: mergedKey) ?? []) { name in
                 let d = UserDefaults.standard
@@ -75,12 +96,16 @@ enum LostHistory {
             // relays' whole backlog. What it did not have is read from the relays afterwards.
             guard !LostHistoryPlan.waitForDevices(askedAt: d.double(forKey: askedKey), now: Date().timeIntervalSince1970,
                                                   receiving: HistoryHandoff.shared.status.phase == .receiving) else { continue }
-            // Nobody asked for this: not on a hot phone, in Low Power Mode, or during a call.
+            // Nobody asked for this: not on a hot phone, in Low Power Mode, on a limited connection, or during a call.
             guard !ThermalPolicy.isSeriousOrWorse, !ProcessInfo.processInfo.isLowPowerModeEnabled,
+                  linkConstraint() == .normal, !SettingsStore.shared.dataSaverActive,
                   !CallManager.shared.callInProgress else { continue }
             guard !resync.progress.running, resync.unavailableReason == nil else { continue }
-            let circles = Set(store.circles.map(\.id).filter { !SharedStore.historyRelayNodes($0).isEmpty })
-            let covered = Set(d.stringArray(forKey: coveredKey) ?? [])
+            let keys = Dictionary(store.circles.filter { !SharedStore.historyRelayNodes($0.id).isEmpty }
+                .map { ($0.id, LostHistoryPlan.coverKey($0.id, members: Int($0.memberCount))) }, uniquingKeysWith: { a, _ in a })
+            let circles = Set(keys.keys)
+            let coveredKeys = Set(d.stringArray(forKey: coveredKey) ?? [])
+            let covered = Set(keys.filter { coveredKeys.contains($0.value) }.keys)
             switch LostHistoryPlan.nextStep(circles: circles, covered: covered, quietTicks: quiet) {
             case .finish:
                 d.set(false, forKey: pendingKey)
@@ -100,16 +125,8 @@ enum LostHistory {
             budget -= resync.progress.entriesFound
             // Still due: a circle no relay answered for, and one with more entries than the budget had left.
             let done = covered.union(circles.subtracting(resync.leftOver))
-            d.set(Array(done), forKey: coveredKey)
-            if budget <= 0 || done == covered {
-                let launches = d.integer(forKey: launchesKey) + 1
-                d.set(launches, forKey: launchesKey)
-                if launches >= LostHistoryPlan.maxLaunches {
-                    d.set(false, forKey: pendingKey)
-                    HavenLog.sync("lost history: stopped after \(launches) launches, \(resync.leftOver.count) circle(s) not read to the end")
-                }
-                return
-            }
+            d.set(Array(coveredKeys.union(done.compactMap { keys[$0] })), forKey: coveredKey)
+            if budget <= 0 || done == covered { return }
         }
     }
 
@@ -174,7 +191,8 @@ enum LostHistory {
     static func forget() {
         driver?.cancel(); driver = nil
         lastRemembered = nil
+        oldHellos = nil
         SecItemDelete(query() as CFDictionary)
-        [pendingKey, coveredKey, askedKey, launchesKey, lossKey, mergedKey].forEach { UserDefaults.standard.removeObject(forKey: $0) }
+        [pendingKey, coveredKey, askedKey, launchesKey, lossKey, hellosKey, mergedKey].forEach { UserDefaults.standard.removeObject(forKey: $0) }
     }
 }

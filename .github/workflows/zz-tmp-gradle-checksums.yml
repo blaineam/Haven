@@ -1,0 +1,62 @@
+name: tmp-gradle-checksums
+on:
+  push:
+    branches: [tmp/steward-gradle-checksums]
+permissions:
+  contents: read
+jobs:
+  checksums:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # A pull request can change android/gradle/wrapper/gradle-wrapper.jar, which then runs with
+      # whatever the job holds. Refuse a wrapper that is not one Gradle published.
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          # The action's default is "tools platform-tools". The runner's cmdline-tools 16.0 repo no
+          # longer carries the long-deprecated `tools` package, so sdkmanager exits 1 and EVERY
+          # build died here (2026-09-21: every rc tag and every android-touching main push). The
+          # step below installs what the build actually needs.
+          packages: platform-tools
+
+      - name: Install NDK + platform + build-tools
+        run: |
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.1.12297006"
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.1.12297006" >> "$GITHUB_ENV"
+
+      - name: Rust toolchain (Android targets)
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: 1.100.1
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: core
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --version 4.1.2 --locked
+
+      - name: Build Rust core (.so per ABI) + UniFFI Kotlin bindings
+        env:
+          ABIS: "arm64-v8a armeabi-v7a x86_64 x86"
+        run: ./android/build-rust.sh
+      - working-directory: android
+        run: ./gradlew --write-verification-metadata sha256 assembleDebug assembleRelease bundleRelease
+      - run: node Scripts/gen-third-party-notices.mjs --refresh-android
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: checksums
+          path: |
+            android/gradle/verification-metadata.xml
+            android/third-party-runtime-deps.tsv
+            THIRD_PARTY_NOTICES.md

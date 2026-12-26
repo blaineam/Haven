@@ -3,6 +3,16 @@ on: { push: { branches: [tmp/klipy-ci3] } }
 permissions: { contents: read }
 concurrency: { group: tmp-klipy3, cancel-in-progress: true }
 jobs:
+  logic:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - run: brew install xcodegen; cd apple; mkdir -p Generated; [ -f Generated/haven_ffi.swift ] || echo "//" > Generated/haven_ffi.swift; xcodegen generate
+      - working-directory: apple
+        shell: bash
+        run: set -o pipefail; xcodebuild test -scheme HavenLogicTests -destination 'platform=macOS,arch=arm64' CODE_SIGNING_ALLOWED=NO 2>&1 | grep -E "error:|failed|Executed|TEST " | tail -30
   apple:
     runs-on: macos-15
     timeout-minutes: 120
@@ -27,7 +37,7 @@ jobs:
         run: |
           set -o pipefail
           UD=$(xcrun simctl list devices available -j | python3 -c 'import json,sys;d=json.load(sys.stdin)["devices"];r=sorted(k for k in d if "iOS" in k)[-1];print([x["udid"] for x in d[r] if "iPhone" in x["name"] and "Pro" in x["name"]][0])')
-          xcodebuild test -scheme Haven -destination "id=$UD" ARCHS=arm64 -derivedDataPath "$RUNNER_TEMP/dd" -resultBundlePath "$RUNNER_TEMP/ui.xcresult" CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= -only-testing:HavenUITests/KlipyUITests/testPostsAndCommentsDrawOneCard -only-testing:HavenUITests/KlipyUITests/testFrequentlyUsedShowsACustomEmojiAsItsPicture -only-testing:HavenUITests/FeedUITests 2>&1 | grep -E "error:|Test Case.*(passed|failed|skipped)|Executed|BUILD |TEST " | sort -u | tail -80
+          xcodebuild test -scheme Haven -destination "id=$UD" ARCHS=arm64 -derivedDataPath "$RUNNER_TEMP/dd" -resultBundlePath "$RUNNER_TEMP/ui.xcresult" CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= -only-testing:HavenUITests/KlipyUITests 2>&1 | grep -E "error:|Test Case.*(passed|failed|skipped)|Executed|BUILD |TEST " | sort -u | tail -80
       - name: Pictures
         if: always()
         shell: bash

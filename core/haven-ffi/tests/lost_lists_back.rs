@@ -193,3 +193,51 @@ fn read_in_parts_every_friends_post_opens_within_two_rounds() {
     println!("{} entries, {launches} launches", store.len());
     assert_eq!(bodies(&phone), want);
 }
+
+/// The account's other device was linked without the account key (`new_seedless`).
+fn linked_without_the_account_key(p: &Person, device: usize) -> Arc<HavenSocial> {
+    let seed = vec![p.seed[0].wrapping_mul(7).wrapping_add(100 + device as u8); 32];
+    let s = HavenSocial::new_seedless(p.devices[0].my_bundle(), seed).unwrap();
+    for r in p.devices[0].export_own_roster() {
+        assert!(s.ingest_roster_wire_status(r.wire) >= 0);
+    }
+    assert!(s.is_seedless());
+    s
+}
+
+/// Such a device can't send on what friends wrote: its signature speaks for its own account only (it must stay
+/// unable to put words in a friend's mouth). Its history brings a phone that lost everything its own posts back
+/// and nothing from friends (owner's iPhone, Dec 25 2026). Their posts come from the relay, with their own keys.
+#[test]
+fn a_linked_devices_history_holds_no_friends_posts_and_the_relay_gives_them_back() {
+    let (me, friend) = (person(34, 2), person(44, 1));
+    let f = &friend.devices[0];
+    let mac = linked_without_the_account_key(&me, 1);
+    mac.add_contact_bundle(DEFAULT_CIRCLE.into(), f.my_bundle()).unwrap();
+    meet(&me.devices[0], f);
+    for r in f.export_own_roster() {
+        mac.ingest_roster_wire_status(r.wire);
+    }
+    for r in mac.export_own_roster() {
+        f.ingest_roster_wire_status(r.wire);
+    }
+    let mut mb = Mailbox::new();
+    for i in 0..3u64 {
+        f.post(DEFAULT_CIRCLE.into(), format!("theirs-{i}"), vec![], None, None, false, false, 1_000 + i).unwrap();
+        me.devices[0].post(DEFAULT_CIRCLE.into(), format!("mine-{i}"), vec![], None, None, false, false, 1_100 + i).unwrap();
+    }
+    upload(f, &mut mb);
+    upload(&me.devices[0], &mut mb);
+    take(&mac, mb.values().cloned());
+    let all = ["mine-0", "mine-1", "mine-2", "theirs-0", "theirs-1", "theirs-2"];
+    assert_eq!(bodies(&mac), all, "the linked device itself shows everything");
+
+    let phone = emptied(&me, 0);
+    lists_back(&mac, &phone);
+    take(&phone, mac.export_history_page(DEFAULT_CIRCLE.into(), 0, 120).envelopes);
+    take(&phone, mac.export_recent_envelopes(DEFAULT_CIRCLE.into(), 16));
+    assert_eq!(bodies(&phone), ["mine-0", "mine-1", "mine-2"]);
+
+    take(&phone, mb.values().cloned());
+    assert_eq!(bodies(&phone), all);
+}

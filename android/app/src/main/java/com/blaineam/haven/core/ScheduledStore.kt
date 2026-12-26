@@ -43,6 +43,7 @@ object ScheduledStore {
         // Without an engine a post goes nowhere, and the item used to be dropped all the same.
         if (!HavenNet.isReady) return
         val now = System.currentTimeMillis()
+        if (items.none { it.sendAtMs <= now }) return
         val here = runCatching { HavenNet.engine.circles().map { it.id }.toSet() }.getOrNull() ?: return
         // A circle this device doesn't hold (its history is still coming back) can't take a post: the item waits.
         val due = items.filter { it.sendAtMs <= now && (it.circleId in here || CircleDeletion.isDeleted(it.circleId)) }.sortedBy { it.sendAtMs }

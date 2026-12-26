@@ -95,6 +95,36 @@ class HavenNetMediaGcTest {
         assertTrue("inside the 48 h grace window: it may be an upload in progress", LocalMedia.has(fresh))
     }
 
+    @Test fun the_sweep_keeps_the_pictures_of_custom_emoji() {
+        val emoji = blob(40, 400); val orphan = blob(41, 400)
+        env.social.emojiRefs = listOf(emoji)
+        assertEquals(1, HavenNet.cleanupUnusedMedia().second)
+        assertTrue(LocalMedia.has(emoji)); assertFalse(LocalMedia.has(orphan))
+    }
+
+    @Test fun while_the_history_is_missing_only_an_asked_for_cleanup_deletes() {
+        val orphan = blob(42, 400)
+        env.ctx.prefs("haven.mediagc").edit().putLong("historyMissingSince", 1L).apply()
+        assertEquals(0, HavenNet.cleanupUnusedMedia(unasked = true).second)
+        assertTrue(LocalMedia.has(orphan))
+        assertEquals(1, HavenNet.cleanupUnusedMedia().second)
+        assertEquals("asked for: the hold ends", 0L, env.ctx.prefs("haven.mediagc").getLong("historyMissingSince", 0L))
+    }
+
+    @Test fun an_unasked_cleanup_never_takes_a_large_share_of_the_library() {
+        val blobs = (50 until 62).map { blob(it, 300) }
+        assertEquals(0, HavenNet.cleanupUnusedMedia(unasked = true).second)
+        assertTrue(blobs.all { LocalMedia.has(it) })
+    }
+
+    @Test fun a_feed_that_cannot_be_read_deletes_nothing() {
+        val b = blob(43, 400)
+        env.social.failReads = true
+        assertEquals(0, HavenNet.cleanupUnusedMedia().second)
+        env.social.failReads = false
+        assertTrue(LocalMedia.has(b))
+    }
+
     @Test fun the_age_cap_evicts_old_blobs_oldest_first_and_marks_the_ones_a_post_still_names() {
         val used = blob(11, 600); val orphan = blob(12, 600)
         env.social.feeds["default"] = listOf(post("p1", listOf(used)))

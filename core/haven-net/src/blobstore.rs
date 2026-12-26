@@ -6395,6 +6395,7 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+// Unix only: it measures with getrusage, and on Windows that kept every other test here from building.
+#[cfg(all(test, unix))]
 #[path = "blobstore_bench.rs"]
 mod bench;

@@ -30,6 +30,26 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - Dependencies (core and desktop, both lockfiles together): iroh, iroh-relay, iroh-base, iroh-dns and the noq QUIC crates 1.5.0 to 1.6.0, `rustls` 0.23.49, `rcgen` 0.14.12, `rand` 0.10.5, `tokio-rustls-acme` 0.11.0. iroh 1.7 is held back: its QUIC engine needs `ml-kem` 0.3, and Haven's post-quantum key exchange is still on `ml-kem` 0.2. Third-party notices regenerated. No app, store or version change.
 
 ### Fixed
+- **Ways a device could lose posts, messages, contacts, keys or media, found by reading every platform after the December 25 loss.**
+  - *Every platform:* a saved history holding one part this version cannot read (an event kind from a newer version, a damaged field) counted as no
+    history: the app started empty and saved that over it. It now loads without that part, and writes the part back untouched for the version that
+    can read it. A history written by 2.2.8, the App Store version, is a test fixture now.
+  - *iPhone, iPad, Mac:* switching to another account and back refused the first account's history. A spare copy older than the last save is kept
+    and merged instead of written over, and only ever into the account it belongs to.
+  - *Desktop:* two saves at once shared one temporary file and could leave a mixture, or the older of the two, as the only copy. Saves are one at
+    a time now, each with its own file, and the last one is kept under a second name that older versions do not know. When the history cannot be
+    read right now (a locked password store), Haven says so and closes instead of starting empty.
+  - *Android and desktop:* a damaged or older history is set aside, never deleted, and what comes after is saved; it used to refuse every save, at
+    every start, without a word. A device that lost its history no longer tells the account's other devices that its circles and contacts were
+    removed, reads the relays again from the start, and holds the weekly media cleanup.
+  - *Weekly media cleanup:* keeps the pictures of custom emoji, which no post names and which it deleted after two days (every platform). Storage
+    limits on desktop no longer take the only copy of a picture that is on no relay yet.
+  - *Scheduled posts:* one that came due while Android was closed was dropped unsent; so was one, on desktop, for a circle not back yet. They wait.
+  - *Android:* scanning a transfer code of the account already on the phone erased its history.
+  - *Upgraded circles:* a second device accepting the upgrade after the new circle was already there left the old posts behind.
+  - *Relays:* one that was switched off for weeks deleted its whole mailbox when it came back, before anyone could connect. It gives its members
+    two days first. Posts and messages reach the disk before a relay says "stored", and the empty file a power cut leaves counts as missing, so it
+    is sent again.
 - **"Frequently used" and the one-tap reactions showed a custom emoji as its code** (`:name#1b87c20b:`) on iPhone, iPad, Mac and desktop. They
   draw its picture, in a cell the size of every other. One whose picture is not on the device, or that the circle does not have, is left out.
 - **A single picture, video or GIF in a message could show as a story, or vanish behind "Story no longer available"** (iPhone, iPad, Mac,

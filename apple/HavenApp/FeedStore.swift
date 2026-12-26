@@ -7452,12 +7452,14 @@ final class FeedStore: ObservableObject {
                     continue
                 }
             }
-            let outcome = await handleHello(data, viaNearby: false, senderDevice: nil)
+            let old = LostHistory.isOldHello(key)
+            let outcome = await handleHello(data, viaNearby: false, senderDevice: nil, old: old)
             // Mark seen ONLY when the hello was applied or deliberately dropped. A HELD hello
             // (approval gate, verification hold, engine hiccup) keeps its mailbox slot so the
             // next poll retries — marking it here is how a circle grant riding a hello from a
             // not-yet-approved contact evaporated forever (E2E stub / hosting-Mac symptom).
-            if outcome.consumed {
+            // One read again after a loss is not held: whatever it asks was answered before the loss.
+            if outcome.consumed || (old && !outcome.why.hasPrefix("engine-")) {
                 SharedStore.markSeenPublic(key)
                 helloIngested = true
             } else {
@@ -11908,7 +11910,9 @@ final class FeedStore: ObservableObject {
     /// for the reply) are a WRITE pass. Every one of those used to run on main per hello, and a
     /// mailbox pass hands over hellos in bursts.
     @discardableResult
-    private func handleHello(_ payload: Data, viaNearby: Bool = false, senderDevice: String? = nil) async -> (consumed: Bool, why: String) {
+    /// `old`: a handshake from before this device lost its history, read again only to learn who is in the
+    /// circle (see `LostHistory.isOldHello`).
+    private func handleHello(_ payload: Data, viaNearby: Bool = false, senderDevice: String? = nil, old: Bool = false) async -> (consumed: Bool, why: String) {
         guard let engine else { return (false, "engine-not-ready") }
         // [LP circleId][LP circleName][LP bundle][signed profile]
         var off = 0
@@ -11996,7 +12000,7 @@ final class FeedStore: ObservableObject {
                 // Haven user happened to be in Bluetooth/Wi-Fi range. That must NOT pop a connection request
                 // (it did, repeatedly, for everyone nearby). Real new connections come from scanning an
                 // invite, which sends a TARGETED Hello over iroh/relay (viaNearby == false) — those still ask.
-                if viaNearby { return (true, "nearby-stranger") }
+                if viaNearby || old { return (true, "nearby-stranger") }
                 let name = reads.name ?? "Someone"
                 let vhex = reads.vhex ?? ""
                 let display = name.isEmpty ? "Someone" : name
@@ -12033,7 +12037,7 @@ final class FeedStore: ObservableObject {
         // consent is still required, nothing auto-rejoins, and approving clears the tombstone.
         // Proximity and DM hellos keep dropping: neither is a deliberate request.
         if ConnectionsStore.shared.isRemovedFromCircle(idHex, circleId: circleId) {
-            if viaNearby || circleId.hasPrefix("dm:") { return (true, "removed-from-circle") }
+            if viaNearby || old || circleId.hasPrefix("dm:") { return (true, "removed-from-circle") }
             let name = reads.name ?? "Someone"
             let vhex = reads.vhex ?? ""
             let display = name.isEmpty ? "Someone" : name
@@ -12062,7 +12066,7 @@ final class FeedStore: ObservableObject {
             return (try? s.addContactBundle(circleId: circleId, bundle: bundle)) != nil
         }
         guard self.engine === engine else { return (false, "engine-replaced") }
-        if isNewCircle, !LostHistory.isPending {   // reloading a lost history: an old circle is no news
+        if isNewCircle, !old {
             let who = ContactsStore.shared.name(forNodePrefix: idHex) ?? "Someone"
             NotificationManager.shared.notify(title: "Added to a circle",
                                               body: "\(who) added you to “\(circleName)”",
@@ -12089,6 +12093,7 @@ final class FeedStore: ObservableObject {
             persist()
         }
         await reloadCircles()
+        if old { refresh(); return (true, "applied-again") }
         if let card = reads.card, !card.name.isEmpty {
             ContactsStore.shared.setCard(idHex: idHex, name: card.name, bio: card.bio, link: card.link,
                                          avatar: card.avatar, emoji: card.emoji)

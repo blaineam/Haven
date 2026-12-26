@@ -39,6 +39,20 @@ enum LostHistoryPlan {
         return circles.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
     }
 
+    /// Who sent the handshake under this mailbox key (`…/__hello__/<to>/<from>/<digest>`). Nil for any other
+    /// key, this device's own "sent" marks included.
+    static func helloSender(_ key: String) -> String? {
+        guard key.hasPrefix("haven/mailbox/") else { return nil }
+        let parts = key.split(separator: "/", omittingEmptySubsequences: false)
+        guard let i = parts.firstIndex(of: "__hello__"), parts.count == i + 4 else { return nil }
+        return parts[i + 2].lowercased()
+    }
+
+    /// The name a circle is remembered under once its relays were read to the end. It holds the number of
+    /// members: what a friend wrote can only be opened once they are known, so a circle that gained somebody
+    /// is due again.
+    static func coverKey(_ circleId: String, members: Int) -> String { "\(circleId)|\(members)" }
+
     enum Step: Equatable { case load, wait, finish }
 
     /// Ticks without a new circle before the reload counts as finished.

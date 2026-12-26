@@ -3173,17 +3173,19 @@ enum SharedStore {
     /// This device lost its history, and with it who is in each circle and which DMs exist. The handshakes
     /// that say so (one per friend and circle or DM) are still on the relay, but the same bytes were taken in
     /// before the loss, so they are marked as fetched and no poll would look at them again: only a friend who
-    /// happened to be online with this device was known again. Offer them all once more.
-    @MainActor static func forgetHellosAfterLoss() {
-        let removed: Int = withSeenRemoving { set in
-            let before = set.count
-            set = set.filter { !$0.contains("/__hello__/") }
-            return before - set.count
+    /// happened to be online with this device was known again. Offer those of my contacts once more; one from
+    /// anybody else (a request declined, a contact deleted) stays answered. Returns the keys.
+    @MainActor static func forgetHellosAfterLoss(from contacts: Set<String>) -> [String] {
+        let removed: [String] = withSeenRemoving { set in
+            let again = set.filter { LostHistoryPlan.helloSender($0).map(contacts.contains) ?? false }
+            set.subtract(again)
+            return Array(again)
         }
         mailboxListDigests.removeAll()   // re-list in full so they are fetched
-        guard removed > 0 else { return }
-        HavenLog.relay("lost history: \(removed) handshakes will be read again")
+        guard !removed.isEmpty else { return [] }
+        HavenLog.relay("lost history: \(removed.count) handshakes will be read again")
         scheduleSeenSave()
+        return removed
     }
 
     /// One-shot recovery from the 2026-07-23 storm-kill burn: builds 349–354 marked mailbox keys

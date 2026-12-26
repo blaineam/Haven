@@ -1,0 +1,20 @@
+name: tmp-no-data-loss-logic
+on: { push: { branches: [tmp/no-data-loss-logic] } }
+permissions: { contents: read }
+jobs:
+  logic:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - run: best="$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"; sudo xcode-select -s "$best/Contents/Developer"; Scripts/install-xcodegen.sh | tail -1 >> "$GITHUB_PATH"
+      - working-directory: apple
+        run: mkdir -p HavenFFI.xcframework Generated; xcodegen generate || xcodegen generate --quiet
+      - name: Logic tests
+        working-directory: apple
+        shell: bash
+        run: |
+          set +e
+          xcodebuild test -scheme HavenLogicTests -destination 'platform=macOS' -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/t.log" 2>&1; rc=$?
+          grep -E "error:|' failed|TEST |Executed 1[0-9]{3} tests" "$RUNNER_TEMP/t.log" | sort -u | head -80; exit $rc

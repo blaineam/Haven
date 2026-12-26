@@ -4,7 +4,7 @@ Haven is free software under its own licence (see the `LICENSE` file). It is bui
 Each component is used under its own licence; the copyright notices and licence texts that those licences ask to be reproduced are below.
 This file is generated from the project's lockfiles by `Scripts/gen-third-party-notices.mjs` and is shown in the apps under Settings > About > Open source licenses.
 
-Input digest: a537d6e211108fd7b2c02baab18fcc4431fdbab3cc3912f33932a77da7d59a1f
+Input digest: ff95d2493eb9ed986783cde19b1980956487768938e9f6565fa03eb3706b89c5
 
 ## Source code
 
@@ -884,10 +884,10 @@ Haven's complete source code, including the build scripts, is public at https://
 | [androidx.concurrent:concurrent-futures-ktx](https://developer.android.com/topic/libraries/architecture/index.html) | 1.1.0 | The Apache Software License, Version 2.0 |
 | [androidx.concurrent:concurrent-futures](https://developer.android.com/topic/libraries/architecture/index.html) | 1.1.0 | The Apache Software License, Version 2.0 |
 | [androidx.core:core-backported-fixes](https://developer.android.com/jetpack/androidx/releases/core#1.0.0) | 1.0.0 | The Apache Software License, Version 2.0 |
-| [androidx.core:core-ktx](https://developer.android.com/jetpack/androidx/releases/core#1.19.0) | 1.19.0 | The Apache Software License, Version 2.0 |
+| [androidx.core:core-ktx](https://developer.android.com/jetpack/androidx/releases/core#1.20.0) | 1.20.0 | The Apache Software License, Version 2.0 |
 | [androidx.core:core-telecom](https://developer.android.com/jetpack/androidx/releases/core#1.1.0) | 1.1.0 | The Apache Software License, Version 2.0 |
 | [androidx.core:core-viewtree](https://developer.android.com/jetpack/androidx/releases/core#1.0.0) | 1.0.0 | The Apache Software License, Version 2.0 |
-| [androidx.core:core](https://developer.android.com/jetpack/androidx/releases/core#1.19.0) | 1.19.0 | The Apache Software License, Version 2.0 |
+| [androidx.core:core](https://developer.android.com/jetpack/androidx/releases/core#1.20.0) | 1.20.0 | The Apache Software License, Version 2.0 |
 | [androidx.cursoradapter:cursoradapter](http://developer.android.com/tools/extras/support-library.html) | 1.0.0 | The Apache Software License, Version 2.0 |
 | [androidx.customview:customview-poolingcontainer](https://developer.android.com/jetpack/androidx/releases/customview#1.0.0) | 1.0.0 | The Apache Software License, Version 2.0 |
 | [androidx.customview:customview](http://developer.android.com/tools/extras/support-library.html) | 1.0.0 | The Apache Software License, Version 2.0 |
@@ -907,8 +907,8 @@ Haven's complete source code, including the build scripts, is public at https://
 | [androidx.drawerlayout:drawerlayout](http://developer.android.com/tools/extras/support-library.html) | 1.0.0 | The Apache Software License, Version 2.0 |
 | [androidx.emoji2:emoji2](https://developer.android.com/jetpack/androidx/releases/emoji2#1.7.0) | 1.7.0 | The Apache Software License, Version 2.0 |
 | [androidx.exifinterface:exifinterface](https://developer.android.com/jetpack/androidx/releases/exifinterface#1.4.2) | 1.4.2 | The Apache Software License, Version 2.0 |
-| [androidx.fragment:fragment-ktx](https://developer.android.com/jetpack/androidx/releases/fragment#1.9.1) | 1.9.1 | The Apache Software License, Version 2.0 |
-| [androidx.fragment:fragment](https://developer.android.com/jetpack/androidx/releases/fragment#1.9.1) | 1.9.1 | The Apache Software License, Version 2.0 |
+| [androidx.fragment:fragment-ktx](https://developer.android.com/jetpack/androidx/releases/fragment#1.9.2) | 1.9.2 | The Apache Software License, Version 2.0 |
+| [androidx.fragment:fragment](https://developer.android.com/jetpack/androidx/releases/fragment#1.9.2) | 1.9.2 | The Apache Software License, Version 2.0 |
 | [androidx.graphics:graphics-path](https://developer.android.com/jetpack/androidx/releases/graphics#1.1.0) | 1.1.0 | The Apache Software License, Version 2.0 |
 | [androidx.graphics:graphics-shapes-android](https://developer.android.com/jetpack/androidx/releases/graphics#1.0.1) | 1.0.1 | The Apache Software License, Version 2.0 |
 | [androidx.graphics:graphics-shapes](https://developer.android.com/jetpack/androidx/releases/graphics#1.0.1) | 1.0.1 | The Apache Software License, Version 2.0 |
@@ -1015,7 +1015,7 @@ Haven's complete source code, including the build scripts, is public at https://
 | [com.google.guava:guava](https://github.com/google/guava) | 33.3.1-android | Apache License, Version 2.0 |
 | [com.google.guava:listenablefuture](https://github.com/google/guava) | 9999.0-empty-to-avoid-conflict-with-guava | The Apache Software License, Version 2.0 |
 | [com.google.j2objc:j2objc-annotations](https://github.com/google/j2objc/) | 3.0.0 | Apache License, Version 2.0 |
-| [com.google.zxing:core](https://github.com/zxing/zxing) | 3.5.4 | The Apache Software License, Version 2.0 |
+| [com.google.zxing:core](https://github.com/zxing/zxing) | 3.6.0 | The Apache Software License, Version 2.0 |
 | [com.squareup.okhttp3:okhttp-android](https://lysine.dev/okhttp/) | 5.5.1 | The Apache Software License, Version 2.0 |
 | [com.squareup.okhttp3:okhttp](https://lysine.dev/okhttp/) | 5.5.1 | The Apache Software License, Version 2.0 |
 | [com.squareup.okio:okio-jvm](https://github.com/lysine-dev/okio/) | 3.18.1 | The Apache Software License, Version 2.0 |

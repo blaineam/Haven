@@ -768,8 +768,8 @@ final class FeedStore: ObservableObject {
                 }.value
                 if case .plaintext = loaded {} else { SelfSyncCoordinator.shared.startedEmpty = true }
                 if missing {
-                    if !MediaSweepGuard.isHeld() { LostHistory.begin() }   // once per loss, not per launch
                     MediaSweepGuard.hold()
+                    LostHistory.begin(forLossAt: MediaSweepGuard.heldSince())
                     HavenLog.sync("configure: this device's history is missing beside stored media, unasked media cleanup is on hold")
                 }
             }
@@ -12062,7 +12062,7 @@ final class FeedStore: ObservableObject {
             return (try? s.addContactBundle(circleId: circleId, bundle: bundle)) != nil
         }
         guard self.engine === engine else { return (false, "engine-replaced") }
-        if isNewCircle {
+        if isNewCircle, !LostHistory.isPending {   // reloading a lost history: an old circle is no news
             let who = ContactsStore.shared.name(forNodePrefix: idHex) ?? "Someone"
             NotificationManager.shared.notify(title: "Added to a circle",
                                               body: "\(who) added you to “\(circleName)”",

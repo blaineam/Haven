@@ -10,7 +10,12 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 ## Unreleased
 
 ### Changed
-- **Klipy GIFs load by themselves, on every platform.** Once a device has accepted Klipy, a GIF follows Settings > Motion > Play GIFs: on
+- **A GIF picked in the Klipy search is attached as the GIF itself, not sent as a link** (iPhone, iPad, Mac, Android, desktop). The sender's device
+  loads it once from Klipy and attaches it as it does a pasted GIF or one from My GIFs: encrypted, removable before sending, together with what
+  was typed. Whoever gets it never contacts Klipy. If the file will not load or is over the 16 MB limit the next smaller one is tried, and if none
+  works the search says so; a link is never sent instead. No request goes through a Haven server and nothing else from Klipy is kept. Links already
+  in conversations are still cards, as below. The consent and the setting are reworded.
+- **Klipy links load by themselves, on every platform.** Once a device has accepted Klipy, a link follows Settings > Motion > Play GIFs: on
   Automatically it loads as it comes on screen, the ones already in a conversation too; on Tap to play or Never, with Reduce Motion, and
   while a battery or data saver is on, it waits for a tap. The consent and the setting now say so, and that Klipy sees which GIFs you view.
 - **No "KLIPY" mark on a loaded GIF** (optional in Klipy's attribution rules). "Search KLIPY", the one required, and "Powered by KLIPY" stay.

@@ -1373,6 +1373,7 @@ button.media-mark { cursor: pointer; }
 .klipy-panel { width: min(560px, 92vw); }
 .klipy-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; max-height: 50vh; overflow-y: auto; }
 .klipy-cell { padding: 0; border: 0; border-radius: 8px; overflow: hidden; background: var(--panel2); cursor: pointer; aspect-ratio: 1; }
+.klipy-cell.busy { opacity: .45; }
 .klipy-cell-img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .klipy-powered { text-align: center; }
 .emoji-tabs { display: flex; gap: 4px; margin-bottom: 6px; }

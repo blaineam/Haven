@@ -2129,13 +2129,7 @@ function buildComposer(onPost, placeholder = t("share_something"), opts = {}) {
         await addAttachment(r.ref, false, false);
       } catch (err) { toast(String(err && err.message || err)); }
     }) },
-    KlipyGif.canSearch() ? { label: t("klipy_picker_button"), icon: "play.rectangle", on: () => KlipyGif.picker(async (text) => {
-      // The GIF is the whole post text; whatever was typed stays in the box for afterwards.
-      const draft = ta.value;
-      ta.value = text;
-      await send();
-      if (draft && !ta.value) { ta.value = draft; autoGrow(); }
-    }) } : null,
+    KlipyGif.canSearch() ? { label: t("klipy_picker_button"), icon: "play.rectangle", on: () => KlipyGif.picker(circleId, (r) => addAttachment(r.ref, false, false)) } : null,
     { label: t("camera"), icon: "camera.fill", on: async () => { const r = await cameraDialog(circleId); if (r) addAttachment(r.ref, r.isVideo, false); } },
     { label: t("voice"), icon: "mic", on: async () => { const r = await recordVoice(circleId); if (r) addAttachment(r, false, true); } },
     // The caption is read WHEN THE PICKER OPENS, not when this menu was built — the user usually
@@ -4290,8 +4284,9 @@ function postCard(it, circleId, reports = []) {
         drawReplyChips();
       } catch (err) { toast(String(err && err.message || err)); }
     }) },
-    KlipyGif.canSearch() ? { label: t("klipy_picker_button"), icon: "play.rectangle", on: () => KlipyGif.picker(async (text) => {
-      try { await invoke("comment", { circleId, target: it.id, body: text }); } catch (err) { toast(String(err && err.message || err)); }
+    KlipyGif.canSearch() ? { label: t("klipy_picker_button"), icon: "play.rectangle", on: () => KlipyGif.picker(circleId, async (r) => {
+      replyMedia.push({ ref: r.ref, url: await invoke("media_data_url", { circleId, reference: r.ref }).catch(() => null) });
+      drawReplyChips();
     }) } : null,
   ]) }, icon("paperclip"));
   comments.append(replyChips, replyFile, el("div", { class: "reply-row" },
@@ -5069,19 +5064,41 @@ const KlipyGif = {
     box.replaceChildren(img);
     img.src = src;
   },
-  /** The search panel. `onPick(text)` gets the whole message text (link + #w=&h=). */
-  async picker(onPick) {
+  /** The picked GIF as an attachment of `circleId`: the first of its files that loads and fits, best size first.
+   *  Throws when none does; it is never sent as a link instead. */
+  async attach(circleId, sources) {
+    let failure = null;
+    for (const url of sources) {
+      try {
+        const dataBase64 = await invoke("klipy_gif", { url });
+        return await invoke("stage_gif", { circleId, dataBase64 });
+      } catch (err) { failure = err; }
+    }
+    throw failure || new Error();
+  },
+  /** The search panel. `onPick(staged)` gets the picked GIF, already stored like one from My GIFs. */
+  async picker(circleId, onPick) {
     if (!this.canSearch() || !(await this.consent())) return;
     const key = this.appKeyValue;
     if (!gifSendAllowed()) { plusGate(t("plus_gate_gif")); return; }
     const input = el("input", { type: "search", class: "klipy-search search-pill glass", placeholder: HavenKlipy.LITERALS.searchPlaceholder, "aria-label": HavenKlipy.LITERALS.searchPlaceholder, autocomplete: "off", spellcheck: "false", maxlength: "200" });
     const grid = el("div", { class: "klipy-grid" });
     const status = el("div", { class: "muted small", style: "text-align:center" });
-    let q = "", page = 0, seq = 0, timer = 0, hasNext = false, busy = false;
+    let q = "", page = 0, seq = 0, timer = 0, hasNext = false, busy = false, picking = false;
     const close = () => $("#modal-root").replaceChildren();
     const cell = (it) => {
       const img = el("img", { class: "klipy-cell-img", alt: "GIF", loading: "lazy", referrerpolicy: "no-referrer", src: it.preview });
-      return el("button", { class: "klipy-cell", type: "button", title: "GIF", "aria-label": "GIF", onclick: () => { close(); onPick(it.text); } }, img);
+      const b = el("button", { class: "klipy-cell", type: "button", title: "GIF", "aria-label": "GIF", onclick: async () => {
+        if (picking) return;
+        picking = true; b.classList.add("busy"); status.textContent = "…";
+        let staged = null;
+        try { staged = await this.attach(circleId, it.sources); } catch (_) {}
+        picking = false; b.classList.remove("busy");
+        if (!grid.isConnected) return;                 // the panel was closed meanwhile: picked nothing
+        if (!staged) { status.textContent = t("klipy_load_failed"); return; }
+        close(); onPick(staged);
+      } }, img);
+      return b;
     };
     const run = async (fresh) => {
       const mine = ++seq;
@@ -7041,8 +7058,11 @@ async function renderThread(root, dm) {
         input.value = ""; autoGrow();
       } catch (err) { toast(String(err && err.message || err)); }
     }) },
-    KlipyGif.canSearch() ? { label: t("klipy_picker_button"), icon: "play.rectangle", on: () => KlipyGif.picker(async (text) => {
-      try { await invoke("send_dm", { circleId: dm.id, body: text, media: [], music: null, retentionSecs: dmRetentionSecs }); } catch (err) { toast(String(err && err.message || err)); }
+    KlipyGif.canSearch() ? { label: t("klipy_picker_button"), icon: "play.rectangle", on: () => KlipyGif.picker(dm.id, async (r) => {
+      try {
+        await invoke("send_dm", { circleId: dm.id, body: input.value.trim(), media: [r.ref], music: null, retentionSecs: dmRetentionSecs });
+        input.value = ""; autoGrow();
+      } catch (err) { toast(String(err && err.message || err)); }
     }) } : null,
     { label: t("voice_message_menu"), icon: "mic", on: async () => { const r = await recordVoice(dm.id); if (r) await invoke("send_dm", { circleId: dm.id, body: "", media: [r], music: null, retentionSecs: dmRetentionSecs }); } },
     // Attaches to the NEXT send rather than firing immediately — a song usually accompanies a

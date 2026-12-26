@@ -52,7 +52,7 @@ enum KlipyLink {
 
     static func parse(_ url: URL) -> Parsed? { parse(url.absoluteString) }
 
-    /// The message text for a picked GIF; nil when the pick does not satisfy the link rules.
+    /// A Klipy file's address with its size as one link; nil when it does not satisfy the link rules.
     static func message(url: String, width: Int?, height: Int?) -> String? {
         var s = url
         if let width, let height, dimensionRange.contains(width), dimensionRange.contains(height) { s += "#w=\(width)&h=\(height)" }
@@ -65,7 +65,28 @@ struct KlipyItem: Identifiable, Equatable {
     let id: String          // the slug (the numeric id can exceed 2^53 and is never used)
     let title: String
     let thumb: URL          // small, for the grid
-    let send: String        // the message text to send (a validated link)
+    let sources: [KlipyLink.Parsed]   // the files to attach from, best first; never empty
+
+    enum AttachFailure: Error, Equatable { case notLoaded, tooLarge }
+
+    /// The picked GIF as an attachment: the first file that loads and fits, best size first. Each is asked for once, and
+    /// `attach` (which stores it like any picked GIF) is the only place its bytes go. A pick that cannot be attached is
+    /// an error to tell the person about; it is never sent as a link instead.
+    func attached(isolation: isolated (any Actor)? = #isolation, load: (KlipyLink.Parsed) async throws -> Data,
+                  attach: (Data) async -> Result<String, AttachFailure>) async throws -> String {
+        var failure = AttachFailure.notLoaded
+        for source in sources {
+            try Task.checkCancellation()
+            guard let data = try? await load(source) else { continue }
+            try Task.checkCancellation()
+            switch await attach(data) {
+            case .success(let ref): return ref
+            case .failure(let f): if f == .tooLarge { failure = f }
+            }
+        }
+        try Task.checkCancellation()
+        throw failure
+    }
 }
 
 /// The documented search/trending response: {"result":true,"data":{"data":[ITEM],"current_page":1,"has_next":true}}.
@@ -88,14 +109,12 @@ enum KlipyResponse {
 
     private static func item(_ d: [String: Any]) -> KlipyItem? {
         guard let slug = d["slug"] as? String, !slug.isEmpty, let f = d["file"] as? [String: Any] else { return nil }
-        // md gif, then md webp, then sm gif, then sm webp: the first one that is a valid Klipy link.
-        for (size, format) in [("md", "gif"), ("md", "webp"), ("sm", "gif"), ("sm", "webp")] {
-            guard let c = file(f, size: size, format: format),
-                  let msg = KlipyLink.message(url: c.url, width: c.w, height: c.h),
-                  let parsed = KlipyLink.parse(msg) else { continue }
-            let thumbSrc = file(f, size: "xs", format: "gif").flatMap { KlipyLink.message(url: $0.url, width: nil, height: nil) }.flatMap(KlipyLink.parse)
-            return KlipyItem(id: slug, title: (d["title"] as? String) ?? "", thumb: (thumbSrc ?? parsed).url, send: msg)
+        // md gif, then md webp, then sm gif, then sm webp: those that are valid Klipy links.
+        let sources = [("md", "gif"), ("md", "webp"), ("sm", "gif"), ("sm", "webp")].compactMap { size, format in
+            file(f, size: size, format: format).flatMap { KlipyLink.message(url: $0.url, width: $0.w, height: $0.h) }.flatMap(KlipyLink.parse)
         }
-        return nil
+        guard let first = sources.first else { return nil }
+        let thumb = file(f, size: "xs", format: "gif").flatMap { KlipyLink.message(url: $0.url, width: nil, height: nil) }.flatMap(KlipyLink.parse)
+        return KlipyItem(id: slug, title: (d["title"] as? String) ?? "", thumb: (thumb ?? first).url, sources: sources)
     }
 }

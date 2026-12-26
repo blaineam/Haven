@@ -63,8 +63,9 @@ final class KlipyUITests: HavenUITestCase {
         XCTAssertTrue(app.staticTexts["Powered by KLIPY"].exists)
     }
 
-    /// Every result can be picked, the ones beside a very wide GIF too; the pick is sent, and a half-typed message stays.
-    func testPickInAMessageIsSentAndKeepsTheDraft() {
+    /// Every result can be picked, the ones beside a very wide GIF too. The pick is attached to the message being written
+    /// as the GIF itself, like one from My GIFs: no link, and what was typed stays.
+    func testPickInAMessageIsAttachedAsTheGifItself() {
         let app = launch(tab: "messages", env: fixture)
         XCTAssertTrue(text(app, containing: "Theo").waitForExistence(timeout: 40))
         text(app, containing: "Theo").tap()
@@ -78,8 +79,15 @@ final class KlipyUITests: HavenUITestCase {
         sleep(2)
         shoot(app, "klipy-search")
         results.element(boundBy: 4).tap()
-        XCTAssertTrue(element(app, "klipy.gif").waitForExistence(timeout: 20), "the pick is sent at once, and loads without a tap")
+        let staged = app.buttons["composer.removeAttachment"].firstMatch
+        XCTAssertTrue(staged.waitForExistence(timeout: 20), "the pick is attached")
         XCTAssertEqual(field.value as? String, "half a thought", "what was typed is still there, with no link in it")
+        shoot(app, "klipy-attached")
+        element(app, "dmSend").tap()
+        XCTAssertTrue(wait(staged, until: "exists == false", timeout: 10))
+        XCTAssertTrue(element(app, "gif.play").waitForExistence(timeout: 30), "the message holds an animated GIF, at rest after playing")
+        XCTAssertTrue(text(app, containing: "half a thought").exists)
+        XCTAssertFalse(element(app, "klipy.card").exists || element(app, "klipy.gif").exists, "not a link to Klipy")
         shoot(app, "klipy-sent")
     }
 
@@ -91,15 +99,16 @@ final class KlipyUITests: HavenUITestCase {
             openSearch(app, menu: "attachMenu")
             let result = app.buttons.matching(identifier: "klipy.result").firstMatch
             XCTAssertTrue(result.waitForExistence(timeout: 20)); result.tap()
-            let remove = app.buttons["klipy.unstage"].firstMatch
-            XCTAssertTrue(remove.waitForExistence(timeout: 10), "the pick waits above the composer")
-            XCTAssertFalse(element(app, "klipy.gif").exists, "nothing is posted by picking")
+            let remove = app.buttons["composer.removeAttachment"].firstMatch
+            XCTAssertTrue(remove.waitForExistence(timeout: 20), "the pick waits above the composer")
+            XCTAssertFalse(element(app, "gif.play").exists, "nothing is posted by picking")
             if keep { element(app, "composeSend").tap() } else { remove.tap() }
             XCTAssertTrue(wait(remove, until: "exists == false", timeout: 10))
         }
-        let posted = element(app, "klipy.gif").waitForExistence(timeout: 20)
+        let posted = element(app, "gif.play").waitForExistence(timeout: 30)
         shoot(app, "klipy-posted")
         XCTAssertTrue(posted, "Post posts the GIF")
+        XCTAssertFalse(element(app, "klipy.card").exists || element(app, "klipy.gif").exists, "not a link to Klipy")
     }
 
     private func shoot(_ app: XCUIApplication, _ name: String) {
@@ -206,7 +215,7 @@ final class KlipyUITests: HavenUITestCase {
         XCTAssertTrue(scroll(app, to: text(app, containing: "open the attach menu"), max: 14))
     }
 
-    /// LIVE (needs a build made with HAVEN_KLIPY_APP_KEY and a network): search, pick, and the sent GIF loads.
+    /// LIVE (needs a build made with HAVEN_KLIPY_APP_KEY and a network): search, pick, and the GIF is attached and sent.
     func testLiveSearchPickAndLoad() throws {
         let app = launch(tab: "messages", env: ["HAVEN_KLIPY": "accepted"])
         XCTAssertTrue(text(app, containing: "Theo").waitForExistence(timeout: 40))
@@ -226,8 +235,10 @@ final class KlipyUITests: HavenUITestCase {
         sleep(3)
         XCTAssertTrue(results.firstMatch.waitForExistence(timeout: 45), "search results arrive")
         results.firstMatch.tap()
-        // A pick is sent at once; no raw link ever lands in the message box.
+        // The pick is attached; no raw link ever lands in the message box.
+        XCTAssertTrue(app.buttons["composer.removeAttachment"].firstMatch.waitForExistence(timeout: 45))
         XCTAssertFalse((app.textFields["dmComposeField"].value as? String ?? "").contains("klipy.com"))
-        XCTAssertTrue(element(app, "klipy.gif").waitForExistence(timeout: 45), "the picked GIF is sent and loads from Klipy")
+        element(app, "dmSend").tap()
+        XCTAssertTrue(element(app, "gif.play").waitForExistence(timeout: 45), "the picked GIF is sent as a GIF")
     }
 }

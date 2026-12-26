@@ -54,8 +54,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.blaineam.haven.R
+import com.blaineam.haven.core.Ingest
 import com.blaineam.haven.core.KlipyGifs
 import com.blaineam.haven.core.KlipyLink
+import com.blaineam.haven.core.Reject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -200,29 +202,44 @@ fun KlipySettingsRow() {
 
 /**
  * The composer's GIF search. Show it while [visible]: it asks for consent first (nothing is requested before),
- * then opens the sheet. [onPick] gets the whole message text to send (an allowlisted link plus `#w=&h=`).
+ * then opens the sheet. [onRef] gets the picked GIF as an attachment already stored for [circleId], like one from My GIFs.
  */
 @Composable
-fun KlipySearchEntry(visible: Boolean, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+fun KlipySearchEntry(visible: Boolean, circleId: String, onRef: (String) -> Unit, onDismiss: () -> Unit) {
     if (!visible) return
     if (!com.blaineam.haven.core.Entitlement.canSendGif()) { PlusSheet(onDismiss = onDismiss); return }
     if (!KlipyGifs.isOn) {
         KlipyConsentDialog(onAccept = {}, onDecline = onDismiss)
     } else {
-        KlipyPickerSheet(onPick = { onPick(it); onDismiss() }, onDismiss = onDismiss)
+        KlipyPickerSheet(circleId, onRef = { onRef(it); onDismiss() }, onDismiss = onDismiss)
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun KlipyPickerSheet(onPick: (String) -> Unit, onDismiss: () -> Unit) {
+private fun KlipyPickerSheet(circleId: String, onRef: (String) -> Unit, onDismiss: () -> Unit) {
     var query by remember { mutableStateOf("") }
     val items = remember { mutableStateListOf<KlipyLink.Item>() }
     var page by remember { mutableStateOf(1) }
     var hasNext by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf<KlipyLink.Item?>(null) }   // the result being loaded and attached
+    var pickError by remember { mutableStateOf<Int?>(null) }
     val scope = rememberCoroutineScope()
+
+    fun pick(item: KlipyLink.Item) {
+        if (picking != null) return
+        picking = item; pickError = null
+        scope.launch {   // closing the sheet ends this, and nothing is attached
+            val r = withContext(Dispatchers.IO) { KlipyGifs.attach(circleId, item) }
+            picking = null
+            when (r) {
+                is Ingest.Ok -> onRef(r.ref)
+                is Ingest.Refused -> pickError = if (r.why == Reject.TOO_BIG) R.string.gif_err_big else R.string.klipy_load_failed
+            }
+        }
+    }
 
     suspend fun fetch(q: String, pg: Int) {
         busy = true
@@ -253,7 +270,9 @@ private fun KlipyPickerSheet(onPick: (String) -> Unit, onDismiss: () -> Unit) {
                 colors = searchPillColors(),
             )
             Spacer(Modifier.height(8.dp))
-            if (failed) Text(stringResource(R.string.klipy_load_failed), color = HavenTheme.textSecondary, fontSize = 13.sp)
+            (pickError ?: R.string.klipy_load_failed.takeIf { failed })?.let {
+                Text(stringResource(it), color = HavenTheme.textSecondary, fontSize = 13.sp, modifier = Modifier.testTag("klipy:error"))
+            }
             LazyVerticalGrid(
                 columns = GridCells.Fixed(2), modifier = Modifier.weight(1f).fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -262,7 +281,10 @@ private fun KlipyPickerSheet(onPick: (String) -> Unit, onDismiss: () -> Unit) {
                     if (i >= items.size - 4 && hasNext && !busy) {
                         LaunchedEffect(page, items.size) { if (hasNext && !busy) fetch(query, page + 1) }
                     }
-                    KlipyThumb(item, Modifier.clickable { onPick(item.sendText) })
+                    Box(contentAlignment = Alignment.Center) {
+                        KlipyThumb(item, Modifier.clickable { pick(item) })
+                        if (picking === item) androidx.compose.material3.CircularProgressIndicator(Modifier.size(28.dp).testTag("klipy:picking"), color = HavenTheme.pink)
+                    }
                 }
             }
             Text(KlipyLink.POWERED_BY, color = HavenTheme.textSecondary, fontSize = 11.sp,
@@ -295,18 +317,5 @@ private fun KlipyPreview(url: String, modifier: Modifier) {
             AnimatedLayer(key = url, load = { b }, modifier = Modifier.fillMaxSize(), large = false,
                 contentScale = ContentScale.Crop, badge = false, tappable = false)
         }
-    }
-}
-
-/** The picked GIF waiting above the post composer: what will be posted, and a way to take it back. */
-@Composable
-fun KlipyStagedGif(message: String, modifier: Modifier = Modifier, onRemove: () -> Unit) {
-    val link = KlipyLink.parse(message) ?: return
-    androidx.compose.foundation.layout.Row(modifier.fillMaxWidth().testTag("klipy:staged"), verticalAlignment = Alignment.CenterVertically) {
-        KlipyPreview(link.url, Modifier.height(72.dp).aspectRatio(link.aspect.coerceIn(0.5f, 2f)))
-        Text(stringResource(R.string.klipy_card_label), color = HavenTheme.textSecondary, fontSize = 12.sp,
-            modifier = Modifier.weight(1f).padding(horizontal = 10.dp))
-        Text("✕", color = HavenTheme.textSecondary, fontSize = 16.sp,
-            modifier = Modifier.testTag("klipy:unstage").clickable(onClick = onRemove).padding(8.dp))
     }
 }

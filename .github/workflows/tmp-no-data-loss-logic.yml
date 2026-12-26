@@ -10,7 +10,7 @@ jobs:
         with: { persist-credentials: false }
       - run: best="$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"; sudo xcode-select -s "$best/Contents/Developer"; Scripts/install-xcodegen.sh | tail -1 >> "$GITHUB_PATH"
       - working-directory: apple
-        run: mkdir -p HavenFFI.xcframework Generated; xcodegen generate || xcodegen generate --quiet
+        run: mkdir -p HavenFFI.xcframework Generated; echo "// placeholder" > Generated/haven_ffi.swift; xcodegen generate
       - name: Logic tests
         working-directory: apple
         shell: bash

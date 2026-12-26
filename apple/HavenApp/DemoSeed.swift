@@ -234,10 +234,10 @@ enum DemoSeedEngine {
         react(main, valid: valid, targets: p5, emoji: "🤤", by: [0, 2])
         #if DEBUG
         if KlipyFixture.seeds {
-            _ = myPost(main, body: KlipyFixture.link(1), media: [], at: mins(7))
-            let theirs = friendPost(main, valid: valid, by: 0, body: KlipyFixture.link(3), at: mins(6))
-            react(main, valid: valid, targets: theirs, emoji: KlipyFixture.undrawable, by: [1])
-            comment(main, valid: valid, target: theirs, by: 2, body: KlipyFixture.link(5), at: mins(1))
+            _ = friendPost(main, valid: valid, by: 0, body: KlipyFixture.link(3), at: mins(7))
+            let mine = myPost(main, body: KlipyFixture.link(1), media: [], at: mins(6))   // the cast holds my posts, not each other's
+            react(main, valid: valid, targets: mine, emoji: KlipyFixture.undrawable, by: [1])
+            comment(main, valid: valid, target: mine, by: 2, body: KlipyFixture.link(5), at: mins(1))
         }
         #endif
 

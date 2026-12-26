@@ -146,7 +146,6 @@ fun CircleScreen(onAddFriend: () -> Unit) {
     var pendingMusic by remember { mutableStateOf<uniffi.haven_ffi.TrackRefFfi?>(null) }
     var showMusicDialog by remember { mutableStateOf(false) }
     var showPostGif by remember { mutableStateOf(false) }
-    var stagedKlipy by remember { mutableStateOf<String?>(null) }   // a picked Klipy GIF (its link), waiting for Post
     // Content shared into Haven from another app no longer lands here. It used to silently prefill
     // this composer, which meant a share always became a post in whatever circle happened to be
     // active — there was no way to send it to one person. RootScreen now raises ShareRouteSheet,
@@ -216,11 +215,6 @@ fun CircleScreen(onAddFriend: () -> Unit) {
     // Composer audience (see ComposerAudience): the placeholder and Post pill name who a post here reaches.
     val audienceName = remember(active, circlesVersion) { HavenNet.circleName(active) }
     fun postNow() {
-        // A picked Klipy GIF is a whole post of its own (the text must be exactly its link); what was typed stays.
-        stagedKlipy?.let { gif ->
-            HavenNet.post(active, gif, retentionSecs = disappearSecs)
-            stagedKlipy = null; return
-        }
         // The publish itself runs off main (HavenNet's author lane); the rating ask follows only a
         // post the engine actually accepted, back on main.
         HavenNet.post(active, draft.trim(), pendingMedia.toList(), pendingMusic, retentionSecs = disappearSecs,
@@ -236,10 +230,6 @@ fun CircleScreen(onAddFriend: () -> Unit) {
         MultiCircle.targets(HavenNet.feedCircles().map { PostTarget(it.id, HavenNet.circleName(it.id)) })
     }
     fun postToCircles(ids: List<String>) {
-        stagedKlipy?.let { gif ->
-            HavenNet.postToCircles(ids, gif, emptyList(), null, retentionSecs = disappearSecs)
-            stagedKlipy = null; return
-        }
         val body = draft.trim(); val media = pendingMedia.toList(); val music = pendingMusic; val secs = disappearSecs
         HavenNet.postToCircles(ids, body, media, music, retentionSecs = secs,
             onPublished = { com.blaineam.haven.support.RatingManager.maybeAskAfterPublish(context) })
@@ -453,7 +443,6 @@ fun CircleScreen(onAddFriend: () -> Unit) {
                         modifier = Modifier.clickable { pendingMusic = null })
                 }
             }
-            stagedKlipy?.let { KlipyStagedGif(it, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp)) { stagedKlipy = null } }
             // Composer options: camera · photo/video · music · disappearing (iOS parity).
             val gifSearch = com.blaineam.haven.core.KlipyGifs.searchAvailable
             val slot = if (gifSearch) 36.dp else 40.dp   // one more button in the same row
@@ -524,7 +513,7 @@ fun CircleScreen(onAddFriend: () -> Unit) {
                 draft = draft, onDraftChange = { draft = it },
                 circleId = active,
                 onImage = rememberImageStager(active) { pendingMedia.add(it) },
-                canPost = draft.isNotBlank() || pendingMedia.isNotEmpty() || pendingMusic != null || stagedKlipy != null,
+                canPost = draft.isNotBlank() || pendingMedia.isNotEmpty() || pendingMusic != null,
                 onPost = { postNow() },
                 // Only offered when there is somewhere else to post; a single-circle user gets exactly
                 // the old behaviour.
@@ -536,7 +525,7 @@ fun CircleScreen(onAddFriend: () -> Unit) {
 
     }
 
-    KlipySearchEntry(showPostGif, onPick = { stagedKlipy = it }, onDismiss = { showPostGif = false })
+    KlipySearchEntry(showPostGif, active, onRef = { pendingMedia.add(it) }, onDismiss = { showPostGif = false })
     if (showCirclesSheet) {
         PostToCirclesSheet(
             targets = postTargets, activeId = active,
@@ -2669,7 +2658,7 @@ fun PostCard(
             // own, so stripping it would lose it. A post that was only a link becomes just its card.
             val klipyCard = remember(item.body) { com.blaineam.haven.core.KlipyLink.parse(item.body) }
             if (klipyCard != null) {
-                // A post that is exactly one Klipy link: the tap-to-load card, never a link-preview fetch.
+                // A post that is exactly one Klipy link: the Klipy card, never a link-preview fetch.
                 KlipyCard(klipyCard)
             } else {
                 val shown = remember(item.body) { bodyWithoutPreviewedUrl(item.body) }
@@ -2921,7 +2910,7 @@ fun PostCard(
             }
         }
     }
-    KlipySearchEntry(showCommentGif, onPick = { HavenNet.comment(circleId, item.id, it, emptyList()) }, onDismiss = { showCommentGif = false })
+    KlipySearchEntry(showCommentGif, circleId, onRef = { commentMedia.add(it) }, onDismiss = { showCommentGif = false })
     if (showCommentRecorder) {
         VoiceRecorderDialog(
             circleId = circleId,

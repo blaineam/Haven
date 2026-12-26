@@ -647,6 +647,21 @@ fn now_ms_for_test() -> u64 {
 }
 
 #[test]
+fn only_a_klipy_media_address_is_ever_fetched() {
+    for ok in ["https://static.klipy.com/ii/a/b-1_2.gif", "https://static1.klipy.com/a.webp", "https://static2.klipy.com/a.gif"] {
+        assert!(is_klipy_media(ok), "{ok}");
+    }
+    for bad in [
+        "http://static.klipy.com/a.gif", "https://evil.com/a.gif", "https://static.klipy.com.evil.com/a.gif", "https://x@static.klipy.com/a.gif",
+        "https://static.klipy.com:8443/a.gif", "https://STATIC.klipy.com/a.gif", "https://static.klipy.com/a.gif?x=1", "https://static.klipy.com/a.gif#w=1&h=1",
+        "https://static.klipy.com/../a.gif", "https://static.klipy.com/a%2e.gif", "https://static.klipy.com/a.mp4", "https://static.klipy.com/.gif",
+        "https://static.klipy.com/", "https://static.klipy.com", "https://127.0.0.1/a.gif", "",
+    ] {
+        assert!(!is_klipy_media(bad), "{bad}");
+    }
+}
+
+#[test]
 fn the_klipy_app_key_is_a_plain_token_or_nothing() {
     assert_eq!(clean_klipy_key(None), "");
     assert_eq!(clean_klipy_key(Some("")), "");

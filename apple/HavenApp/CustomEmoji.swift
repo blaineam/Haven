@@ -44,6 +44,13 @@ final class CustomEmojiStore: ObservableObject {
             ?? EmojiToken.resolve(name: name, ref8: ref8, in: everything)
     }
 
+    /// Whether this emoji can be used in the circle AND drawn right now: it is in the circle's set (or a relay
+    /// pack) and its image is on this device.
+    func hasPicture(name: String, ref8: String, circleId: String?) -> Bool {
+        guard let e = EmojiToken.resolve(name: name, ref8: ref8, in: available(circleId: circleId)) else { return false }
+        return e.packId == nil ? MediaStore.shared.has(e.ref) : RelayEmojiPacks.shared.localPath(for: e) != nil
+    }
+
     func source(for e: EmojiSetEntry, circleId: String?) -> AnimatedSource {
         if let pack = e.packId {
             // Only an image whose bytes hashed to its ref has a real path; until then (or if it never
@@ -253,7 +260,14 @@ struct ReactionLabel: View {
             CustomEmojiImage(source: .media(ref: ref, circleId: circleId), height: height + 12, corner: 6)
                 .accessibilityLabel(Text("GIF"))
         default:
-            Text(emoji).font(font)
+            if EmojiCatalog.canShow(emoji) {
+                Text(emoji).font(font)
+            } else {
+                // A friend's newer system has an emoji this one cannot draw: a quiet stand-in, never the boxed "?".
+                Image(systemName: "face.dashed").font(font).foregroundStyle(.secondary)
+                    .accessibilityLabel(Text(verbatim: EmojiCatalog.name(of: emoji) ?? emoji))
+                    .accessibilityIdentifier("reaction.undrawable")
+            }
         }
     }
 }

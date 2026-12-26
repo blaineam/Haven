@@ -289,6 +289,27 @@ enum EmojiAutocomplete {
 
 // MARK: - Reactions
 
+/// "Frequently used": what the picker's first row and the one-tap reactions offer.
+enum FrequentEmoji {
+    static let defaults = ["❤️", "😂", "🎉", "👍", "🔥", "🥹", "😮", "😢", "🙏", "💯"]
+
+    /// Most used first, topped up with the defaults. The counts also hold custom emoji (`:name#ref8:`): one is
+    /// offered only where `hasPicture` says it can be drawn. An emoji too new for this device waits for `canDraw`,
+    /// and nothing else that would read as code ever is.
+    static func rank(_ counts: [String: Int], limit: Int, canDraw: (String) -> Bool = { _ in true },
+                     hasPicture: (_ name: String, _ ref8: String) -> Bool) -> [String] {
+        var out = counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map(\.key).filter {
+            switch ReactionKind.parse($0) {
+            case .unicode(let e)?: return canDraw(e)
+            case .custom(let name, let ref8)?: return hasPicture(name, ref8)
+            case .gif?, nil: return false
+            }
+        }
+        for d in defaults where !out.contains(d) { out.append(d) }
+        return Array(out.prefix(limit))
+    }
+}
+
 /// The reaction string grammar — `haven_p2p::emoji::parse_reaction`.
 enum ReactionKind: Equatable {
     case unicode(String)

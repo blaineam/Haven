@@ -10,6 +10,18 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 ## Unreleased
 
 ### Changed
+- **A GIF picked in the Klipy search is attached as the GIF itself, not sent as a link** (iPhone, iPad, Mac, Android, desktop). The sender's device
+  loads it once from Klipy and attaches it as it does a pasted GIF or one from My GIFs: encrypted, removable before sending, together with what
+  was typed. Whoever gets it never contacts Klipy. If the file will not load or is over the 16 MB limit the next smaller one is tried, and if none
+  works the search says so; a link is never sent instead. No request goes through a Haven server and nothing else from Klipy is kept. Links already
+  in conversations are still cards, as below. The consent and the setting are reworded.
+- **Klipy links load by themselves, on every platform.** Once a device has accepted Klipy, a link follows Settings > Motion > Play GIFs: on
+  Automatically it loads as it comes on screen, the ones already in a conversation too; on Tap to play or Never, with Reduce Motion, and
+  while a battery or data saver is on, it waits for a tap. The consent and the setting now say so, and that Klipy sees which GIFs you view.
+- **No "KLIPY" mark on a loaded GIF** (optional in Klipy's attribution rules). "Search KLIPY", the one required, and "Powered by KLIPY" stay.
+- **The GIF search and emoji search boxes are capsules**, of the same glass as the composer on iPhone, iPad, Mac and desktop.
+- **iPhone, iPad and Mac: the Paste button under a post shows only while you write a reply to it.** With an image on the clipboard it sat under
+  every post in the feed. The post and message composers keep theirs.
 - **Core: x25519-dalek 3.** Moves the classical key-agreement crate to 3.0.0 (one curve25519-dalek in the tree instead of two). Ephemeral X25519 keys are still drawn as 32 bytes from the same RNG, so the deterministic TreeKEM output is unchanged; all haven-p2p tests pass.
 - **iOS and macOS: the same targeted retry.** A relay restore that missed only because every relay was unreachable or parked (and none said "not here") is requested again 65 s later (the doors are parked 25-60 s), up to 3 times per ref.
 - **Android: media whose relays were only unreachable is retried in ~2 minutes, not at the next sweep.** When a relay restore misses because every relay was unreachable (a front door the phone parked for 120 s, an iroh dial that timed out) and none answered "not here", the restore is queued again once the parked door is forgiven (up to 3 times per ref). Found by the 2026-12-18 full guest run: a video stayed "waiting for the sender" for 4 minutes while a surviving relay held it.
@@ -18,12 +30,31 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - Dependencies (core and desktop, both lockfiles together): iroh, iroh-relay, iroh-base, iroh-dns and the noq QUIC crates 1.5.0 to 1.6.0, `rustls` 0.23.49, `rcgen` 0.14.12, `rand` 0.10.5, `tokio-rustls-acme` 0.11.0. iroh 1.7 is held back: its QUIC engine needs `ml-kem` 0.3, and Haven's post-quantum key exchange is still on `ml-kem` 0.2. Third-party notices regenerated. No app, store or version change.
 
 ### Fixed
+<<<<<<< HEAD
 - **iPhone, iPad and Mac: every direct message shows the person it is with.** A DM opened with a contact whose keys this device doesn't hold yet
   (after a reinstall or a lost history, until their Haven answers) read "Direct message" and showed the first contact's photo, so several new
   DMs all looked the same. The name and the picture now come from the DM's own id, which always names its people.
   - A lookup with no person's id matches nobody. It used to answer with the first contact in the list.
   - Such a DM now gets its person as soon as their keys arrive, and is greeted again, so what was written meanwhile reaches them. Until now it
     waited for them to open the same DM, or for the DM to be opened again from the pencil.
+=======
+- **"Frequently used" and the one-tap reactions showed a custom emoji as its code** (`:name#1b87c20b:`) on iPhone, iPad, Mac and desktop. They
+  draw its picture, in a cell the size of every other. One whose picture is not on the device, or that the circle does not have, is left out.
+- **A single picture, video or GIF in a message could show as a story, or vanish behind "Story no longer available"** (iPhone, iPad, Mac,
+  desktop; the first half also on Android). To cope with story replies from before 1.4.5, which carried only the story's picture, a message with
+  one picture was taken for a reply to whatever story the friend had up, and a day later for a reply to a story that had ended. Replies have
+  carried the story's link since August, so only messages from before 2026-09-12 are still matched by time, and none are guessed by shape or age.
+  Pictures hidden this way come back.
+- **iPhone, iPad, Mac: a GIF in a message shows whole**, in its own shape, with its play button on it, instead of cropped to a tall box.
+- **Desktop: text typed as a secret message went out in the open when a GIF from My GIFs was sent with it.** It goes out as a secret. Picking a
+  GIF while a message is being edited no longer sends the edit as a new message.
+- **Android: the activity list named a custom emoji reaction by its code.** It shows `:name:`, as the notification does.
+- **Emoji the device cannot draw showed as boxed question marks** on iPhone, iPad and Mac. The check asked only whether the font had a glyph,
+  and the box is one. It now compares with what the device draws for a code point nothing is assigned to, so newer emoji appear by
+  themselves after a system update. A friend's reaction with one shows a quiet dashed stand-in, on every platform.
+- **The Klipy card's words touched its edges, and a post or comment drew the card twice** (iPhone, iPad, Mac). The card and the GIF that
+  replaces it now share one size, with room for the words whatever the GIF's shape, on every platform.
+>>>>>>> origin/feat/klipy-attach
 - **iPhone, iPad and Mac: photos and videos are never cleared away while posts are missing.** Installing an older App Store version over a
   newer one left a phone with no posts (the old version can't read the sealed history, starts empty and saves over it), and every stored
   photo and video then counted as unused. The weekly cleanup deletes unused media without asking.

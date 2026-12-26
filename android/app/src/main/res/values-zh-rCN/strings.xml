@@ -998,7 +998,7 @@
     <string name="plus_title">Haven Plus</string>
     <!-- Klipy GIFs (docs/KLIPY-GIFS.md, docs/klipy-gifs.json): optional, tap to load -->
     <string name="klipy_consent_title">从 Klipy 加载 GIF？</string>
-    <string name="klipy_consent_body">Klipy 的 GIF 直接从 Klipy 加载，不经过 Haven。Klipy 可以看到你的 IP 地址，以及你搜索和查看了哪些 GIF。Haven 不会记录这些信息。你可以随时在“设置”中关闭。</string>
+    <string name="klipy_consent_body">Klipy 的 GIF 搜索以及其中显示的 GIF 直接从 Klipy 加载，不经过 Haven。Klipy 可以看到你的 IP 地址，以及你搜索和查看了哪些 GIF。你选择的 GIF 会以 GIF 本身发送，因此收到的人不会连接 Klipy。以 Klipy 链接发送的 GIF 会在出现在屏幕上时从 Klipy 加载；如果“设置”中的播放 GIF 不是“自动”，则在你轻点时加载。Haven 不会记录这些信息。你可以随时在“设置”中关闭。</string>
     <string name="klipy_consent_accept">接受并继续</string>
     <string name="klipy_consent_decline">暂不</string>
     <string name="klipy_card_label">来自 Klipy 的 GIF</string>
@@ -1006,7 +1006,7 @@
     <string name="klipy_load_failed">无法加载此 GIF</string>
     <string name="klipy_picker_button">搜索 GIF（Klipy）</string>
     <string name="klipy_settings_toggle">Klipy GIF</string>
-    <string name="klipy_settings_footer">从 Klipy 搜索并加载 GIF。Klipy 能看到你的 IP 地址以及你搜索和查看的内容，Haven 看不到。GIF 只有在你轻点后才会加载。</string>
+    <string name="klipy_settings_footer">在 Klipy 搜索 GIF，并加载以 Klipy 链接发送的 GIF。Klipy 能看到你的 IP 地址以及你搜索和查看的内容，Haven 看不到。你选择的 GIF 会以 GIF 本身发送。播放 GIF 设为“自动”时，链接会在出现在屏幕上时加载，否则在你轻点时加载。</string>
     <string name="klipy_settings_where">要发送 GIF，请在帖子、回复或消息中打开附件菜单，然后选择“搜索 GIF（Klipy）”。</string>
     <string name="plus_feature_content">发送自定义表情和 GIF（付费；如果你之前已用过则仍免费）</string>
     <string name="plus_feature_post_media">每个帖子最多 30 张照片和视频；免费版为 10（付费）</string>

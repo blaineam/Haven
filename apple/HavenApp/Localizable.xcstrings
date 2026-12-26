@@ -51472,55 +51472,55 @@
         }
       }
     },
-    "Klipy GIFs load from Klipy, not through Haven. Klipy can see your IP address and which GIFs you search for and view. Haven keeps no record of this. You can turn this off any time in Settings." : {
+    "Klipy GIF search and the GIFs it shows load from Klipy, not through Haven. Klipy can see your IP address and which GIFs you search for and view. A GIF you pick is sent as the GIF itself, so nobody you send it to contacts Klipy. GIFs that were sent as Klipy links load from Klipy as they come on screen, or when you tap them if Play GIFs in Settings is not on Automatically. Haven keeps no record of this. You can turn this off any time in Settings." : {
       "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Klipy-GIFs werden von Klipy geladen, nicht über Haven. Klipy kann deine IP-Adresse sehen und welche GIFs du suchst und ansiehst. Haven speichert dazu nichts. Du kannst das jederzeit in den Einstellungen ausschalten."
+            "value" : "Die Klipy-GIF-Suche und die GIFs darin werden von Klipy geladen, nicht über Haven. Klipy kann deine IP-Adresse sehen und welche GIFs du suchst und ansiehst. Ein GIF, das du auswählst, wird als das GIF selbst gesendet, sodass niemand, der es bekommt, Klipy kontaktiert. GIFs, die als Klipy-Link gesendet wurden, werden von Klipy geladen, sobald sie auf dem Bildschirm erscheinen, oder wenn du sie antippst, falls „GIFs abspielen“ in den Einstellungen nicht auf „Automatisch“ steht. Haven speichert dazu nichts. Du kannst das jederzeit in den Einstellungen ausschalten."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Los GIF de Klipy se cargan desde Klipy, no a través de Haven. Klipy puede ver tu dirección IP y qué GIF buscas y ves. Haven no guarda ningún registro de esto. Puedes desactivarlo cuando quieras en Ajustes."
+            "value" : "La búsqueda de GIF de Klipy y los GIF que muestra se cargan desde Klipy, no a través de Haven. Klipy puede ver tu dirección IP y qué GIF buscas y ves. El GIF que eliges se envía como el propio GIF, así que nadie que lo reciba contacta con Klipy. Los GIF que se enviaron como enlaces de Klipy se cargan desde Klipy cuando aparecen en pantalla, o cuando los tocas si «Reproducir GIF» no está en Automáticamente en Ajustes. Haven no guarda ningún registro de esto. Puedes desactivarlo cuando quieras en Ajustes."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Les GIF Klipy se chargent depuis Klipy, pas via Haven. Klipy peut voir votre adresse IP et les GIF que vous recherchez et consultez. Haven n’en garde aucune trace. Vous pouvez le désactiver à tout moment dans les Réglages."
+            "value" : "La recherche de GIF Klipy et les GIF qu’elle affiche se chargent depuis Klipy, pas via Haven. Klipy peut voir votre adresse IP et les GIF que vous recherchez et consultez. Le GIF que vous choisissez est envoyé tel quel : les personnes qui le reçoivent ne contactent pas Klipy. Les GIF envoyés sous forme de liens Klipy se chargent depuis Klipy dès qu’ils apparaissent à l’écran, ou quand vous les touchez si « Lire les GIF » n’est pas réglé sur Automatiquement dans les Réglages. Haven n’en garde aucune trace. Vous pouvez le désactiver à tout moment dans les Réglages."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Le GIF di Klipy vengono caricate da Klipy, non tramite Haven. Klipy può vedere il tuo indirizzo IP e quali GIF cerchi e guardi. Haven non conserva alcuna traccia di questo. Puoi disattivarlo in qualsiasi momento nelle Impostazioni."
+            "value" : "La ricerca di GIF di Klipy e le GIF che mostra vengono caricate da Klipy, non tramite Haven. Klipy può vedere il tuo indirizzo IP e quali GIF cerchi e guardi. La GIF che scegli viene inviata come GIF vera e propria, quindi chi la riceve non contatta Klipy. Le GIF inviate come link di Klipy vengono caricate da Klipy quando appaiono sullo schermo, o quando le tocchi se nelle Impostazioni la riproduzione delle GIF non è su Automaticamente. Haven non conserva alcuna traccia di questo. Puoi disattivarlo in qualsiasi momento nelle Impostazioni."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "KlipyのGIFはHavenを経由せず、Klipyから直接読み込まれます。Klipyには、あなたのIPアドレスと、検索したGIFや表示したGIFが見えます。Havenはこれを一切記録しません。この設定は「設定」でいつでもオフにできます。"
+            "value" : "KlipyのGIF検索と、そこに表示されるGIFは、Havenを経由せずKlipyから直接読み込まれます。Klipyには、あなたのIPアドレスと、検索したGIFや表示したGIFが見えます。選んだGIFはGIFそのものとして送られるので、受け取った人がKlipyに接続することはありません。Klipyのリンクとして送られたGIFは、画面に表示されたときにKlipyから読み込まれます（「設定」のGIFの再生が「自動」以外の場合は、タップしたとき）。Havenはこれを一切記録しません。この設定は「設定」でいつでもオフにできます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Klipy GIF는 Haven을 거치지 않고 Klipy에서 직접 불러옵니다. Klipy는 내 IP 주소와 검색하거나 본 GIF를 볼 수 있습니다. Haven은 이를 기록하지 않습니다. 설정에서 언제든 끌 수 있습니다."
+            "value" : "Klipy GIF 검색과 검색에 표시되는 GIF는 Haven을 거치지 않고 Klipy에서 직접 불러옵니다. Klipy는 내 IP 주소와 검색하거나 본 GIF를 볼 수 있습니다. 선택한 GIF는 GIF 파일 자체로 보내지므로 받는 사람은 Klipy에 연결되지 않습니다. Klipy 링크로 보낸 GIF는 화면에 나타날 때 Klipy에서 불러옵니다(설정의 GIF 재생이 ‘자동’이 아니면 탭할 때). Haven은 이를 기록하지 않습니다. 설정에서 언제든 끌 수 있습니다."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Os GIFs do Klipy são carregados do Klipy, não pelo Haven. O Klipy pode ver seu endereço IP e quais GIFs você busca e visualiza. O Haven não guarda nenhum registro disso. Você pode desativar isso quando quiser em Ajustes."
+            "value" : "A busca de GIFs do Klipy e os GIFs que ela mostra são carregados do Klipy, não pelo Haven. O Klipy pode ver seu endereço IP e quais GIFs você busca e visualiza. O GIF que você escolhe é enviado como o próprio GIF, então ninguém que o recebe se conecta ao Klipy. GIFs enviados como links do Klipy são carregados do Klipy quando aparecem na tela, ou quando você toca neles se “Reproduzir GIFs” não estiver em Automaticamente nos Ajustes. O Haven não guarda nenhum registro disso. Você pode desativar isso quando quiser em Ajustes."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Klipy 的 GIF 直接从 Klipy 加载，不经过 Haven。Klipy 可以看到你的 IP 地址，以及你搜索和查看了哪些 GIF。Haven 不会记录这些信息。你可以随时在“设置”中关闭。"
+            "value" : "Klipy 的 GIF 搜索以及其中显示的 GIF 直接从 Klipy 加载，不经过 Haven。Klipy 可以看到你的 IP 地址，以及你搜索和查看了哪些 GIF。你选择的 GIF 会以 GIF 本身发送，因此收到的人不会连接 Klipy。以 Klipy 链接发送的 GIF 会在出现在屏幕上时从 Klipy 加载；如果“设置”中的播放 GIF 不是“自动”，则在你轻点时加载。Haven 不会记录这些信息。你可以随时在“设置”中关闭。"
           }
         }
       }
@@ -51896,55 +51896,55 @@
         }
       }
     },
-    "Search and load GIFs from Klipy. Klipy sees your IP address and what you search for and view; Haven does not. GIFs only load when you tap them." : {
+    "Search Klipy for GIFs, and load GIFs that were sent as Klipy links. Klipy sees your IP address and what you search for and view; Haven does not. A GIF you pick is sent as the GIF itself. Links load as they come on screen when Play GIFs is set to Automatically, and otherwise when you tap them." : {
       "extractionState" : "manual",
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "GIFs von Klipy suchen und laden. Klipy sieht deine IP-Adresse und was du suchst und ansiehst, Haven nicht. GIFs werden erst geladen, wenn du sie antippst."
+            "value" : "GIFs bei Klipy suchen und GIFs laden, die als Klipy-Link gesendet wurden. Klipy sieht deine IP-Adresse und was du suchst und ansiehst, Haven nicht. Ein GIF, das du auswählst, wird als das GIF selbst gesendet. Links werden geladen, sobald sie auf dem Bildschirm erscheinen, wenn „GIFs abspielen“ auf „Automatisch“ steht, sonst erst, wenn du sie antippst."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Busca y carga GIF de Klipy. Klipy ve tu dirección IP y lo que buscas y ves; Haven no. Los GIF solo se cargan cuando los tocas."
+            "value" : "Busca GIF en Klipy y carga los GIF que se enviaron como enlaces de Klipy. Klipy ve tu dirección IP y lo que buscas y ves; Haven no. El GIF que eliges se envía como el propio GIF. Los enlaces se cargan al aparecer en pantalla si «Reproducir GIF» está en Automáticamente; si no, cuando los tocas."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Recherchez et chargez des GIF depuis Klipy. Klipy voit votre adresse IP et ce que vous recherchez et consultez ; pas Haven. Les GIF ne se chargent que lorsque vous les touchez."
+            "value" : "Recherchez des GIF sur Klipy et chargez les GIF envoyés sous forme de liens Klipy. Klipy voit votre adresse IP et ce que vous recherchez et consultez ; pas Haven. Le GIF que vous choisissez est envoyé tel quel. Les liens se chargent dès qu’ils apparaissent à l’écran si « Lire les GIF » est réglé sur Automatiquement, sinon quand vous les touchez."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cerca e carica GIF da Klipy. Klipy vede il tuo indirizzo IP e ciò che cerchi e guardi; Haven no. Le GIF si caricano solo quando le tocchi."
+            "value" : "Cerca GIF su Klipy e carica le GIF inviate come link di Klipy. Klipy vede il tuo indirizzo IP e ciò che cerchi e guardi; Haven no. La GIF che scegli viene inviata come GIF vera e propria. I link si caricano quando appaiono sullo schermo se la riproduzione delle GIF è su Automaticamente, altrimenti quando li tocchi."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "KlipyのGIFを検索して読み込みます。KlipyにはあなたのIPアドレスと検索・表示した内容が見えますが、Havenには見えません。GIFはタップしたときだけ読み込まれます。"
+            "value" : "KlipyでGIFを検索し、Klipyのリンクとして送られたGIFを読み込みます。KlipyにはあなたのIPアドレスと検索・表示した内容が見えますが、Havenには見えません。選んだGIFはGIFそのものとして送られます。リンクは、GIFの再生が「自動」のときは画面に表示されると読み込まれ、それ以外のときはタップすると読み込まれます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Klipy에서 GIF를 검색하고 불러옵니다. Klipy는 내 IP 주소와 검색하거나 본 내용을 볼 수 있지만 Haven은 볼 수 없습니다. GIF는 탭할 때만 불러옵니다."
+            "value" : "Klipy에서 GIF를 검색하고, Klipy 링크로 보낸 GIF를 불러옵니다. Klipy는 내 IP 주소와 검색하거나 본 내용을 볼 수 있지만 Haven은 볼 수 없습니다. 선택한 GIF는 GIF 파일 자체로 보내집니다. 링크는 GIF 재생이 ‘자동’이면 화면에 나타날 때, 아니면 탭할 때 불러옵니다."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Busque e carregue GIFs do Klipy. O Klipy vê seu endereço IP e o que você busca e visualiza; o Haven não. Os GIFs só são carregados quando você toca neles."
+            "value" : "Busque GIFs no Klipy e carregue GIFs enviados como links do Klipy. O Klipy vê seu endereço IP e o que você busca e visualiza; o Haven não. O GIF que você escolhe é enviado como o próprio GIF. Os links são carregados quando aparecem na tela se “Reproduzir GIFs” estiver em Automaticamente; caso contrário, quando você toca neles."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "从 Klipy 搜索并加载 GIF。Klipy 能看到你的 IP 地址以及你搜索和查看的内容，Haven 看不到。GIF 只有在你轻点后才会加载。"
+            "value" : "在 Klipy 搜索 GIF，并加载以 Klipy 链接发送的 GIF。Klipy 能看到你的 IP 地址以及你搜索和查看的内容，Haven 看不到。你选择的 GIF 会以 GIF 本身发送。播放 GIF 设为“自动”时，链接会在出现在屏幕上时加载，否则在你轻点时加载。"
           }
         }
       }

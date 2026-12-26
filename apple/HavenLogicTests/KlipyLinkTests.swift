@@ -65,10 +65,36 @@ final class KlipyLinkTests: XCTestCase {
         let p = try XCTUnwrap(KlipyResponse.parse(Data(json.utf8)))
         XCTAssertTrue(p.hasNext)
         XCTAssertEqual(p.items.map(\.id), ["cat-wave", "fallback"], "an off-allowlist item is dropped")
-        XCTAssertEqual(p.items[0].send, "https://static.klipy.com/ii/a/md.gif#w=498&h=280")
+        XCTAssertEqual(p.items[0].sources.map(\.url.absoluteString), ["https://static.klipy.com/ii/a/md.gif", "https://static.klipy.com/ii/a/md.webp"], "best first")
+        XCTAssertEqual(p.items[0].sources[0].width, 498)
         XCTAssertEqual(p.items[0].thumb.absoluteString, "https://static1.klipy.com/ii/a/xs.gif")
-        XCTAssertEqual(p.items[1].send, "https://static2.klipy.com/b.webp#w=10&h=20", "http gif is refused, the https webp is used")
+        XCTAssertEqual(p.items[1].sources.map(\.url.absoluteString), ["https://static2.klipy.com/b.webp"], "http gif is refused, the https webp is used")
         XCTAssertNil(KlipyResponse.parse(Data("{\"result\":false}".utf8)))
         XCTAssertNil(KlipyResponse.parse(Data("nope".utf8)))
+    }
+
+    /// A pick is attached as the GIF itself: the best size that loads and fits, each asked for once; if none does it is an
+    /// error, never a link.
+    func testAPickIsTheFirstFileThatLoadsAndFits() async throws {
+        let item = KlipyItem(id: "x", title: "", thumb: URL(string: "https://static.klipy.com/t.gif")!,
+                             sources: ["big", "gone", "ok", "later"].compactMap { KlipyLink.parse("https://static.klipy.com/\($0).gif") })
+        var asked: [String] = []
+        func pick(_ fits: Set<String>) async throws -> String {
+            asked = []
+            return try await item.attached(load: { s in
+                asked.append(s.url.lastPathComponent)
+                if s.url.lastPathComponent == "gone.gif" { throw URLError(.fileDoesNotExist) }
+                return Data(s.url.lastPathComponent.utf8)
+            }, attach: { d in
+                let name = String(decoding: d, as: UTF8.self)
+                return fits.contains(name) ? .success("img_" + name) : .failure(.tooLarge)
+            })
+        }
+        let ref = try await pick(["ok.gif", "later.gif"])
+        XCTAssertEqual(ref, "img_ok.gif")
+        XCTAssertEqual(asked, ["big.gif", "gone.gif", "ok.gif"], "the next size only when one does not do, and nothing after it")
+        do { _ = try await pick([]); XCTFail("nothing fits") } catch { XCTAssertEqual(error as? KlipyItem.AttachFailure, .tooLarge) }
+        do { _ = try await item.attached(load: { _ in throw URLError(.timedOut) }, attach: { _ in .success("") }); XCTFail("nothing loads") }
+        catch { XCTAssertEqual(error as? KlipyItem.AttachFailure, .notLoaded) }
     }
 }

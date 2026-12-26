@@ -27,7 +27,11 @@ final class MotionStore: ObservableObject {
     private var bag = Set<AnyCancellable>()
 
     private init() {
-        mode = GifPlayMode(rawValue: UserDefaults.standard.integer(forKey: Self.key)) ?? .automatic
+        var mode = GifPlayMode(rawValue: UserDefaults.standard.integer(forKey: Self.key)) ?? .automatic
+        #if DEBUG
+        if UITestMode.isOn { mode = ProcessInfo.processInfo.environment["HAVEN_MOTION"] == "tap" ? .tapToPlay : .automatic }
+        #endif
+        self.mode = mode
         // Reduce Motion / Low Power / Low Data change while the app runs; republish so views re-read.
         let nc = NotificationCenter.default
         var names: [Notification.Name] = [.NSProcessInfoPowerStateDidChange]

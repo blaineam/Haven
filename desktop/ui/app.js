@@ -1058,6 +1058,9 @@ const DeepLink = {
     const visual = displayMediaRefs(msg.media || []).filter((r) => !isAudioRef(r) && !String(r).startsWith("geo:"));
     if (visual.length !== 1) return null;
     const replyAt = Number(msg.created_at) || 0;
+    // 2026-09-12, a month after 1.4.5: every version since then puts the story's link in the reply and attaches
+    // nothing, so a picture, video or GIF in a later message is never taken for a story.
+    if (replyAt >= 1789171200000) return null;
     const dayMs = 24 * 60 * 60 * 1000;
     const lookingForMine = !msg.is_me;
     const peer = (peerHex || "").toLowerCase();
@@ -2129,13 +2132,7 @@ function buildComposer(onPost, placeholder = t("share_something"), opts = {}) {
         await addAttachment(r.ref, false, false);
       } catch (err) { toast(String(err && err.message || err)); }
     }) },
-    KlipyGif.canSearch() ? { label: t("klipy_picker_button"), icon: "play.rectangle", on: () => KlipyGif.picker(async (text) => {
-      // The GIF is the whole post text; whatever was typed stays in the box for afterwards.
-      const draft = ta.value;
-      ta.value = text;
-      await send();
-      if (draft && !ta.value) { ta.value = draft; autoGrow(); }
-    }) } : null,
+    KlipyGif.canSearch() ? { label: t("klipy_picker_button"), icon: "play.rectangle", on: () => KlipyGif.picker(circleId, (r) => addAttachment(r.ref, false, false)) } : null,
     { label: t("camera"), icon: "camera.fill", on: async () => { const r = await cameraDialog(circleId); if (r) addAttachment(r.ref, r.isVideo, false); } },
     { label: t("voice"), icon: "mic", on: async () => { const r = await recordVoice(circleId); if (r) addAttachment(r, false, true); } },
     // The caption is read WHEN THE PICKER OPENS, not when this menu was built — the user usually
@@ -4224,12 +4221,16 @@ function postCard(it, circleId, reports = []) {
   if (hiddenCount > 0) actions.append(el("span", { class: "react-pill glass" }, el("span", { class: "n" }, "+" + hiddenCount)));
 
   const quick = el("div", { class: "quick" });
-  for (const e of frequentEmoji(3)) quick.append(el("button", { title: t("react_emoji", e), onclick: () => quickReact(circleId, it.id, e, it.reactions) }, e));
+  const quickButtons = () => frequentEmoji(3, circleId).map((e) => el("button", { title: t("react_emoji", plainEmoji(e)), onclick: () => quickReact(circleId, it.id, e, it.reactions) }, reactGlyph(e)));
   const more = el("button", { class: "more", title: t("more_reactions"), "aria-label": t("more_reactions") }, icon("plus.circle"));
   more.addEventListener("click", () => emojiPicker(more, circleId, it.id));
-  quick.append(more);
   const cmtBtn = el("button", { title: t("comments") }, `💬 ${(it.comments || []).length}`);
-  quick.append(cmtBtn);
+  quick.append(...quickButtons(), more, cmtBtn);
+  // One of the most used may be custom, whose picture is known only once the circle's set is.
+  if (EmojiStore.hasCustom() && !EmojiSets.ready(circleId)) EmojiSets.load(circleId).then(() => {
+    quick.replaceChildren(...quickButtons(), more, cmtBtn);
+    return EmojiSets.resolve(quick, circleId);
+  }).catch(() => {});
   actions.append(quick);
 
   const comments = el("div", { class: "comments" });
@@ -4286,8 +4287,9 @@ function postCard(it, circleId, reports = []) {
         drawReplyChips();
       } catch (err) { toast(String(err && err.message || err)); }
     }) },
-    KlipyGif.canSearch() ? { label: t("klipy_picker_button"), icon: "play.rectangle", on: () => KlipyGif.picker(async (text) => {
-      try { await invoke("comment", { circleId, target: it.id, body: text }); } catch (err) { toast(String(err && err.message || err)); }
+    KlipyGif.canSearch() ? { label: t("klipy_picker_button"), icon: "play.rectangle", on: () => KlipyGif.picker(circleId, async (r) => {
+      replyMedia.push({ ref: r.ref, url: await invoke("media_data_url", { circleId, reference: r.ref }).catch(() => null) });
+      drawReplyChips();
     }) } : null,
   ]) }, icon("paperclip"));
   comments.append(replyChips, replyFile, el("div", { class: "reply-row" },
@@ -4484,11 +4486,19 @@ function cappedReactions(reactions, cap) {
 const EmojiStore = {
   KEY: "haven-emoji-freq",
   counts: JSON.parse(personal.getItem("haven-emoji-freq") || "{}"),
+  /** Whether any custom emoji was ever used: only then is a circle's set worth loading for the quick row. */
+  hasCustom() { return Object.keys(this.counts).some((e) => EMOJI_TOKEN_ONLY_RE.test(e)); },
   record(e) { this.counts[e] = (this.counts[e] || 0) + 1; personal.setItem(this.KEY, JSON.stringify(this.counts)); },
 };
 const DEFAULT_EMOJI = ["❤️", "😂", "👍"];
-function frequentEmoji(n) {
-  const ranked = Object.entries(EmojiStore.counts).sort((a, b) => b[1] - a[1]).map(([e]) => e);
+/** Most used first. The counts also hold custom emoji (`:name#ref8:`): one is offered only in a circle whose set has
+ *  its picture (`circleId`; without one, as in a menu of words, never), and nothing that would read as code ever is. */
+function frequentEmoji(n, circleId) {
+  const usable = (e) => {
+    if (EMOJI_TOKEN_ONLY_RE.test(e)) return !!circleId && EmojiSets.known(circleId, e);
+    return !e.startsWith(":") && !e.startsWith("gif:") && EmojiProbe.canShow(e);
+  };
+  const ranked = Object.entries(EmojiStore.counts).sort((a, b) => b[1] - a[1]).map(([e]) => e).filter(usable);
   for (const d of DEFAULT_EMOJI) if (!ranked.includes(d)) ranked.push(d);
   return ranked.slice(0, n);
 }
@@ -4542,7 +4552,7 @@ function richNodes(text) {
 
 /** `<div class=cls>` holding a rich body; "jumbo" when it is only a few emoji. */
 function richBlock(cls, text, extraProps) {
-  // A body that is exactly one Klipy link is a tap-to-load card, never auto-loaded (KlipyGif below).
+  // A body that is exactly one Klipy link is a GIF card (KlipyGif below decides when it loads).
   const klipy = HavenKlipy.parseLink(text);
   if (klipy) {
     const box = el("div", Object.assign({ class: cls + " klipy-block" }, extraProps || {}));
@@ -4562,6 +4572,8 @@ function reactGlyph(emoji) {
   }
   const m = EMOJI_TOKEN_ONLY_RE.exec(e);
   if (m) return el("span", { class: "cemoji-slot chip", "data-emoji-token": e, title: ":" + m[1] + ":" }, ":" + m[1] + ":");
+  // A friend's newer system has an emoji this one cannot draw: a quiet stand-in, never the missing-glyph box.
+  if (!EmojiProbe.canShow(e)) return el("span", { class: "emoji-undrawable", role: "img", "aria-label": e, title: e });
   return e;
 }
 
@@ -4570,7 +4582,7 @@ function plainEmoji(emoji) {
   const e = String(emoji == null ? "" : emoji);
   if (e.startsWith("gif:")) return "GIF";
   const m = EMOJI_TOKEN_ONLY_RE.exec(e);
-  return m ? ":" + m[1] + ":" : e;
+  return m ? ":" + m[1] + ":" : EmojiProbe.canShow(e) ? e : "◌";
 }
 
 /** A suggested emoji name from a file name: lowercase, `[a-z0-9_-]`, at most 32. */
@@ -4727,7 +4739,10 @@ const EmojiSets = {
     const c = this.circles.get(circleId || "default");
     return (c && c.byToken.get(token)) || this.relay.byToken.get(token) || null;
   },
-  /** Every name usable in `circleId` (circle first, then trusted relay packs), for `:` autocomplete. */
+  ready(circleId) { return this.circles.has(circleId || "default"); },
+  /** Whether the reaction `token` has a picture in `circleId`, from what is loaded. */
+  known(circleId, token) { return !!this.lookup(circleId, token); },
+  /** Every name usable in `circleId` (circle first,then trusted relay packs), for `:` autocomplete. */
   names(circleId) {
     const out = [...this.cached(circleId).map((e) => Object.assign({ is_me: e.is_me }, e))];
     for (const e of this.relay.byToken.values()) if (!out.some((o) => o.name === e.name)) out.push(e);
@@ -4776,6 +4791,7 @@ function emojiImage(entry, circleId, kind) {
 
 const Anim = {
   mode: "auto",                  // Settings → Motion (the engine holds the truth: `motion_mode`)
+  known: false,                  // false until the engine has said so: nothing is requested from Klipy on a guess
   items: new Set(),
   peakLarge: 0,
   io: null,
@@ -4912,14 +4928,17 @@ const Anim = {
   /** Change Settings → Motion. `persist` is false when the engine told us (the QA driver, another view). */
   setMode(mode, persist) {
     this.mode = mode === "tap" || mode === "never" ? mode : "auto";
+    this.known = true;
     this.peakLarge = 0;
     for (const it of this.items) { it.playedThisVisit = false; if (it.state === "play") this.rest(it); }
+    KlipyGif.wake();
     if (persist !== false) invoke("set_motion_mode", { mode: this.mode }).catch(() => {});
     this.evaluate();
   },
   async syncMode() {
     const m = await invoke("motion_mode").catch(() => null);
     if (m && m !== this.mode) this.setMode(m, false);
+    else if (!this.known) { this.known = true; KlipyGif.wake(); }
   },
   stats() {
     let playing = 0, resting = 0;
@@ -4937,10 +4956,11 @@ const Anim = {
 };
 document.addEventListener("visibilitychange", () => Anim.evaluate());
 
-// ---- Klipy GIFs: tap to load, mutual opt-in (docs/KLIPY-GIFS.md) ----------------------------------------
+// ---- Klipy GIFs: mutual opt-in (docs/KLIPY-GIFS.md) -----------------------------------------------------
 // Link rules, API URLs and response parsing live in klipy.js (`HavenKlipy`); this section is the UI.
 // A message whose whole text is one valid Klipy link renders as a placeholder card. Nothing is
-// requested from Klipy until the person taps it, every time, and only after a one-time consent.
+// requested from Klipy before a one-time consent. After it a card loads as it comes on screen when
+// Settings ▸ Motion plays GIFs automatically, and otherwise when it is tapped.
 // The consent / on-off switch is device-local (`personal`: never synced, never exported, never sent
 // to a relay). No customer id, no locale, no share-trigger call, no cache: the <img> just points at
 // the link, and the search is a plain client-side fetch from the webview (CSP: connect-src allows
@@ -4959,6 +4979,24 @@ const KlipyGif = {
   set(on) {
     personal.setItem(this.KEY, on ? "on" : "off");
     if (!on) for (const box of [...this.live]) { this.live.delete(box); if (box._klipy) this.placeholder(box, box._klipy); }
+    this.wake();
+  },
+  /** Cards load by themselves: accepted, and GIFs play automatically (Reduce Motion / Data Saver say no). */
+  automatic() { return this.enabled() && Anim.known && Anim.effective() === "auto"; },
+  /** A setting changed: the cards already in the conversation follow it, loading if they are on screen. */
+  wake() { for (const box of document.querySelectorAll(".klipy-block")) if (box._klipy && !this.live.has(box)) this.placeholder(box, box._klipy); },
+  io: null,
+  /** Load `box` once it is on screen. */
+  arm(box) {
+    if (typeof IntersectionObserver === "undefined") { this.play(box, box._klipy); return; }
+    this.io = this.io || new IntersectionObserver((entries) => {
+      for (const e of entries) {
+        if (!e.isIntersecting) continue;
+        this.io.unobserve(e.target);
+        if (this.automatic() && !this.live.has(e.target)) this.play(e.target, e.target._klipy);
+      }
+    });
+    this.io.unobserve(box); this.io.observe(box);
   },
   /** Resolves true when loading from Klipy is allowed: already accepted, or accepted just now. */
   consent() {
@@ -4975,21 +5013,23 @@ const KlipyGif = {
       modal(node, { onClose: () => finish(false) });
     });
   },
-  /** The card a received link renders as. Loads nothing. */
+  /** The card a link renders as until its GIF is there: on its own when that is automatic, else after a tap. */
   placeholder(box, link) {
     this.live.delete(box);
     box._klipy = link;
-    box.replaceChildren(el("button", { class: "klipy-card", type: "button", style: "aspect-ratio:" + HavenKlipy.aspect(link),
-      "aria-label": t("klipy_card_label") + " — " + t("klipy_card_tap"), onclick: () => this.tap(box, link) },
+    const auto = this.automatic();
+    // A banner is too low for the icon and the words.
+    box.replaceChildren(el("button", { class: "klipy-card" + (link.w > 2.4 * link.h ? " wide" : ""), type: "button", style: "--ar:" + HavenKlipy.aspect(link),
+      "aria-label": t("klipy_card_label") + (auto ? "" : " — " + t("klipy_card_tap")), onclick: () => this.tap(box, link) },
+      icon("play.rectangle"),
       el("span", { class: "klipy-label" }, t("klipy_card_label")),
-      el("span", { class: "klipy-tap" }, t("klipy_card_tap"))));
+      auto ? null : el("span", { class: "klipy-tap" }, t("klipy_card_tap"))));
+    if (auto) this.arm(box);
   },
   async tap(box, link) {
     if (!(await this.consent())) return;
     this.play(box, link);
   },
-  /** Klipy's mark on shared content (docs.klipy.com/attribution). */
-  mark() { return el("span", { class: "klipy-mark", "aria-hidden": "true" }, HavenKlipy.LITERALS.watermark); },
   /** Load the GIF from Klipy. Finite play like every other GIF here (Settings ▸ Motion): it moves for a
    *  few seconds, then rests on the frame it reached (drawn to a canvas: a cross-origin image can be
    *  shown but not read, which is all this needs); tap it to play again. "Never" shows one still. */
@@ -4997,7 +5037,7 @@ const KlipyGif = {
     const src = HavenKlipy.imageSrc(link.src);       // re-check at the last moment before any request
     if (!src) return;
     const mode = Anim.effective();
-    const img = el("img", { class: "klipy-img", alt: "GIF", decoding: "async", referrerpolicy: "no-referrer", style: "aspect-ratio:" + HavenKlipy.aspect(link) });
+    const img = el("img", { class: "klipy-img", alt: "GIF", decoding: "async", referrerpolicy: "no-referrer", style: "--ar:" + HavenKlipy.aspect(link) });
     let timer = 0;
     const rest = () => {
       clearTimeout(timer);
@@ -5010,36 +5050,58 @@ const KlipyGif = {
       if (!still) return;                              // cannot freeze: leave it as the browser plays it
       still.className = "klipy-img still";
       still.setAttribute("role", "img"); still.setAttribute("aria-label", "GIF");
-      still.style.aspectRatio = HavenKlipy.aspect(link);
+      still.style.setProperty("--ar", HavenKlipy.aspect(link));
       if (mode !== "never") still.addEventListener("click", () => this.play(box, link));
-      box.replaceChildren(still, this.mark());
+      box.replaceChildren(still);
     };
     img.addEventListener("load", () => { if (mode === "never") rest(); else timer = setTimeout(rest, animRunMs(0)); });
     img.addEventListener("error", () => {
       clearTimeout(timer);
       this.live.delete(box);
-      box.replaceChildren(el("button", { class: "klipy-card failed", type: "button", style: "aspect-ratio:" + HavenKlipy.aspect(link), onclick: () => this.tap(box, link) },
+      box.replaceChildren(el("button", { class: "klipy-card failed", type: "button", style: "--ar:" + HavenKlipy.aspect(link), onclick: () => this.tap(box, link) },
         el("span", { class: "klipy-label" }, t("klipy_load_failed")),
         el("span", { class: "klipy-tap" }, t("retry"))));
     });
     box._klipy = link;
     this.live.add(box);
-    box.replaceChildren(img, this.mark());
+    box.replaceChildren(img);
     img.src = src;
   },
-  /** The search panel. `onPick(text)` gets the whole message text (link + #w=&h=). */
-  async picker(onPick) {
+  /** The picked GIF as an attachment of `circleId`: the first of its files that loads and fits, best size first.
+   *  Throws when none does; it is never sent as a link instead. */
+  async attach(circleId, sources) {
+    let failure = null;
+    for (const url of sources) {
+      try {
+        const dataBase64 = await invoke("klipy_gif", { url });
+        return await invoke("stage_gif", { circleId, dataBase64 });
+      } catch (err) { failure = err; }
+    }
+    throw failure || new Error();
+  },
+  /** The search panel. `onPick(staged)` gets the picked GIF, already stored like one from My GIFs. */
+  async picker(circleId, onPick) {
     if (!this.canSearch() || !(await this.consent())) return;
     const key = this.appKeyValue;
     if (!gifSendAllowed()) { plusGate(t("plus_gate_gif")); return; }
-    const input = el("input", { type: "search", class: "klipy-search", placeholder: HavenKlipy.LITERALS.searchPlaceholder, "aria-label": HavenKlipy.LITERALS.searchPlaceholder, autocomplete: "off", spellcheck: "false", maxlength: "200" });
+    const input = el("input", { type: "search", class: "klipy-search search-pill glass", placeholder: HavenKlipy.LITERALS.searchPlaceholder, "aria-label": HavenKlipy.LITERALS.searchPlaceholder, autocomplete: "off", spellcheck: "false", maxlength: "200" });
     const grid = el("div", { class: "klipy-grid" });
     const status = el("div", { class: "muted small", style: "text-align:center" });
-    let q = "", page = 0, seq = 0, timer = 0, hasNext = false, busy = false;
+    let q = "", page = 0, seq = 0, timer = 0, hasNext = false, busy = false, picking = false;
     const close = () => $("#modal-root").replaceChildren();
     const cell = (it) => {
       const img = el("img", { class: "klipy-cell-img", alt: "GIF", loading: "lazy", referrerpolicy: "no-referrer", src: it.preview });
-      return el("button", { class: "klipy-cell", type: "button", title: "GIF", "aria-label": "GIF", onclick: () => { close(); onPick(it.text); } }, img);
+      const b = el("button", { class: "klipy-cell", type: "button", title: "GIF", "aria-label": "GIF", onclick: async () => {
+        if (picking) return;
+        picking = true; b.classList.add("busy"); status.textContent = "…";
+        let staged = null;
+        try { staged = await this.attach(circleId, it.sources); } catch (_) {}
+        picking = false; b.classList.remove("busy");
+        if (!grid.isConnected) return;                 // the panel was closed meanwhile: picked nothing
+        if (!staged) { status.textContent = t("klipy_load_failed"); return; }
+        close(); onPick(staged);
+      } }, img);
+      return b;
     };
     const run = async (fresh) => {
       const mine = ++seq;
@@ -5281,6 +5343,10 @@ const EmojiProbe = {
     } catch (_) { ok = true; }
     this.cache.set(s, ok); return ok;
   },
+  /** Whether an emoji that did not come from the catalog (a friend's reaction, one used on another system) can be
+   *  shown. Only scalars from the blocks still being filled are probed, one by one: everything older is drawn
+   *  everywhere, and a sequence of known ones never shows the box (at worst it is drawn as its parts). */
+  canShow(s) { return (s.match(/[\u{1FA70}-\u{1FAFF}\u{1F6D5}-\u{1F6DF}\u{1F900}-\u{1F9FF}]/gu) || []).every((c) => this.canDraw(c)); },
 };
 const IS_WINDOWS = /Windows/i.test(navigator.userAgent || "");
 let emojiCatalogPromise = null;
@@ -5305,7 +5371,7 @@ function emojiPicker(anchor, circleId, target, opts) {
   const pick = async (c) => { if (opts && opts.onPick) { closeMenu(); opts.onPick(c); } else await react(c); };
   let tab = (opts && opts.tab) || "emoji";
   const body = el("div", { class: "emoji-body" });
-  const search = el("input", { type: "search", class: "emoji-search", placeholder: t("search"), "aria-label": t("search") });
+  const search = el("input", { type: "search", class: "emoji-search search-pill glass", placeholder: t("search"), "aria-label": t("search") });
   const tabBar = el("div", { class: "emoji-tabs", role: "tablist" });
   const grid = el("div", { class: "menu glass emoji-picker" }, tabBar, search, body);
   root.replaceChildren(el("div", { class: "menu-backdrop", onclick: closeMenu }), grid);
@@ -5319,11 +5385,12 @@ function emojiPicker(anchor, circleId, target, opts) {
 
   // -- Emoji tab
   const glyphCell = (it) => {
-    const b = el("button", { class: "emoji-cell", title: it.label || it.glyph, "aria-label": it.label || it.glyph, onclick: () => pick(it.glyph) }, it.glyph);
+    const name = it.label || plainEmoji(it.glyph);
+    const b = el("button", { class: "emoji-cell" + (EMOJI_TOKEN_ONLY_RE.test(it.glyph) ? " custom" : ""), title: name, "aria-label": name, onclick: () => pick(it.glyph) }, reactGlyph(it.glyph));
     if (it.variants && it.variants.length) {
       b.addEventListener("contextmenu", (ev) => {
         ev.preventDefault();
-        b.after(el("div", { class: "emoji-variants glass" }, ...it.variants.map((v) => el("button", { class: "emoji-cell", onclick: () => pick(v) }, v))));
+        b.after(el("div", { class: "emoji-variants glass" }, ...it.variants.filter((v) => EmojiProbe.canDraw(v)).map((v) => el("button", { class: "emoji-cell", onclick: () => pick(v) }, v))));
       });
     }
     return b;
@@ -5336,13 +5403,14 @@ function emojiPicker(anchor, circleId, target, opts) {
       body.replaceChildren(...(hits.length ? section(t("search"), hits.map(glyphCell)) : [el("div", { class: "menu-head" }, "—")]));
       return;
     }
-    const quick = frequentEmoji(16).map((glyph) => ({ glyph, label: "", variants: [] }));
+    const quick = frequentEmoji(16, circleId).map((glyph) => ({ glyph, label: "", variants: [] }));
     const { open, locked } = splitEmojiGroups(groups);
     const paywall = locked.length ? [el("div", { class: "menu-head" }, t("plus_title")),
       el("div", { class: "muted small", style: "padding:2px 4px" }, t("plus_emoji_locked")),
       el("button", { class: "btn small ghost", onclick: () => { closeMenu(); plusSheet(); } }, t("plus_see")),
       plusSupportNote()] : [];
     body.replaceChildren(...section(t("more_reactions"), quick.map(glyphCell)), ...open.flatMap(([name, items]) => section(name, items.map(glyphCell))), ...paywall);
+    EmojiSets.resolve(body, circleId);
   };
 
   // -- Custom tab
@@ -5429,6 +5497,8 @@ function emojiPicker(anchor, circleId, target, opts) {
   for (const b of tabBar.children) b.classList.toggle("on", b.dataset.tab === tab);
   place();
   if (tab !== "emoji") draw(); else loadEmojiCatalog().then((g) => { if (tab === "emoji") { drawEmoji(g); place(); } }).catch(() => {});
+  // The most-used row may hold custom emoji, whose pictures are known only once the circle's set is.
+  if (EmojiStore.hasCustom() && !EmojiSets.ready(circleId)) EmojiSets.load(circleId).then(() => { if (tab === "emoji") draw(); }).catch(() => {});
   search.focus();
 }
 
@@ -6616,14 +6686,6 @@ function storyReplyCard(circleId, postId) {
   return card;
 }
 
-function storyNoLongerAvailableCard() {
-  return el("div", {
-    style: "width:128px;aspect-ratio:9/16;border-radius:14px;background:var(--card);display:flex;align-items:center;justify-content:center;padding:10px;text-align:center;font-size:12px;line-height:1.3;color:var(--muted,#888);border:1px solid color-mix(in srgb, var(--text) 10%, transparent)",
-  }, el("div", {},
-    el("div", { style: "font-size:18px;margin-bottom:6px" }, "⏱"),
-    t("story_no_longer_available")));
-}
-
 // ---- Messages --------------------------------------------------------------------------
 async function renderMessages() {
   const root = $("#view-messages");
@@ -6812,8 +6874,6 @@ async function renderThread(root, dm) {
     if (storyHit && storyHit.raw) {
       bodyText = bodyText.replace(storyHit.raw, "").replace(/[ \t]{2,}/g, " ").replace(/\n{3,}/g, "\n\n").trim();
     }
-    const storyVisualOnly = !storyHit && mediaEls.length === 1
-      && displayMediaRefs(m.media || []).filter((r) => !isAudioRef(r) && !String(r).startsWith("geo:")).length === 1;
 
     // An unsent message is a TOMBSTONE, not a hidden row — macOS renders "Message unsent" in
     // italic on the secondary surface, so the thread still reads as a conversation.
@@ -6828,21 +6888,6 @@ async function renderThread(root, dm) {
     if (isGroup && !m.is_me && !m.unsent) col.append(el("div", { class: "chat-sender" }, m.author_name || t("someone")));
     if (storyHit) {
       col.append(storyReplyCard(storyHit.circleId, storyHit.postId));
-    } else if (storyVisualOnly && isPastStoryWindow(m.created_at)) {
-      // Legacy story reply whose event is gone — never keep the resealed media forever.
-      col.append(storyNoLongerAvailableCard());
-    } else if (storyVisualOnly) {
-      // Young unmatched attach: tall crop until the story window passes.
-      const wrap = el("div", { class: "bubble-media story-tall" });
-      mediaEls.forEach((n) => {
-        n.style.maxWidth = "128px";
-        n.style.width = "128px";
-        n.style.aspectRatio = "9/16";
-        n.style.objectFit = "cover";
-        n.style.borderRadius = "14px";
-        wrap.append(n);
-      });
-      col.append(wrap);
     } else if (mediaEls.length && !isSecret(m.body)) {
       col.append(el("div", { class: "bubble-media" }, ...mediaEls));
     }
@@ -6975,6 +7020,12 @@ async function renderThread(root, dm) {
     input.value = ""; autoGrow();
   };
   input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendText(); } });
+  // A picked GIF goes out at once, with what was typed (as a secret when that is on); an edit in progress is left alone.
+  const sendGif = async (ref) => {
+    const typed = editingId ? "" : input.value.trim();
+    await invoke("send_dm", { circleId: dm.id, body: typed && secretOn ? SECRET_MARKER + typed : typed, media: [ref], music: null, retentionSecs: dmRetentionSecs });
+    if (!editingId) { input.value = ""; autoGrow(); }
+  };
 
   const setSecret = (on) => {
     secretOn = on;
@@ -6987,12 +7038,13 @@ async function renderThread(root, dm) {
     { label: t("gif_my_gifs"), icon: "play.rectangle", on: () => myGifsPopup(plus, async (u8) => {
       try {
         const r = await invoke("stage_gif", { circleId: dm.id, dataBase64: bytesToB64(u8) });
-        await invoke("send_dm", { circleId: dm.id, body: input.value.trim(), media: [r.ref], music: null, retentionSecs: dmRetentionSecs });
-        input.value = ""; autoGrow();
+        await sendGif(r.ref);
       } catch (err) { toast(String(err && err.message || err)); }
     }) },
-    KlipyGif.canSearch() ? { label: t("klipy_picker_button"), icon: "play.rectangle", on: () => KlipyGif.picker(async (text) => {
-      try { await invoke("send_dm", { circleId: dm.id, body: text, media: [], music: null, retentionSecs: dmRetentionSecs }); } catch (err) { toast(String(err && err.message || err)); }
+    KlipyGif.canSearch() ? { label: t("klipy_picker_button"), icon: "play.rectangle", on: () => KlipyGif.picker(dm.id, async (r) => {
+      try {
+        await sendGif(r.ref);
+      } catch (err) { toast(String(err && err.message || err)); }
     }) } : null,
     { label: t("voice_message_menu"), icon: "mic", on: async () => { const r = await recordVoice(dm.id); if (r) await invoke("send_dm", { circleId: dm.id, body: "", media: [r], music: null, retentionSecs: dmRetentionSecs }); } },
     // Attaches to the NEXT send rather than firing immediately — a song usually accompanies a
@@ -8297,7 +8349,7 @@ async function privacyMediaSheet() {
       if (key === "send_original") body.sendOriginal = chk.checked;
       try {
         await invoke("set_privacy_prefs", body);
-        if (key === "super_data_saver") state.superDataSaver = chk.checked;
+        if (key === "super_data_saver") { state.superDataSaver = chk.checked; KlipyGif.wake(); }
         toast(t("saved"));
       } catch (e) { toast("" + e); chk.checked = !chk.checked; }
     };
@@ -10517,7 +10569,7 @@ function plusSheet() {
     status.replaceChildren(...rows);
   };
   draw();
-  const input = el("input", { type: "text", class: "emoji-search", placeholder: t("plus_key_ph"), "aria-label": t("plus_key_label"), autocomplete: "off", spellcheck: "false" });
+  const input = el("input", { type: "text", placeholder: t("plus_key_ph"), "aria-label": t("plus_key_label"), autocomplete: "off", spellcheck: "false" });
   const apply = el("button", { class: "btn small", onclick: async () => {
     const key = input.value.trim();
     if (!key) return;

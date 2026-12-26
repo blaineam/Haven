@@ -422,3 +422,31 @@ test('a reply with an attached picture goes out through comment_media', async ()
   assert.equal(c.args.body, 'look');
   assert.equal(c.args.media.length, 1);
 });
+
+test('most used: a custom emoji is its picture, in a cell like the others; without a picture in this circle it is left out; never its code', async () => {
+  const CHARM = ':charm#1b87c20b:', GONE = ':gone#00000000:';
+  const counts = JSON.stringify({ [CHARM]: 9, [GONE]: 8, '🎉': 7, 'gif:abc': 6, ':half': 5 });
+  const { app } = await boot({
+    local: { 'haven-emoji-freq': counts },
+    state: { feeds: { default: [post({ id: 'p1', body: 'hi' })] } },
+    be: { circle_emoji: [{ name: 'charm', token: CHARM, content_ref: 'cc11', is_me: true }] },
+  });
+  assert.deepEqual(J(app.ev('frequentEmoji(4, "default")')), [CHARM, '🎉', '❤️', '😂']);
+  assert.deepEqual(J(app.ev('frequentEmoji(4)')), ['🎉', '❤️', '😂', '👍'], 'a menu of words offers none');
+  assert.ok(app.q('.quick [data-emoji-name="charm"]'), 'the one-tap row draws it');
+  assert.doesNotMatch(app.q('.quick').textContent, /#/);
+  app.ev('emojiPicker(document.body, "default", "p1")');
+  await app.settle();
+  const cell = app.q('#menu-root .emoji-cell.custom');
+  assert.ok(cell && cell.querySelector('[data-emoji-name="charm"]'), 'and so does the sheet');
+  assert.doesNotMatch(app.q('#menu-root').textContent, /1b87c20b|00000000/);
+});
+
+test('an emoji this device cannot draw is never offered as most used, and a friend\'s reaction with one gets a quiet stand-in', async () => {
+  const { app } = await boot({ local: { 'haven-emoji-freq': JSON.stringify({ '🫫': 9, '🎉': 7 }) } });
+  app.ev('EmojiProbe.canDraw = (s) => s !== "🫫"');
+  assert.deepEqual(J(app.ev('frequentEmoji(2)')), ['🎉', '❤️']);
+  assert.equal(app.ev('reactGlyph("🫫").className'), 'emoji-undrawable');
+  assert.equal(app.ev('reactGlyph("🫫").getAttribute("aria-label")'), '🫫');
+  assert.equal(app.ev('reactGlyph("🎉")'), '🎉');
+});

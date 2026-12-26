@@ -669,6 +669,9 @@ final class SelfSyncCoordinator {
         // (same digest as last fetch) skips the open+merge crypto.
         let prefix = "haven/" + selfSyncSlotPrefix(accountNodeHex: accountHex)
         let ownKey = "haven/" + selfSyncSlotKey(accountNodeHex: accountHex, deviceNodeHex: SelfSyncDevice.hex)
+        // While a lost history is reloaded: what each other device lists, before the merge drops it.
+        let reviving = LostHistory.isPending
+        var listedElsewhere: [(id: String, value: Data)] = []
         for t in transports {
             let tid = transportId(t)
             let keys: [String]
@@ -682,14 +685,21 @@ final class SelfSyncCoordinator {
             for key in keys where key != ownKey {
                 guard let blob = await tFetch(t, key) else { continue }
                 let digest = SHA256.hash(data: blob).map { String(format: "%02x", $0) }.joined()
-                if !force, peerSlotDigest["\(tid)|\(key)"] == digest { continue }   // byte-identical since last merge
+                if !force, !reviving, peerSlotDigest["\(tid)|\(key)"] == digest { continue }   // byte-identical since last merge
                 if let peer = openState(blob) {
+                    if reviving {
+                        for e in peer.entries() where e.key.hasPrefix("circle:") {
+                            listedElsewhere.append((String(e.key.dropFirst("circle:".count)), e.value))
+                        }
+                    }
                     base.merge(other: peer)
                     peerSlotDigest["\(tid)|\(key)"] = digest
                     if peerSlotDigest.count > 200 { peerSlotDigest.removeAll() }   // bound (tiny anyway)
                 }
             }
         }
+
+        if reviving { revive(listedElsewhere, into: base, now: now, device: device) }
 
         let changed = base.toBytes() != preMerge
 
@@ -756,6 +766,39 @@ final class SelfSyncCoordinator {
                 _ = try? base.remove(key: e.key, ts: now, device: device)
             }
         }
+    }
+
+    /// Say again what the other devices list and this device wrongly published as removed (`SelfSyncRevival`).
+    /// Never a circle or DM that was deleted, nor anyone who was taken out of it.
+    private func revive(_ listed: [(id: String, value: Data)], into base: AccountStateHandle, now: UInt64, device: Data) {
+        func ms(_ key: String) -> UInt64 {
+            guard let v = base.get(key: key), v.count == 8 else { return 0 }
+            return v.withUnsafeBytes { $0.loadUnaligned(as: UInt64.self).littleEndian }
+        }
+        func contactRemoved(_ hex: String) -> Bool {
+            ContactsStore.shared.isContactRemoved(hex)
+                || (ms("contact-removed:\(hex)") > 0 && ms("contact-removed:\(hex)") >= ms("contact-readd:\(hex)"))
+        }
+        func decoded(_ v: Data) -> SelfSyncRevival.Circle? {
+            decodeCircleSync(bytes: v).map { .init(name: $0.name, bundles: $0.memberBundles, relays: $0.relays, creator: $0.creator) }
+        }
+        var revived = 0
+        for (id, group) in Dictionary(grouping: listed, by: \.id) {
+            let deleted = ms("circle-deleted:\(id)")
+            if CircleDeletionStore.isDeleted(id) || (deleted > 0 && deleted >= ms("circle-recreated:\(id)")) { continue }
+            if SelfSyncRevival.namesRemovedContact(id, contactRemoved) { continue }
+            let record = SelfSyncRevival.merged(mine: base.get(key: "circle:\(id)").flatMap(decoded),
+                                                theirs: group.compactMap { decoded($0.value) }) { member in
+                let hex = member.havenHexString
+                let removed = ms("circle-removed:\(id)|\(hex)")
+                return contactRemoved(hex) || ConnectionsStore.shared.isRemovedFromCircle(hex, circleId: id)
+                    || (removed > 0 && removed >= ms("circle-readd:\(id)|\(hex)"))
+            }
+            guard let r = record else { continue }
+            let value = encodeCircleSync(name: r.name, memberBundles: r.bundles, relays: r.relays, creator: r.creator)
+            if (try? base.set(key: "circle:\(id)", value: value, ts: now, device: device)) != nil { revived += 1 }
+        }
+        if revived > 0 { HavenLog.sync("lost history: \(revived) circle(s) and DM(s) listed again from the account's other devices") }
     }
 
     private func foldLocal(into base: AccountStateHandle, reads: EngineReads?) {

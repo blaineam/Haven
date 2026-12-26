@@ -950,6 +950,8 @@ final class AccountStore: ObservableObject {
         FeedStore.shared.reconfigure(seed: fresh.secretSeed())
         FeedStore.shared.discardRetiredEngineWrites()
         HistoryHandoff.shared.reset()
+        LostHistory.forget()
+        MediaSweepGuard.forget()   // no media left to protect
         FeedStore.deleteAllShelvedState()   // every identity's shelved feed, incl. the one just shelved
         ProfileStore.shared.onboarded = false   // ← drops the user back on the welcome screen, fresh-install style
     }

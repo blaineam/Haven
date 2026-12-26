@@ -79,6 +79,11 @@ final class StateAtRest: @unchecked Sendable {
     /// Applied to every file written (backup exclusion etc.). Default: nothing.
     var afterWrite: (URL) -> Void = { _ in }
 
+    /// Applied to the spare after every save (it never rides a backup beside the live file). Default: nothing.
+    var afterSpare: (URL) -> Void = { _ in }
+    /// The last `load` was answered by the spare: what happened after that save is not in it.
+    private(set) var lastLoadUsedSpare = false
+
     private let lock = NSLock()
     private var verified: Set<String> = []   // destinations whose sealed write was read back this process
 
@@ -104,8 +109,23 @@ final class StateAtRest: @unchecked Sendable {
         name == "haven-scheduled.json" || name == "haven-held-posts.json" || name == "haven-activity.json"
     }
 
-    /// Files moved aside because they could not be opened (kept for recovery; a factory reset removes them).
-    static func isSetAsideFileName(_ name: String) -> Bool { name.hasPrefix("haven-feed.unreadable-") }
+    /// Files moved aside because they could not be used (kept for recovery; a factory reset removes them).
+    /// `unreadable-`: the history they held is missing from this device. `superseded-`: the spare copy took
+    /// their place, so nothing is.
+    static func isSetAsideFileName(_ name: String) -> Bool {
+        name.hasPrefix("haven-feed.unreadable-") || name.hasPrefix("haven-feed.superseded-")
+    }
+
+    /// The spare: a second directory entry for the sealed bytes last saved to the live file, under a name no
+    /// older version knows. 2.3.0 and earlier can't read a sealed `haven-feed.json`: installed over a newer
+    /// version they start empty and save their empty state over it. The spare is what survives that.
+    /// It is a clone, so it costs no second write and (while it matches the live file) no space.
+    static let spareFileName = "haven-state.spare"
+    static func spareURL(in dir: URL) -> URL { dir.appendingPathComponent(spareFileName) }
+    /// Is this one of the temp files a save writes before the rename? One is left when the app dies in between.
+    static func isInterruptedSaveName(_ name: String) -> Bool {
+        name.hasPrefix(".haven-feed.") && name.contains(".sealing-") || name.hasPrefix(".\(spareFileName)-")
+    }
 
     /// Only the live engine state carries a generation (the shelves and side files are written in
     /// other orders, so a single counter would call their older copies "rolled back").
@@ -118,7 +138,15 @@ final class StateAtRest: @unchecked Sendable {
 
     func load(_ url: URL) -> StateLoad {
         let fm = FileManager.default
-        guard fm.fileExists(atPath: url.path) else { return .absent }
+        lastLoadUsedSpare = false
+        guard fm.fileExists(atPath: url.path) else {
+            // Gone, but this device saved one: only the spare can say so. (A switch of identity and a factory
+            // reset remove the spare with the file.)
+            guard usesGenerations(url), let g = generations, case .found(let once, let n) = g.read(),
+                  let plain = openSpare(beside: url, record: (once, n)) else { return .absent }
+            lastLoadUsedSpare = true
+            return .plaintext(plain, wasSealed: true)
+        }
         // A file that exists but won't read is protected data on a locked device (or an I/O error):
         // booting on "no state" would let the next export overwrite it.
         guard let raw = try? Data(contentsOf: url) else { return .unavailable }
@@ -134,21 +162,20 @@ final class StateAtRest: @unchecked Sendable {
         guard sealer.isSealed(raw) else {
             if gen, let check = sealer.check, check(false, -1, record.generation, record.once) != 1 {
                 // Plaintext where this device sealed before: a downgrade, never imported. Kept aside (never
-                // deleted) so the app starts fresh from the account seed and relays instead of not booting.
-                return setAside(url).map { .setAside(movedTo: $0) } ?? .unavailable
+                // deleted), and the last sealed save is used instead if its spare is still here. Without one
+                // the app starts fresh from the account seed and relays instead of not booting.
+                return replaceWithSpare(url, record: record)
             }
             return .plaintext(raw, wasSealed: false)
         }
         switch keys.read() {
         case .found(let key):
             if gen, let openGen = sealer.openGen, let check = sealer.check {
-                guard let opened = openGen(key, raw) else {
-                    return setAside(url).map { .setAside(movedTo: $0) } ?? .unavailable
-                }
+                guard let opened = openGen(key, raw) else { return replaceWithSpare(url, record: record) }
                 if check(true, Int64(clamping: opened.generation), record.generation, record.once) != 0 {
                     // Older than what this device last wrote (a restore brought an old file next to a newer
                     // record): never imported. Kept aside, and the app re-syncs instead of being stuck.
-                    return setAside(url).map { .setAside(movedTo: $0) } ?? .unavailable
+                    return replaceWithSpare(url, record: record)
                 }
                 return .plaintext(opened.plaintext, wasSealed: true)
             }
@@ -159,6 +186,71 @@ final class StateAtRest: @unchecked Sendable {
         case .unavailable:
             return .unavailable
         }
+    }
+
+    /// The live file can't be used: move it aside, and answer with the spare if that passes the same rules
+    /// as the live file (opens with our key, not older than what this device last recorded).
+    private func replaceWithSpare(_ url: URL, record: (once: Bool, generation: UInt64)) -> StateLoad {
+        let spare = openSpare(beside: url, record: record)
+        guard let moved = setAside(url, superseded: spare != nil) else { return .unavailable }
+        guard let spare else { return .setAside(movedTo: moved) }
+        lastLoadUsedSpare = true
+        return .plaintext(spare, wasSealed: true)
+    }
+
+    private func openSpare(beside url: URL, record: (once: Bool, generation: UInt64)) -> Data? {
+        guard usesGenerations(url), let openGen = sealer.openGen, let check = sealer.check,
+              let raw = try? Data(contentsOf: Self.spareURL(in: url.deletingLastPathComponent())), sealer.isSealed(raw),
+              case .found(let key) = keys.read(), let o = openGen(key, raw),
+              check(true, Int64(clamping: o.generation), record.generation, record.once) == 0 else { return nil }
+        return o.plaintext
+    }
+
+    /// Point the spare at what was just saved. Best effort: a volume that can't clone keeps no spare.
+    private func refreshSpare(from url: URL) {
+        let dir = url.deletingLastPathComponent()
+        let tmp = dir.appendingPathComponent(".\(Self.spareFileName)-\(UUID().uuidString)")
+        guard clonefile(url.path, tmp.path, 0) == 0 else { return }
+        let spare = Self.spareURL(in: dir)
+        guard rename(tmp.path, spare.path) == 0 else { try? FileManager.default.removeItem(at: tmp); return }
+        afterSpare(spare)
+    }
+
+    /// The newest history an interrupted save (or a sealed copy moved aside) still holds, for a device whose
+    /// own is missing. Opened with this device's key, so nobody else can have planted it. Nothing is moved or
+    /// deleted, and the caller MERGES it: it may be older than what the device last saved.
+    func newestLeftover(in dir: URL, limit: Int = 6) -> (name: String, plaintext: Data)? {
+        guard case .found(let key) = keys.read(), let openGen = sealer.openGen else { return nil }
+        let fm = FileManager.default
+        let names = ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).filter {
+            ($0.hasPrefix(".haven-feed.json.sealing-") || Self.isSetAsideFileName($0)) && !$0.contains(".id-")
+        }
+        func modified(_ n: String) -> Date {
+            (try? fm.attributesOfItem(atPath: dir.appendingPathComponent(n).path)[.modificationDate]) as? Date ?? .distantPast
+        }
+        var best: (name: String, generation: UInt64, plaintext: Data)?
+        for name in names.sorted(by: { modified($0) > modified($1) }).prefix(limit) {
+            autoreleasepool {
+                guard let raw = try? Data(contentsOf: dir.appendingPathComponent(name)), sealer.isSealed(raw),
+                      let o = openGen(key, raw), o.generation > (best?.generation ?? 0) else { return }
+                best = (name, o.generation, o.plaintext)
+            }
+        }
+        return best.map { ($0.name, $0.plaintext) }
+    }
+
+    /// Remove temp files of saves that never finished. Only for a device whose history is fine.
+    @discardableResult
+    static func removeInterruptedSaves(in dir: URL, olderThan age: TimeInterval = 24 * 3600, now: Date = Date()) -> Int {
+        let fm = FileManager.default
+        var n = 0
+        for name in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] where isInterruptedSaveName(name) {
+            let u = dir.appendingPathComponent(name)
+            guard let m = (try? fm.attributesOfItem(atPath: u.path)[.modificationDate]) as? Date,
+                  now.timeIntervalSince(m) > age, (try? fm.removeItem(at: u)) != nil else { continue }
+            n += 1
+        }
+        return n
     }
 
     /// Plaintext of any state file (shelf / legacy slot), opening it if sealed. Nil when absent or
@@ -218,6 +310,7 @@ final class StateAtRest: @unchecked Sendable {
         // Record what landed. If this fails the file is one generation ahead of the record, which the
         // load rule accepts; the next save reuses that number.
         if gen { _ = generations?.write(sealedOnce: true, generation: nextGeneration) }
+        if gen { refreshSpare(from: url) }
         afterWrite(url)
         return true
     }
@@ -242,11 +335,12 @@ final class StateAtRest: @unchecked Sendable {
         }
     }
 
-    /// Rename `url` to `haven-feed.unreadable-<stamp>-<name>` beside it. Nil if the move failed.
-    private func setAside(_ url: URL) -> URL? {
+    /// Rename `url` to `haven-feed.unreadable-<stamp>-<name>` (`superseded-` when the spare takes its place)
+    /// beside it. Nil if the move failed.
+    private func setAside(_ url: URL, superseded: Bool = false) -> URL? {
         let stamp = Int(Date().timeIntervalSince1970)
         let dest = url.deletingLastPathComponent()
-            .appendingPathComponent("haven-feed.unreadable-\(stamp)-\(UUID().uuidString.prefix(8))-\(url.lastPathComponent)")
+            .appendingPathComponent("haven-feed.\(superseded ? "superseded" : "unreadable")-\(stamp)-\(UUID().uuidString.prefix(8))-\(url.lastPathComponent)")
         do { try FileManager.default.moveItem(at: url, to: dest) } catch { return nil }
         return dest
     }

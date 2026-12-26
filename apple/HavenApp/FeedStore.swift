@@ -769,9 +769,15 @@ final class FeedStore: ObservableObject {
                 if case .plaintext = loaded {} else { SelfSyncCoordinator.shared.startedEmpty = true }
                 if missing {
                     MediaSweepGuard.hold()
+                    LostHistory.begin(forLossAt: MediaSweepGuard.heldSince())
                     HavenLog.sync("configure: this device's history is missing beside stored media, unasked media cleanup is on hold")
                 }
             }
+            // The app was deleted and installed again: the account is still in the Keychain, and so are the
+            // relays it used. Or the spare stepped in for a file an older version overwrote: what that
+            // version fetched meanwhile is marked as fetched and in neither, so it is read again.
+            if !isDemo, case .absent = loaded, LostHistory.restoreRelays() { LostHistory.begin() }
+            if !isDemo, StateVault.shared.lastLoadUsedSpare { LostHistory.begin() }
             let stateData: Data?
             switch loaded {
             case .absent:
@@ -1117,6 +1123,11 @@ final class FeedStore: ObservableObject {
         Task.detached(priority: .utility) {
             let f = MediaStore.sweepStaleScratch()
             if f.files > 0 { HavenLog.sync("media scratch sweep: freed \(f.bytes)B across \(f.files) files") }
+            // Saves the app was closed in the middle of. While history is missing they may hold it.
+            if !MediaSweepGuard.isHeld() {
+                let n = StateAtRest.removeInterruptedSaves(in: Self.liveStateURL.deletingLastPathComponent())
+                if n > 0 { HavenLog.sync("state: removed \(n) unfinished save(s)") }
+            }
             // tmp/ leaked every picked video, recording and export for months (49.5 GB on the
             // owner's phone, 2026-10-02) — reclaim anything a previous process left > 24h ago.
             // macOS: only inside the sandbox container (a non-sandboxed tmp is shared per user).
@@ -1142,6 +1153,7 @@ final class FeedStore: ObservableObject {
         startMailboxPolling()
         if let engine { MediaRecovery.runOnceIfNeeded(engine: engine) }   // one-time re-seal of my 1.0.7-era media
         ingestPushInbox()   // drain any events delivered inline by push while we were away
+        LostHistory.resume()   // this device's history was lost: go on reloading it
         RelayMailboxStore.shared.purgeStale()   // erase relays inactive AND unseen > 7 days (config else survives)
         RelayHost.shared.startIfEnabled()   // resume serving as the circle's relay if toggled on
         PresignStore.shared.remintAllOwned()   // refresh any S3 pre-signed pools I own
@@ -3012,6 +3024,8 @@ final class FeedStore: ObservableObject {
         let dest = shelfURL(ownerHex: ownerHex)
         try? fm.removeItem(at: dest)
         try? fm.moveItem(at: live, to: dest)
+        // The spare is the live file's twin, and the live file is about to be another identity's.
+        try? fm.removeItem(at: StateAtRest.spareURL(in: live.deletingLastPathComponent()))
     }
 
     /// Bring `ownerHex`'s shelved state back live, if there is one and nothing is live.
@@ -3066,6 +3080,26 @@ final class FeedStore: ObservableObject {
         return count
     }
 
+    /// This device's history is missing: merge the newest sealed copy an interrupted save left behind, if there
+    /// is one. Posts, members and friends' keys only, as in `recoverSetAsideState`: the copy is older than the
+    /// running engine. `done` hears the name once the merged state is on disk, so it is taken in once.
+    func mergeLeftoverHistory(alreadyMerged: [String], done: (String) -> Void) async {
+        guard let engine else { return }
+        let dir = stateURL.deletingLastPathComponent()
+        let found: (name: String, data: Data, events: Int)? = await Task.detached(priority: .utility) {
+            guard let copy = StateVault.shared.newestLeftover(in: dir), !alreadyMerged.contains(copy.name),
+                  let (data, events) = Self.stripOwnIdentityMaterial(copy.plaintext, dropping: []) else { return nil }
+            return (copy.name, data, events)
+        }.value
+        guard let found else { return }
+        await engine.run { $0.importState(data: found.data) }
+        guard self.engine === engine, await relayHistorySave() else { return }
+        done(found.name)
+        await reloadCircles()
+        refresh()
+        HavenLog.sync("lost history: merged \(found.events) events from an unfinished save")
+    }
+
     nonisolated private static func stripOwnIdentityMaterial(_ raw: Data, dropping own: Set<String>) -> (Data, Int)? {
         guard var root = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any],
               let circles = root["circles"] as? [[String: Any]] else { return nil }
@@ -3115,7 +3149,8 @@ final class FeedStore: ObservableObject {
         let dir = liveStateURL.deletingLastPathComponent()
         guard let items = try? fm.contentsOfDirectory(atPath: dir.path) else { return }
         for name in items where name == "haven-feed.prev.json" || (name.hasPrefix("haven-feed.id-") && name.hasSuffix(".json"))
-            || StateAtRest.isSetAsideFileName(name) {
+            || StateAtRest.isSetAsideFileName(name) || name == StateAtRest.spareFileName
+            || StateAtRest.isInterruptedSaveName(name) {
             try? fm.removeItem(at: dir.appendingPathComponent(name))
         }
     }
@@ -3663,6 +3698,7 @@ final class FeedStore: ObservableObject {
                     RelayHost.shared.meshSyncTick()
                 }
                 RelayMailboxStore.shared.purgeStale()   // GC relays inactive + unseen > 7 days
+                LostHistory.rememberRelays()      // for a reinstall; writes only when the list changed
                 self.maybeWeeklyMediaSweep()      // orphaned media blobs (at most once a week)
                 self.enforceLocalLimits()         // device-local age/size caps (throttled ~10 min; no-op if off)
             }
@@ -7416,12 +7452,14 @@ final class FeedStore: ObservableObject {
                     continue
                 }
             }
-            let outcome = await handleHello(data, viaNearby: false, senderDevice: nil)
+            let old = LostHistory.isOldHello(key)
+            let outcome = await handleHello(data, viaNearby: false, senderDevice: nil, old: old)
             // Mark seen ONLY when the hello was applied or deliberately dropped. A HELD hello
             // (approval gate, verification hold, engine hiccup) keeps its mailbox slot so the
             // next poll retries — marking it here is how a circle grant riding a hello from a
             // not-yet-approved contact evaporated forever (E2E stub / hosting-Mac symptom).
-            if outcome.consumed {
+            // One read again after a loss is not held: whatever it asks was answered before the loss.
+            if outcome.consumed || (old && !outcome.why.hasPrefix("engine-")) {
                 SharedStore.markSeenPublic(key)
                 helloIngested = true
             } else {
@@ -11872,7 +11910,9 @@ final class FeedStore: ObservableObject {
     /// for the reply) are a WRITE pass. Every one of those used to run on main per hello, and a
     /// mailbox pass hands over hellos in bursts.
     @discardableResult
-    private func handleHello(_ payload: Data, viaNearby: Bool = false, senderDevice: String? = nil) async -> (consumed: Bool, why: String) {
+    /// `old`: a handshake from before this device lost its history, read again only to learn who is in the
+    /// circle (see `LostHistory.isOldHello`).
+    private func handleHello(_ payload: Data, viaNearby: Bool = false, senderDevice: String? = nil, old: Bool = false) async -> (consumed: Bool, why: String) {
         guard let engine else { return (false, "engine-not-ready") }
         // [LP circleId][LP circleName][LP bundle][signed profile]
         var off = 0
@@ -11960,7 +12000,7 @@ final class FeedStore: ObservableObject {
                 // Haven user happened to be in Bluetooth/Wi-Fi range. That must NOT pop a connection request
                 // (it did, repeatedly, for everyone nearby). Real new connections come from scanning an
                 // invite, which sends a TARGETED Hello over iroh/relay (viaNearby == false) — those still ask.
-                if viaNearby { return (true, "nearby-stranger") }
+                if viaNearby || old { return (true, "nearby-stranger") }
                 let name = reads.name ?? "Someone"
                 let vhex = reads.vhex ?? ""
                 let display = name.isEmpty ? "Someone" : name
@@ -11997,7 +12037,7 @@ final class FeedStore: ObservableObject {
         // consent is still required, nothing auto-rejoins, and approving clears the tombstone.
         // Proximity and DM hellos keep dropping: neither is a deliberate request.
         if ConnectionsStore.shared.isRemovedFromCircle(idHex, circleId: circleId) {
-            if viaNearby || circleId.hasPrefix("dm:") { return (true, "removed-from-circle") }
+            if viaNearby || old || circleId.hasPrefix("dm:") { return (true, "removed-from-circle") }
             let name = reads.name ?? "Someone"
             let vhex = reads.vhex ?? ""
             let display = name.isEmpty ? "Someone" : name
@@ -12026,7 +12066,7 @@ final class FeedStore: ObservableObject {
             return (try? s.addContactBundle(circleId: circleId, bundle: bundle)) != nil
         }
         guard self.engine === engine else { return (false, "engine-replaced") }
-        if isNewCircle {
+        if isNewCircle, !old {
             let who = ContactsStore.shared.name(forNodePrefix: idHex) ?? "Someone"
             NotificationManager.shared.notify(title: "Added to a circle",
                                               body: "\(who) added you to “\(circleName)”",
@@ -12053,6 +12093,7 @@ final class FeedStore: ObservableObject {
             persist()
         }
         await reloadCircles()
+        if old { refresh(); return (true, "applied-again") }
         if let card = reads.card, !card.name.isEmpty {
             ContactsStore.shared.setCard(idHex: idHex, name: card.name, bio: card.bio, link: card.link,
                                          avatar: card.avatar, emoji: card.emoji)

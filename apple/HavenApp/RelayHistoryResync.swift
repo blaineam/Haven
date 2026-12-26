@@ -51,15 +51,22 @@ final class RelayHistoryResync: ObservableObject {
         return nil
     }
 
-    func start() {
+    /// `unaskedBudget`: Haven started this pass itself (`LostHistory`) and reads at most that many entries, so
+    /// a circle with a hundred thousand of them does not keep a phone busy for an hour nobody asked for. The
+    /// journal carries the rest over to the next pass.
+    func start(unaskedBudget: Int? = nil) {
         guard task == nil, unavailableReason == nil else { return }
         progress = RelayHistoryProgress(phase: .scanning, startedAtMs: Self.nowMs())
-        HavenLog.relay("relay history: start")
+        leftOver = []
+        HavenLog.relay("relay history: start\(unaskedBudget.map { " (unasked, up to \($0))" } ?? "")")
         task = Task { @MainActor [weak self] in
-            await self?.run()
+            await self?.run(entryBudget: unaskedBudget ?? .max)
             self?.task = nil
         }
     }
+
+    /// Circles the last unasked pass did not read to the end: over its budget, or a relay did not answer.
+    private(set) var leftOver = Set<String>()
 
     func cancel() {
         task?.cancel()
@@ -84,11 +91,13 @@ final class RelayHistoryResync: ObservableObject {
 
     private struct Pending { let circle: String; let key: String; let nodes: [String] }
 
-    private func run() async {
+    private func run(entryBudget: Int) async {
         let store = FeedStore.shared
         guard let engine = store.relayHistoryEngine else { progress.phase = .cancelled; return }
         runResets = resets
-        let circleIds = store.circles.map(\.id).filter { !SharedStore.historyRelayNodes($0).isEmpty }
+        let circleIds = LostHistoryPlan.readingOrder(
+            store.circles.map(\.id).filter { !SharedStore.historyRelayNodes($0).isEmpty })
+        var budget = entryBudget
         progress.circlesTotal = circleIds.count
         let before = await store.historyEventCount(circleIds: circleIds)
         // The media the feed already names: anything outside it at the end came from this run.
@@ -109,8 +118,10 @@ final class RelayHistoryResync: ObservableObject {
                 }.value
                 perRelay.append((node, plan))
             }
-            if !listedAny { progress.relayErrors += 1 }
-            let work = RelayHistoryPlan.merge(perRelay).map { Pending(circle: cid, key: $0.key, nodes: $0.nodes) }
+            if !listedAny { progress.relayErrors += 1; leftOver.insert(cid) }
+            var work = RelayHistoryPlan.merge(perRelay).map { Pending(circle: cid, key: $0.key, nodes: $0.nodes) }
+            if work.count > budget { work = LostHistoryPlan.take(work, budget: budget); leftOver.insert(cid) }
+            budget -= work.count
             progress.entriesFound += work.count
             for batch in RelayHistoryPlan.batches(work, size: Self.batchSize) {
                 if Task.isCancelled { break }

@@ -523,12 +523,89 @@ final class StateGenerationTests: XCTestCase {
         let old = try Data(contentsOf: live)                    // generation 1
         XCTAssertTrue(v.write(Data(#"{"v":4}"#.utf8), to: live)) // generation 2
         try old.write(to: live)                                 // a restore (or attacker) brings back the old file
+        try FileManager.default.removeItem(at: spare)           // onto a device that has no spare
         guard case .setAside(let moved) = v.load(live) else { return XCTFail("a rolled-back file is set aside, not imported") }
         XCTAssertEqual(try Data(contentsOf: moved), old, "kept, never deleted")
         XCTAssertEqual(v.load(live), .absent, "the app boots fresh and re-syncs")
         XCTAssertTrue(v.write(plain, to: live), "and can save again")
         XCTAssertEqual(g.rec, .found(sealedOnce: true, generation: 3), "generation keeps rising")
         XCTAssertEqual(v.load(live), .plaintext(plain, wasSealed: true))
+    }
+
+    // MARK: The spare copy (an older version saved over the sealed file)
+
+    private var spare: URL { StateAtRest.spareURL(in: dir) }
+    private let newer = Data(#"{"v":4}"#.utf8)
+    private func asides(_ kind: String) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasPrefix("haven-feed.\(kind)-") }
+    }
+
+    func testAnOlderVersionSavingOverTheSealedFileLosesNothing() throws {
+        let k = Keys(), g = Gens()
+        XCTAssertTrue(vault(k, g).write(plain, to: live))
+        XCTAssertTrue(vault(k, g).write(newer, to: live))
+        let emptied = Data(#"{"v":1}"#.utf8)
+        try emptied.write(to: live, options: .atomic)           // 2.3.0 and earlier: starts empty, saves plaintext
+        let v = vault(k, g)
+        XCTAssertEqual(v.load(live), .plaintext(newer, wasSealed: true), "the last sealed save, not the emptied one")
+        XCTAssertTrue(v.lastLoadUsedSpare)
+        let kept = try XCTUnwrap(try asides("superseded").first, "the emptied file is kept")
+        XCTAssertEqual(try Data(contentsOf: dir.appendingPathComponent(kept)), emptied)
+        XCTAssertTrue(try asides("unreadable").isEmpty, "nothing is missing, so nothing says so")
+        XCTAssertTrue(v.write(plain, to: live))
+        XCTAssertEqual(v.load(live), .plaintext(plain, wasSealed: true))
+        XCTAssertFalse(v.lastLoadUsedSpare)
+    }
+
+    func testTheSpareAnswersWhenTheLiveFileIsGone() throws {
+        let k = Keys(), g = Gens(), v = vault(k, g)
+        XCTAssertEqual(v.load(live), .absent)
+        XCTAssertTrue(v.write(newer, to: live))
+        try FileManager.default.removeItem(at: live)
+        XCTAssertEqual(v.load(live), .plaintext(newer, wasSealed: true))
+        XCTAssertTrue(v.lastLoadUsedSpare)
+    }
+
+    func testAnOldOrForeignSpareIsNeverUsed() throws {
+        let k = Keys(), g = Gens(), v = vault(k, g)
+        XCTAssertTrue(v.write(plain, to: live))
+        let old = try Data(contentsOf: spare)                   // generation 1
+        XCTAssertTrue(v.write(newer, to: live))                 // generation 2
+        try FileManager.default.removeItem(at: spare)
+        try old.write(to: spare)
+        try plain.write(to: live)
+        guard case .setAside = v.load(live) else { return XCTFail("a spare older than the record is not used") }
+        XCTAssertFalse(v.lastLoadUsedSpare)
+        try Data("not sealed".utf8).write(to: spare)
+        XCTAssertEqual(v.load(live), .absent)
+    }
+
+    func testNewestInterruptedSaveIsFoundAndNothingIsMoved() throws {
+        let k = Keys(), g = Gens(), v = vault(k, g)
+        XCTAssertNil(v.newestLeftover(in: dir))
+        XCTAssertTrue(v.write(plain, to: live))
+        let one = try Data(contentsOf: live)
+        XCTAssertTrue(v.write(newer, to: live))
+        let two = try Data(contentsOf: live)
+        try two.write(to: dir.appendingPathComponent(".haven-feed.json.sealing-A"))
+        try one.write(to: dir.appendingPathComponent(".haven-feed.json.sealing-B"))
+        try two.prefix(5).write(to: dir.appendingPathComponent(".haven-feed.json.sealing-C"))     // cut off
+        try plain.write(to: dir.appendingPathComponent("haven-feed.unreadable-1-x-haven-feed.json"))
+        try two.write(to: dir.appendingPathComponent(".haven-feed.id-abc.json.sealing-D"))       // another identity's
+        let before = try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted()
+        let found = try XCTUnwrap(v.newestLeftover(in: dir))
+        XCTAssertEqual(found.name, ".haven-feed.json.sealing-A", "the highest generation, not the newest date")
+        XCTAssertEqual(found.plaintext, newer)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted(), before)
+    }
+
+    func testOnlyOldUnfinishedSavesAreRemoved() throws {
+        let names = [".haven-feed.json.sealing-A", ".haven-state.spare-B", "haven-feed.json", "haven-state.spare",
+                     "haven-feed.unreadable-1-x-haven-feed.json", "haven-feed.id-abc.json"]
+        for n in names { try plain.write(to: dir.appendingPathComponent(n)) }
+        XCTAssertEqual(StateAtRest.removeInterruptedSaves(in: dir), 0, "one may be in progress")
+        XCTAssertEqual(StateAtRest.removeInterruptedSaves(in: dir, now: Date().addingTimeInterval(2 * 86_400)), 2)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted(), names.dropFirst(2).sorted())
     }
 
     func testUnknownGenerationRecordNeitherLoadsNorWrites() throws {

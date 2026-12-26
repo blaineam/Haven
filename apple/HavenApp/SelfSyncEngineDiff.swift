@@ -37,3 +37,42 @@ enum SelfSyncRemoval {
         startedEmpty && emptyCircleKeys.contains(key) ? 1 : now
     }
 }
+
+/// Bringing back the circles and DMs this device wrongly published as removed.
+///
+/// Builds before `SelfSyncRemoval` did that when their engine started empty: a removal for every circle and
+/// DM, and the empty default circle as the newest record. Merged, those beat every older record, so nothing
+/// that only merges can undo them (owner's iPhone, Dec 25 2026: own posts came back, friends' posts and DMs
+/// did not, because the phone no longer knew the DMs or who was in its circle). The account's other devices
+/// still say what they hold, each in a slot of its own. While a lost history is being reloaded, those slots
+/// are read by themselves, and what they list is said again.
+enum SelfSyncRevival {
+    struct Circle: Equatable {
+        var name: String
+        var bundles: [Data]
+        var relays: [String]
+        var creator: Data?
+    }
+
+    /// The record to publish for one circle, or nil when `mine` already holds all of it. Only ever adds.
+    /// `removed`: a member the person took out of this circle, or a contact they deleted.
+    static func merged(mine: Circle?, theirs: [Circle], removed: (Data) -> Bool) -> Circle? {
+        guard var out = mine ?? theirs.first.map({ Circle(name: $0.name, bundles: [], relays: [], creator: $0.creator) })
+        else { return nil }
+        var ids = Set(out.bundles.map { Data($0.prefix(32)) })
+        for t in theirs {
+            for b in t.bundles where b.count >= 32 && !removed(Data(b.prefix(32))) && ids.insert(Data(b.prefix(32))).inserted {
+                out.bundles.append(b)
+            }
+            for r in t.relays where !out.relays.contains(r) { out.relays.append(r) }
+            if out.creator == nil { out.creator = t.creator }
+        }
+        return out == mine ? nil : out
+    }
+
+    /// `dm:<id>-<id>…`: is one of the people in it a contact the person deleted?
+    static func namesRemovedContact(_ circleId: String, _ isRemoved: (String) -> Bool) -> Bool {
+        guard circleId.hasPrefix("dm:") else { return false }
+        return circleId.dropFirst(3).split(separator: "-").contains { isRemoved(String($0)) }
+    }
+}

@@ -146,6 +146,7 @@ enum StateVault {
             // Sealed by this very write, so the sealed-state rule applies (a plaintext file is re-checked on launch).
             BackupPolicy.setExcluded(url, BackupPolicy.excludes(.sealed, escrowEnabled: AccountStore.backupEscrowEnabled))
         }
+        vault.afterSpare = { BackupPolicy.setExcluded($0, true) }
         return vault
     }()
 

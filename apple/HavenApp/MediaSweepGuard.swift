@@ -75,10 +75,14 @@ enum MediaSweepGuard {
     private static let clearedKey = "haven.mediagc.holdClearedAt"
 
     static func isHeld(_ d: UserDefaults = .standard) -> Bool { d.double(forKey: holdKey) > 0 }
+    /// When the hold began (0 = none): one loss, one value.
+    static func heldSince(_ d: UserDefaults = .standard) -> TimeInterval { d.double(forKey: holdKey) }
     static func clearedAt(_ d: UserDefaults = .standard) -> TimeInterval { d.double(forKey: clearedKey) }
     static func hold(_ d: UserDefaults = .standard, now: Date = Date()) {
         if !isHeld(d) { d.set(now.timeIntervalSince1970, forKey: holdKey) }
     }
+    /// Factory reset.
+    static func forget(_ d: UserDefaults = .standard) { d.removeObject(forKey: holdKey); d.removeObject(forKey: clearedKey) }
     /// The person cleaned up after the warning: housekeeping is theirs again.
     static func release(_ d: UserDefaults = .standard, now: Date = Date()) {
         d.removeObject(forKey: holdKey)

@@ -33,6 +33,16 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   themselves after a system update. A friend's reaction with one shows a quiet dashed stand-in, on every platform.
 - **The Klipy card's words touched its edges, and a post or comment drew the card twice** (iPhone, iPad, Mac). The card and the GIF that
   replaces it now share one size, with room for the words whatever the GIF's shape, on every platform.
+- **iPhone, iPad and Mac: photos and videos are never cleared away while posts are missing.** Installing an older App Store version over a
+  newer one left a phone with no posts (the old version can't read the sealed history, starts empty and saves over it), and every stored
+  photo and video then counted as unused. The weekly cleanup deletes unused media without asking.
+  - A launch that finds the history missing or set aside beside stored media stops every deletion nobody asked for: the weekly cleanup, the
+    clean-up after expired posts, and the age and size limits for media no post names. That lasts until the person cleans up themselves, and
+    Settings first says that posts may be missing.
+  - Whatever the reason, a cleanup nobody asked for never takes more than a quarter of the library.
+- **iPhone, iPad and Mac: a device that lost its history no longer tells the account's other devices that its circles were removed.** It held
+  only the default circle that the launch had just made, and published every other circle as gone, and its own empty copy of the default
+  circle as the newest. Only circles and contacts the person deleted are published as removed now.
 - **iPhone, iPad and Mac: a new friend's posts no longer fill the memory or rewrite the whole history again and again.** Found in the code
   from a disk-writes report (1.1 GB written in 55 minutes, memory over 1 GB); that this is what closed the app is likely, not proven.
   - *Opening a video from a relay held it about four times over*: sealed, parsed, opened, and copied between Swift and the core. Large media

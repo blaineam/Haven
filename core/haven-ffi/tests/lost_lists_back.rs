@@ -1,0 +1,195 @@
+//! A phone that lost its engine state, then got its circles and members back from the account's other device
+//! (self-sync), but not the keys that open what friends wrote: those are in key commits it had fetched before
+//! the loss, so no ordinary poll offers them again.
+//!
+//!     cd core && cargo test -p haven_ffi --test lost_lists_back
+
+mod common;
+use common::*;
+
+use haven_ffi::HavenSocial;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+type Mailbox = BTreeMap<[u8; 32], Vec<u8>>;
+
+/// One device of the account behind `seed`. All of an account's devices are in its roster.
+struct Person {
+    seed: [u8; 32],
+    devices: Vec<Arc<HavenSocial>>,
+}
+
+fn person(b: u8, devices: usize) -> Person {
+    let seed = [b; 32];
+    let engines: Vec<Arc<HavenSocial>> = (0..devices)
+        .map(|i| {
+            let s = account(b);
+            assert!(s.use_device_identity(vec![b.wrapping_mul(7).wrapping_add(100 + i as u8); 32]));
+            s
+        })
+        .collect();
+    let mut creds = vec![haven_ffi::multidevice::issue_device_credential(
+        seed.to_vec(), engines[0].my_bundle(), "account".into(), 0).unwrap()];
+    let mut ids = vec![hex_to_bytes(&engines[0].my_node_hex())];
+    for (i, e) in engines.iter().enumerate() {
+        creds.push(haven_ffi::multidevice::issue_device_credential(
+            seed.to_vec(), e.my_device_bundle(), format!("d{i}"), 1).unwrap());
+        ids.push(hex_to_bytes(&e.my_device_node_hex()));
+    }
+    let list = haven_ffi::multidevice::sign_device_list(seed.to_vec(), 1, 0, ids, vec![]).unwrap();
+    for e in &engines {
+        assert!(e.set_my_device_roster(list.clone(), creds.clone()));
+    }
+    Person { seed, devices: engines }
+}
+
+fn meet(a: &HavenSocial, b: &HavenSocial) {
+    a.add_contact_bundle(DEFAULT_CIRCLE.into(), b.my_bundle()).unwrap();
+    b.add_contact_bundle(DEFAULT_CIRCLE.into(), a.my_bundle()).unwrap();
+}
+
+fn upload(from: &HavenSocial, mb: &mut Mailbox) {
+    for env in from.sync_envelopes(DEFAULT_CIRCLE.into()) {
+        mb.insert(*blake3::hash(&env).as_bytes(), env);
+    }
+}
+
+fn take(to: &HavenSocial, envs: impl IntoIterator<Item = Vec<u8>>) {
+    for e in envs {
+        let _ = to.receive(DEFAULT_CIRCLE.into(), e);
+    }
+}
+
+fn bodies(s: &HavenSocial) -> Vec<String> {
+    let mut v: Vec<String> = s.feed(DEFAULT_CIRCLE.into(), 10_000_000, None).into_iter().map(|f| f.body).collect();
+    v.sort();
+    v
+}
+
+/// What the account's other device sends in its `circle:` and `roster:` records.
+fn lists_back(from: &HavenSocial, to: &HavenSocial) {
+    for r in from.export_contact_rosters().into_iter().chain(from.export_own_roster()) {
+        to.ingest_roster_wire_status(r.wire);
+    }
+    for b in from.circle_member_bundles(DEFAULT_CIRCLE.into()) {
+        to.add_contact_bundle(DEFAULT_CIRCLE.into(), b).unwrap();
+    }
+    for r in from.export_contact_rosters().into_iter().chain(from.export_own_roster()) {
+        to.ingest_roster_wire_status(r.wire);
+    }
+}
+
+/// The phone's engine as it was before the loss, started empty: same account, same device key.
+fn emptied(p: &Person, device: usize) -> Arc<HavenSocial> {
+    let s = account(p.seed[0]);
+    assert!(s.use_device_identity(vec![p.seed[0].wrapping_mul(7).wrapping_add(100 + device as u8); 32]));
+    s
+}
+
+#[test]
+fn members_without_their_key_commits_open_nothing_and_reading_everything_again_opens_it_all() {
+    let (me, friend) = (person(31, 2), person(41, 1));
+    let (phone, mac, f) = (&me.devices[0], &me.devices[1], &friend.devices[0]);
+    meet(phone, f);
+    meet(mac, f);
+    let mut mb = Mailbox::new();
+    for i in 0..3u64 {
+        f.post(DEFAULT_CIRCLE.into(), format!("theirs-{i}"), vec![], None, None, false, false, 1_000 + i).unwrap();
+    }
+    upload(f, &mut mb);
+    take(phone, mb.values().cloned());
+    take(mac, mb.values().cloned());
+    assert_eq!(bodies(phone).len(), 3);
+    let fetched_before: Vec<[u8; 32]> = mb.keys().copied().collect();
+
+    // The loss. The Mac says again who is in the circle.
+    let phone = emptied(&me, 0);
+    lists_back(mac, &phone);
+    assert_eq!(phone.contact_node_ids(DEFAULT_CIRCLE.into()), vec![f.my_node_hex()], "the friend is known again");
+
+    // The friend posts something new. The poll offers only what this phone never fetched.
+    f.post(DEFAULT_CIRCLE.into(), "new".into(), vec![], None, None, false, false, 2_000).unwrap();
+    upload(f, &mut mb);
+    let fresh: Vec<Vec<u8>> = mb.iter().filter(|(k, _)| !fetched_before.contains(k)).map(|(_, e)| e.clone()).collect();
+    take(&phone, fresh);
+    assert!(bodies(&phone).is_empty(), "the key to it was fetched before the loss: {:?}", bodies(&phone));
+
+    take(&phone, mb.values().cloned());
+    assert_eq!(bodies(&phone), ["new", "theirs-0", "theirs-1", "theirs-2"]);
+}
+
+#[test]
+fn history_from_the_other_device_brings_friends_posts_back_without_their_keys() {
+    let (me, friend) = (person(32, 2), person(42, 1));
+    let (phone, mac, f) = (&me.devices[0], &me.devices[1], &friend.devices[0]);
+    meet(phone, f);
+    meet(mac, f);
+    let mut mb = Mailbox::new();
+    for i in 0..3u64 {
+        f.post(DEFAULT_CIRCLE.into(), format!("theirs-{i}"), vec![], None, None, false, false, 1_000 + i).unwrap();
+    }
+    mac.post(DEFAULT_CIRCLE.into(), "mine".into(), vec![], None, None, false, false, 1_500).unwrap();
+    upload(f, &mut mb);
+    take(mac, mb.values().cloned());
+    assert_eq!(bodies(mac).len(), 4);
+
+    let phone = emptied(&me, 0);
+    let page = mac.export_history_page(DEFAULT_CIRCLE.into(), 0, 120);
+    take(&phone, page.envelopes);
+    assert_eq!(bodies(&phone), ["mine", "theirs-0", "theirs-1", "theirs-2"], "the friend isn't even known yet");
+}
+
+/// `LostHistory`: a launch reads a part of a large circle, in key order, from where the last one stopped and
+/// around again. Posts come up before the key that opens them; none may be written off for that.
+#[test]
+fn read_in_parts_every_friends_post_opens_within_two_rounds() {
+    use haven_ffi::history_resync::{RelayHistoryItem, RelayHistoryPlanner};
+    let me = person(33, 2);
+    let mac = &me.devices[1];
+    let friends: Vec<Person> = (0..3).map(|i| person(51 + i, 1)).collect();
+    let mut mb = Mailbox::new();
+    for (n, p) in friends.iter().enumerate() {
+        let f = &p.devices[0];
+        meet(mac, f);
+        // Every new key sends the whole history again under it; the old copies stay on the relay.
+        for round in 0..7u64 {
+            f.post(DEFAULT_CIRCLE.into(), format!("f{n}-{round}"), vec![], None, None, false, false, 1_000 + round).unwrap();
+            upload(f, &mut mb);
+            if round < 6 {
+                f.rotate_circle(DEFAULT_CIRCLE.into());
+            }
+        }
+    }
+    let phone = emptied(&me, 0);
+    lists_back(mac, &phone);
+
+    let journal = std::env::temp_dir().join(format!("haven-parts-{}", std::process::id()));
+    let _ = std::fs::remove_file(&journal);
+    let planner = RelayHistoryPlanner::new(journal.to_string_lossy().into_owned());
+    let store: BTreeMap<String, Vec<u8>> = mb
+        .iter()
+        .map(|(k, e)| (format!("haven/mailbox/default/{}", k.iter().map(|b| format!("{b:02x}")).collect::<String>()), e.clone()))
+        .collect();
+    let part = 10;
+    let launches = 2 * store.len().div_ceil(part);
+    let mut cursor = String::new();
+    for _ in 0..launches {
+        let work = planner.plan(DEFAULT_CIRCLE.into(), store.keys().cloned().collect());
+        let start = work.iter().position(|k| *k > cursor).unwrap_or(0);
+        let now: Vec<String> = work[start..].iter().chain(&work[..start]).take(part).cloned().collect();
+        let Some(last) = now.last() else { break };
+        cursor = last.clone();
+        let items: Vec<RelayHistoryItem> =
+            now.iter().map(|k| RelayHistoryItem { key: k.clone(), envelope: store[k].clone() }).collect();
+        let r = planner.ingest(phone.clone(), DEFAULT_CIRCLE.into(), items);
+        let again: Vec<RelayHistoryItem> =
+            r.retry.iter().map(|k| RelayHistoryItem { key: k.clone(), envelope: store[k].clone() }).collect();
+        planner.ingest(phone.clone(), DEFAULT_CIRCLE.into(), again);
+        assert!(planner.commit_staged());
+    }
+    let _ = std::fs::remove_file(&journal);
+    let mut want: Vec<String> = (0..3).flat_map(|n| (0..7).map(move |r| format!("f{n}-{r}"))).collect();
+    want.sort();
+    println!("{} entries, {launches} launches", store.len());
+    assert_eq!(bodies(&phone), want);
+}

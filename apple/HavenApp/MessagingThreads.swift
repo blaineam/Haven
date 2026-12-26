@@ -33,7 +33,8 @@ enum MessagingThreads {
             // Names this person is known by besides the thread title (your nickname vs their signed
             // name), so a spoken "Tracy Miller" finds the thread you titled "Tracy M".
             var aliases: [String] = []
-            if members.count == 1, let contact = ContactsStore.shared.contact(forNodePrefix: members[0]) {
+            let people = store.dmPeople(circle.id)   // like the title: also before their keys are here
+            if people.count == 1, let contact = ContactsStore.shared.contact(forNodePrefix: people[0]) {
                 aliases = [contact.name, contact.authoritativeName, contact.nickname].compactMap { $0 }.filter { !$0.isEmpty }
             }
             var thread = MessagingThread(id: circle.id, title: store.dmPartnerName(circle.id), memberHandles: members,

@@ -106,14 +106,14 @@ final class ContactsStore: ObservableObject {
     }
 
     func verification(forNodePrefix prefix: String) -> String? {
-        contacts.first { $0.idHex == prefix || $0.idHex.hasPrefix(prefix) }?.verificationHex
+        contacts.first { NodePrefix.matches($0.idHex, prefix) }?.verificationHex
     }
 
     func name(forNodePrefix prefix: String) -> String? {
-        contacts.first { $0.idHex == prefix || $0.idHex.hasPrefix(prefix) }?.displayName
+        contacts.first { NodePrefix.matches($0.idHex, prefix) }?.displayName
     }
     func contact(forNodePrefix prefix: String) -> Contact? {
-        contacts.first { $0.idHex == prefix || $0.idHex.hasPrefix(prefix) }
+        contacts.first { NodePrefix.matches($0.idHex, prefix) }
     }
 
     /// Record the authoritative (signed) name a contact sent during the handshake.
@@ -164,21 +164,21 @@ final class ContactsStore: ObservableObject {
 
     /// The stored business card for a contact, if any.
     func card(forNodePrefix prefix: String) -> (bio: String?, link: String?)? {
-        guard let c = contacts.first(where: { $0.idHex == prefix || $0.idHex.hasPrefix(prefix) }) else { return nil }
+        guard let c = contacts.first(where: { NodePrefix.matches($0.idHex, prefix) }) else { return nil }
         return (c.bio, c.link)
     }
 
     /// Set (or clear, with "") a nickname you chose for this person.
     func setNickname(idHex: String, _ nickname: String) {
         let trimmed = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let i = contacts.firstIndex(where: { $0.idHex == idHex || $0.idHex.hasPrefix(idHex) }) else { return }
+        guard let i = contacts.firstIndex(where: { NodePrefix.matches($0.idHex, idHex) }) else { return }
         contacts[i].nickname = trimmed.isEmpty ? nil : trimmed
         save()
     }
 
     /// The full node id for a (possibly short) prefix — needed to start a DM from a story.
     func idHex(forNodePrefix prefix: String) -> String? {
-        contacts.first { $0.idHex == prefix || $0.idHex.hasPrefix(prefix) }?.idHex
+        contacts.first { NodePrefix.matches($0.idHex, prefix) }?.idHex
     }
 
     func remove(_ contact: Contact) {

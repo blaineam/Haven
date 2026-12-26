@@ -1504,15 +1504,31 @@ final class FeedStore: ObservableObject {
     /// Off the main actor (stall detector, 2026-09-01): the per-DM member reads and the removals run
     /// in one engine pass, and the pass refreshes the members cache for every circle it visits.
     /// `dmCircleAllows` is a pure parse of the circle id, so the whole check is engine-only work.
+    ///
+    /// The other direction too: a DM opened while the engine didn't hold the person's keys has no member, so
+    /// nothing written in it can reach them. Their next handshake usually names only the shared circle, and
+    /// that never added them to the DM. Once the engine knows them, the person the DM's id names joins it, and
+    /// the greeting that follows makes their Haven answer, which sends them what was written meanwhile. Only
+    /// for a current contact who isn't blocked or removed from the thread.
     private var dmPurgeInFlight = false
+    private var dmPurgeAgain = false
     private func scheduleDMIntruderPurge() {
-        guard let engine, !dmPurgeInFlight else { return }
+        guard let engine else { return }
+        guard !dmPurgeInFlight else { dmPurgeAgain = true; return }   // what changed meanwhile still gets its pass
         dmPurgeInFlight = true
+        dmPurgeAgain = false
+        let me = myNodeHex
+        let connections = ConnectionsStore.shared
+        let wanted = Set(ContactsStore.shared.contacts.map { $0.idHex.lowercased() })
+            .subtracting(connections.blocked.map { $0.lowercased() })
+        let removals = connections.circleRemovals
         Task { @MainActor [weak self] in
-            let (fixed, members): (Bool, [String: [String]]) = await engine.run { s in
+            let (fixed, joined, members): (Bool, [(cid: String, hex: String)], [String: [String]]) = await engine.run { s in
                 var fixed = false
+                var joined: [(cid: String, hex: String)] = []
                 var members: [String: [String]] = [:]
-                for circle in s.circles() {
+                let all = s.circles()
+                for circle in all {
                     var m = s.contactNodeIds(circleId: circle.id)
                     if circle.id.hasPrefix("dm:") {
                         var purged = false
@@ -1524,13 +1540,31 @@ final class FeedStore: ObservableObject {
                     }
                     members[circle.id] = m
                 }
-                return (fixed, members)
+                let reachable = wanted.intersection(members.values.joined().map { $0.lowercased() })
+                for circle in all where circle.id.hasPrefix("dm:") {
+                    let missing = DMParticipants.joinable(circleId: circle.id, me: me, members: members[circle.id] ?? [],
+                                                          reachable: reachable)
+                        .filter { !removals.contains("\(circle.id)|\($0)") }
+                    guard !missing.isEmpty else { continue }
+                    for hex in missing { try? s.addExistingToCircle(circleId: circle.id, nodeHex: hex) }
+                    let now = s.contactNodeIds(circleId: circle.id)   // the engine may refuse (its own removal mark)
+                    members[circle.id] = now
+                    joined += missing.filter(now.contains).map { (circle.id, $0) }
+                }
+                return (fixed, joined, members)
             }
             guard let self else { return }
             self.dmPurgeInFlight = false
             guard self.engine === engine else { return }
             self.adoptMembers(members)
-            if fixed { self.persist() }
+            for j in joined {
+                RelayDefaultScope.shared.learn(circleId: j.cid, members: [j.hex])
+                self.invalidateSyncBundle(j.cid)   // sealed before they were in it
+                self.forceHelloNextSync(j.hex, circleId: j.cid)
+            }
+            if fixed || !joined.isEmpty { self.persist() }
+            if !joined.isEmpty { self.refreshCircles(); self.syncWithContacts() }
+            if self.dmPurgeAgain { self.scheduleDMIntruderPurge() }
         }
     }
 
@@ -2061,23 +2095,26 @@ final class FeedStore: ObservableObject {
         cachedMembers(circleId).filter { $0 != myNodeHex }
     }
 
+    /// Everyone a DM is WITH, for names and pictures: the DM's id names them even while the engine has no
+    /// member for them yet (see `DMParticipants`). Whoever was removed from a group is left out. Sending and
+    /// calling use the members themselves (`dmMemberHexes`), never this.
+    func dmPeople(_ circleId: String) -> [String] {
+        let others = DMParticipants.others(circleId: circleId, me: myNodeHex, members: cachedMembers(circleId))
+        guard others.count > 1 else { return others }
+        return others.filter { !ConnectionsStore.shared.isRemovedFromCircle($0, circleId: circleId) }
+    }
+
     /// The display title of a DM: the other person's name for a 1:1, or a joined list for a group DM
     /// ("Alice, Bob & Carol").
     func dmPartnerName(_ circleId: String) -> String {
-        let others = cachedMembers(circleId).filter { $0 != myNodeHex }
-        let names = others.map { ContactsStore.shared.name(forNodePrefix: $0) ?? "Someone" }.sorted()
-        switch names.count {
-        case 0: return "Direct message"
-        case 1: return names[0]
-        case 2: return "\(names[0]) & \(names[1])"
-        default: return names.dropLast().joined(separator: ", ") + " & " + (names.last ?? "")
-        }
+        // Someone who isn't a contact here yet still reads as one particular person (Android's and desktop's wording).
+        DMParticipants.title(names: dmPeople(circleId).map {
+            ContactsStore.shared.name(forNodePrefix: $0) ?? "Someone (\($0.prefix(6)))"
+        })
     }
 
-    /// The other person's node id in a DM (for placing a call).
-    func dmPartnerHex(_ circleId: String) -> String? {
-        cachedMembers(circleId).first { $0 != myNodeHex }
-    }
+    /// The other person's node id in a DM (their picture, whether they are online).
+    func dmPartnerHex(_ circleId: String) -> String? { dmPeople(circleId).first }
 
     // MARK: - Connection approval + block
 

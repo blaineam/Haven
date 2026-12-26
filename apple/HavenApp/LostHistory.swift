@@ -1,5 +1,8 @@
 import Foundation
 import Security
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// Bringing back a history this device lost, without being asked.
 ///
@@ -22,6 +25,7 @@ enum LostHistory {
     private static let hellosKey = "haven.lostHistory.oldHellos"
     private static let launchesKey = "haven.lostHistory.launches"
     private static let mergedKey = "haven.lostHistory.mergedCopies"
+    private static let cursorsKey = "haven.lostHistory.cursors"
     private static var driver: Task<Void, Never>?
 
     static var isPending: Bool { UserDefaults.standard.bool(forKey: pendingKey) }
@@ -40,6 +44,7 @@ enum LostHistory {
         d.removeObject(forKey: coveredKey)
         d.removeObject(forKey: askedKey)
         d.removeObject(forKey: launchesKey)
+        d.removeObject(forKey: cursorsKey)
         oldHellos = nil
         // The journal says which relay entries this device has taken in. The posts it speaks of are gone, so
         // believing it would answer "everything was already on this device" over an empty feed.
@@ -85,21 +90,22 @@ enum LostHistory {
     private static func drive() async {
         let d = UserDefaults.standard
         var quiet = 0
-        var budget = LostHistoryPlan.entriesPerLaunch
+        var budget = onPower ? LostHistoryPlan.entriesPerLaunchOnPower : LostHistoryPlan.entriesPerLaunch
         for _ in 0..<60 {
             try? await Task.sleep(nanoseconds: 10_000_000_000)
             guard isPending, !Task.isCancelled else { return }
             let store = FeedStore.shared, resync = RelayHistoryResync.shared
             guard store.engineReady, store.appIsForeground else { continue }
+            // Nobody asked for this: not on a hot phone, in Low Power Mode, on a mobile or limited connection, or
+            // during a call. That goes for the other devices too: what they send brings its photos and videos.
+            guard !ThermalPolicy.isSeriousOrWorse, !ProcessInfo.processInfo.isLowPowerModeEnabled,
+                  linkConstraint() == .normal, !LowDataMonitor.shared.onCellular, !SettingsStore.shared.dataSaverActive,
+                  !CallManager.shared.callInProgress else { continue }
             askOtherDevices()
             // Another device of mine sends a finished history, in pages: far less work than reading the
             // relays' whole backlog. What it did not have is read from the relays afterwards.
             guard !LostHistoryPlan.waitForDevices(askedAt: d.double(forKey: askedKey), now: Date().timeIntervalSince1970,
                                                   receiving: HistoryHandoff.shared.status.phase == .receiving) else { continue }
-            // Nobody asked for this: not on a hot phone, in Low Power Mode, on a limited connection, or during a call.
-            guard !ThermalPolicy.isSeriousOrWorse, !ProcessInfo.processInfo.isLowPowerModeEnabled,
-                  linkConstraint() == .normal, !SettingsStore.shared.dataSaverActive,
-                  !CallManager.shared.callInProgress else { continue }
             guard !resync.progress.running, resync.unavailableReason == nil else { continue }
             let keys = Dictionary(store.circles.filter { !SharedStore.historyRelayNodes($0.id).isEmpty }
                 .map { ($0.id, LostHistoryPlan.coverKey($0.id, members: Int($0.memberCount))) }, uniquingKeysWith: { a, _ in a })
@@ -118,7 +124,7 @@ enum LostHistory {
                 break
             }
             quiet = 0
-            resync.start(unaskedBudget: budget)
+            resync.start(unaskedBudget: budget, cursors: d.dictionary(forKey: cursorsKey) as? [String: String] ?? [:])
             while resync.progress.running { try? await Task.sleep(nanoseconds: 2_000_000_000) }
             // Someone cancelled it, or the account changed under it: a later launch decides again.
             guard resync.progress.phase == .done else { return }
@@ -128,6 +134,24 @@ enum LostHistory {
             d.set(Array(coveredKeys.union(done.compactMap { keys[$0] })), forKey: coveredKey)
             if budget <= 0 || done == covered { return }
         }
+    }
+
+    /// Where the next unasked pass goes on in each circle it reads in parts.
+    static func remember(cursors: [String: String]) {
+        guard isPending else { return }
+        UserDefaults.standard.set(cursors, forKey: cursorsKey)
+    }
+
+    private static var onPower: Bool {
+        #if os(iOS)
+        let device = UIDevice.current
+        let was = device.isBatteryMonitoringEnabled
+        device.isBatteryMonitoringEnabled = true
+        defer { device.isBatteryMonitoringEnabled = was }
+        return device.batteryState == .charging || device.batteryState == .full
+        #else
+        return true
+        #endif
     }
 
     private static func askOtherDevices() {
@@ -193,6 +217,6 @@ enum LostHistory {
         lastRemembered = nil
         oldHellos = nil
         SecItemDelete(query() as CFDictionary)
-        [pendingKey, coveredKey, askedKey, launchesKey, lossKey, hellosKey, mergedKey].forEach { UserDefaults.standard.removeObject(forKey: $0) }
+        [pendingKey, coveredKey, askedKey, launchesKey, lossKey, hellosKey, mergedKey, cursorsKey].forEach { UserDefaults.standard.removeObject(forKey: $0) }
     }
 }

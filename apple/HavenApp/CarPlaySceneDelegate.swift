@@ -164,7 +164,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             rows.map { ($0.conversationId, $0.title, $0.locked) } + callRows.map { ($0.conversationId, $0.title, false) }
         let inputs: [Input] = named.compactMap { n in
             guard seen.insert(n.id).inserted else { return nil }
-            let hexes = store.dmMemberHexes(n.id)
+            let hexes = store.dmPeople(n.id)
             let photoHex = hexes.first { contacts.avatarImage(forNodePrefix: $0) != nil }
             let photo = photoHex.flatMap { contacts.avatarImage(forNodePrefix: $0) }
             let emoji = hexes.count == 1 ? contacts.emoji(forNodePrefix: hexes[0]) : nil

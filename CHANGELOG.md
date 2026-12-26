@@ -31,6 +31,9 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   - A launch that finds the history missing takes in what an unfinished save left on the device, asks the account's other devices, and
     then reads every circle's relays: DMs first, the default circle last, a few thousand entries per launch, and not on a hot phone, in Low
     Power Mode or during a call. It only downloads and merges.
+  - Such a device had also told the account's other devices that its circles and DMs were removed, and forgot who was in them, so friends'
+    posts and DMs could not be opened again. While the reload runs it takes those lists back from the other devices' own records, and reads
+    the friends' handshakes on the relay again (they were marked as fetched).
   - Deleting the app and installing it again kept the account but no relay address, so there was nowhere to ask. The addresses' public ids now
     stay in the Keychain beside the account, on this device only; a factory reset removes them.
 - **iPhone, iPad and Mac: a device that lost its history no longer tells the account's other devices that its circles were removed.** It held

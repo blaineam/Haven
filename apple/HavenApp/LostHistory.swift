@@ -18,11 +18,19 @@ enum LostHistory {
     private static let pendingKey = "haven.lostHistory.pending"
     private static let coveredKey = "haven.lostHistory.coveredCircles"
     private static let askedKey = "haven.lostHistory.askedDevices"
+    private static let lossKey = "haven.lostHistory.lossAt"
     private static let launchesKey = "haven.lostHistory.launches"
     private static let mergedKey = "haven.lostHistory.mergedCopies"
     private static var driver: Task<Void, Never>?
 
     static var isPending: Bool { UserDefaults.standard.bool(forKey: pendingKey) }
+
+    /// Once per loss, not per launch. A hold that a build without this reload already set counts as new.
+    static func begin(forLossAt at: TimeInterval) {
+        guard UserDefaults.standard.double(forKey: lossKey) != at else { return }
+        UserDefaults.standard.set(at, forKey: lossKey)
+        begin()
+    }
 
     /// The boot found the history missing (or stepped back to the spare): reload it once the relays are up.
     static func begin() {
@@ -34,6 +42,7 @@ enum LostHistory {
         // The journal says which relay entries this device has taken in. The posts it speaks of are gone, so
         // believing it would answer "everything was already on this device" over an empty feed.
         RelayHistoryResync.shared.resetJournal()
+        SharedStore.forgetHellosAfterLoss()
         HavenLog.sync("lost history: reload is due")
     }
 
@@ -166,6 +175,6 @@ enum LostHistory {
         driver?.cancel(); driver = nil
         lastRemembered = nil
         SecItemDelete(query() as CFDictionary)
-        [pendingKey, coveredKey, askedKey, launchesKey, mergedKey].forEach { UserDefaults.standard.removeObject(forKey: $0) }
+        [pendingKey, coveredKey, askedKey, launchesKey, lossKey, mergedKey].forEach { UserDefaults.standard.removeObject(forKey: $0) }
     }
 }

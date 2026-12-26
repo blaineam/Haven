@@ -375,7 +375,7 @@ struct KlipyPicker: View {
                     case .failure: return .failure(.notLoaded)
                     }
                 }
-                onPick(ref); dismiss()
+                if !Task.isCancelled { onPick(ref); dismiss() }
             } catch let f as KlipyItem.AttachFailure {
                 pickError = f == .tooLarge ? AnimatedAttachment.message(.tooLarge(limit: EmojiLimits.attachmentBytes)) : String(localized: "Couldn’t load this GIF")
             } catch {}   // the sheet was closed meanwhile

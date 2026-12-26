@@ -627,11 +627,16 @@ final class StateGenerationTests: XCTestCase {
         XCTAssertEqual(v.load(live), .plaintext(plain, wasSealed: true))
         XCTAssertFalse(FileManager.default.fileExists(atPath: shelf.path))
         XCTAssertTrue(try asides("unreadable").isEmpty)
-        // A shelf that can't be opened stays where it is.
-        try Data("HSS1".utf8).write(to: shelf)
+        // Never over a history that is in use, and a shelf that can't be opened stays where it is.
+        try newer.write(to: shelf)
+        XCTAssertFalse(v.unshelve(shelf, to: live))
+        XCTAssertEqual(v.load(live), .plaintext(plain, wasSealed: true))
+        try FileManager.default.removeItem(at: live)
+        try FileManager.default.removeItem(at: spare)
+        try Data("H2cut".utf8).write(to: shelf)
         XCTAssertFalse(v.unshelve(shelf, to: live))
         XCTAssertTrue(FileManager.default.fileExists(atPath: shelf.path))
-        XCTAssertEqual(v.load(live), .plaintext(plain, wasSealed: true))
+        XCTAssertEqual(v.load(live), .absent)
     }
 
     func testAStateTheCoreCannotUseIsMovedAwayWithItsSpareBeforeAnythingIsSaved() throws {

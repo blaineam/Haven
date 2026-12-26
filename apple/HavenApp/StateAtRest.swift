@@ -252,7 +252,8 @@ final class StateAtRest: @unchecked Sendable {
     /// device's next generation: the shelved file's own is older than what another identity has saved
     /// since, and the live file's rule would refuse it as rolled back. False: nothing changed.
     func unshelve(_ shelf: URL, to live: URL) -> Bool {
-        guard let plain = readPlaintext(shelf), !plain.isEmpty, write(plain, to: live) else { return false }
+        guard !FileManager.default.fileExists(atPath: live.path),   // never over a history that is in use
+              let plain = readPlaintext(shelf), !plain.isEmpty, write(plain, to: live) else { return false }
         try? FileManager.default.removeItem(at: shelf)
         return true
     }

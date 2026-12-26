@@ -70,6 +70,12 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
     the friends' handshakes on the relay again (they were marked as fetched).
   - Deleting the app and installing it again kept the account but no relay address, so there was nowhere to ask. The addresses' public ids now
     stay in the Keychain beside the account, on this device only; a factory reset removes them.
+- **iPhone, iPad and Mac: every direct message shows the person it is with.** A DM opened with a contact whose keys this device doesn't hold yet
+  (after a reinstall or a lost history, until their Haven answers) read "Direct message" and showed the first contact's photo, so several new
+  DMs all looked the same. The name and the picture now come from the DM's own id, which always names its people.
+  - A lookup with no person's id matches nobody. It used to answer with the first contact in the list.
+  - Such a DM now gets its person as soon as their keys arrive, and is greeted again, so what was written meanwhile reaches them. Until now it
+    waited for them to open the same DM, or for the DM to be opened again from the pencil.
 - **iPhone, iPad and Mac: a device that lost its history no longer tells the account's other devices that its circles were removed.** It held
   only the default circle that the launch had just made, and published every other circle as gone, and its own empty copy of the default
   circle as the newest. Only circles and contacts the person deleted are published as removed now.

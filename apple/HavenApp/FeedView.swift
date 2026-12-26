@@ -2692,7 +2692,7 @@ struct UserProfileView: View {
                         PeerAvatar(nodeHex: authorHex, name: resolvedName, size: 76)
                         HStack(spacing: 6) {
                             Text(resolvedName).font(.title3.bold())
-                            Button { nicknameDraft = contacts.contacts.first { $0.idHex.hasPrefix(authorHex) }?.nickname ?? ""; showNickname = true } label: {
+                            Button { nicknameDraft = contacts.contact(forNodePrefix: authorHex)?.nickname ?? ""; showNickname = true } label: {
                                 Image(systemName: "pencil").font(.caption).foregroundStyle(.secondary)
                             }
                         }

@@ -81,7 +81,7 @@ async fn with_no_copy_left_it_starts_over_reads_everything_again_and_can_save() 
     replace(&paths.state_spare_file(), b"damaged too");
     let e = open(&paths, 173);
     assert!(bodies(&e).is_empty());
-    assert!(e.started_empty.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(e.started_empty);
     assert_eq!(kept_aside(&paths).len(), 2);
     assert!(e.dyn_state.lock().seen_mailbox.is_empty(), "what was fetched into the lost history is fetched again");
     assert!(!paths.root.join("relay-history.journal").exists());
@@ -257,4 +257,140 @@ async fn a_friends_posts_survive_the_whole_story_of_december_25() {
     assert_eq!(bodies(&a), before);
     assert_eq!(people(&a), known);
     assert!(paths.root.join(HISTORY_MISSING).exists(), "what the older version fetched meanwhile is read again");
+}
+
+// ── the 7-day copy ──────────────────────────────────────────────────────────────────────────────
+
+use crate::store::week_copy;
+
+/// Enough posts that losing them is a sudden shrink.
+fn many(e: &Arc<Engine>, cid: &str) {
+    for i in 0..40u64 {
+        e.post_with_ts(cid, format!("post {i:02} {}", "x".repeat(120)), vec![], 1_000_000 + i).unwrap();
+    }
+    assert!(e.persist());
+}
+
+#[test]
+fn what_counts_as_a_sudden_shrink_and_which_copies_go() {
+    // The same cases as Apple's and Android's tests.
+    for (old, new, sudden) in [
+        (100_000, 74_999, true), (100_000, 75_000, false), (100_000, 0, true), (100_000, 200_000, false),
+        (5_000, 1_000, false), (5_096, 1_000, true), (0, 0, false),
+    ] {
+        assert_eq!(week_copy::is_sudden_shrink(old, new), sudden, "{old} to {new}");
+    }
+    let (week, now) = (week_copy::KEEP_SECS, 10_000_000);
+    assert_eq!(week_copy::to_drop(&[(now, 5), (now - week + 1, 5), (now - week, 5)], now), [2]);
+    assert_eq!(week_copy::to_drop(&[(now, 9), (now, 2), (now, 7), (now, 8)], now), [1], "beyond three, the smallest goes");
+    assert!(week_copy::to_drop(&[(now + 500, 5)], now).is_empty(), "a clock that was ahead costs nothing");
+}
+
+#[tokio::test]
+async fn a_history_that_suddenly_shrinks_can_be_brought_back() {
+    let paths = sealed();
+    let e = open(&paths, 191);
+    let (friend, _) = crate::covtest_util::engine(192);
+    let cid = e.create_circle("Family".into());
+    many(&e, &cid);
+    say(&e, "in my own circle");
+    assert_eq!(e.history_copy_kept_at(), None, "growing keeps nothing");
+    let before = e.feed(&cid).len();
+
+    // Whatever took it: here, another device's word that the circle was left.
+    e.prefs.lock().mark_circle_deleted(&cid);
+    e.social.leave_circle(cid.clone());
+    assert!(e.persist());
+    assert!(e.history_copy_kept_at().is_some());
+    say(&e, "written since");
+    assert_eq!(week_copy::list(&paths).len(), 1, "a normal save adds none");
+
+    // It outlives a restart, and nothing comes back by itself.
+    drop(e);
+    let e = open(&paths, 191);
+    assert!(!e.social.circles().iter().any(|c| c.id == cid));
+    std::thread::sleep(std::time::Duration::from_millis(5)); // later than the removal
+    assert!(e.restore_history_copy().unwrap());
+    assert_eq!(e.feed(&cid).len(), before);
+    assert_eq!(bodies(&e), ["in my own circle", "written since"]);
+    assert!(!e.prefs.lock().is_circle_deleted(&cid), "or the next sync would take it away again");
+    assert_eq!(e.history_copy_kept_at(), None);
+    drop(e);
+    assert_eq!(open(&paths, 191).feed(&cid).len(), before, "and it is saved");
+    drop(friend);
+}
+
+#[tokio::test]
+async fn blocked_people_do_not_come_back_with_the_copy() {
+    let paths = sealed();
+    let a = open(&paths, 193);
+    let (b, _) = crate::covtest_util::engine(194);
+    befriend(&a, &b);
+    many(&a, DEFAULT_CIRCLE);
+    let them = b.node_id_hex();
+    assert_eq!(a.social.contact_node_ids(DEFAULT_CIRCLE.into()).len(), 1);
+    std::fs::copy(paths.state_file(), paths.root.join(format!("haven_social_state.week-{}-t", now_ms() / 1000))).unwrap();
+    a.block(them);
+    assert!(a.restore_history_copy().unwrap());
+    assert!(a.social.contact_node_ids(DEFAULT_CIRCLE.into()).is_empty());
+}
+
+#[tokio::test]
+async fn a_copy_lasts_a_week_and_can_be_erased_sooner() {
+    let paths = sealed();
+    let e = open(&paths, 195);
+    let cid = e.create_circle("Gone".into());
+    many(&e, &cid);
+    e.leave_circle(cid);
+    let at = week_copy::list(&paths)[0].kept_at;
+    week_copy::expire_at(&paths, at + week_copy::KEEP_SECS - 1);
+    assert_eq!(week_copy::list(&paths).len(), 1);
+    // Its photos are wanted as long as it is.
+    let photo = e.add_local_media(DEFAULT_CIRCLE, &[9u8; 5000], false);
+    let file = std::fs::read_dir(paths.media_dir()).unwrap().flatten().find(|f| f.metadata().unwrap().len() >= 5000).unwrap().path();
+    let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(90 * 86_400);
+    std::fs::File::options().write(true).open(file).unwrap().set_modified(long_ago).unwrap();
+    assert_eq!(e.sweep_unused_media(true).1, 0);
+    assert!(e.media_present(&photo));
+    week_copy::expire_at(&paths, at + week_copy::KEEP_SECS);
+    assert!(week_copy::list(&paths).is_empty());
+    assert_eq!(e.sweep_unused_media(true).1, 1);
+
+    let cid = e.create_circle("Gone too".into());
+    many(&e, &cid);
+    e.leave_circle(cid);
+    assert!(e.history_copy_kept_at().is_some());
+    e.erase_history_copy();
+    assert_eq!(e.history_copy_kept_at(), None);
+}
+
+#[tokio::test]
+async fn a_copy_is_sealed_and_only_its_own_account_can_use_it() {
+    // Kept from before this device sealed anything: the copy is sealed all the same.
+    let paths = sealed();
+    let (plain, _) = crate::covtest_util::engine(196);
+    many(&plain, DEFAULT_CIRCLE);
+    replace(&paths.state_file(), &plain.social.export_state());
+    store::write_state(&paths, b"small").unwrap();
+    let copy = &week_copy::list(&paths)[0];
+    assert!(haven_ffi::state_is_sealed(std::fs::read(&copy.path).unwrap()));
+
+    let other = open(&{ replace(&paths.state_file(), b""); std::fs::remove_file(paths.state_file()).unwrap(); let _ = std::fs::remove_file(paths.state_spare_file()); paths.clone() }, 197);
+    assert!(!other.restore_history_copy().unwrap(), "another account's history never turns up here");
+    assert!(bodies(&other).is_empty());
+    assert_eq!(week_copy::list(&paths).len(), 1, "and it is not thrown away");
+}
+
+#[tokio::test]
+async fn a_missing_history_takes_the_copy_by_itself() {
+    let paths = sealed();
+    let e = open(&paths, 198);
+    many(&e, DEFAULT_CIRCLE);
+    drop(e);
+    let (empty, _) = crate::covtest_util::engine(198);
+    store::write_state(&paths, &empty.social.export_state()).unwrap();
+    assert_eq!(week_copy::list(&paths).len(), 1);
+    replace(&paths.state_file(), b"damaged");
+    replace(&paths.state_spare_file(), b"damaged too");
+    assert_eq!(bodies(&open(&paths, 198)).len(), 40);
 }

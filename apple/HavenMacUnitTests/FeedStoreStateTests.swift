@@ -40,6 +40,48 @@ final class FeedStoreStateTests: XCTestCase {
         for url in siblings where url.lastPathComponent.hasPrefix("haven-feed.prev.recovered-") { try? fm.removeItem(at: url) }
     }
 
+    /// A history that suddenly got smaller is kept for a week, and comes back when asked.
+    func testAnEarlierHistoryCanBeBroughtBack() async throws {
+        let store = await Harness.feed()
+        await store.eraseHistoryCopy()
+        let made = await store.createCircleNow(name: "Kept \(UUID().uuidString.prefix(4))")
+        let cid = try XCTUnwrap(made)
+        // Enough to be most of the history, whatever the other tests left in it.
+        var ids: [String] = []
+        for i in 0..<40 {
+            if let id = await store.postNow("post \(i) " + String(repeating: "x", count: 20_000), circleId: cid) { ids.append(id) }
+        }
+        XCTAssertEqual(ids.count, 40)
+        let first = try XCTUnwrap(ids.first)
+        let saved = await store.relayHistorySave()
+        XCTAssertTrue(saved)
+
+        store.setActiveCircle(cid)
+        store.leaveActiveCircle()
+        await Harness.until(store, "the circle is left") { !store.circles.contains { $0.id == cid } }
+        let savedSmaller = await store.relayHistorySave()
+        XCTAssertTrue(savedSmaller)
+        let kept = await store.historyCopyKeptAt()
+        XCTAssertNotNil(kept)
+        let gone = await store.post(first, in: cid)
+        XCTAssertNil(gone, "nothing comes back by itself")
+
+        let ok = await store.restoreHistoryCopy()
+        XCTAssertTrue(ok)
+        XCTAssertTrue(store.circles.contains { $0.id == cid })
+        let back = await store.post(first, in: cid)
+        XCTAssertNotNil(back)
+        XCTAssertFalse(CircleDeletionStore.isDeleted(cid), "or the next sync would take it away again")
+        let left = await store.historyCopyKeptAt()
+        XCTAssertNil(left)
+
+        store.setActiveCircle(cid)
+        store.leaveActiveCircle()
+        await Harness.until(store, "the circle is left again") { !store.circles.contains { $0.id == cid } }
+        _ = await store.relayHistorySave()
+        await store.eraseHistoryCopy()
+    }
+
     func testNothingUsableMeansNothingRecovered() async throws {
         let store = await Harness.feed()
         try? FileManager.default.removeItem(at: FeedStore.setAsideStateURL)

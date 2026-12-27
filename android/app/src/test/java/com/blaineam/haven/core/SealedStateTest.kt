@@ -243,6 +243,63 @@ class SealedStateTest {
         assertEquals("the kept copy is untouched by the save", 1, setAside().size)
     }
 
+    // ---- the 7-day copy ----------------------------------------------------------------------------
+
+    @Test fun what_counts_as_a_sudden_shrink_and_which_copies_go() {
+        // The same cases as the core's and Apple's tests.
+        for ((old, new, sudden) in listOf(Triple(100_000L, 74_999L, true), Triple(100_000L, 75_000L, false), Triple(100_000L, 0L, true),
+            Triple(100_000L, 200_000L, false), Triple(5_000L, 1_000L, false), Triple(5_096L, 1_000L, true), Triple(0L, 0L, false))) {
+            assertEquals("$old to $new", sudden, HistoryCopies.isSuddenShrink(old, new))
+        }
+        val week = HistoryCopies.KEEP_SECS; val now = 10_000_000L
+        assertEquals(listOf(2), HistoryCopies.toDrop(listOf(now to 5L, now - week + 1 to 5L, now - week to 5L), now))
+        assertEquals("beyond three, the smallest goes", listOf(1), HistoryCopies.toDrop(listOf(now to 9L, now to 2L, now to 7L, now to 8L), now))
+        assertEquals("a clock that was ahead costs nothing", emptyList<Int>(), HistoryCopies.toDrop(listOf(now + 500 to 5L), now))
+    }
+
+    @Test fun a_suddenly_smaller_save_keeps_what_was_there_for_a_week() {
+        val st = gstore(MemRecord())
+        val big = ByteArray(40_000) { 7 }; val small = ByteArray(9_000) { 8 }
+        st.save { big }
+        st.save { big + 1 }
+        assertTrue("growing keeps nothing", st.copies.list().isEmpty())
+        st.save { small }
+        val copy = st.copies.list().single()
+        assertTrue(SealedState.isSealed(copy.file.readBytes()))
+        assertArrayEquals(big + 1, st.openCopy(copy))
+        assertArrayEquals("nothing comes back by itself", small, (st.load() as SealedStateFile.Load.Loaded).bytes)
+        st.save { small }
+        assertEquals("a normal save adds none", 1, st.copies.list().size)
+        st.copies.expire(copy.keptAt + HistoryCopies.KEEP_SECS - 1)
+        assertEquals(1, st.copies.list().size)
+        st.copies.expire(copy.keptAt + HistoryCopies.KEEP_SECS)
+        assertTrue(st.copies.list().isEmpty())
+    }
+
+    @Test fun the_copy_of_a_history_from_before_sealing_is_sealed_and_starting_over_erases_all() {
+        val st = gstore(MemRecord())
+        val big = ByteArray(40_000) { 7 }
+        st.legacyFile.writeBytes(big)
+        st.save { ByteArray(9_000) { 8 } }
+        assertFalse(st.legacyFile.exists())
+        val copy = st.copies.list().single()
+        assertTrue(SealedState.isSealed(copy.file.readBytes()))
+        assertArrayEquals(big, st.openCopy(copy))
+        st.setAsideLoaded()
+        st.delete()
+        assertEquals("only the key is left", listOf("haven_state_key.wrapped"), dir.list()!!.toList())
+    }
+
+    @Test fun a_save_that_fails_keeps_no_copy() {
+        val st = gstore(MemRecord())
+        st.save { ByteArray(40_000) }
+        val before = st.sealedFile.readBytes()
+        assertFails { st.save { throw IllegalStateException("engine gone") } }
+        assertFails { st.save { ByteArray(0) } }
+        assertTrue(st.copies.list().isEmpty())
+        assertArrayEquals(before, st.sealedFile.readBytes())
+    }
+
     @Test fun an_empty_engine_state_is_never_saved() {
         val r = MemRecord()
         val st = gstore(r)

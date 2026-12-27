@@ -47,7 +47,19 @@ class HavenNetMailboxPollTest {
         assertArrayEquals("the engine state is saved after an ingest, before the key is trusted", byteArrayOf(7, 7, 7), HavenNet.savedStateForTest())
     }
 
+    @Test fun what_could_not_be_saved_is_fetched_again() {
+        env.social.exported = null   // the save fails: a full disk, a key that can't be read
+        val key = put("default", "only in memory".toByteArray())
+        poll()
+        assertEquals(1, env.social.received.size)
+        assertFalse("marked, it would be gone at the next launch", env.seen().contains(key))
+        env.social.exported = byteArrayOf(7)
+        poll()
+        assertTrue(env.seen().contains(key))
+    }
+
     @Test fun a_seen_key_is_not_fetched_again() {
+        env.social.exported = byteArrayOf(7)
         val key = put("default", "event-2".toByteArray())
         poll()
         env.relay.hits.clear()
@@ -67,6 +79,7 @@ class HavenNetMailboxPollTest {
 
     @Test fun a_broken_engine_does_not_stop_the_sweep() {
         env.social.receiveFn = { _, _ -> error("engine down") }
+        env.social.exported = byteArrayOf(7)
         val key = put("default", "boom".toByteArray())
         poll()
         assertTrue(env.seen().contains(key))

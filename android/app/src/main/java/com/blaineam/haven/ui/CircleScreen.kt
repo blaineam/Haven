@@ -1391,6 +1391,22 @@ private fun MediaThumb(circleId: String, ref: String, modifier: Modifier, onOpen
     }
 }
 
+/** The ⋯ beside a comment of mine. Unsend takes back everything in it, a GIF too, for everyone (iOS `ownCommentActions`). */
+@Composable
+internal fun CommentOptions(onUnsend: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Icon(Icons.Filled.MoreVert, stringResource(R.string.circle_comment_options_cd), tint = HavenTheme.textSecondary,
+            modifier = Modifier.padding(start = 6.dp).size(18.dp).clip(CircleShape).clickable { open = true })
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.background(HavenTheme.card)) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.circle_comment_unsend), color = Color(0xFFF87171)) },
+                onClick = { open = false; onUnsend() },
+            )
+        }
+    }
+}
+
 /** Renders a `geo:` location ref as a chip; tap to open the spot in the system maps app. */
 @Composable
 fun LocationChip(ref: String) {
@@ -2781,7 +2797,9 @@ fun PostCard(
                         onLongClick = { commentPicker = if (commentPicker == c.id) null else c.id })) {
                         Text(if (c.isMe) stringResource(R.string.circle_you_colon) else stringResource(R.string.circle_author_colon_format, HavenNet.displayName(c.authorShort)),
                             color = HavenTheme.pink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        LinkedText(c.body, color = HavenTheme.textPrimary, fontSize = 13.sp, circleId = circleId)
+                        LinkedText(c.body, color = HavenTheme.textPrimary, fontSize = 13.sp, circleId = circleId,
+                            modifier = Modifier.weight(1f, fill = false))
+                        if (c.isMe) CommentOptions { HavenNet.unsendPost(circleId, c.id) }
                     }
                     // A reply's own attachments (iOS `commentMediaRow`): voice notes play inline, a
                     // photo/video opens the full-screen viewer.

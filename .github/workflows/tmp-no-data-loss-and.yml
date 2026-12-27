@@ -73,7 +73,7 @@ jobs:
           P
           for i in $(seq ${{ matrix.times }}); do
             rm -rf app/build/test-results
-            set -f; ./gradlew testDebugUnitTest ${{ matrix.tests }} --continue > g.txt 2>&1 || fail=1; set +f
+            set -f; ./gradlew testDebugUnitTest ${{ matrix.tests }} --continue --no-build-cache > g.txt 2>&1 || fail=1; set +f
             grep -E "^e: |FAILED|BUILD|tests completed" g.txt | head -20; python3 /tmp/show.py
           done
           exit $fail

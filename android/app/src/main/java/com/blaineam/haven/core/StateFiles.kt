@@ -25,6 +25,10 @@ object StateFiles {
 
     fun writeAtomic(target: File, bytes: ByteArray) = writeAtomicFrom(target) { bytes }
 
+    /** A new file, on the disk before this returns. For use INSIDE a write (which holds the lock). */
+    internal fun writeCopy(target: File, bytes: ByteArray) =
+        FileOutputStream(target).use { out -> out.write(bytes); out.fd.sync() }
+
     /** Snapshot with [produce] and write it, both under the write lock. */
     fun writeAtomicFrom(target: File, produce: () -> ByteArray) = writeAtomicVerifiedFrom(target, produce) { true }
 

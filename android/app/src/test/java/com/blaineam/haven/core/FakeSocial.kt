@@ -40,6 +40,11 @@ class FakeSocial : HavenSocial(NoHandle) {
     var emojiRefs: List<String> = emptyList()
     override fun `emojiMediaRefs`(): List<String> { check(); return emojiRefs }
 
+    /** Answers importEarlierCopy: usable or not. Unset = the engine refuses. */
+    var earlierCopy: ((ByteArray) -> Boolean)? = null
+    override fun `importEarlierCopy`(`data`: ByteArray): uniffi.haven_ffi.StateImport =
+        earlierCopy?.let { uniffi.haven_ffi.StateImport(it(data), 0u) } ?: super.`importEarlierCopy`(data)
+
     val members = HashMap<String, List<String>>()
     var superseded: List<String> = emptyList()
     val successors = HashMap<String, String>()

@@ -8603,6 +8603,30 @@ async function advancedSheet() {
       } }, t("cleanup_unused"));
       return el("div", { class: "col", style: "gap:6px" }, btn, status);
     })(),
+    // Only while Haven keeps how the history was before it suddenly got smaller.
+    (() => {
+      const box = el("div", { class: "col", style: "gap:6px", "data-testid": "history-copy" });
+      const draw = async (said) => {
+        const at = await invoke("history_copy").catch(() => null);
+        box.replaceChildren();
+        if (at) {
+          const back = el("button", { class: "btn", onclick: async () => {
+            back.disabled = erase.disabled = true; back.textContent = t("history_copy_working");
+            const ok = await invoke("history_copy_restore").catch(() => false);
+            await draw(t(ok ? "history_copy_done" : "history_copy_failed"));
+          } }, t("history_copy_restore"));
+          const erase = el("button", { class: "btn ghost", onclick: async () => {
+            await invoke("history_copy_erase").catch(() => {});
+            await draw();
+          } }, t("history_copy_erase"));
+          box.append(el("div", { class: "row", style: "gap:8px;flex-wrap:wrap" }, back, erase),
+            el("div", { class: "muted small" }, t("history_copy_desc", new Date(at).toLocaleDateString(undefined, { dateStyle: "long" }))));
+        }
+        if (said) box.append(el("div", { class: "muted small" }, said));
+      };
+      draw();
+      return box;
+    })(),
   );
 
   const danger = el("div", { class: "card col" },

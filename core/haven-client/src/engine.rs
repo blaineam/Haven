@@ -372,6 +372,7 @@ fn load_app_activity(paths: &Paths) -> Vec<ActivityRow> {
 /// and no poll would ask for them again), and nothing unasked deletes media until the person cleans up.
 fn open_history(paths: &Paths, social: &HavenSocial) -> Result<bool> {
     store::remove_unfinished_writes(&paths.root);
+    store::week_copy::expire(paths);
     let marks = [paths.root.join("mailbox-seen.txt"), paths.root.join("relay-history.journal")];
     let missing = match store::restore_state(paths, social)? {
         store::Restored::Loaded => false,
@@ -4096,6 +4097,52 @@ impl Engine {
         r
     }
 
+    /// When this device's history last got suddenly smaller, if what it was before is still kept (unix ms).
+    pub fn history_copy_kept_at(&self) -> Option<u64> {
+        store::week_copy::list(&self.paths).iter().map(|c| c.kept_at * 1000).max()
+    }
+
+    /// Bring back what the 7-day copies hold and this device doesn't. Only adds. Blocking. `Ok(false)`: none of
+    /// them could be used. The copies go once the result is saved.
+    pub fn restore_history_copy(self: &Arc<Self>) -> Result<bool> {
+        let had: HashSet<String> = self.social.circles().into_iter().map(|c| c.id).collect();
+        if !store::week_copy::merge(&self.paths, &self.social) {
+            return Ok(false);
+        }
+        {
+            let mut p = self.prefs.lock();
+            // Asked for by the person, so newer than whatever removed them: without this the account's other
+            // devices (or this one's own records) would take the circles away again.
+            for c in self.social.circles().iter().filter(|c| !had.contains(&c.id)) {
+                // A conversation deleted by hand stays deleted (its watermark says so).
+                if p.dm_cleared_before.contains_key(&c.id) && p.is_circle_deleted(&c.id) {
+                    self.social.leave_circle(c.id.clone());
+                } else {
+                    p.mark_circle_recreated(&c.id);
+                }
+            }
+            // People who were blocked or removed stay out.
+            for b in &p.blocked {
+                self.social.block_member(b.clone());
+            }
+            for entry in p.circle_removed_at.keys().filter(|e| p.is_circle_member_removed(e)) {
+                if let Some((circle, hex)) = entry.split_once('|') {
+                    self.social.remove_from_circle(circle.to_string(), hex.to_string());
+                }
+            }
+            p.save(&self.paths)?;
+        }
+        anyhow::ensure!(self.persist(), "the history came back but could not be saved; the copy is kept");
+        store::week_copy::erase(&self.paths);
+        self.nudge_self_sync();
+        self.emit_changed();
+        Ok(true)
+    }
+
+    pub fn erase_history_copy(&self) {
+        store::week_copy::erase(&self.paths);
+    }
+
     /// `unasked` (the weekly sweep): "no post names it" is only believed while the history itself is
     /// believable. Nothing goes while posts may be missing, nor when it would take a large share of the library
     /// at once (Apple's `MediaSweepGuard`, same numbers).
@@ -4103,7 +4150,8 @@ impl Engine {
         let keep = self.media_in_use_names();
         if unasked {
             let (orphans, stored) = self.media.orphan_count(&keep, 48 * 3600);
-            let missing = crate::fs::exists(self.paths.root.join(HISTORY_MISSING));
+            // While an earlier history can still be brought back, its photos count as wanted too.
+            let missing = crate::fs::exists(self.paths.root.join(HISTORY_MISSING)) || !store::week_copy::list(&self.paths).is_empty();
             if orphans > 0 && (missing || (orphans >= 10 && orphans * 4 > stored)) {
                 log::warn!("media GC: kept {orphans} of {stored} files that no post names (history missing: {missing})");
                 return (0, 0);

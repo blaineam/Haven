@@ -396,6 +396,12 @@
     <string name="settings_caps_desc">删除最早的缓存媒体，让占用保持在上限以内。已保留的内容永远不会被删除。</string>
     <string name="settings_cleaning_up">正在清理…</string>
     <string name="settings_clean_up_unused_media">清理未使用的媒体</string>
+    <string name="settings_history_copy_restore">恢复之前的历史记录</string>
+    <string name="settings_history_copy_working">正在恢复…</string>
+    <string name="settings_history_copy_erase">清除保留的副本</string>
+    <string name="settings_history_copy_desc">此设备上的历史记录在%1$s突然变小，因此 Haven 保留了之前的状态。恢复后，你此后删除的内容也可能会重新出现。副本会在 7 天后清除。</string>
+    <string name="settings_history_copy_done">之前的历史记录已恢复</string>
+    <string name="settings_history_copy_failed">无法使用保留的副本</string>
     <string name="settings_cleanup_reoptimize_desc">清理会删除已经没有任何内容引用的媒体——仅限本机。重新优化会把你已发布的媒体重新分享为更小的副本，让整个圈子都腾出空间。</string>
     <string name="settings_checking_shared_media">正在检查你分享的媒体…</string>
     <string name="settings_reoptimizing_progress">正在重新优化 %1$d/%2$d…（%3$s）</string>

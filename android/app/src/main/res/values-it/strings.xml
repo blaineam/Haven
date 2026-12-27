@@ -396,6 +396,12 @@
     <string name="settings_caps_desc">Rimuove i media in cache più vecchi per restare entro i tuoi limiti. Gli elementi salvati non vengono mai rimossi.</string>
     <string name="settings_cleaning_up">Pulizia in corso…</string>
     <string name="settings_clean_up_unused_media">Fai pulizia dei media inutilizzati</string>
+    <string name="settings_history_copy_restore">Recupera la cronologia precedente</string>
+    <string name="settings_history_copy_working">Recupero in corso…</string>
+    <string name="settings_history_copy_erase">Elimina la copia conservata</string>
+    <string name="settings_history_copy_desc">La cronologia su questo dispositivo si è ridotta all’improvviso (%1$s), quindi Haven ha conservato com’era prima. Recuperandola può tornare anche ciò che hai eliminato da allora. La copia viene cancellata dopo 7 giorni.</string>
+    <string name="settings_history_copy_done">La cronologia precedente è tornata</string>
+    <string name="settings_history_copy_failed">Non è stato possibile usare la copia conservata</string>
     <string name="settings_cleanup_reoptimize_desc">La pulizia rimuove i media a cui non fa più riferimento nulla — solo su questo dispositivo. La riottimizzazione ricondivide copie più leggere dei media che hai già pubblicato, così tutta la cerchia recupera spazio.</string>
     <string name="settings_checking_shared_media">Controllo dei tuoi media condivisi…</string>
     <string name="settings_reoptimizing_progress">Riottimizzazione di %1$d su %2$d… (%3$s)</string>

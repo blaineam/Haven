@@ -222,3 +222,57 @@ fn an_earlier_copy_of_this_account_merges_and_nobody_elses_does() {
     }
     assert!(!fresh.import_earlier_copy(b"{}".to_vec()).usable);
 }
+
+/// A circle that vanished here (left by mistake, or removed because another device said so) comes back from a
+/// copy a few days old, with its posts, and both sides go on talking in it.
+#[test]
+fn a_circle_that_vanished_comes_back_from_a_copy_and_still_works() {
+    let me = account(71);
+    let friend = account(72);
+    for (a, b) in [(&me, &friend), (&friend, &me)] {
+        a.create_circle(DM.into(), "DM".into());
+        a.add_contact_bundle(DM.into(), b.my_bundle()).unwrap();
+    }
+    let hand = |from: &HavenSocial, to: &HavenSocial| {
+        for e in from.sync_envelopes(DM.into()) {
+            let _ = to.receive(DM.into(), e);
+        }
+    };
+    for (i, (s, b)) in [(&me, "mine"), (&friend, "theirs"), (&me, "taken back")].into_iter().enumerate() {
+        s.post(DM.into(), b.into(), vec![], None, None, false, false, 1_000 + i as u64).unwrap();
+        me.rotate_circle(DM.into());
+    }
+    hand(&me, &friend);
+    hand(&friend, &me);
+    let copy = me.export_state();
+    assert_eq!(bodies(&me, DM).len(), 3);
+
+    me.leave_circle(DM.into());
+    assert!(!me.circles().iter().any(|c| c.id == DM));
+    let small = me.export_state();
+    assert!(small.len() * 4 < copy.len() * 3, "the save that follows is a sudden shrink: {} of {}", small.len(), copy.len());
+
+    assert!(me.import_earlier_copy(copy.clone()).usable);
+    assert_eq!(bodies(&me, DM), ["mine", "taken back", "theirs"]);
+    assert_eq!(me.contact_node_ids(DM.into()).len(), 1);
+    me.post(DM.into(), "back again".into(), vec![], None, None, false, false, 5_000).unwrap();
+    hand(&me, &friend);
+    friend.post(DM.into(), "welcome back".into(), vec![], None, None, false, false, 6_000).unwrap();
+    hand(&friend, &me);
+    assert!(bodies(&me, DM).contains(&"welcome back".to_string()));
+    assert!(bodies(&friend, DM).contains(&"back again".to_string()), "{:?}", bodies(&friend, DM));
+}
+
+/// Taking a post back is remembered, so merging a copy from before does not show it again.
+#[test]
+fn a_post_taken_back_since_stays_taken_back() {
+    let me = account(73);
+    me.post(DEFAULT_CIRCLE.into(), "stays".into(), vec![], None, None, false, false, 1_000).unwrap();
+    me.post(DEFAULT_CIRCLE.into(), "regretted".into(), vec![], None, None, false, false, 2_000).unwrap();
+    let copy = me.export_state();
+    let id = me.feed(DEFAULT_CIRCLE.into(), 10_000, None).into_iter().find(|f| f.body == "regretted").unwrap().id;
+    me.unsend(DEFAULT_CIRCLE.into(), id.clone(), 3_000).unwrap();
+    assert!(me.import_earlier_copy(copy).usable);
+    let shown: Vec<_> = me.feed(DEFAULT_CIRCLE.into(), 10_000, None).into_iter().filter(|f| !f.unsent).map(|f| f.body).collect();
+    assert_eq!(shown, ["stays"]);
+}

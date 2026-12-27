@@ -249,6 +249,16 @@ internal class SealedStateFile(
         class Missing(val earlier: ByteArray?) : Load
     }
 
+    /** What the history was before it last got suddenly smaller. */
+    val copies = HistoryCopies(sealedFile.parentFile ?: File("."), sealedFile.nameWithoutExtension)
+
+    /** What a kept copy holds, whatever its generation: it is merged, never booted on. */
+    fun openCopy(copy: HistoryCopies.Copy): ByteArray? = runCatching {
+        val raw = copy.file.readBytes()
+        val k = key.get()
+        if (SealedState.isSealed(raw)) k?.let { SealedState.openGen(it, raw).plain } else raw.takeIf { k == null }
+    }.getOrNull()
+
     /** Set once a sealed file failed to open: from then on nothing may be written over it. */
     @Volatile var writesBlocked = false
         private set
@@ -309,24 +319,46 @@ internal class SealedStateFile(
         val k = key.get()
         if (k == null) {
             if (sealedFile.exists()) throw IllegalStateException("state key unavailable; refusing to overwrite sealed state")
-            StateFiles.writeAtomicFrom(legacyFile, produce)
+            keepingACopy { kept -> StateFiles.writeAtomicVerifiedFrom(legacyFile, produce) { tmp -> kept(legacyFile, tmp, null); true } }
             return
         }
         val migrating = legacyFile.exists()
         var plain: ByteArray? = null
         val generation = maxOf(record.generation(), 0L) + 1
-        StateFiles.writeAtomicVerifiedFrom(sealedFile, {
-            produce().also { plain = it }.let { SealedState.sealGen(k, it, generation) }
-        }) { tmp ->
-            // Every write that is about to retire the plaintext proves the sealed copy opens first.
-            !migrating || SealedState.openGen(k, tmp.readBytes()).plain.contentEquals(plain)
+        keepingACopy { kept ->
+            StateFiles.writeAtomicVerifiedFrom(sealedFile, {
+                produce().also { plain = it }.let { SealedState.sealGen(k, it, generation) }
+            }) { tmp ->
+                // Every write that is about to retire the plaintext proves the sealed copy opens first.
+                val ok = !migrating || SealedState.openGen(k, tmp.readBytes()).plain.contentEquals(plain)
+                if (ok) kept(if (sealedFile.exists()) sealedFile else legacyFile, tmp) { SealedState.seal(k, it) }
+                ok
+            }
         }
         // Only after the file write landed: a crash in between leaves the record at most one behind.
         record.store(generation)
         if (migrating) runCatching { legacyFile.delete() }
     }
 
+    /** Runs [write], which says what is about to be replaced by what; a write that then fails keeps no copy. */
+    private fun keepingACopy(write: ((File, File, ((ByteArray) -> ByteArray)?) -> Unit) -> Unit) {
+        var copy: File? = null
+        try {
+            write { live, next, seal -> copy = copies.keepBefore(live, next.length(), seal) }
+        } catch (e: Throwable) {
+            copy?.delete()
+            throw e
+        }
+    }
+
+    /** Start over: every earlier version of this identity's history. */
+    fun deleteCopies() {
+        copies.erase()
+        sealedFile.parentFile?.listFiles()?.filter { it.name.startsWith(sealedFile.nameWithoutExtension + ".unreadable-") }?.forEach { it.delete() }
+    }
+
     fun delete() {
+        deleteCopies()
         record.store(0L)
         runCatching { sealedFile.delete() }
         runCatching { legacyFile.delete() }

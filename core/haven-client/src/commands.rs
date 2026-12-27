@@ -1702,6 +1702,20 @@ pub fn messages(engine: Eng, circle_id: String) -> Vec<FeedItemDto> {
     engine.messages(&circle_id).into_iter().map(|it| feed_item_dto(&engine, it)).collect()
 }
 
+/// When the history here suddenly got smaller, if Haven still has what it was before (unix ms).
+pub fn history_copy(engine: Eng) -> Option<u64> {
+    engine.history_copy_kept_at()
+}
+
+/// Bring the earlier history back. False: the copy could not be used.
+pub fn history_copy_restore(engine: Eng) -> R<bool> {
+    engine.restore_history_copy().map_err(|e| e.to_string())
+}
+
+pub fn history_copy_erase(engine: Eng) {
+    engine.erase_history_copy();
+}
+
 pub fn media_cleanup(engine: Eng) -> MediaCleanupDto {
     let (bytes, files) = engine.cleanup_unused_media();
     MediaCleanupDto { bytes, files }

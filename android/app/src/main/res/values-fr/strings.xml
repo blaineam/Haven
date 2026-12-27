@@ -397,6 +397,12 @@ Tout ce que vous publiez est chiffré de bout en bout pour votre cercle.</string
     <string name="settings_caps_desc">Supprime les médias les plus anciens du cache pour rester sous vos limites. Les éléments conservés ne sont jamais supprimés.</string>
     <string name="settings_cleaning_up">Nettoyage…</string>
     <string name="settings_clean_up_unused_media">Nettoyer les médias inutilisés</string>
+    <string name="settings_history_copy_restore">Récupérer l’historique précédent</string>
+    <string name="settings_history_copy_working">Récupération…</string>
+    <string name="settings_history_copy_erase">Effacer la copie conservée</string>
+    <string name="settings_history_copy_desc">Votre historique sur cet appareil a soudainement diminué le %1$s. Haven a donc conservé son état précédent. Le récupérer peut aussi faire revenir ce que vous avez supprimé depuis. La copie est effacée au bout de 7 jours.</string>
+    <string name="settings_history_copy_done">Votre historique précédent est de retour</string>
+    <string name="settings_history_copy_failed">La copie conservée n’a pas pu être utilisée</string>
     <string name="settings_cleanup_reoptimize_desc">Le nettoyage supprime les médias auxquels plus rien ne renvoie — sur cet appareil uniquement. La réoptimisation repartage des copies plus légères des médias que vous avez déjà publiés, pour que tout le cercle récupère de l\'espace.</string>
     <string name="settings_checking_shared_media">Vérification de vos médias partagés…</string>
     <string name="settings_reoptimizing_progress">Réoptimisation de %1$d sur %2$d… (%3$s)</string>

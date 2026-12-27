@@ -434,6 +434,12 @@
     <string name="settings_caps_desc">Removes oldest cached media to stay under your caps. Kept items are never removed.</string>
     <string name="settings_cleaning_up">Cleaning up…</string>
     <string name="settings_clean_up_unused_media">Clean up unused media</string>
+    <string name="settings_history_copy_restore">Bring back earlier history</string>
+    <string name="settings_history_copy_working">Bringing it back…</string>
+    <string name="settings_history_copy_erase">Erase the kept copy</string>
+    <string name="settings_history_copy_desc">Your history here suddenly got smaller on %1$s, so Haven kept how it was before. Bringing it back can also bring back things you deleted since. The copy is erased after 7 days.</string>
+    <string name="settings_history_copy_done">Your earlier history is back</string>
+    <string name="settings_history_copy_failed">The kept copy couldn\'t be used</string>
     <string name="settings_cleanup_reoptimize_desc">Clean up removes media nothing references anymore — this device only. Re-optimize re-shares smaller copies of media you already posted, so the whole circle gets the space back.</string>
     <string name="settings_checking_shared_media">Checking your shared media…</string>
     <string name="settings_reoptimizing_progress">Re-optimizing %1$d of %2$d… (%3$s)</string>

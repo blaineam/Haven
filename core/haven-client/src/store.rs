@@ -1797,9 +1797,129 @@ pub fn read_state(paths: &Paths) -> Option<Vec<u8>> {
 pub fn write_state(paths: &Paths, data: &[u8]) -> Result<()> {
     // Nothing at all is never an engine's state (that is what it answers when it can't write one out).
     anyhow::ensure!(!data.is_empty(), "write state: empty");
-    at_rest::write_tracked(paths, &paths.state_file(), data).context("write state")?;
+    let kept = week_copy::keep_before(paths, data.len() as u64);
+    if let Err(e) = at_rest::write_tracked(paths, &paths.state_file(), data) {
+        // Nothing was replaced, so there is nothing to keep.
+        if let Some(copy) = kept {
+            remove_if_exists(&copy);
+        }
+        return Err(e).context("write state");
+    }
     refresh_spare(paths);
     Ok(())
+}
+
+/// The 7-day copy. When a save is about to make the history suddenly much smaller, the file it replaces is
+/// kept for a week. Every loss so far had a cause of its own, and each looked like this on the way out. The
+/// copy is not merged by itself: a person who left a large circle would get it back. Settings offers it, and
+/// a start that finds the history missing takes it.
+///
+/// The numbers and rules are the same on every platform: `HistoryCopy` in Apple's `StateAtRest.swift` and
+/// Android's `HistoryCopies.kt`.
+pub mod week_copy {
+    use super::*;
+
+    pub const KEEP_SECS: u64 = 7 * 24 * 3600;
+    /// More than one, so that a second shrink doesn't cost what the first one saved.
+    pub const MAX_COPIES: usize = 3;
+    const PREFIX: &str = "haven_social_state.week-";
+
+    /// Over a quarter gone at once, and more than a few posts' worth.
+    pub fn is_sudden_shrink(old: u64, new: u64) -> bool {
+        old.saturating_sub(new) >= 4096 && new.saturating_mul(4) < old.saturating_mul(3)
+    }
+
+    /// Which of `copies` (kept at, bytes) have had their week, or are the smallest beyond [`MAX_COPIES`].
+    pub fn to_drop(copies: &[(u64, u64)], now: u64) -> Vec<usize> {
+        let mut out: Vec<usize> = (0..copies.len()).filter(|&i| now.saturating_sub(copies[i].0) >= KEEP_SECS).collect();
+        let mut left: Vec<usize> = (0..copies.len()).filter(|i| !out.contains(i)).collect();
+        left.sort_by_key(|&i| copies[i].1);
+        out.extend(left.iter().take(left.len().saturating_sub(MAX_COPIES)));
+        out
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct Copy {
+        pub path: PathBuf,
+        /// When the history got smaller (unix seconds).
+        pub kept_at: u64,
+        pub bytes: u64,
+    }
+
+    fn now_secs() -> u64 {
+        web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    }
+
+    /// The copies here, the largest first.
+    pub fn list(paths: &Paths) -> Vec<Copy> {
+        let Ok(entries) = fs::read_dir(&paths.root) else { return vec![] };
+        let mut v: Vec<Copy> = entries
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                let kept_at = name.strip_prefix(PREFIX)?.split('-').next()?.parse().ok()?;
+                Some(Copy { path: e.path(), kept_at, bytes: fs::metadata(e.path()).ok()?.len() })
+            })
+            .collect();
+        v.sort_by(|a, b| b.bytes.cmp(&a.bytes).then(b.kept_at.cmp(&a.kept_at)));
+        v
+    }
+
+    /// Erase what has had its week. At start and with every save.
+    pub fn expire(paths: &Paths) {
+        expire_at(paths, now_secs());
+    }
+
+    pub(crate) fn expire_at(paths: &Paths, now: u64) {
+        let copies = list(paths);
+        for i in to_drop(&copies.iter().map(|c| (c.kept_at, c.bytes)).collect::<Vec<_>>(), now) {
+            remove_if_exists(&copies[i].path);
+        }
+    }
+
+    pub fn erase(paths: &Paths) {
+        for c in list(paths) {
+            remove_if_exists(&c.path);
+        }
+    }
+
+    /// Called right before a save of `new_len` bytes. The path of the copy it made, if it made one. Best
+    /// effort: a full disk must not stop the save itself.
+    ///
+    /// Not in the browser: its storage is small, and one that is full can fail the save.
+    pub(super) fn keep_before(paths: &Paths, new_len: u64) -> Option<PathBuf> {
+        if cfg!(target_arch = "wasm32") {
+            return None;
+        }
+        expire(paths);
+        let live = paths.state_file();
+        let old_len = fs::metadata(&live).ok()?.len();
+        if !is_sudden_shrink(old_len, new_len) {
+            return None;
+        }
+        let copy = paths.root.join(format!("{PREFIX}{}-{}", now_secs(), unique_suffix()));
+        match at_rest::copy_sealed(paths, &live, &copy) {
+            Ok(()) => {
+                log::warn!("state: this save is {new_len} bytes after {old_len}; the earlier history is kept for 7 days");
+                expire(paths);
+                Some(copy)
+            }
+            Err(e) => {
+                log::error!("state: this save is {new_len} bytes after {old_len}, and the earlier history could not be kept: {e}");
+                remove_if_exists(&copy);
+                None
+            }
+        }
+    }
+
+    /// Merge every copy of this account's history into the running engine. True when at least one was usable.
+    pub fn merge(paths: &Paths, social: &haven_ffi::HavenSocial) -> bool {
+        let mut any = false;
+        for c in list(paths) {
+            any |= at_rest::open_copy(paths, &c.path).is_some_and(|data| social.import_earlier_copy(data).usable);
+        }
+        any
+    }
 }
 
 /// Point the spare at the bytes just saved: a second name for the same file, so it costs no second write and
@@ -1819,9 +1939,10 @@ fn refresh_spare(paths: &Paths) {
     let _ = paths;
 }
 
-/// Start over: the spare and everything moved aside go with the state file.
+/// Start over: the spare, the 7-day copies and everything moved aside go with the state file.
 pub fn remove_history_copies(paths: &Paths) {
     remove_if_exists(&paths.state_spare_file());
+    week_copy::erase(paths);
     let Ok(entries) = fs::read_dir(&paths.root) else { return };
     for e in entries.flatten() {
         if e.file_name().to_string_lossy().contains(".unreadable-") {
@@ -1877,6 +1998,9 @@ pub fn restore_state(paths: &Paths, social: &haven_ffi::HavenSocial) -> Result<R
         if social.import_earlier_copy(data).usable {
             log::warn!("state: merged an earlier copy of this account's history");
         }
+    }
+    if found && week_copy::merge(paths, social) {
+        log::warn!("state: merged the history kept from before it got smaller");
     }
     Ok(if found { Restored::Missing } else { Restored::Fresh })
 }
@@ -2404,6 +2528,32 @@ pub mod at_rest {
         fs::rename(path, path.with_file_name(format!("{name}.unreadable-{secs}-{}", super::unique_suffix())))?;
         forget_unreadable(path);
         Ok(())
+    }
+
+    /// Keep the state file under another name, as a second name for the same bytes where the disk can do that.
+    /// A plaintext file on a device that seals is sealed on the way, so no readable copy stays behind.
+    pub fn copy_sealed(paths: &Paths, from: &Path, to: &Path) -> std::io::Result<()> {
+        let bytes = read_file(from)?.ok_or(std::io::ErrorKind::NotFound)?;
+        if let (Mode::Sealed(k), false) = (mode_for(paths), haven_ffi::state_is_sealed(bytes.clone())) {
+            let sealed = haven_ffi::seal_state(k.to_vec(), bytes).map_err(|e| std::io::Error::other(e.to_string()))?;
+            return super::write_atomic(to, &sealed);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if std::fs::hard_link(from, to).is_ok() {
+            return Ok(());
+        }
+        super::write_atomic(to, &bytes)
+    }
+
+    /// What a kept copy holds, whatever its generation: it is merged, never booted on.
+    pub fn open_copy(paths: &Paths, path: &Path) -> Option<Vec<u8>> {
+        let bytes = read_file(path).ok()??;
+        if !haven_ffi::state_is_sealed(bytes.clone()) {
+            // This device seals, so it did not write that.
+            return (!matches!(mode_for(paths), Mode::Sealed(_))).then_some(bytes);
+        }
+        let Mode::Sealed(k) = mode_for(paths) else { return None };
+        haven_ffi::open_state_gen(k.to_vec(), bytes).map(|o| o.plaintext)
     }
 
     /// [`read_tracked`], saying why when it hands over nothing. `live` is the file whose generation record

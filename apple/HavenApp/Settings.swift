@@ -252,7 +252,50 @@ enum PhotoSaver {
     #endif
 }
 
+/// Shown only while Haven keeps how the history was before it suddenly got smaller (`HistoryCopy`).
+struct EarlierHistorySection: View {
+    @Binding var keptAt: Date?
+    @Binding var result: LocalizedStringKey?
+    @State private var working = false
+
+    var body: some View {
+        Section {
+            if keptAt != nil {
+                Button { bringBack() } label: {
+                    HStack {
+                        Label(working ? "Bringing it back…" : "Bring back earlier history", systemImage: "clock.arrow.circlepath")
+                        Spacer()
+                        if working { ProgressView() }
+                    }
+                }
+                .disabled(working)
+                Button(role: .destructive) {
+                    Task { await FeedStore.shared.eraseHistoryCopy(); await read() }
+                } label: { Label("Erase the kept copy", systemImage: "trash") }
+                .disabled(working)
+            }
+            if let result { Text(result).foregroundStyle(.secondary).font(.caption) }
+        } footer: {
+            if let keptAt {
+                Text("Your history here suddenly got smaller on \(keptAt.formatted(date: .long, time: .omitted)), so Haven kept how it was before. Bringing it back can also bring back things you deleted since. The copy is erased after 7 days.")
+            }
+        }
+    }
+
+    private func read() async { keptAt = await FeedStore.shared.historyCopyKeptAt() }
+    private func bringBack() {
+        working = true; result = nil
+        Task {
+            result = await FeedStore.shared.restoreHistoryCopy() ? "Your earlier history is back" : "The kept copy couldn't be used"
+            await read()
+            working = false
+        }
+    }
+}
+
 struct SettingsView: View {
+    @State private var historyCopyAt: Date?
+    @State private var historyCopyResult: LocalizedStringKey?
     @ObservedObject private var lowData = LowDataMonitor.shared
     let account: Account
     let accountStore: AccountStore
@@ -514,7 +557,10 @@ struct SettingsView: View {
                 footer: {
                     Text("**Clean up** frees space on this device only. **Re-optimize** re-shares smaller copies for everyone. Kept items are never removed; evicted posts re-download on demand.")
                 }
-                .task { await measureStorage() }
+                .task { await measureStorage(); historyCopyAt = await FeedStore.shared.historyCopyKeptAt() }
+                if historyCopyAt != nil || historyCopyResult != nil {
+                    EarlierHistorySection(keptAt: $historyCopyAt, result: $historyCopyResult)
+                }
                 Section {
                     NavigationLink { RelaysView() } label: {
                         Label("Relays", systemImage: "antenna.radiowaves.left.and.right")

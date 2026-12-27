@@ -509,6 +509,7 @@ object HavenNet : InboundListener {
     private const val STATE_KEY_FILE = "haven_state_key.wrapped"
     /** The engine state as last saved (opened from the sealed copy of record), for tests. */
     internal fun savedStateForTest(): ByteArray? = (stateStore.load() as? SealedStateFile.Load.Loaded)?.bytes
+    internal fun saveNowForTest(): Boolean = persist()
     private val prefs get() = appContext.getSharedPreferences("haven.contacts", Context.MODE_PRIVATE)
 
     @Volatile private var ready = false
@@ -8044,7 +8045,8 @@ object HavenNet : InboundListener {
         if (unknown) return 0L to 0
         if (unasked) {
             val (orphans, stored) = LocalMedia.orphanCount(keep)
-            if (orphans > 0 && (historyMissing() || (orphans >= 10 && orphans * 4 > stored))) {
+            // While an earlier history can still be brought back, its photos count as wanted too.
+            if (orphans > 0 && (historyMissing() || historyCopyKeptAt() != null || (orphans >= 10 && orphans * 4 > stored))) {
                 Log.w("MediaGC", "kept $orphans of $stored files that no post names (history missing: ${historyMissing()})")
                 return 0L to 0
             }
@@ -11109,7 +11111,47 @@ object HavenNet : InboundListener {
         invalidateListDigests()
     }
 
+    // ---- the 7-day copy (HistoryCopies) -----------------------------------------------------
+
+    private fun mergeHistoryCopies(): Boolean {
+        val store = stateStore
+        return store.copies.list().count { c ->
+            store.openCopy(c)?.let { plain -> runCatching { social.importEarlierCopy(plain).usable }.getOrDefault(false) } == true
+        } > 0
+    }
+
+    /** When this device's history last got suddenly smaller (ms), if what it was before is still kept. Blocking. */
+    fun historyCopyKeptAt(): Long? =
+        if (!ready) null else runCatching { stateStore.copies.list().maxOfOrNull { it.keptAt * 1000 } }.getOrNull()
+
+    fun eraseHistoryCopy() { runCatching { stateStore.copies.erase() } }
+
+    /** Bring back what the copies hold and this device doesn't. Only adds. Blocking. False: none of them could be
+     *  used, or the result could not be saved (the copies stay). */
+    fun restoreHistoryCopy(): Boolean {
+        if (!ready) return false
+        val had = runCatching { social.circles().map { it.id }.toSet() }.getOrNull() ?: return false
+        if (!mergeHistoryCopies()) return false
+        for (c in runCatching { social.circles() }.getOrDefault(emptyList())) {
+            if (c.id in had) continue
+            // A conversation deleted by hand stays deleted (its watermark says so). Anything else that returns was
+            // asked for just now, which is newer than whatever removed it: without this the next sync takes it away.
+            if (dmClearedBefore(c.id) != null && CircleDeletion.isDeleted(c.id)) runCatching { social.leaveCircle(c.id) }
+            else CircleDeletion.markRecreated(c.id)
+        }
+        // People who were blocked or removed stay out.
+        blocked.toList().forEach { runCatching { social.blockMember(it) } }
+        CircleRemovals.all().forEach { runCatching { social.removeFromCircle(it.substringBefore('|'), it.substringAfter('|')) } }
+        val saved = persist()
+        if (saved) eraseHistoryCopy()
+        bumpCircles()
+        scope.launch(Dispatchers.Main) { feedVersion.value++ }
+        selfSyncNudge()
+        return saved
+    }
+
     private fun restoreState() {
+        runCatching { stateStore.copies.expire() }
         // Migrate the old shared (un-keyed) state into THIS identity's keyed file once, then delete
         // the shared file so no future identity can pick it up.
         val store = stateStore
@@ -11148,6 +11190,7 @@ object HavenNet : InboundListener {
                 Log.e(TAG, "sealed state could not be opened; leaving it untouched")
             is SealedStateFile.Load.Missing -> {
                 loaded.earlier?.let { runCatching { social.importEarlierCopy(it) } }
+                mergeHistoryCopies()
                 historyWentMissing()
             }
             // No state, and yet a record of what was fetched into it.
@@ -11587,6 +11630,7 @@ object HavenNet : InboundListener {
         notifiedWindow = null
         runCatching { stateFile.delete() }
         runCatching { sealedStateFile.delete() }
+        runCatching { stateStore.deleteCopies() }
         runCatching { legacyStateFile.delete() }
         runCatching { gcPrefs.edit().remove(HISTORY_MISSING).apply() }
         startedEmpty = false

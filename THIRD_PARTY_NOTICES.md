@@ -4,7 +4,7 @@ Haven is free software under its own licence (see the `LICENSE` file). It is bui
 Each component is used under its own licence; the copyright notices and licence texts that those licences ask to be reproduced are below.
 This file is generated from the project's lockfiles by `Scripts/gen-third-party-notices.mjs` and is shown in the apps under Settings > About > Open source licenses.
 
-Input digest: ff95d2493eb9ed986783cde19b1980956487768938e9f6565fa03eb3706b89c5
+Input digest: 33c0ed972a609ab1e18e67805ad17ff42d5585a78822b421ed444e89efe6ec01
 
 ## Source code
 
@@ -12,7 +12,7 @@ Haven's complete source code, including the build scripts, is public at https://
 
 ## Components
 
-### Rust crates (core engine, relay, desktop and web) (793)
+### Rust crates (core engine, relay, desktop and web) (794)
 
 | Component | Version | Licence |
 |---|---|---|
@@ -784,11 +784,11 @@ Haven's complete source code, including the build scripts, is public at https://
 | [yoke-derive](https://github.com/unicode-org/icu4x) | 0.8.4 | Unicode-3.0 |
 | [yoke](https://github.com/unicode-org/icu4x) | 0.8.4 | Unicode-3.0 |
 | [zbus_macros](https://github.com/z-galaxy/zbus/) | 5.19.0 | MIT |
-| [zbus_macros](https://github.com/z-galaxy/zbus/) | 6.6.0 | MIT |
+| [zbus_macros](https://github.com/z-galaxy/zbus/) | 6.9.0 | MIT |
 | [zbus_names](https://github.com/z-galaxy/zbus/) | 4.3.5 | MIT |
 | [zbus_utils](https://github.com/z-galaxy/zbus/) | 6.2.0 | MIT |
 | [zbus](https://github.com/z-galaxy/zbus/) | 5.19.0 | MIT |
-| [zbus](https://github.com/z-galaxy/zbus/) | 6.6.0 | MIT |
+| [zbus](https://github.com/z-galaxy/zbus/) | 6.9.0 | MIT |
 | [zcheapstr](https://github.com/z-galaxy/zcheapstr/) | 1.4.0 | MIT |
 | [zerocopy-derive](https://github.com/google/zerocopy) | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT |
 | [zerocopy](https://github.com/google/zerocopy) | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT |
@@ -802,7 +802,8 @@ Haven's complete source code, including the build scripts, is public at https://
 | [zip](https://github.com/zip-rs/zip2) | 9.10.1 | MIT |
 | [zlib-rs](https://github.com/trifectatechfoundation/zlib-rs) | 0.6.9 | Zlib |
 | [zmij](https://github.com/dtolnay/zmij) | 1.0.23 | MIT |
-| [zruntime](https://github.com/z-galaxy/zruntime) | 0.2.4 | MIT |
+| [zocket](https://github.com/z-galaxy/zocket) | 0.2.2 | MIT |
+| [zruntime](https://github.com/z-galaxy/zruntime) | 0.2.5 | MIT |
 | [zune-core](https://github.com/etemesi254/zune-image) | 0.5.4 | MIT OR Apache-2.0 OR Zlib |
 | [zune-inflate](https://github.com/etemesi254/zune-image/tree/main/zune-inflate) | 0.2.54 | MIT OR Apache-2.0 OR Zlib |
 | [zune-jpeg](https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg) | 0.5.15 | MIT OR Apache-2.0 OR Zlib |
@@ -3187,7 +3188,7 @@ OTHER DEALINGS IN THE SOFTWARE.
 For more information, please refer to <http://unlicense.org/>
 ```
 
-The following crates: zbus_macros 5.19.0, zbus_macros 6.6.0, zbus_names 4.3.5, zbus_utils 6.2.0, zbus 5.19.0, zbus 6.6.0, zvariant_derive 5.15.1, zvariant 5.15.1
+The following crates: zbus_macros 5.19.0, zbus_macros 6.9.0, zbus_names 4.3.5, zbus_utils 6.2.0, zbus 5.19.0, zbus 6.9.0, zvariant_derive 5.15.1, zvariant 5.15.1
 
 ```text
 Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
@@ -23325,7 +23326,37 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-The following crates: zruntime 0.2.4
+The following crates: zocket 0.2.2
+
+```text
+Copyright (c) 2026 Zeeshan Ali Khan & zocket contributors
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+```
+
+The following crates: zruntime 0.2.5
 
 ```text
 Copyright (c) 2026 Zeeshan Ali Khan & zruntime contributors

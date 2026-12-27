@@ -10,6 +10,9 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 ## Unreleased
 
 ### Fixed
+- **Linux desktop: updated the D-Bus library (zbus 6.9.0) used by notifications** (RUSTSEC-2026-0724). Another program on the same D-Bus could
+  send one message that cut that connection off; nothing could be read or changed. The older zbus 5 line, still used by some Tauri plugins, has
+  no fixed version yet.
 - **A post made while many uploads are waiting is no longer dropped from the upload queue** (iPhone, iPad, Mac). With the queue full (200
   events, for example after a long time with the relay unreachable), an event posted while a retry was running was never sent to the relay.
 

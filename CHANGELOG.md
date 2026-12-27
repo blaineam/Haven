@@ -13,7 +13,7 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - **Your own comments can be unsent, on every platform.** A ⋯ beside a comment of yours offers Unsend (and, on iPhone, iPad and Mac, Edit where
   there are words), and it takes back everything in the comment, a GIF or photo too, for everyone. On iPhone, iPad and Mac a long press already had
   "Delete", now called Unsend, but a picture's own long press hid it, so a comment that was only a GIF could not be taken back; the picture's
-  menu now has the same rows. Android and desktop had no way to do it, and now show an unsent comment as "unsent" instead of an empty line.
+  menu now has the same rows. Android and desktop had no way to do it.
 
 ### Fixed
 - **A post made while many uploads are waiting is no longer dropped from the upload queue** (iPhone, iPad, Mac). With the queue full (200

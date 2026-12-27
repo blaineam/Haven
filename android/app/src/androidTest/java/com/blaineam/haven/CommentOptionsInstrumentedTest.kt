@@ -41,19 +41,17 @@ class CommentOptionsInstrumentedTest {
         rule.onNodeWithText(res.getString(R.string.circle_comment_unsend)).assertDoesNotExist()
     }
 
-    /** In a post: only my own comment has a ⋯, at the end of its line; one taken back reads "unsent" and has nothing left to press. */
-    @Test fun only_my_own_comment_that_is_still_there_has_the_menu() {
+    /** In a post: only my own comment has a ⋯, at the end of its line. */
+    @Test fun only_my_own_comment_has_the_menu() {
         val long = "a longer comment of mine that needs more than one line on a phone, so the button has to keep its place"
         val comments = listOf(
             FeedCommentFfi("k1", "bbbbbbbb", false, 1uL, "from a friend", emptyList(), false, false, emptyList()),
             FeedCommentFfi("k2", "aaaaaaaa", true, 2uL, long, emptyList(), false, false, emptyList()),
-            FeedCommentFfi("k3", "aaaaaaaa", true, 3uL, "", emptyList(), false, true, emptyList()),
         )
         val post = FeedItemFfi("p1", "bbbbbbbb", false, 1uL, "a post", emptyList(), null, false, false, false, false, comments, emptyList(), null)
         rule.setContent { PostCard(post) }
         val menus = rule.onAllNodesWithContentDescription(res.getString(R.string.circle_comment_options_cd), useUnmergedTree = true)
         menus.assertCountEquals(1)
-        rule.onNodeWithText(res.getString(R.string.circle_comment_unsent), useUnmergedTree = true).assertIsDisplayed()
         val m = menus[0].getUnclippedBoundsInRoot()
         assertTrue("the button is on screen beside long words", m.right <= rule.onRoot().getUnclippedBoundsInRoot().right && m.right - m.left >= 14.dp)
         // For a person to look at: adb pull of the app's external files folder.

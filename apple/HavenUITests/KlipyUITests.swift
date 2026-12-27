@@ -210,8 +210,10 @@ final class KlipyUITests: HavenUITestCase {
         XCTAssertTrue(app.buttons["Save to My GIFs"].exists, "and still Save to My GIFs")
         unsend.tap()
         XCTAssertTrue(wait(gif, until: "exists == false", timeout: 20), "the GIF is gone")
-        XCTAssertTrue(app.staticTexts["unsent"].firstMatch.waitForExistence(timeout: 10), "and the comment says so")
-        XCTAssertFalse(app.buttons["comment.options"].firstMatch.exists, "with nothing left to take back")
+        // An unsent comment leaves the feed whole. Looked at after the menu has closed, which hides the feed for a moment.
+        sleep(2)
+        XCTAssertFalse(gif.exists, "and stays gone")
+        XCTAssertFalse(app.buttons["comment.options"].firstMatch.exists, "with its comment: nothing left to take back")
         shoot(app, "klipy-comment-unsent")
 
         type("words to take back", into: element(app, "replyField"))

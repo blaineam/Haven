@@ -1,7 +1,7 @@
 name: tmp-no-data-loss-and
-on: { push: { branches: [tmp/no-data-loss-and] } }
+on: { push: { branches: [tmp/no-data-loss-and2] } }
 permissions: { contents: read }
-concurrency: { group: tmp-no-data-loss-and, cancel-in-progress: true }
+concurrency: { group: tmp-no-data-loss-and2, cancel-in-progress: true }
 jobs:
   android:
     runs-on: ubuntu-latest
@@ -10,10 +10,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { what: full-1, tests: "", times: 1, base: "" }
-          - { what: full-2, tests: "", times: 1, base: "" }
-          - { what: repeat, tests: "--tests *HavenNetMediaFlowTest --tests *HavenNetMediaServeTest", times: 8, base: "" }
-          - { what: before-full, tests: "", times: 2, base: "3950b8a3dad6192a8e84702143fbd1df1ef3de0f" }
+          - { what: now, tests: "--tests *HavenNetMediaFlowTest --tests *HavenNetMediaServeTest", times: 12, base: "" }
+          - { what: before-copy, tests: "--tests *HavenNetMediaFlowTest --tests *HavenNetMediaServeTest", times: 12, base: "3950b8a3dad6192a8e84702143fbd1df1ef3de0f" }
+          - { what: before-any, tests: "--tests *HavenNetMediaFlowTest --tests *HavenNetMediaServeTest", times: 12, base: "b817c84743898f6708cd96d01d25c90393f1d17c" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: { persist-credentials: false, ref: "${{ matrix.base || github.sha }}" }
@@ -68,6 +67,7 @@ jobs:
           for p in glob.glob('app/build/test-results/**/*.xml', recursive=True):
               for c in E.parse(p).getroot().iter('testcase'):
                   n+=1
+                  if float(c.get('time') or 0)>4: print('SLOW', c.get('name'), c.get('time'))
                   for x in list(c.findall('failure'))+list(c.findall('error')): print('FAIL', c.get('classname'), c.get('name'), (x.text or '')[:600])
           print('TESTS', n)
           P

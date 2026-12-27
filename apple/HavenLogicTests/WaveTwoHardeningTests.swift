@@ -443,8 +443,8 @@ final class RelayAnnounceTrustTests: XCTestCase {
 final class StateGenerationTests: XCTestCase {
     private var dir: URL!
     private final class Keys: StateKeyStoring {
-        var stored: Data?
-        func read() -> StateKeyRead { stored.map { .found($0) } ?? .notFound }
+        var stored: Data?; var locked = false
+        func read() -> StateKeyRead { locked ? .unavailable : (stored.map { .found($0) } ?? .notFound) }
         func create(_ key: Data) -> Bool { stored = key; return true }
     }
     private final class Gens: StateGenerationStoring {
@@ -576,8 +576,136 @@ final class StateGenerationTests: XCTestCase {
         try plain.write(to: live)
         guard case .setAside = v.load(live) else { return XCTFail("a spare older than the record is not used") }
         XCTAssertFalse(v.lastLoadUsedSpare)
+        XCTAssertEqual(try asides("unreadable").count, 2, "both are kept, the old spare too")
+        XCTAssertEqual(v.newestLeftover(in: dir)?.plaintext, plain, "and what it holds can be merged")
+        XCTAssertTrue(v.write(newer, to: live))
+        XCTAssertEqual(v.newestLeftover(in: dir)?.plaintext, plain, "the next save does not replace it")
+        try FileManager.default.removeItem(at: live)
         try Data("not sealed".utf8).write(to: spare)
+        guard case .setAside = v.load(live) else { return XCTFail("a foreign spare is no history") }
         XCTAssertEqual(v.load(live), .absent)
+    }
+
+    /// 723 keeps no spare: run after 724 it saves on, so the spare stays behind the record. Then 2.2.8 saves
+    /// over the live file.
+    func testASpareLeftBehindByAVersionThatKeepsNoneIsNotThrownAway() throws {
+        let k = Keys(), g = Gens(), v = vault(k, g)
+        XCTAssertTrue(v.write(plain, to: live))
+        let kept = try Data(contentsOf: spare)
+        XCTAssertTrue(v.write(plain, to: live))
+        try FileManager.default.removeItem(at: spare)
+        try kept.write(to: spare)
+        try Data("{}".utf8).write(to: live, options: .atomic)
+        guard case .setAside = v.load(live) else { return XCTFail("starts without it") }
+        XCTAssertTrue(v.write(Data(#"{"empty":1}"#.utf8), to: live), "the first save of an empty engine")
+        XCTAssertEqual(v.newestLeftover(in: dir)?.plaintext, plain)
+    }
+
+    func testASpareThatCannotBeReadYetIsWaitedFor() throws {
+        let k = Keys(), g = Gens(), v = vault(k, g)
+        XCTAssertTrue(v.write(plain, to: live))
+        try Data("{}".utf8).write(to: live, options: .atomic)
+        k.locked = true
+        XCTAssertEqual(v.load(live), .unavailable)
+        try FileManager.default.removeItem(at: live)
+        XCTAssertEqual(v.load(live), .unavailable)
+        k.locked = false
+        XCTAssertEqual(v.load(live), .plaintext(plain, wasSealed: true))
+    }
+
+    /// Account A → B → A. A's file waited on its shelf while B saved: its generation is behind the record.
+    func testSwitchingAccountsAndBackBringsTheFirstOnesHistoryBack() throws {
+        let k = Keys(), g = Gens(), v = vault(k, g)
+        let shelf = dir.appendingPathComponent("haven-feed.id-aaaa.json")
+        XCTAssertTrue(v.write(plain, to: live))
+        try FileManager.default.removeItem(at: spare)
+        try FileManager.default.moveItem(at: live, to: shelf)
+        for i in 0..<3 { XCTAssertTrue(v.write(Data("B\(i)".utf8), to: live)) }
+        try FileManager.default.removeItem(at: live)
+        try FileManager.default.removeItem(at: spare)
+        XCTAssertTrue(v.unshelve(shelf, to: live))
+        XCTAssertEqual(v.load(live), .plaintext(plain, wasSealed: true))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: shelf.path))
+        XCTAssertTrue(try asides("unreadable").isEmpty)
+        // Never over a history that is in use, and a shelf that can't be opened stays where it is.
+        try newer.write(to: shelf)
+        XCTAssertFalse(v.unshelve(shelf, to: live))
+        XCTAssertEqual(v.load(live), .plaintext(plain, wasSealed: true))
+        try FileManager.default.removeItem(at: live)
+        try FileManager.default.removeItem(at: spare)
+        try Data("H2cut".utf8).write(to: shelf)
+        XCTAssertFalse(v.unshelve(shelf, to: live))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: shelf.path))
+        XCTAssertEqual(v.load(live), .absent)
+    }
+
+    func testAStateTheCoreCannotUseIsMovedAwayWithItsSpareBeforeAnythingIsSaved() throws {
+        let k = Keys(), g = Gens(), v = vault(k, g)
+        XCTAssertTrue(v.setAsideUnusable(live), "nothing there, nothing to lose")
+        XCTAssertTrue(v.write(plain, to: live))
+        XCTAssertTrue(v.setAsideUnusable(live))
+        XCTAssertEqual(v.load(live), .absent)
+        XCTAssertEqual(try asides("unreadable").count, 2)
+        XCTAssertTrue(v.write(newer, to: live))
+        XCTAssertEqual(v.newestLeftover(in: dir)?.plaintext, plain)
+        let name = try XCTUnwrap(v.newestLeftover(in: dir)).name
+        XCTAssertNotEqual(v.newestLeftover(in: dir, skipping: [name])?.name, name)
+    }
+
+    // MARK: The 7-day copy
+
+    func testWhatCountsAsASuddenShrinkAndWhichCopiesGo() {
+        // The same cases as the core's and Android's tests.
+        for (old, new, sudden) in [(100_000, 74_999, true), (100_000, 75_000, false), (100_000, 0, true), (100_000, 200_000, false),
+                                   (5_000, 1_000, false), (5_096, 1_000, true), (0, 0, false)] as [(UInt64, UInt64, Bool)] {
+            XCTAssertEqual(HistoryCopy.isSuddenShrink(old: old, new: new), sudden, "\(old) to \(new)")
+        }
+        let week = HistoryCopy.keepSeconds, now: UInt64 = 10_000_000
+        XCTAssertEqual(HistoryCopy.toDrop([(now, 5), (now - week + 1, 5), (now - week, 5)], now: now), [2])
+        XCTAssertEqual(HistoryCopy.toDrop([(now, 9), (now, 2), (now, 7), (now, 8)], now: now), [1], "beyond three, the smallest goes")
+        XCTAssertTrue(HistoryCopy.toDrop([(now + 500, 5)], now: now).isEmpty, "a clock that was ahead costs nothing")
+    }
+
+    func testASuddenlySmallerSaveKeepsWhatWasThereForAWeek() throws {
+        let k = Keys(), g = Gens(), v = vault(k, g)
+        v.historyOwner = HistoryCopy.tag("AABBCCDDEEFF00112233")
+        var excluded: [String] = []
+        v.afterSpare = { excluded.append($0.lastPathComponent) }
+        let big = Data(repeating: 7, count: 40_000), small = Data(repeating: 8, count: 9_000)
+        XCTAssertTrue(v.write(big, to: live))
+        XCTAssertTrue(v.write(big + Data([1]), to: live))
+        XCTAssertTrue(HistoryCopy.list(in: dir).isEmpty, "growing keeps nothing")
+        XCTAssertTrue(v.write(small, to: live))
+        let copy = try XCTUnwrap(HistoryCopy.list(in: dir).first)
+        XCTAssertEqual(copy.owner, "aabbccddeeff0011")
+        XCTAssertEqual(v.readPlaintext(copy.url), big + Data([1]))
+        XCTAssertTrue(excluded.contains(copy.url.lastPathComponent), "it rides no backup")
+        XCTAssertEqual(BackupPolicy.exclusionPlan(fileNames: [copy.url.lastPathComponent], escrowEnabled: true, isSealed: { _ in true })[copy.url.lastPathComponent], true)
+        XCTAssertEqual(v.load(live), .plaintext(small, wasSealed: true), "nothing comes back by itself")
+        XCTAssertTrue(v.write(small, to: live))
+        XCTAssertEqual(HistoryCopy.list(in: dir).count, 1, "a normal save adds none")
+        // A device whose history is missing takes it.
+        XCTAssertEqual(v.newestLeftover(in: dir)?.plaintext, big + Data([1]))
+        let kept = Date(timeIntervalSince1970: TimeInterval(copy.keptAt))
+        HistoryCopy.expire(in: dir, now: kept.addingTimeInterval(7 * 86_400 - 1))
+        XCTAssertEqual(HistoryCopy.list(in: dir).count, 1)
+        HistoryCopy.expire(in: dir, now: kept.addingTimeInterval(7 * 86_400))
+        XCTAssertTrue(HistoryCopy.list(in: dir).isEmpty)
+    }
+
+    func testTheCopyOfAHistoryFromBeforeSealingIsSealedAndErasingIsPerAccount() throws {
+        let k = Keys(), g = Gens(), v = vault(k, g)
+        let big = Data(repeating: 7, count: 40_000), small = Data(repeating: 8, count: 9_000)
+        XCTAssertTrue(v.write(small, to: dir.appendingPathComponent("haven-scheduled.json")))
+        try big.write(to: live)
+        v.historyOwner = HistoryCopy.tag("aa")
+        XCTAssertTrue(v.write(small, to: live))
+        let copy = try XCTUnwrap(HistoryCopy.list(in: dir).first)
+        XCTAssertTrue(Self.sealer.isSealed(try Data(contentsOf: copy.url)))
+        XCTAssertEqual(v.readPlaintext(copy.url), big)
+        try big.write(to: dir.appendingPathComponent(HistoryCopy.name(owner: "bb", at: copy.keptAt)))
+        HistoryCopy.erase(in: dir, owner: "aa")
+        XCTAssertEqual(HistoryCopy.list(in: dir).map(\.owner), ["bb"])
     }
 
     func testNewestInterruptedSaveIsFoundAndNothingIsMoved() throws {

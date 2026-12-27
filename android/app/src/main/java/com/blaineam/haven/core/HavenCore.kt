@@ -79,6 +79,10 @@ class HavenCore private constructor(
      *  SEEDED (primary/legacy) device can export a seed — a seedless device never holds one. */
     fun exportSeedUri(): String = "haven-seed:" + Base64.encodeToString(seed, Base64.NO_WRAP)
 
+    /** Is this transfer code the identity this device already runs? */
+    fun isOwnSeed(uri: String): Boolean = !seedless &&
+        runCatching { Base64.decode(uri.trim().removePrefix("haven-seed:"), Base64.NO_WRAP) }.getOrNull()?.contentEquals(seed) == true
+
     /** Adopt a seed scanned from another device. Returns true if it was a valid 32-byte seed. */
     fun importSeed(uri: String): Boolean {
         val b64 = uri.trim().removePrefix("haven-seed:")

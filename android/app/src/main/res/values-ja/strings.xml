@@ -396,6 +396,12 @@
     <string name="settings_caps_desc">上限を超えないように、古いキャッシュから順に削除します。キープしたものが削除されることはありません。</string>
     <string name="settings_cleaning_up">整理中…</string>
     <string name="settings_clean_up_unused_media">使っていないメディアを整理</string>
+    <string name="settings_history_copy_restore">以前の履歴を元に戻す</string>
+    <string name="settings_history_copy_working">元に戻しています…</string>
+    <string name="settings_history_copy_erase">保存されたコピーを消去</string>
+    <string name="settings_history_copy_desc">%1$sに、このデバイスの履歴が急に小さくなったため、Havenは以前の状態を保存しました。元に戻すと、その後に削除したものも戻ることがあります。コピーは7日後に消去されます。</string>
+    <string name="settings_history_copy_done">以前の履歴が戻りました</string>
+    <string name="settings_history_copy_failed">保存されたコピーを使用できませんでした</string>
     <string name="settings_cleanup_reoptimize_desc">「整理」では、どこからも参照されなくなったメディアを削除します（この端末だけ）。「再最適化」では、すでに投稿したメディアを小さくして共有し直すので、サークル全体で容量を取り戻せます。</string>
     <string name="settings_checking_shared_media">共有したメディアを確認中…</string>
     <string name="settings_reoptimizing_progress">%2$d 件中 %1$d 件を最適化し直しています…（%3$s）</string>

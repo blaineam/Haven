@@ -691,6 +691,28 @@ impl LocalMedia {
         }
     }
 
+    /// How many files past the grace window `keep` does not name, and how many there are at all (partials and
+    /// dot files aside).
+    pub fn orphan_count(&self, keep: &std::collections::HashSet<String>, grace_secs: u64) -> (usize, usize) {
+        let cutoff = web_time::SystemTime::now().checked_sub(std::time::Duration::from_secs(grace_secs));
+        let (mut orphans, mut stored) = (0, 0);
+        for e in fs::read_dir(&self.dir).into_iter().flatten().flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let Ok(md) = e.metadata() else { continue };
+            if !md.is_file() || name.starts_with('.') || name.starts_with("incoming_") {
+                continue;
+            }
+            stored += 1;
+            let old = matches!((md.modified().ok(), cutoff), (Some(m), Some(c)) if m <= c);
+            // (`promote_legacy` renames a file still under its old name; it is no orphan.)
+            let named = keep.contains(&name) || PREFIXES.iter().any(|p| keep.contains(&format!("{p}{name}")));
+            if old && !named {
+                orphans += 1;
+            }
+        }
+        (orphans, stored)
+    }
+
     /// Delete every stored file whose name is not in `keep` (built by the caller from every
     /// circle's feed + comments + scheduled sends via [`Self::storage_name`]). A GRACE window skips
     /// anything modified recently: media staged in a composer but not yet posted and an in-flight

@@ -509,6 +509,7 @@ object HavenNet : InboundListener {
     private const val STATE_KEY_FILE = "haven_state_key.wrapped"
     /** The engine state as last saved (opened from the sealed copy of record), for tests. */
     internal fun savedStateForTest(): ByteArray? = (stateStore.load() as? SealedStateFile.Load.Loaded)?.bytes
+    internal fun saveNowForTest(): Boolean = persist()
     private val prefs get() = appContext.getSharedPreferences("haven.contacts", Context.MODE_PRIVATE)
 
     @Volatile private var ready = false
@@ -653,7 +654,10 @@ object HavenNet : InboundListener {
         // circle-list cache is primed (see [circlesSnapshot]).
         scope.launch {
             runCatching { social.circles() }.getOrNull()?.let { circlesCache = it }
-            withContext(Dispatchers.Main) { feedVersion.value++; circlesVersion.value++ }
+            withContext(Dispatchers.Main) {
+                feedVersion.value++; circlesVersion.value++
+                ScheduledStore.fireDue()   // what came due while Haven was closed: only now is there an engine to post it
+            }
         }
     }
 
@@ -7393,7 +7397,8 @@ object HavenNet : InboundListener {
         HistoryHandoff.shared?.poke()
         // Persist whenever ANY receive ran — even a "nothing changed" pass may have buffered
         // envelopes into pending_epoch, and those buffers must survive process death.
-        if (receiveRan && !changed) persist()
+        var saved = true
+        if (receiveRan && !changed) saved = persist()
         if (changed) {
             QaPerf.noteInboundChange("mailbox ingested=${newlyIngested.size}")
             // Fan out friend content that only this device pulled from the mailbox.
@@ -7415,7 +7420,7 @@ object HavenNet : InboundListener {
                 for ((_, env) in fanOut.take(3)) pushSyncSelf(env)
             }
             bumpActivity()   // a message arrived → keep sync tight while the conversation is live
-            persist()
+            saved = persist()
             withContext(Dispatchers.Main) { feedVersion.value++ }
             requestMissingMedia()
             ActivityStore.poke(social)   // fresh rows for the bell without a per-envelope reduce
@@ -7424,6 +7429,9 @@ object HavenNet : InboundListener {
         // parity). Marking inline put the seen file ahead of the engine save; a kill in that gap
         // durably marked keys whose events -- including friends' KEY COMMITS -- never landed, and
         // all content beneath the push layer went dark fleet-wide.
+        // Not saved (a full disk, a key that can't be read): what this pass fetched is only in memory. Left
+        // unmarked it is fetched again; marked, it would be gone at the next launch.
+        if (!saved) { pendingSeenMarks.clear(); pendingDigests.clear() }
         // Drained, not iterated + cleared: two mailbox passes can overlap, and an add from one
         // during the other's flush threw ConcurrentModificationException (or was cleared unmarked).
         while (true) markMailboxSeen(pendingSeenMarks.poll() ?: break)
@@ -8007,16 +8015,18 @@ object HavenNet : InboundListener {
     /** Every on-disk key a live event still references: every circle's feed (retention null —
      *  expired-but-unpurged events keep their bytes until purged) + every comment + scheduled sends.
      *  Blocking (feed() re-opens every envelope) — call off the main thread. */
-    private fun mediaInUseKeys(): Set<String> {
+    private fun mediaInUseKeys(failed: () -> Unit = {}): Set<String> {
         val keys = HashSet<String>()
         fun add(r: String) { if (!LocalMedia.isSynthetic(r)) keys.addAll(LocalMedia.normalizedKeys(r)) }
-        for (c in runCatching { social.circles() }.getOrDefault(emptyList())) {
-            val feed = runCatching { social.feed(c.id, nowMs(), null) }.getOrDefault(emptyList())
+        for (c in runCatching { social.circles() }.onFailure { failed() }.getOrDefault(emptyList())) {
+            val feed = runCatching { social.feed(c.id, nowMs(), null) }.onFailure { failed() }.getOrDefault(emptyList())
             for (item in feed) {
                 item.media.forEach(::add)
                 item.comments.forEach { cm -> cm.media.forEach(::add) }
             }
         }
+        // Custom emoji pictures and GIF reactions: people see them, no post names them.
+        runCatching { social.emojiMediaRefs() }.onFailure { failed() }.getOrDefault(emptyList()).forEach(::add)
         ScheduledStore.items.forEach { it.media.forEach(::add) }
         // Device-pinned blobs are cleanup-exempt regardless of referencedness — union their on-disk
         // keys so the orphan sweep + purge GC never delete a "kept" blob. MUST stay in lockstep with
@@ -8027,16 +8037,29 @@ object HavenNet : InboundListener {
 
     /** Delete every stored blob no event anywhere references (Settings' "Clean up unused media" and
      *  the weekly sweep). Blocking — call off the main thread. Returns (bytesFreed, filesRemoved). */
-    fun cleanupUnusedMedia(): Pair<Long, Int> {
+    fun cleanupUnusedMedia(unasked: Boolean = false): Pair<Long, Int> {
         if (!ready) return 0L to 0
+        var unknown = false
+        val keep = mediaInUseKeys { unknown = true }
+        // A feed that could not be read names nothing: its media would all look unused.
+        if (unknown) return 0L to 0
+        if (unasked) {
+            val (orphans, stored) = LocalMedia.orphanCount(keep)
+            // While an earlier history can still be brought back, its photos count as wanted too.
+            if (orphans > 0 && (historyMissing() || historyCopyKeptAt() != null || (orphans >= 10 && orphans * 4 > stored))) {
+                Log.w("MediaGC", "kept $orphans of $stored files that no post names (history missing: ${historyMissing()})")
+                return 0L to 0
+            }
+        }
         // Expire abandoned partials FIRST (24h of no progress, part file included) so the sweep sees
         // them as plain orphans, then spare the ones still live — a 99%-complete download waiting for
         // its last chunk is not leaked scratch, and deleting it is what made large media restart forever.
         runCatching { ReassemblyStore.prune() }
         val result = LocalMedia.sweepOrphans(
-            mediaInUseKeys(),
+            keep,
             liveParts = runCatching { ReassemblyStore.liveParts() }.getOrDefault(emptyMap()),
         )
+        if (!unasked && historyMissing()) gcPrefs.edit().remove(HISTORY_MISSING).apply()   // asked for: housekeeping is theirs again
         if (result.second > 0) Log.i("MediaGC", "sweep: freed ${result.first}B across ${result.second} files")
         return result
     }
@@ -8051,7 +8074,7 @@ object HavenNet : InboundListener {
         if (System.currentTimeMillis() - last < 7L * 24 * 3600 * 1000) return
         weeklySweepInFlight = true
         scope.launch {
-            runCatching { cleanupUnusedMedia() }
+            runCatching { cleanupUnusedMedia(unasked = true) }
             gcPrefs.edit().putLong("lastSweep", System.currentTimeMillis()).apply()
             weeklySweepInFlight = false
         }
@@ -11060,27 +11083,101 @@ object HavenNet : InboundListener {
         if (runCatching { social.keyStateUnsaved() }.getOrDefault(false)) persist()
     }
 
-    private fun persist() {
+    /** False when it did not reach the disk: what is only true once it is saved (a post counted as fetched) must wait. */
+    private fun persist(): Boolean {
         val startedAtMs = System.currentTimeMillis()
-        runCatching { stateStore.save { social.exportState() } }
+        return runCatching { stateStore.save { social.exportState() } }
             .onSuccess { QaPerf.notePersistExport(startedAtMs) }   // the QA dump's perf.persistExportCount
             .onFailure { Log.e(TAG, "persist failed", it) }
+            .isSuccess
+    }
+
+    /** This launch found the history missing: the engine's circles are what the boot made, not what the account has. */
+    @Volatile internal var startedEmpty = false
+        private set
+    private const val HISTORY_MISSING = "historyMissingSince"
+    /** Posts may be missing on this device, so "no post names it" says nothing about a media file (Apple `MediaSweepGuard`). */
+    internal fun historyMissing(): Boolean = gcPrefs.getLong(HISTORY_MISSING, 0L) > 0L
+
+    /** What this device remembers having fetched speaks of posts that are gone, and no poll would ask for them
+     *  again: forget it. And nothing unasked deletes media until the person cleans up. */
+    private fun historyWentMissing() {
+        Log.e(TAG, "this device's history is missing: reading the relays again, unasked media cleanup is on hold")
+        startedEmpty = true
+        gcPrefs.edit().putLong(HISTORY_MISSING, System.currentTimeMillis()).commit()
+        seenMailbox.clear()
+        runCatching { seenMailboxFile.delete() }
+        RelayHistoryResync.resetJournal()
+        invalidateListDigests()
+    }
+
+    // ---- the 7-day copy (HistoryCopies) -----------------------------------------------------
+
+    private fun mergeHistoryCopies(): Boolean {
+        val store = stateStore
+        return store.copies.list().count { c ->
+            store.openCopy(c)?.let { plain -> runCatching { social.importEarlierCopy(plain).usable }.getOrDefault(false) } == true
+        } > 0
+    }
+
+    /** When this device's history last got suddenly smaller (ms), if what it was before is still kept. Blocking. */
+    fun historyCopyKeptAt(): Long? =
+        if (!ready) null else runCatching { stateStore.copies.list().maxOfOrNull { it.keptAt * 1000 } }.getOrNull()
+
+    fun eraseHistoryCopy() { runCatching { stateStore.copies.erase() } }
+
+    /** Bring back what the copies hold and this device doesn't. Only adds. Blocking. False: none of them could be
+     *  used, or the result could not be saved (the copies stay). */
+    fun restoreHistoryCopy(): Boolean {
+        if (!ready) return false
+        val had = runCatching { social.circles().map { it.id }.toSet() }.getOrNull() ?: return false
+        if (!mergeHistoryCopies()) return false
+        for (c in runCatching { social.circles() }.getOrDefault(emptyList())) {
+            if (c.id in had) continue
+            // A conversation deleted by hand stays deleted (its watermark says so). Anything else that returns was
+            // asked for just now, which is newer than whatever removed it: without this the next sync takes it away.
+            if (dmClearedBefore(c.id) != null && CircleDeletion.isDeleted(c.id)) runCatching { social.leaveCircle(c.id) }
+            else CircleDeletion.markRecreated(c.id)
+        }
+        // People who were blocked or removed stay out.
+        blocked.toList().forEach { runCatching { social.blockMember(it) } }
+        CircleRemovals.all().forEach { runCatching { social.removeFromCircle(it.substringBefore('|'), it.substringAfter('|')) } }
+        val saved = persist()
+        if (saved) eraseHistoryCopy()
+        bumpCircles()
+        scope.launch(Dispatchers.Main) { feedVersion.value++ }
+        selfSyncNudge()
+        return saved
     }
 
     private fun restoreState() {
+        runCatching { stateStore.copies.expire() }
         // Migrate the old shared (un-keyed) state into THIS identity's keyed file once, then delete
         // the shared file so no future identity can pick it up.
         val store = stateStore
         if (!stateFile.exists() && !sealedStateFile.exists() && legacyStateFile.exists()) {
-            runCatching { social.importState(legacyStateFile.readBytes()) }
+            val usable = runCatching { social.importStateChecked(legacyStateFile.readBytes()).usable }.getOrDefault(false)
+            if (!usable) {
+                // Not deleted and not saved over: it may be all there is.
+                runCatching { legacyStateFile.renameTo(File(legacyStateFile.path + ".unreadable-" + System.currentTimeMillis())) }
+                historyWentMissing()
+                return
+            }
             runCatching { store.save { social.exportState() } }
                 .onSuccess { runCatching { legacyStateFile.delete() } }
             return
         }
         when (val loaded = store.load()) {
             is SealedStateFile.Load.Loaded -> {
-                val imported = runCatching { social.importState(loaded.bytes) }
+                // The engine says whether it could use them. It used to say nothing, and the next save put the
+                // empty engine in the file's place.
+                val imported = runCatching { check(social.importStateChecked(loaded.bytes).usable) { "unusable" } }
                     .onFailure { Log.e(TAG, "restore failed", it) }
+                if (imported.isFailure) {
+                    store.setAsideLoaded()
+                    historyWentMissing()
+                    return
+                }
                 // First launch on a sealing build: write the sealed copy now (verified, then the plaintext
                 // goes) instead of waiting for the next change to persist.
                 if (imported.isSuccess && loaded.fromLegacy) {
@@ -11091,7 +11188,13 @@ object HavenNet : InboundListener {
             SealedStateFile.Load.Unreadable ->
                 // Never overwrite: every later persist is refused for this process (see SealedStateFile).
                 Log.e(TAG, "sealed state could not be opened; leaving it untouched")
-            SealedStateFile.Load.Absent -> Unit
+            is SealedStateFile.Load.Missing -> {
+                loaded.earlier?.let { runCatching { social.importEarlierCopy(it) } }
+                mergeHistoryCopies()
+                historyWentMissing()
+            }
+            // No state, and yet a record of what was fetched into it.
+            SealedStateFile.Load.Absent -> if (seenMailboxFile.length() > 0) historyWentMissing()
         }
     }
 
@@ -11527,7 +11630,10 @@ object HavenNet : InboundListener {
         notifiedWindow = null
         runCatching { stateFile.delete() }
         runCatching { sealedStateFile.delete() }
+        runCatching { stateStore.deleteCopies() }
         runCatching { legacyStateFile.delete() }
+        runCatching { gcPrefs.edit().remove(HISTORY_MISSING).apply() }
+        startedEmpty = false
         feedVersion.value++
     }
 

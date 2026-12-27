@@ -609,34 +609,36 @@ object SelfSyncCoordinator {
         val rotEpoch = SelfSyncKeyStore.currentEpoch()
 
         // 1. Base = last converged state (or empty).
+        var freshBase = false
         val base: AccountStateHandle = run {
             val data = runCatching { if (baseFile.exists()) baseFile.readBytes() else null }.getOrNull()
-            if (data != null) runCatching { AccountStateHandle.fromBytes(data) }.getOrNull() ?: AccountStateHandle()
-            else AccountStateHandle()
+            data?.let { runCatching { AccountStateHandle.fromBytes(it) }.getOrNull() }
+                ?: AccountStateHandle().also { freshBase = true }
         }
 
         // 2. Fold in whatever changed locally since last sync (stamp = now, this device).
         val now = System.currentTimeMillis().toULong()
         val local = currentLocal(social)
+        val emptyCircles = runCatching {
+            social?.circles().orEmpty().filter { social!!.contactNodeIds(it.id).isEmpty() }.map { "circle:${it.id}" }.toSet()
+        }.getOrDefault(emptySet())
         for ((key, value) in local) {
             SelfSyncWire.valueToStamp(key, value, base.get(key))?.let { stamp ->
-                runCatching { base.set(key, stamp, now, deviceId) }
+                val ts = SelfSyncRemoval.stamp(key, now, HavenNet.startedEmpty || freshBase, emptyCircles)
+                runCatching { base.set(key, stamp, ts, deviceId) }
             }
         }
-        // Detect local removals in dynamic namespaces and tombstone them so the removal propagates —
-        // BUT NOT when the engine looks freshly-empty (no circles locally while the base still has
-        // circles). That signature is a just-restored / unready device, and tombstoning there is exactly
-        // what wiped accounts. In that state we only ADD, never remove.
+        // A contact deleted, a circle left, a peer unblocked: say so, or a sibling re-adds them. Only what the
+        // person removed, never what this device merely doesn't hold (see SelfSyncRemoval).
         // A freshly-enrolled seedless device NEVER tombstones until the primary's slot has merged in
         // (absence-as-deletion guard, plan §7) — even if a stray local circle appears, its empty roster
         // must not sever the account. The flag clears below once a merge actually brings peer state in.
         val enrollBaseline = awaitingEnrollBaseline()
-        val localHasCircle = local.keys.any { it.startsWith("circle:") }
-        val baseHasCircle = base.entries().any { it.key.startsWith("circle:") }
-        if (!enrollBaseline && (localHasCircle || !baseHasCircle)) {
+        if (!enrollBaseline) {
             for (e in base.entries()) {
                 if (dynamicPrefixes.any { e.key.startsWith(it) } && !local.containsKey(e.key) &&
-                    SelfSyncWire.mayTombstone(e.key, e.value)
+                    SelfSyncWire.mayTombstone(e.key, e.value) &&
+                    SelfSyncRemoval.intended(e.key, CircleDeletion::isDeleted, ContactRemovals::isRemoved)
                 ) {
                     runCatching { base.remove(e.key, now, deviceId) }
                 }

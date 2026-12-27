@@ -431,6 +431,12 @@ O que já tentei:
     <string name="settings_caps_desc">Remove as mídias em cache mais antigas para não passar dos seus limites. Os itens mantidos nunca são removidos.</string>
     <string name="settings_cleaning_up">Limpando…</string>
     <string name="settings_clean_up_unused_media">Limpar mídia não usada</string>
+    <string name="settings_history_copy_restore">Recuperar o histórico anterior</string>
+    <string name="settings_history_copy_working">Recuperando…</string>
+    <string name="settings_history_copy_erase">Apagar a cópia guardada</string>
+    <string name="settings_history_copy_desc">Seu histórico neste dispositivo diminuiu de repente em %1$s, então o Haven guardou como ele estava antes. Ao recuperá-lo, também pode voltar o que você apagou desde então. A cópia é apagada após 7 dias.</string>
+    <string name="settings_history_copy_done">Seu histórico anterior voltou</string>
+    <string name="settings_history_copy_failed">Não foi possível usar a cópia guardada</string>
     <string name="settings_cleanup_reoptimize_desc">A limpeza remove as mídias que nada mais referencia — só neste dispositivo. A reotimização compartilha de novo cópias menores das mídias que você já publicou, assim o círculo todo recupera o espaço.</string>
     <string name="settings_checking_shared_media">Verificando suas mídias compartilhadas…</string>
     <string name="settings_reoptimizing_progress">Reotimizando %1$d de %2$d… (%3$s)</string>

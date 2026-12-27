@@ -396,6 +396,12 @@
     <string name="settings_caps_desc">Entfernt die ältesten zwischengespeicherten Medien, damit deine Limits eingehalten werden. Aufbewahrte Inhalte werden nie entfernt.</string>
     <string name="settings_cleaning_up">Wird aufgeräumt…</string>
     <string name="settings_clean_up_unused_media">Ungenutzte Medien aufräumen</string>
+    <string name="settings_history_copy_restore">Früheren Verlauf zurückholen</string>
+    <string name="settings_history_copy_working">Wird zurückgeholt…</string>
+    <string name="settings_history_copy_erase">Aufbewahrte Kopie löschen</string>
+    <string name="settings_history_copy_desc">Dein Verlauf auf diesem Gerät wurde am %1$s plötzlich kleiner, deshalb hat Haven den vorherigen Stand aufbewahrt. Wenn du ihn zurückholst, kann auch zurückkommen, was du seitdem gelöscht hast. Die Kopie wird nach 7 Tagen gelöscht.</string>
+    <string name="settings_history_copy_done">Dein früherer Verlauf ist wieder da</string>
+    <string name="settings_history_copy_failed">Die aufbewahrte Kopie konnte nicht verwendet werden</string>
     <string name="settings_cleanup_reoptimize_desc">Beim Aufräumen werden Medien entfernt, auf die nichts mehr verweist — nur auf diesem Gerät. Beim Neuoptimieren werden kleinere Kopien von bereits geposteten Medien erneut geteilt, damit der ganze Kreis den Speicher zurückbekommt.</string>
     <string name="settings_checking_shared_media">Deine geteilten Medien werden geprüft…</string>
     <string name="settings_reoptimizing_progress">%1$d von %2$d wird neu optimiert… (%3$s)</string>

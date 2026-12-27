@@ -329,6 +329,7 @@ fun SettingsScreen(onBack: () -> Unit) {
 
             Spacer(Modifier.height(16.dp))
             MediaCleanupCard(onManageMedia = { section = "managemedia" })
+            EarlierHistoryCard()
 
             Spacer(Modifier.height(16.dp))
             Column(Modifier.fillMaxWidth().havenCard().padding(16.dp)) {
@@ -528,7 +529,9 @@ fun SettingsScreen(onBack: () -> Unit) {
             QrScannerScreen(
                 onResult = { text ->
                     showRestore = false
-                    if (text.startsWith("haven-seed:") && com.blaineam.haven.core.HavenCore.get(context).importSeed(text)) {
+                    // This account's own code: nothing to adopt, and the reset would erase its history.
+                    val core = com.blaineam.haven.core.HavenCore.get(context)
+                    if (text.startsWith("haven-seed:") && !core.isOwnSeed(text) && core.importSeed(text)) {
                         HavenNet.reset()
                         com.blaineam.haven.core.restartApp(context)
                     }
@@ -589,6 +592,48 @@ private fun SettingsCheck(title: String, ok: Boolean) {
             fontSize = 16.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.size(10.dp))
         Text(title, color = HavenTheme.textPrimary, fontSize = 14.sp)
+    }
+}
+
+/** Shown only while Haven keeps how the history was before it suddenly got smaller (`HistoryCopies`). */
+@Composable
+private fun EarlierHistoryCard() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var keptAt by remember { mutableStateOf<Long?>(null) }
+    var working by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<String?>(null) }
+    val io = kotlinx.coroutines.Dispatchers.IO
+    LaunchedEffect(Unit) { keptAt = kotlinx.coroutines.withContext(io) { HavenNet.historyCopyKeptAt() } }
+    val at = keptAt
+    if (at == null && result == null) return
+    fun act(block: () -> String?) {
+        working = true
+        result = null
+        scope.launch {
+            result = kotlinx.coroutines.withContext(io) { runCatching(block).getOrNull() }
+            keptAt = kotlinx.coroutines.withContext(io) { HavenNet.historyCopyKeptAt() }
+            working = false
+        }
+    }
+    Spacer(Modifier.height(16.dp))
+    Column(Modifier.fillMaxWidth().havenCard().padding(16.dp)) {
+        if (at != null) {
+            Text(stringResource(R.string.settings_history_copy_desc,
+                java.text.DateFormat.getDateInstance(java.text.DateFormat.LONG).format(java.util.Date(at))),
+                color = HavenTheme.textSecondary, fontSize = 12.sp)
+            Spacer(Modifier.height(6.dp))
+            Text(stringResource(if (working) R.string.settings_history_copy_working else R.string.settings_history_copy_restore),
+                color = if (working) HavenTheme.textSecondary else HavenTheme.pink, fontWeight = FontWeight.Medium, fontSize = 14.sp,
+                modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable(enabled = !working) {
+                    act { context.getString(if (HavenNet.restoreHistoryCopy()) R.string.settings_history_copy_done else R.string.settings_history_copy_failed) }
+                }.padding(vertical = 8.dp))
+            if (!working) {
+                Text(stringResource(R.string.settings_history_copy_erase), color = HavenTheme.textSecondary, fontWeight = FontWeight.Medium, fontSize = 14.sp,
+                    modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { act { HavenNet.eraseHistoryCopy(); null } }.padding(vertical = 8.dp))
+            }
+        }
+        result?.let { Text(it, color = HavenTheme.textSecondary, fontSize = 12.sp) }
     }
 }
 

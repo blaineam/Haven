@@ -66,6 +66,8 @@ async fn first_sweep_still_runs_after_enable_off_the_calling_thread() {
     let marker = dir.join(".haven-gc-enabled");
     std::fs::write(&marker, b"").unwrap();
     age(&marker, Duration::from_secs(400 * 86_400));
+    // ...and it was up until just now. (After weeks switched off it would wait for its members.)
+    std::fs::write(dir.join(".haven-gc-last"), b"").unwrap();
 
     let relay = RelayNode::spawn([52u8; 32], None).await.unwrap();
     let node = relay.node();

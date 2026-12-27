@@ -83,6 +83,21 @@ pub fn may_tombstone(key: &str, base: Option<&[u8]>) -> bool {
     !key.starts_with("contact:") || contact_sync_may_tombstone(base.map(<[u8]>::to_vec))
 }
 
+/// Did the person remove what `key` names? NOT HAVING it is no removal: a device whose state was unreadable
+/// holds nothing but the default circle every engine starts with, and the old test ("some circle is here, so
+/// what else is missing was removed") took that as proof and told the whole account so. Deliberate removals
+/// have records of their own (Apple's `SelfSyncRemoval`).
+pub fn removal_intended(key: &str, prefs: &Prefs) -> bool {
+    if let Some(id) = key.strip_prefix("circle:") {
+        return prefs.is_circle_deleted(id);
+    }
+    if let Some(hex) = key.strip_prefix("contact:") {
+        return prefs.is_contact_removed(hex);
+    }
+    // `blocked:` lives in prefs alone: missing there means unblocked, unless the prefs themselves were lost.
+    !prefs.lost
+}
+
 /// The current local state as namespaced key → value bytes (no stamps). `prefs` contributes
 /// profile/settings/contacts/blocked; `social` contributes the circle structure (name + member
 /// bundles + relay nodes pulled from `prefs.relays`).

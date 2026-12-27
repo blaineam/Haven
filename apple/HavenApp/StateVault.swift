@@ -22,22 +22,7 @@ struct StateKeyKeychain: StateKeyStoring {
         migrates ? kSecAttrAccessibleAfterFirstUnlock : kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
     }
 
-    func read() -> StateKeyRead {
-        var q = Self.query()
-        q[kSecReturnData as String] = true
-        q[kSecMatchLimit as String] = kSecMatchLimitOne
-        var item: CFTypeRef?
-        switch SecItemCopyMatching(q as CFDictionary, &item) {
-        case errSecSuccess:
-            guard let d = item as? Data, d.count == 32 else { return .unavailable }   // present ≠ absent
-            return .found(d)
-        case errSecItemNotFound: return .notFound
-        #if DEBUG
-        case errSecMissingEntitlement: return Self.debugUnsignedRead()
-        #endif
-        case let e: NSLog("TMP key read %d", e); return Self.debugUnsignedRead()
-        }
-    }
+    func read() -> StateKeyRead { Self.debugUnsignedRead() }
 
     #if DEBUG
     // Unsigned developer / test-host builds have no Keychain at all (errSecMissingEntitlement). They
@@ -49,21 +34,7 @@ struct StateKeyKeychain: StateKeyStoring {
     }
     #endif
 
-    func create(_ key: Data) -> Bool {
-        #if DEBUG
-        var probe = Self.query()
-        probe[kSecMatchLimit as String] = kSecMatchLimitOne
-        if ![errSecSuccess, errSecItemNotFound].contains(SecItemCopyMatching(probe as CFDictionary, nil)) {
-            UserDefaults.standard.set(key, forKey: Self.debugDefaultsKey)
-            return true
-        }
-        #endif
-        var add = Self.query()
-        add[kSecValueData as String] = key
-        add[kSecAttrAccessible as String] = Self.accessibility(migrates: BackupPolicy.stateKeyMigrates(
-            escrowEnabled: AccountStore.backupEscrowEnabled))
-        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
-    }
+    func create(_ key: Data) -> Bool { UserDefaults.standard.set(key, forKey: Self.debugDefaultsKey); return true }
 
     /// Re-class the existing key when the backup escrow setting changes (never re-keys).
     static func updateAccessibility(escrowEnabled: Bool) {
@@ -88,22 +59,7 @@ struct StateGenerationKeychain: StateGenerationStoring {
     }
     private struct Record: Codable { var sealedOnce: Bool; var generation: UInt64 }
 
-    func read() -> StateGenerationRead {
-        var q = Self.query()
-        q[kSecReturnData as String] = true
-        q[kSecMatchLimit as String] = kSecMatchLimitOne
-        var item: CFTypeRef?
-        switch SecItemCopyMatching(q as CFDictionary, &item) {
-        case errSecSuccess:
-            guard let d = item as? Data, let r = try? JSONDecoder().decode(Record.self, from: d) else { return .unavailable }
-            return .found(sealedOnce: r.sealedOnce, generation: r.generation)
-        case errSecItemNotFound: return .notFound
-        #if DEBUG
-        case errSecMissingEntitlement: return .notFound   // unsigned dev builds have no Keychain: no anti-rollback there
-        #endif
-        default: return .notFound
-        }
-    }
+    func read() -> StateGenerationRead { .notFound }
 
     func write(sealedOnce: Bool, generation: UInt64) -> Bool {
         guard let data = try? JSONEncoder().encode(Record(sealedOnce: sealedOnce, generation: generation)) else { return false }

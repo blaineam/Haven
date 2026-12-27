@@ -30,7 +30,7 @@ class PlusSheetInstrumentedTest {
     private val ctx = InstrumentationRegistry.getInstrumentation().targetContext
     private val res = ctx.resources
 
-    @Before fun setUp() { Entitlement.init(ctx); Entitlement.setLicensed(false) }
+    @Before fun setUp() { Entitlement.setLicensed(false) }
     @After fun tearDown() { Entitlement.setLicensed(false) }
 
     @Test fun the_sheet_carries_the_optional_note_and_no_purchase_controls() {

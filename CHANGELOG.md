@@ -18,6 +18,8 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 ### Fixed
 - **A post made while many uploads are waiting is no longer dropped from the upload queue** (iPhone, iPad, Mac). With the queue full (200
   events, for example after a long time with the relay unreachable), an event posted while a retry was running was never sent to the relay.
+- **iPhone and iPad: "Save to My GIFs" shows on a long press**, on a GIF in a post or a comment. The menu was built before Haven had
+  looked whether the picture moves, so the row was left out.
 
 ### Changed
 - **A GIF picked in the Klipy search is attached as the GIF itself, not sent as a link** (iPhone, iPad, Mac, Android, desktop). The sender's device

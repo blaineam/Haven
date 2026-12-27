@@ -166,6 +166,8 @@ class HavenUITestCase: XCTestCase {
         }
         field.typeText(text)
         for _ in 0..<2 {
+            // The last letters can still be on their way: adding them again would double them.
+            if wait(field, until: "value == %@", text, timeout: 2) { break }
             let now = field.value as? String ?? ""
             guard now != text, text.hasPrefix(now) else { break }
             focus(field)

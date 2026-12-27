@@ -300,7 +300,9 @@ struct SaveToMyGifsButton: View {
 
     var body: some View {
         Group {
-            if animated {
+            // A menu on iPhone is built once and never runs the task below, so ask the index: whatever shows the picture has
+            // already looked.
+            if animated || AnimatedRefIndex.shared.cached(ref) == true {
                 Button {
                     Task { @MainActor in saved = await MyGifsStore.shared.save(mediaRef: ref) != nil }
                 } label: { Label(saved ? "Saved to My GIFs" : "Save to My GIFs", systemImage: "sparkles.rectangle.stack") }

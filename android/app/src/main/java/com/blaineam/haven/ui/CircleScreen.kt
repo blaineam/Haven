@@ -2794,14 +2794,12 @@ fun PostCard(
                 ) {
                     // Tap-and-hold a comment to react to it (parity with iOS).
                     Row(Modifier.combinedClickable(onClick = {},
-                        onLongClick = { if (!c.unsent) commentPicker = if (commentPicker == c.id) null else c.id })) {
+                        onLongClick = { commentPicker = if (commentPicker == c.id) null else c.id })) {
                         Text(if (c.isMe) stringResource(R.string.circle_you_colon) else stringResource(R.string.circle_author_colon_format, HavenNet.displayName(c.authorShort)),
                             color = HavenTheme.pink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        if (c.unsent) Text(stringResource(R.string.circle_comment_unsent), color = HavenTheme.textSecondary, fontSize = 13.sp,
-                            fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
-                        else LinkedText(c.body, color = HavenTheme.textPrimary, fontSize = 13.sp, circleId = circleId,
+                        LinkedText(c.body, color = HavenTheme.textPrimary, fontSize = 13.sp, circleId = circleId,
                             modifier = Modifier.weight(1f, fill = false))
-                        if (c.isMe && !c.unsent) CommentOptions { HavenNet.unsendPost(circleId, c.id) }
+                        if (c.isMe) CommentOptions { HavenNet.unsendPost(circleId, c.id) }
                     }
                     // A reply's own attachments (iOS `commentMediaRow`): voice notes play inline, a
                     // photo/video opens the full-screen viewer.
@@ -2813,7 +2811,7 @@ fun PostCard(
                             }
                         }
                     }
-                    if (!c.unsent && c.reactions.isNotEmpty()) {
+                    if (c.reactions.isNotEmpty()) {
                         Row(Modifier.padding(start = 4.dp, top = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             c.reactions.forEach { r ->
                                 Box(Modifier.clip(RoundedCornerShape(16.dp))
@@ -2826,7 +2824,7 @@ fun PostCard(
                             }
                         }
                     }
-                    if (!c.unsent && commentPicker == c.id) {
+                    if (commentPicker == c.id) {
                         EmojiPickerPanel(QUICK_EMOJI, onPick = { e ->
                             HavenNet.react(circleId, c.id, e); commentPicker = null
                         }, modifier = Modifier.padding(top = 2.dp), circleId = circleId, onGif = { bytes ->

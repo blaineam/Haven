@@ -7,7 +7,8 @@ import XCTest
 final class CallsHairpinTests: XCTestCase {
     private var hairpin: CallHairpin { CallHairpin.shared }
     private let remote = String(repeating: "9d", count: 32)
-    private let me = String(repeating: "1f", count: 32)
+    /// A join is signed with this node's own key, so `me` has to be one this device holds.
+    private lazy var me = DeviceKeyStore.deviceAccount().nodeIdHex()
     private let derpKey = "haven.fabric.derpUrls"
     private var savedDerp: Any?
     private var paired: [String] = []

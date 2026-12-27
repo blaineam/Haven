@@ -108,15 +108,7 @@ private struct AcceptsPastedImages: ViewModifier {
             // keyboard hands over arrives through it. It is iOS 27 / macOS 13+; earlier iOS gets the
             // one-tap `PasteImageChip` above the composer instead (the keyboard copies the GIF; the chip
             // pastes it), plus the attach menu's "Paste image or GIF".
-            if #available(iOS 27.0, macOS 13.0, *) {
-                content.pasteDestination(for: PastedImage.self) { items in
-                    Task { @MainActor in
-                        for item in items { await ingest(item.data) }
-                    }
-                }
-            } else {
-                content
-            }
+            content
         }
         .alert("Can't attach that", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK", role: .cancel) {}

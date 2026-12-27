@@ -41,10 +41,24 @@ private,encrypted,family,friends,circle,secure,messaging,offline,stories,calls,n
 Free to use. Haven Plus is an optional in-app purchase: custom emoji and GIFs, 30 photos or videos per post, higher-quality photos and bigger calls.
 
 ## whats_new
-2.4.1 — A maintenance update with small fixes and polish.
+2.4.3 — Keeps your history safe.
+• Fixes several ways a device could lose posts, messages, contacts or media. Lost posts are reloaded on their own.
+• A post made while many uploads were waiting is no longer dropped.
+• A GIF you pick from Klipy is now attached as the GIF itself, not as a link.
+• Every direct message shows the person it is with.
+• Videos arrive much more reliably when you are away from home.
+• Alerts wait until there is something to see.
+• Animated custom emoji move again.
 
 ## whats_new_macos
-2.4.1 — A maintenance update with small fixes and polish.
+2.4.3 — Keeps your history safe.
+• Fixes several ways a device could lose posts, messages, contacts or media. Lost posts are reloaded on their own.
+• A post made while many uploads were waiting is no longer dropped.
+• A GIF you pick from Klipy is now attached as the GIF itself, not as a link.
+• Every direct message shows the person it is with.
+• Videos arrive much more reliably when you are away from home.
+• Alerts wait until there is something to see.
+• Animated custom emoji move again.
 
 ## whats_new_windows
 2.3.2 — Stronger privacy protections.
@@ -69,9 +83,13 @@ https://wemiller.com/
 https://wemiller.com/privacy/
 
 ## review_notes
-SECURITY RELEASE (2.3.2): this update hardens Haven after our own security review. It tightens how the app handles files and links received from other members, stores the app’s keys and history encrypted on the device, requires authentication before a circle’s lock can be changed, fixes privacy gaps on Apple Watch and in notification and call handling, and tightens relay limits. Please review promptly so the fixes reach people quickly.
+Haven 2.4.3: fixes that stop history from being lost, more reliable video delivery, and a GIF picked in the Klipy search is now attached as the GIF itself.
 
-Earlier in 2.3.x: the reaction picker offers every Unicode emoji; members can add custom emoji and paste GIFs (user content inside private circles, covered by the existing Report, hide, remove-member and block controls described below). Haven contacts no GIF or emoji service: images come only from the system keyboard, the photo library or other members, end-to-end encrypted.
+IN-APP PURCHASES
+Haven is free. Haven Plus is optional: a yearly subscription (haven.plus.yearly) or a one-time purchase (haven.plus.lifetime). Open it from the You tab > Settings (gear) > Appearance > Haven Plus. Everyone can receive, read and reply without it. It adds custom emoji and GIF sending, more photos or videos per post, higher-quality photos, larger calls, longer video and voice messages and more colour palettes.
+
+GIF SEARCH
+Optional and off until the user accepts it (attach menu > "GIF search (Klipy)"; sending GIFs is part of Haven Plus). Once accepted, the device contacts Klipy directly, which sees its IP address and what is searched for and viewed; nothing goes through a developer server. A picked GIF is attached and sent end-to-end encrypted. Members can also add custom emoji and paste GIFs. This is user content inside private circles, covered by the Report, hide, remove-member and block controls described below.
 
 Haven is a peer-to-peer, end-to-end encrypted social app for small private circles. There is no central server and no login.
 

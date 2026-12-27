@@ -70,6 +70,74 @@ enum StateLoad: Equatable {
     case setAside(movedTo: URL)
 }
 
+/// The 7-day copy. When a save is about to make the history suddenly much smaller, the file it replaces is
+/// kept for a week. Every loss so far had a cause of its own, and each looked like this on the way out. The
+/// copy is not merged by itself: a person who left a large circle would get it back. Settings offers it, and a
+/// device whose history is missing takes it (`newestLeftover`).
+///
+/// The numbers and rules are the same on every platform: `week_copy` in the core's `store.rs`, Android's
+/// `HistoryCopies.kt`.
+enum HistoryCopy {
+    static let keepSeconds: UInt64 = 7 * 24 * 3600
+    /// More than one, so that a second shrink doesn't cost what the first one saved.
+    static let maxCopies = 3
+    static let prefix = "haven-state.week-"
+
+    struct File: Equatable {
+        let url: URL
+        /// The account it belongs to: one device can hold several in turn, all in this folder.
+        let owner: String
+        /// When the history got smaller (unix seconds).
+        let keptAt: UInt64
+        let bytes: UInt64
+    }
+
+    /// Over a quarter gone at once, and more than a few posts' worth.
+    static func isSuddenShrink(old: UInt64, new: UInt64) -> Bool {
+        old >= new && old - new >= 4096 && new * 4 < old * 3
+    }
+
+    /// Which of `copies` have had their week, or are the smallest beyond `maxCopies`.
+    static func toDrop(_ copies: [(keptAt: UInt64, bytes: UInt64)], now: UInt64) -> [Int] {
+        let over = copies.indices.filter { now >= copies[$0].keptAt && now - copies[$0].keptAt >= keepSeconds }
+        let left = copies.indices.filter { !over.contains($0) }.sorted { copies[$0].bytes < copies[$1].bytes }
+        return over + left.prefix(max(0, left.count - maxCopies))
+    }
+
+    static func tag(_ accountHex: String) -> String {
+        let t = accountHex.lowercased().filter(\.isHexDigit).prefix(16)
+        return t.isEmpty ? "x" : String(t)
+    }
+    static func isCopyName(_ name: String) -> Bool { name.hasPrefix(prefix) }
+    static func name(owner: String, at: UInt64) -> String { "\(prefix)\(owner)-\(at)-\(UUID().uuidString.prefix(8))" }
+
+    /// The copies in `dir`, the largest first.
+    static func list(in dir: URL) -> [File] {
+        let fm = FileManager.default
+        return ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).compactMap { name -> File? in
+            guard isCopyName(name) else { return nil }
+            let part = name.dropFirst(prefix.count).split(separator: "-")
+            guard part.count >= 2, let at = UInt64(part[1]) else { return nil }
+            let u = dir.appendingPathComponent(name)
+            let size = ((try? fm.attributesOfItem(atPath: u.path)[.size]) as? NSNumber)?.uint64Value ?? 0
+            return File(url: u, owner: String(part[0]), keptAt: at, bytes: size)
+        }.sorted { ($0.bytes, $0.keptAt) > ($1.bytes, $1.keptAt) }
+    }
+
+    /// Erase what has had its week, whoever's it is.
+    static func expire(in dir: URL, now: Date = Date()) {
+        for (_, mine) in Dictionary(grouping: list(in: dir), by: \.owner) {
+            for i in toDrop(mine.map { ($0.keptAt, $0.bytes) }, now: UInt64(max(0, now.timeIntervalSince1970))) {
+                try? FileManager.default.removeItem(at: mine[i].url)
+            }
+        }
+    }
+
+    static func erase(in dir: URL, owner: String) {
+        for f in list(in: dir) where f.owner == owner { try? FileManager.default.removeItem(at: f.url) }
+    }
+}
+
 final class StateAtRest: @unchecked Sendable {
     let sealer: StateSealer
     let keys: StateKeyStoring
@@ -83,6 +151,13 @@ final class StateAtRest: @unchecked Sendable {
     var afterSpare: (URL) -> Void = { _ in }
     /// The last `load` was answered by the spare: what happened after that save is not in it.
     private(set) var lastLoadUsedSpare = false
+
+    /// `HistoryCopy.tag` of the account whose state the live file holds.
+    var historyOwner: String {
+        get { lock.lock(); defer { lock.unlock() }; return owner }
+        set { lock.lock(); owner = newValue; lock.unlock() }
+    }
+    private var owner = HistoryCopy.tag("")
 
     private let lock = NSLock()
     private var verified: Set<String> = []   // destinations whose sealed write was read back this process
@@ -252,7 +327,8 @@ final class StateAtRest: @unchecked Sendable {
     /// device's next generation: the shelved file's own is older than what another identity has saved
     /// since, and the live file's rule would refuse it as rolled back. False: nothing changed.
     func unshelve(_ shelf: URL, to live: URL) -> Bool {
-        guard let plain = readPlaintext(shelf), !plain.isEmpty, write(plain, to: live) else { return false }
+        guard !FileManager.default.fileExists(atPath: live.path),   // never over a history that is in use
+              let plain = readPlaintext(shelf), !plain.isEmpty, write(plain, to: live) else { return false }
         try? FileManager.default.removeItem(at: shelf)
         return true
     }
@@ -277,7 +353,8 @@ final class StateAtRest: @unchecked Sendable {
         guard case .found(let key) = keys.read(), let openGen = sealer.openGen else { return nil }
         let fm = FileManager.default
         let names = ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).filter {
-            ($0.hasPrefix(".haven-feed.json.sealing-") || Self.isSetAsideFileName($0)) && !$0.contains(".id-")
+            ($0.hasPrefix(".haven-feed.json.sealing-") || Self.isSetAsideFileName($0) || HistoryCopy.isCopyName($0))
+                && !$0.contains(".id-")
                 && !skipping.contains($0)
         }
         func modified(_ n: String) -> Date {
@@ -367,8 +444,10 @@ final class StateAtRest: @unchecked Sendable {
             try? fm.removeItem(at: tmp)
             return false
         }
+        let kept = gen ? keepBefore(url, newSize: UInt64(sealed.count), key: key) : nil
         guard rename(tmp.path, url.path) == 0 else {
             try? fm.removeItem(at: tmp)
+            if let kept { try? fm.removeItem(at: kept) }   // nothing was replaced
             return false
         }
         if needsCheck { lock.lock(); verified.insert(destKey); lock.unlock() }
@@ -378,6 +457,24 @@ final class StateAtRest: @unchecked Sendable {
         if gen { refreshSpare(from: url) }
         afterWrite(url)
         return true
+    }
+
+    /// See `HistoryCopy`. The copy it made, if it made one. Best effort: a full disk must not stop the save.
+    private func keepBefore(_ live: URL, newSize: UInt64, key: Data) -> URL? {
+        let fm = FileManager.default, dir = live.deletingLastPathComponent()
+        HistoryCopy.expire(in: dir)
+        guard let old = ((try? fm.attributesOfItem(atPath: live.path)[.size]) as? NSNumber)?.uint64Value,
+              HistoryCopy.isSuddenShrink(old: old, new: newSize), let raw = try? Data(contentsOf: live) else { return nil }
+        let copy = dir.appendingPathComponent(HistoryCopy.name(owner: historyOwner, at: UInt64(Date().timeIntervalSince1970)))
+        if sealer.isSealed(raw) {
+            if clonefile(live.path, copy.path, 0) != 0 { try? fm.copyItem(at: live, to: copy) }
+        } else if let sealed = try? sealer.seal(key, raw) {   // from before this device sealed: no readable copy stays behind
+            try? sealed.write(to: copy, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        }
+        guard fm.fileExists(atPath: copy.path) else { return nil }
+        afterSpare(copy)
+        HistoryCopy.expire(in: dir)
+        return copy
     }
 
     private static func flush(_ url: URL) -> Bool {

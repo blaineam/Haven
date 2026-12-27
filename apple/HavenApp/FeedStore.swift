@@ -1082,6 +1082,7 @@ final class FeedStore: ObservableObject {
             cachedAccountHex = snapshot.accountHex
             if !snapshot.accountHex.isEmpty, !DemoEnv.isDemo {
                 UserDefaults.standard.set(snapshot.accountHex, forKey: Self.lastAccountHexKey)
+                StateVault.shared.historyOwner = HistoryCopy.tag(snapshot.accountHex)
             }
             cachedDeviceHex = snapshot.deviceHex
             cachedBundle = snapshot.bundle
@@ -1142,6 +1143,7 @@ final class FeedStore: ObservableObject {
         // live reassembly are spared (see sweepStaleScratch) — restoring them first is what makes
         // resume real: without it this sweep deleted the 99%-complete file every launch.
         Task.detached(priority: .utility) {
+            HistoryCopy.expire(in: Self.liveStateURL.deletingLastPathComponent())
             let f = MediaStore.sweepStaleScratch()
             if f.files > 0 { HavenLog.sync("media scratch sweep: freed \(f.bytes)B across \(f.files) files") }
             // Saves the app was closed in the middle of. While history is missing they may hold it.
@@ -2639,9 +2641,11 @@ final class FeedStore: ObservableObject {
             inUse.formUnion(pinnedStems)
             return inUse
         }
+        // While an earlier history can still be brought back, its photos count as wanted too.
+        let copyKept = await historyCopyKeptAt() != nil
         let result = await Task.detached(priority: .utility) { () -> (Int64, Int) in
             MediaStore.performOrphanSweep(inUse: inUse, graceSeconds: grace, unasked: unasked,
-                                          historyMissing: MediaSweepGuard.isHeld())
+                                          historyMissing: MediaSweepGuard.isHeld() || copyKept)
         }.value
         if !unasked, MediaSweepGuard.isHeld() { MediaSweepGuard.release() }
         if result.1 > 0 {
@@ -3171,6 +3175,61 @@ final class FeedStore: ObservableObject {
         }
     }
 
+    // MARK: The 7-day copy (`HistoryCopy`)
+
+    private func historyCopies() async -> [HistoryCopy.File] {
+        let dir = stateURL.deletingLastPathComponent(), owner = HistoryCopy.tag(myNodeHex)
+        return await Task.detached(priority: .userInitiated) { HistoryCopy.list(in: dir).filter { $0.owner == owner } }.value
+    }
+
+    /// When this device's history last got suddenly smaller, if what it was before is still kept.
+    func historyCopyKeptAt() async -> Date? {
+        await historyCopies().map(\.keptAt).max().map { Date(timeIntervalSince1970: TimeInterval($0)) }
+    }
+
+    /// Bring back what the copies hold and this device doesn't. Only adds. False: none of them could be used, or
+    /// the result could not be saved (the copies stay).
+    func restoreHistoryCopy() async -> Bool {
+        guard let engine else { return false }
+        let copies = await historyCopies()
+        let had = await engine.run { Set($0.circles().map(\.id)) }
+        var any = false
+        for c in copies {
+            guard let plain = await Task.detached(priority: .userInitiated, operation: { StateVault.shared.readPlaintext(c.url) }).value
+            else { continue }
+            if await engine.run({ $0.importEarlierCopy(data: plain).usable }) { any = true }
+        }
+        guard any, self.engine === engine else { return false }
+        let back = await engine.run { $0.circles().map(\.id).filter { !had.contains($0) } }
+        // A conversation deleted by hand stays deleted (its watermark says so). Anything else that returns was
+        // asked for just now, which is newer than whatever removed it: without this the next sync takes it away.
+        let deleted = back.filter { $0.hasPrefix("dm:") && dmClearedBefore[$0] != nil && CircleDeletionStore.isDeleted($0) }
+        for id in back where !deleted.contains(id) { CircleDeletionStore.markRecreated(id) }
+        let blocked = ConnectionsStore.shared.blocked, removals = ConnectionsStore.shared.circleRemovals
+        await engine.run { s in
+            for id in deleted { s.leaveCircle(id: id) }
+            // People who were blocked or removed stay out.
+            for hex in blocked { s.blockMember(nodeHex: hex) }
+            for r in removals {
+                let part = r.split(separator: "|", maxSplits: 1).map(String.init)
+                if part.count == 2 { s.removeFromCircle(circleId: part[0], nodeHex: part[1]) }
+            }
+        }
+        guard self.engine === engine else { return false }
+        let saved = await relayHistorySave()
+        if saved { await eraseHistoryCopy() }
+        await reloadCircles()
+        refresh()
+        nudgeSelfSyncSoon()
+        HavenLog.sync("history copy: brought back, \(back.count - deleted.count) circle(s) returned, saved \(saved)")
+        return saved
+    }
+
+    func eraseHistoryCopy() async {
+        let dir = stateURL.deletingLastPathComponent(), owner = HistoryCopy.tag(myNodeHex)
+        await Task.detached(priority: .userInitiated) { HistoryCopy.erase(in: dir, owner: owner) }.value
+    }
+
     nonisolated private static func stripOwnIdentityMaterial(_ raw: Data, dropping own: Set<String>) -> (Data, Int)? {
         guard var root = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any],
               let circles = root["circles"] as? [[String: Any]] else { return nil }
@@ -3221,7 +3280,7 @@ final class FeedStore: ObservableObject {
         guard let items = try? fm.contentsOfDirectory(atPath: dir.path) else { return }
         for name in items where name == "haven-feed.prev.json" || (name.hasPrefix("haven-feed.id-") && name.hasSuffix(".json"))
             || StateAtRest.isSetAsideFileName(name) || name == StateAtRest.spareFileName
-            || StateAtRest.isInterruptedSaveName(name) {
+            || StateAtRest.isInterruptedSaveName(name) || HistoryCopy.isCopyName(name) {
             try? fm.removeItem(at: dir.appendingPathComponent(name))
         }
     }

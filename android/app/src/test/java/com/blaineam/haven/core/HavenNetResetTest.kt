@@ -23,6 +23,38 @@ class HavenNetResetTest {
     @Suppress("UNCHECKED_CAST") private fun initiated() = NetEnv.field("initiated").get(HavenNet) as MutableMap<String, String>
     @Suppress("UNCHECKED_CAST") private fun initiatedAt() = NetEnv.field("initiatedAt").get(HavenNet) as MutableMap<String, Long>
 
+    /** No Keystore on the JVM, so the state is saved the way a device that can't seal saves it. */
+    @Test fun an_earlier_history_comes_back_when_asked_and_stays_back() {
+        val big = ByteArray(40_000) { 7 }
+        env.social.exported = big
+        assertTrue(HavenNet.saveNowForTest())
+        assertNull(HavenNet.historyCopyKeptAt())
+        env.social.exported = ByteArray(9_000) { 8 }
+        assertTrue(HavenNet.saveNowForTest())
+        assertTrue(HavenNet.historyCopyKeptAt()!! > 0)
+
+        fun circle(id: String) = uniffi.haven_ffi.CircleInfoFfi(id, "n", 1u)
+        val dm = "dm:${env.me}-$friend"
+        env.social.circleList = listOf(circle("default"))
+        CircleDeletion.markDeleted("c1left"); CircleDeletion.markDeleted(dm)
+        env.ctx.prefs("haven.dm").data["cleared.$dm"] = 5L
+        HavenNet.blocked.add(friend)
+        CircleRemovals.add("c1left", "e5".repeat(32))
+        val merged = ArrayList<ByteArray>()
+        env.social.earlierCopy = { merged += it; false }
+        assertFalse("a copy that can't be used stays", HavenNet.restoreHistoryCopy())
+        assertTrue(HavenNet.historyCopyKeptAt() != null)
+        env.social.earlierCopy = { merged += it; env.social.circleList = listOf(circle("default"), circle("c1left"), circle(dm)); true }
+        env.social.calls.clear()
+        assertTrue(HavenNet.restoreHistoryCopy())
+        assertTrue(merged.all { it.contentEquals(big) })
+        assertFalse("or the next sync would take it away again", CircleDeletion.isDeleted("c1left"))
+        assertTrue("a conversation deleted by hand stays deleted", CircleDeletion.isDeleted(dm))
+        assertEquals(listOf("leave $dm", "block $friend", "removeMember c1left ${"e5".repeat(32)}"),
+            env.social.calls.filter { c -> listOf("leave", "block", "removeMember").any { c.startsWith(it) } })
+        assertNull("used once", HavenNet.historyCopyKeptAt())
+    }
+
     @Suppress("UNCHECKED_CAST")
     @Test fun a_reset_wipes_contacts_relays_seen_keys_prefs_and_the_engine_state_file() {
         HavenNet.contacts.add(Contact(friend, "Pat", "v"))
@@ -31,6 +63,10 @@ class HavenNetResetTest {
         env.bindCircleRelay("default")
         val stateFile = File(env.ctx.filesDir, "haven_social_state_${env.me}.bin").apply { writeBytes(byteArrayOf(1)) }
         val sealedFile = File(env.ctx.filesDir, "haven_social_state_${env.me}.sealed").apply { writeBytes(byteArrayOf(2)) }
+        val kept = listOf("week-1700000000-abcd1234", "unreadable-1700000000000").map {
+            File(env.ctx.filesDir, "haven_social_state_${env.me}.$it").apply { writeBytes(byteArrayOf(3)) }
+        }
+        val anothers = File(env.ctx.filesDir, "haven_social_state_${"c3".repeat(32)}.week-1700000000-abcd1234").apply { writeBytes(byteArrayOf(4)) }
         val seenFile = File(env.ctx.filesDir, "haven_mailbox_seen.txt").apply { writeText("x") }
         env.ctx.prefs("haven.contacts").data["contacts"] = "[{}]"
         env.ctx.prefs("haven.notified").data["notifiedIds"] = "x"
@@ -41,6 +77,8 @@ class HavenNetResetTest {
         assertTrue(env.seen().isEmpty())
         assertTrue(env.entries().isEmpty())
         assertNull(HavenNet.defaultRelay())
+        assertTrue("no earlier version of this history either", kept.none { it.exists() })
+        assertTrue("another identity's is not touched", anothers.exists())
         assertFalse(stateFile.exists()); assertFalse(sealedFile.exists()); assertFalse(seenFile.exists())
         assertTrue(env.ctx.prefs("haven.contacts").data.isEmpty())
         assertTrue(env.ctx.prefs("haven.notified").data.isEmpty())

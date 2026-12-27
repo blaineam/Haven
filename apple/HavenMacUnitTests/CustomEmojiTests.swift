@@ -153,6 +153,10 @@ final class CustomEmojiTests: XCTestCase {
         for (name, data) in [("st-\(t)", still), ("mv-\(t)", moving)] {
             if case .failure(let e) = await store.addCustomEmoji(circleId: "default", name: name, imageData: data, autoFit: false) { return XCTFail(e.message) }
         }
+        // An add returns once the emoji is stored; the circle's set is read again from the engine just after.
+        await Harness.until(store, "both emoji are in the circle's set") {
+            Set(CustomEmojiStore.shared.circleSet("default").map(\.name)).isSuperset(of: ["mv-\(t)", "st-\(t)"])
+        }
         let set = CustomEmojiStore.shared.circleSet("default")
         let tokens = ["mv-\(t)", "st-\(t)"].compactMap { n in set.first { $0.name == n }?.token }
         XCTAssertEqual(tokens.count, 2)

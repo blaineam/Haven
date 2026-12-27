@@ -66,6 +66,64 @@ class HavenNetAuthorFlowTest {
         assertTrue(env.relay.hits.none { it.method == "PUT" })
     }
 
+    // ---- what no relay has taken yet ----------------------------------------------------------------
+
+    private fun outbox() = NetEnv.call("getOutbox") as EventOutbox
+    private fun relayIsBack() {
+        env.relay.forceStatus = null
+        // and its two minutes of being left alone after a failure are over
+        (NetEnv.field("relayHealth").get(HavenNet) as MutableMap<*, *>).clear()
+        (NetEnv.field("httpUrlBad").get(HavenNet) as MutableMap<*, *>).clear()
+    }
+    private fun waiting() = outbox().list().map { String(it.env) }
+
+    @Test fun a_post_no_relay_took_is_kept_on_disk_until_one_has_it() {
+        env.social.authorOk = "ENV-kept".toByteArray()
+        env.relay.forceStatus = 500
+        HavenNet.post("default", "offline")
+        assertEquals(listOf("ENV-kept"), waiting())
+        until { env.relay.hits.any { it.method == "PUT" } }   // the first try has been turned down
+        relayIsBack()
+        env.social.authorOk = "ENV-taken".toByteArray()
+        HavenNet.post("default", "online again")
+        until { landed("ENV-taken".toByteArray()) && "ENV-taken" !in waiting() }
+        assertEquals("the first one's live retries still have it", listOf("ENV-kept"), waiting())
+    }
+
+    @Test fun after_the_app_was_closed_the_post_goes_out_with_its_keys_first() {
+        val group = "dm:" + (1..6).joinToString("-") { "%02x".format(it).repeat(32) }
+        env.social.circleList = listOf(CircleInfoFfi("default", "Home", 2u), CircleInfoFfi(group, "Six", 6u))
+        env.social.epochHeads["default"] = listOf("HEAD-late".toByteArray())
+        outbox().put(HavenKeys.mailboxKey("default", "ENV-late".toByteArray()), "default", "ENV-late".toByteArray())
+        outbox().put(HavenKeys.mailboxKey(group, "ENV-group".toByteArray()), group, "ENV-group".toByteArray())
+        outbox().put(HavenKeys.mailboxKey("gone", "ENV-gone".toByteArray()), "gone", "ENV-gone".toByteArray())
+        env.relay.forceStatus = 500
+        runBlocking { HavenNet.drainOutbox() }
+        assertEquals("still nowhere to put them; a circle since left is dropped", setOf("ENV-late", "ENV-group"), waiting().toSet())
+        relayIsBack()
+        runBlocking { HavenNet.drainOutbox() }
+        assertTrue(landed("ENV-late".toByteArray()) && landed("HEAD-late".toByteArray()))
+        assertTrue(env.relay.store.containsKey(HavenKeys.mailboxKey(group, "ENV-group".toByteArray())))
+        assertTrue(waiting().isEmpty())
+    }
+
+    @Test fun the_outbox_reads_back_what_it_was_given_and_forgets_only_what_is_old() {
+        val box = EventOutbox(java.io.File(env.ctx.filesDir, "box"))
+        assertTrue(box.list().isEmpty())
+        val bytes = ByteArray(300) { it.toByte() }
+        (0 until 500).forEach { box.put("k/$it", "c$it", bytes) }
+        assertEquals("nothing is dropped for being too many", 500, box.list().size)
+        val e = box.list().first { it.key == "k/7" }
+        assertEquals("c7", e.circleId); assertArrayEquals(bytes, e.env)
+        java.io.File(env.ctx.filesDir, "box/junk").writeBytes(byteArrayOf(1))
+        assertEquals(500, box.list().size)
+        box.remove("k/7")
+        assertEquals(499, box.list().size)
+        assertTrue(box.list(System.currentTimeMillis() + EventOutbox.KEEP_MS + 60_000).isEmpty())
+        box.clear()
+        assertTrue(box.list().isEmpty())
+    }
+
     @Test fun while_no_relay_takes_the_event_the_composer_pill_stays_pending() {
         env.social.authorOk = "ENV-stuck".toByteArray()
         env.relay.forceStatus = 500

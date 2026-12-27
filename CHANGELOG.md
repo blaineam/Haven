@@ -13,6 +13,9 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - **Linux desktop: updated the D-Bus library (zbus 6.9.0) used by notifications** (RUSTSEC-2026-0724). Another program on the same D-Bus could
   send one message that cut that connection off; nothing could be read or changed. The older zbus 5 line, still used by some Tauri plugins, has
   no fixed version yet.
+- **A post or message made while no relay answers goes out as soon as one does** (Android, desktop, web). After about three minutes of failed
+  tries it waited for the next full catch-up, up to a day later, and on Android closing the app ended even those tries. Android now keeps what no
+  relay has taken on the phone and sends it from the background too; desktop and web keep trying every five minutes.
 - **A post made while many uploads are waiting is no longer dropped from the upload queue** (iPhone, iPad, Mac). With the queue full (200
   events, for example after a long time with the relay unreachable), an event posted while a retry was running was never sent to the relay.
 

@@ -111,6 +111,15 @@ class HavenNetMediaGcTest {
         assertEquals("asked for: the hold ends", 0L, env.ctx.prefs("haven.mediagc").getLong("historyMissingSince", 0L))
     }
 
+    @Test fun while_an_earlier_history_is_kept_only_an_asked_for_cleanup_deletes() {
+        val orphan = blob(44, 400)
+        val copy = File(env.ctx.filesDir, "haven_social_state_${env.me}.week-${System.currentTimeMillis() / 1000}-abcd1234").apply { writeBytes(ByteArray(50)) }
+        assertEquals(0, HavenNet.cleanupUnusedMedia(unasked = true).second)
+        assertTrue(LocalMedia.has(orphan))
+        copy.delete()
+        assertEquals(1, HavenNet.cleanupUnusedMedia(unasked = true).second)
+    }
+
     @Test fun an_unasked_cleanup_never_takes_a_large_share_of_the_library() {
         val blobs = (50 until 62).map { blob(it, 300) }
         assertEquals(0, HavenNet.cleanupUnusedMedia(unasked = true).second)

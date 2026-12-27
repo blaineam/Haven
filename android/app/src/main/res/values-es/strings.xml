@@ -402,6 +402,12 @@ Se configura para arrancar en cada reinicio y luego muestra un id de nodo. Añá
     <string name="settings_caps_desc">Elimina los archivos en caché más antiguos para no superar tus límites. Lo que has guardado nunca se elimina.</string>
     <string name="settings_cleaning_up">Limpiando…</string>
     <string name="settings_clean_up_unused_media">Limpiar contenido sin usar</string>
+    <string name="settings_history_copy_restore">Recuperar el historial anterior</string>
+    <string name="settings_history_copy_working">Recuperando…</string>
+    <string name="settings_history_copy_erase">Borrar la copia guardada</string>
+    <string name="settings_history_copy_desc">Tu historial en este dispositivo se redujo de repente el %1$s, así que Haven guardó cómo estaba antes. Al recuperarlo también puede volver lo que hayas eliminado desde entonces. La copia se borra a los 7 días.</string>
+    <string name="settings_history_copy_done">Tu historial anterior ha vuelto</string>
+    <string name="settings_history_copy_failed">No se pudo usar la copia guardada</string>
     <string name="settings_cleanup_reoptimize_desc">Limpiar elimina el contenido al que ya no apunta nada, solo en este dispositivo. Reoptimizar vuelve a compartir copias más pequeñas del contenido que ya publicaste, para que todo el círculo recupere ese espacio.</string>
     <string name="settings_checking_shared_media">Revisando tu contenido compartido…</string>
     <string name="settings_reoptimizing_progress">Reoptimizando %1$d de %2$d… (%3$s)</string>

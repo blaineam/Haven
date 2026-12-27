@@ -50,6 +50,10 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   - *Relays:* one that was switched off for weeks deleted its whole mailbox when it came back, before anyone could connect. It gives its members
     two days first. Posts and messages reach the disk before a relay says "stored", and the empty file a power cut leaves counts as missing, so it
     is sent again.
+  - *A copy for 7 days (iPhone, iPad, Mac, Android, desktop):* when a save would make the history more than a quarter smaller at once, what it was
+    before is kept, locked, for 7 days, at most three such copies. Settings says so and can bring it back or erase it. Nothing in it comes back by
+    itself, except when a start finds the history missing. While it is kept the weekly media cleanup deletes nothing. Something deleted in that time
+    can therefore stay in the copy for up to 7 days. The web version, which has little storage, keeps none.
 - **"Frequently used" and the one-tap reactions showed a custom emoji as its code** (`:name#1b87c20b:`) on iPhone, iPad, Mac and desktop. They
   draw its picture, in a cell the size of every other. One whose picture is not on the device, or that the circle does not have, is left out.
 - **A single picture, video or GIF in a message could show as a story, or vanish behind "Story no longer available"** (iPhone, iPad, Mac,

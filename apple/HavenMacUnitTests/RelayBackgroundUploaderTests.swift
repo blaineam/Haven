@@ -61,6 +61,15 @@ final class RelayBackgroundUploaderTests: XCTestCase {
         XCTAssertTrue(wire.requests(method: "PUT", host: FakeWire.relayHost).allSatisfy(\.authorized), "every write is signed")
     }
 
+    /// A full queue drops its oldest for each new event; the pass in flight must not drop the new one too.
+    func testAnEventPostedDuringAPassOverAFullQueueIsKept() {
+        let failed = Array(0..<200)
+        let after = BackgroundUploader.afterPass(stillPending: failed, arrived: [200], cap: 200)
+        XCTAssertEqual(after.count, 200)
+        XCTAssertEqual(after.last, 200)
+        XCTAssertEqual(after.first, 1, "the oldest makes room")
+    }
+
     func testADeadRelayKeepsTheEventQueuedAndTheNextPassDeliversIt() async {
         wire.unreachable = true
         let env = envelope("dead")

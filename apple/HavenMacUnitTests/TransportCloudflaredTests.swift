@@ -273,6 +273,7 @@ final class TransportCloudflaredTests: XCTestCase {
     func testManualAndUnconfiguredFrontDoorsNeverSpawnAConnector() async throws {
         _ = try useStandIn("exec sleep 120")   // the only thing any path here could spawn
         await tunnel.stopFully()   // a connector an earlier test left running would read as spawned here
+        tunnel.tunnelToken = ""     // every case below is a front door with no token
         tunnel.frontDoorMode = "manual"
         tunnel.configuredPublicURL = "relay.example.com"
         var fd = await tunnel.apply(port: 8675)

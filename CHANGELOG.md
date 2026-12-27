@@ -9,6 +9,10 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Fixed
+- **A post made while many uploads are waiting is no longer dropped from the upload queue** (iPhone, iPad, Mac). With the queue full (200
+  events, for example after a long time with the relay unreachable), an event posted while a retry was running was never sent to the relay.
+
 ### Changed
 - **A GIF picked in the Klipy search is attached as the GIF itself, not sent as a link** (iPhone, iPad, Mac, Android, desktop). The sender's device
   loads it once from Klipy and attaches it as it does a pasted GIF or one from My GIFs: encrypted, removable before sending, together with what

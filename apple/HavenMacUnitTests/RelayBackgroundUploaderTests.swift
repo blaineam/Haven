@@ -66,7 +66,7 @@ final class RelayBackgroundUploaderTests: XCTestCase {
         let env = envelope("dead")
         uploader.enqueue(circleId: circle, env: env)
         await Harness.until(FeedStore.shared, "the pass ends in backoff") {
-            self.uploader.progress.backingOff && !self.uploader.isFlushing
+            self.uploader.hasPending(circleId: self.circle) && self.uploader.progress.backingOff && !self.uploader.isFlushing
         }
         XCTAssertTrue(uploader.hasPending(circleId: circle))
         XCTAssertTrue(uploader.hasAnyPending)

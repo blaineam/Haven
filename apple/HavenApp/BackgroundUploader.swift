@@ -23,6 +23,8 @@ final class BackgroundUploader: ObservableObject {
     }
     private let key = "haven.pendingUploads"
     private let maxQueued = 200
+    /// Events enqueued since the running pass took its snapshot.
+    private var arrivedDuringPass = 0
     private var queue: [Pending]
     private var flushing = false
     private var savePending = false
@@ -111,6 +113,7 @@ final class BackgroundUploader: ObservableObject {
     func enqueue(circleId: String, env: Data, maintenance: Bool = false) {
         queue.append(Pending(circleId: circleId, env: env, maintenance: maintenance ? true : nil))
         if queue.count > maxQueued { queue.removeFirst(queue.count - maxQueued) }
+        if flushing { arrivedDuringPass += 1 }
         save()
         publishProgress()
         backoffSecs = 3   // fresh user action: retry eagerly again even if we'd backed off
@@ -133,6 +136,11 @@ final class BackgroundUploader: ObservableObject {
 
     /// Upload everything still pending, holding a background-task assertion so it can finish
     /// after the app leaves the foreground. Items that fail stay queued for the next attempt.
+    /// The queue a finished pass leaves: what failed, then what arrived meanwhile, newest kept.
+    nonisolated static func afterPass<T>(stillPending: [T], arrived: [T], cap: Int) -> [T] {
+        Array((stillPending + arrived).suffix(cap))
+    }
+
     func flush() async {
         // HAVEN_NO_NET: authoring still queues (and the queue is persisted, so nothing is lost —
         // a later online run delivers it), but a flush that cannot reach a relay would just
@@ -168,6 +176,7 @@ final class BackgroundUploader: ObservableObject {
         #endif
 
         let work = queue
+        arrivedDuringPass = 0
         var stillPending: [Pending] = []
         for (i, item) in work.enumerated() {
             #if canImport(UIKit)
@@ -186,8 +195,10 @@ final class BackgroundUploader: ObservableObject {
             }
         }
         // Keep anything that failed, plus anything newly enqueued while we were uploading.
-        let newlyAdded = queue.count > work.count ? Array(queue.suffix(queue.count - work.count)) : []
-        queue = stillPending + newlyAdded
+        // Counted, not inferred from the queue's length: a full queue drops its oldest entry for every
+        // new one, so the length doesn't change and the new event would be lost here.
+        let newlyAdded = Array(queue.suffix(arrivedDuringPass))
+        queue = Self.afterPass(stillPending: stillPending, arrived: newlyAdded, cap: maxQueued)
         save()
 
         // Re-arm. This is what turns one-shot best-effort into "keeps trying until it's in the

@@ -33,7 +33,7 @@
 # download path is untouched and still needs no toolchain at all.
 # Base images are pinned by digest (multi-arch index): a moved tag cannot change what we build on.
 # Refresh with: Scripts/docker-digest.sh rust:1-alpine alpine:3.24   (Dependabot's docker ecosystem also bumps these)
-FROM rust:1-alpine@sha256:18f976945a72e7862f00f6aa3b3c96e4abb0db4316dbb098498b0eb1b936c915 AS build
+FROM rust:1-alpine@sha256:1906bb6dd3d6de828a5b0707f06fb35c1f1de4e79c3bceb0193df54e7caa6d32 AS build
 ARG HAVEN_RELAY_SOURCE=0
 ARG HAVEN_RELAY_REF=main
 ARG HAVEN_RELAY_REPO=blaineam/haven

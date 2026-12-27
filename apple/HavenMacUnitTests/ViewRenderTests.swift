@@ -37,7 +37,8 @@ final class ViewRenderTests: XCTestCase {
         for x in stride(from: 0, to: rep.pixelsWide, by: step) {
             for y in stride(from: 0, to: rep.pixelsHigh, by: step) {
                 guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
-                seen.insert(UInt32(c.redComponent * 255) << 16 | UInt32(c.greenComponent * 255) << 8 | UInt32(c.blueComponent * 255))
+                // Alpha counts: black text on a clear background (light appearance) is otherwise one "colour".
+                seen.insert(UInt32(c.alphaComponent * 255) << 24 | UInt32(c.redComponent * 255) << 16 | UInt32(c.greenComponent * 255) << 8 | UInt32(c.blueComponent * 255))
             }
         }
         XCTAssertGreaterThan(seen.count, 1, "something other than a flat fill was drawn", file: file, line: line)

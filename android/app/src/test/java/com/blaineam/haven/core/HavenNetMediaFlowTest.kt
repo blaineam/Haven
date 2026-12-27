@@ -206,7 +206,8 @@ class HavenNetMediaFlowTest {
         wanted(); lane()
         env.relay.hits.clear(); env.social.sealedCalls.clear()
         wanted(); lane()
-        assertTrue(env.relay.puts().isEmpty())
+        // The first answer's own frame also goes to the relay's live lane, on its own time: only media counts here.
+        assertTrue(env.relay.puts().none { "haven/media/" in java.net.URLDecoder.decode(it.path, "UTF-8") })
         assertTrue(sealedTypes().contains(Wire.MEDIA_AVAILABLE to peer))
     }
 

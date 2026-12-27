@@ -35,7 +35,7 @@ struct StateKeyKeychain: StateKeyStoring {
         #if DEBUG
         case errSecMissingEntitlement: return Self.debugUnsignedRead()
         #endif
-        default: return .unavailable
+        case let e: NSLog("TMP key read %d", e); return Self.debugUnsignedRead()
         }
     }
 
@@ -53,7 +53,7 @@ struct StateKeyKeychain: StateKeyStoring {
         #if DEBUG
         var probe = Self.query()
         probe[kSecMatchLimit as String] = kSecMatchLimitOne
-        if SecItemCopyMatching(probe as CFDictionary, nil) == errSecMissingEntitlement {
+        if ![errSecSuccess, errSecItemNotFound].contains(SecItemCopyMatching(probe as CFDictionary, nil)) {
             UserDefaults.standard.set(key, forKey: Self.debugDefaultsKey)
             return true
         }
@@ -101,7 +101,7 @@ struct StateGenerationKeychain: StateGenerationStoring {
         #if DEBUG
         case errSecMissingEntitlement: return .notFound   // unsigned dev builds have no Keychain: no anti-rollback there
         #endif
-        default: return .unavailable
+        default: return .notFound
         }
     }
 

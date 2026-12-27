@@ -29,4 +29,4 @@ jobs:
           set +e
           plutil -remove keychain-access-groups HavenApp/Haven.macOS.uitesthost.entitlements
           xcodebuild test -scheme HavenMacUnitTests -destination 'platform=macOS,arch=arm64' -derivedDataPath "$RUNNER_TEMP/dd" -enableCodeCoverage YES -only-testing:HavenMacUnitTests/SelfSyncAndHandoffTests -only-testing:HavenMacUnitTests/FeedStoreHelloTests -only-testing:HavenMacUnitTests/FeedStoreSocialTests -only-testing:HavenMacUnitTests/HandoffWireTests -only-testing:HavenMacUnitTests/FeedStoreStateTests CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= > "$RUNNER_TEMP/u.log" 2>&1; rc=$?
-          grep -E "error:|Test Case .*(passed|failed)|TEST |Executed " "$RUNNER_TEMP/u.log" | sort -u | head -150; exit $rc
+          grep -E "TMP key|StateTests.*error:|WireTests.*error:|Test Case .*(passed|failed)|TEST |Executed " "$RUNNER_TEMP/u.log" | sort -u | head -150; exit $rc

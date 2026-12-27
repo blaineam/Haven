@@ -146,6 +146,11 @@ class NetEnv(
         // The media queue has ONE consumer coroutine, started once per process. settle() cancels it, so the next
         // boot must be allowed to start its own, and nothing the old one left queued may run in the new one.
         field("mediaQueueStarted").setBoolean(HavenNet, false)
+        field("verifyCursor").setInt(HavenNet, 0)   // a sweep an earlier test started may have moved it
+        // Hints already sent for a ref, and uploads that failed, would change how the next test's ask is answered.
+        (field("stalledBackups").get(HavenNet) as MutableSet<*>).clear()
+        (RelayHintBudget::class.java.getDeclaredField("sent").apply { isAccessible = true }
+            .get(field("relayHints").get(HavenNet)) as MutableMap<*, *>).clear()
         for (ch in listOf("mediaQueue", "mediaPriorityQueue")) {
             val c = field(ch).get(HavenNet) as kotlinx.coroutines.channels.Channel<*>
             while (c.tryReceive().isSuccess) { /* drop */ }

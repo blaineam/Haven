@@ -132,8 +132,13 @@ final class FeedStoreAdminTests: XCTestCase {
         await store.publishOwnRosterNow()
         // A new device asks to be linked (frame 24): the primary authorises it.
         let phone = Account.generate()
-        let req = lp(phone.publicBundle()) + lp("Test phone") + lp(phone.nodeIdHex())
+        store.openLegacyLinkSession()
+        let req = LegacyLink.encode(seed: try XCTUnwrap(AccountStore.storedSeed()), bundle: phone.publicBundle(), name: "Test phone",
+                                    nodeHex: phone.nodeIdHex(), now: UInt64(Date().timeIntervalSince1970))
         store.deliverFrameForTesting(Data([24]) + req)
+        await Harness.until(store, "the request waits for approval") { store.legacyLinkPending.contains { $0.nodeHex == phone.nodeIdHex() } }
+        XCTAssertFalse(DeviceRosterManager.shared.devices.contains { $0.nodeHex == phone.nodeIdHex() }, "nothing is linked unasked")
+        store.approveLegacyLink(phone.nodeIdHex())
         await Harness.until(store, "phone linked") { DeviceRosterManager.shared.devices.contains { $0.nodeHex == phone.nodeIdHex() } }
         store.revokeDevice(phone.nodeIdHex())
         await Harness.until(store, "phone revoked") { !DeviceRosterManager.shared.devices.contains { $0.nodeHex == phone.nodeIdHex() } }

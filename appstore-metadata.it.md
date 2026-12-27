@@ -43,10 +43,24 @@ privato,crittografato,famiglia,amici,messaggi sicuri,offline,chiamate,senza pubb
 Gratuito. Haven Plus è un acquisto integrato facoltativo: emoji personalizzate e GIF, 30 foto o video per post, foto di qualità superiore e chiamate più grandi.
 
 ## whats_new
-2.4.1 — Un aggiornamento di manutenzione con piccole correzioni e rifiniture.
+2.4.3 — La tua cronologia è più protetta.
+• Risolve diversi casi in cui un dispositivo poteva perdere post, messaggi, contatti o contenuti multimediali. I post persi vengono ricaricati automaticamente.
+• Un post creato mentre molti caricamenti erano in attesa non va più perso.
+• La GIF scelta da Klipy viene allegata come GIF, non come link.
+• Ogni messaggio diretto mostra la persona con cui stai parlando.
+• I video arrivano molto più affidabilmente quando sei fuori casa.
+• Gli avvisi aspettano che ci sia qualcosa da vedere.
+• Le emoji personalizzate animate si muovono di nuovo.
 
 ## whats_new_macos
-2.4.1 — Un aggiornamento di manutenzione con piccole correzioni e rifiniture.
+2.4.3 — La tua cronologia è più protetta.
+• Risolve diversi casi in cui un dispositivo poteva perdere post, messaggi, contatti o contenuti multimediali. I post persi vengono ricaricati automaticamente.
+• Un post creato mentre molti caricamenti erano in attesa non va più perso.
+• La GIF scelta da Klipy viene allegata come GIF, non come link.
+• Ogni messaggio diretto mostra la persona con cui stai parlando.
+• I video arrivano molto più affidabilmente quando sei fuori casa.
+• Gli avvisi aspettano che ci sia qualcosa da vedere.
+• Le emoji personalizzate animate si muovono di nuovo.
 
 ## whats_new_windows
 2.3.2 — Maggiore protezione della tua privacy.

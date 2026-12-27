@@ -1491,6 +1491,11 @@ final class CallManager: NSObject, ObservableObject {
 
     /// Bring the hairpin relay up for `peer` and reflect it in the UI/CallKit. Shared by the grace
     /// timer above and the ICE `.failed` arm, so both paths report CONNECTED the same way.
+    #if DEBUG
+    /// Tests: stand in for the media key half a peer sends with its offer or answer.
+    func qaGiveHairpinHalf(to peer: String) { peers[peer]?.peerHairpinHalf = HairpinMediaCrypto.randomHalf() }
+    #endif
+
     private func startHairpin(for peer: String) {
         // Never while RINGING: relay-activating (and promoting to in-call) before the user answers
         // is the same early-media poison as the ICE-connected path above. Post-accept negotiation

@@ -73,4 +73,4 @@ jobs:
           adb wait-for-device; for i in $(seq 120); do [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break; sleep 3; done
           for f in $(find app/build/outputs/apk -name "*.apk"); do adb install -r -t "$f"; done
           PKG=$(adb shell pm list instrumentation | grep -i haven | sed 's/instrumentation:\([^ ]*\) .*/\1/' | head -1 | tr -d '\r'); echo "$PKG"
-          adb shell am instrument -w -e class com.blaineam.haven.CommentOptionsInstrumentedTest,com.blaineam.haven.KlipyCardInstrumentedTest "$PKG" > out.txt 2>&1; tail -60 out.txt; P=$(adb shell find /sdcard/Android/data -name klipy-cards.png | tr -d "\r"); echo "$P"; adb pull "$P" c.png; echo "B64 android"; base64 -w200 c.png; echo END; grep -q "^OK" out.txt
+          adb shell am instrument -w -e class com.blaineam.haven.CommentOptionsInstrumentedTest,com.blaineam.haven.PlusSheetInstrumentedTest "$PKG" > out.txt 2>&1; tail -60 out.txt; P=$(adb shell find /sdcard/Android/data -name comment-options.png | tr -d "\r"); echo "$P"; adb pull "$P" c.png; echo "B64 android"; base64 -w200 c.png; echo END; grep -q "^OK" out.txt

@@ -146,6 +146,7 @@ class NetEnv(
         // The media queue has ONE consumer coroutine, started once per process. settle() cancels it, so the next
         // boot must be allowed to start its own, and nothing the old one left queued may run in the new one.
         field("mediaQueueStarted").setBoolean(HavenNet, false)
+        field("verifyCursor").setInt(HavenNet, 0)   // a sweep an earlier test started may have moved it
         for (ch in listOf("mediaQueue", "mediaPriorityQueue")) {
             val c = field(ch).get(HavenNet) as kotlinx.coroutines.channels.Channel<*>
             while (c.tryReceive().isSuccess) { /* drop */ }

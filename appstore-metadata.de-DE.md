@@ -43,10 +43,24 @@ privat,verschlüsselt,Familie,Freunde,sicher,Messenger,offline,Anrufe,ohne Werbu
 Kostenlos nutzbar. Haven Plus ist ein optionaler In-App-Kauf: eigene Emojis und GIFs, 30 Fotos oder Videos pro Beitrag, bessere Fotoqualität und größere Anrufe.
 
 ## whats_new
-2.4.1 — Ein Wartungsupdate mit kleinen Fehlerbehebungen und Feinschliff.
+2.4.3 — Dein Verlauf ist besser geschützt.
+• Behebt mehrere Wege, auf denen ein Gerät Beiträge, Nachrichten, Kontakte oder Medien verlieren konnte. Verlorene Beiträge werden von selbst neu geladen.
+• Ein Beitrag, der erstellt wird, während viele Uploads warten, geht nicht mehr verloren.
+• Ein GIF aus der Klipy-Suche wird jetzt als GIF angehängt, nicht als Link.
+• Jede Direktnachricht zeigt die Person, mit der du schreibst.
+• Videos kommen unterwegs deutlich zuverlässiger an.
+• Mitteilungen warten, bis es etwas zu sehen gibt.
+• Animierte eigene Emojis bewegen sich wieder.
 
 ## whats_new_macos
-2.4.1 — Ein Wartungsupdate mit kleinen Fehlerbehebungen und Feinschliff.
+2.4.3 — Dein Verlauf ist besser geschützt.
+• Behebt mehrere Wege, auf denen ein Gerät Beiträge, Nachrichten, Kontakte oder Medien verlieren konnte. Verlorene Beiträge werden von selbst neu geladen.
+• Ein Beitrag, der erstellt wird, während viele Uploads warten, geht nicht mehr verloren.
+• Ein GIF aus der Klipy-Suche wird jetzt als GIF angehängt, nicht als Link.
+• Jede Direktnachricht zeigt die Person, mit der du schreibst.
+• Videos kommen unterwegs deutlich zuverlässiger an.
+• Mitteilungen warten, bis es etwas zu sehen gibt.
+• Animierte eigene Emojis bewegen sich wieder.
 
 ## whats_new_windows
 2.3.2 — Stärkerer Schutz deiner Privatsphäre.

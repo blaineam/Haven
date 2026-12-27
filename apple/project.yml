@@ -19,6 +19,10 @@ packages:
   WebRTC:
     url: https://github.com/stasel/WebRTC.git
     from: "120.0.0"
+  # Miller Suite: the shared subscription check the owner's apps use. In-repo copy of github.com/blaineam/ark (MillerSuite);
+  # refresh with Scripts/sync-miller-suite.sh <ark commit> <ark checkout>.
+  MillerSuite:
+    path: Packages/MillerSuite
 
 settings:
   base:
@@ -63,6 +67,7 @@ targets:
       - path: Generated/haven_ffi.swift
     dependencies:
       - package: MillerKit
+      - package: MillerSuite
       - framework: HavenFFI.xcframework
         embed: false
       # iroh's network-discovery deps (netdev, hickory DNS, system_configuration)
@@ -171,7 +176,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.blaineam.kith
         GENERATE_INFOPLIST_FILE: NO
         MARKETING_VERSION: "2.4.3"
-        CURRENT_PROJECT_VERSION: "706"
+        CURRENT_PROJECT_VERSION: "740"
         IPHONEOS_DEPLOYMENT_TARGET: "17.0"
         # One alternate icon per non-default palette (docs/PALETTES.md); UIApplication.setAlternateIconName.
         ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
@@ -206,6 +211,8 @@ targets:
           - "Info*.plist"
           # Siri example phrases (App Store Connect ITMS-90626) are an iOS requirement only.
           - "*.lproj/AppIntentVocabulary.plist"
+          # The per-palette alternate icons are an iPhone feature; the Mac swaps its Dock icon at run time.
+          - "AppIcon-*.icon"
           - HavenAVComposition.swift
           - "* 2.swift"
           - "* 2.entitlements"
@@ -215,6 +222,7 @@ targets:
       - path: Generated/haven_ffi.swift
     dependencies: &havenMacDependencies
       - package: MillerKit
+      - package: MillerSuite
       - framework: HavenFFI.xcframework
         embed: false
       - sdk: SystemConfiguration.framework
@@ -289,7 +297,7 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
         MARKETING_VERSION: "2.4.3"
-        CURRENT_PROJECT_VERSION: "706"
+        CURRENT_PROJECT_VERSION: "740"
         MACOSX_DEPLOYMENT_TARGET: "14.0"
         # OFF so the embed/codesign script can write into the .app and invoke /usr/bin/codesign
         # (user-script sandboxing blocks both). Only this target — iOS keeps sandboxing on.
@@ -337,7 +345,7 @@ targets:
         PRODUCT_MODULE_NAME: HavenNotificationService
         GENERATE_INFOPLIST_FILE: NO
         MARKETING_VERSION: "2.4.3"
-        CURRENT_PROJECT_VERSION: "706"
+        CURRENT_PROJECT_VERSION: "740"
         IPHONEOS_DEPLOYMENT_TARGET: "17.0"
         ENABLE_USER_SCRIPT_SANDBOXING: YES
         CODE_SIGN_ENTITLEMENTS: HavenNotificationService/NSE.entitlements
@@ -372,7 +380,7 @@ targets:
         PRODUCT_MODULE_NAME: HavenBroadcast
         GENERATE_INFOPLIST_FILE: NO
         MARKETING_VERSION: "2.4.3"
-        CURRENT_PROJECT_VERSION: "706"
+        CURRENT_PROJECT_VERSION: "740"
         IPHONEOS_DEPLOYMENT_TARGET: "17.0"
         ENABLE_USER_SCRIPT_SANDBOXING: YES
         CODE_SIGN_ENTITLEMENTS: HavenBroadcast/Broadcast.entitlements
@@ -425,7 +433,7 @@ targets:
         PRODUCT_MODULE_NAME: HavenShareExtension
         GENERATE_INFOPLIST_FILE: NO
         MARKETING_VERSION: "2.4.3"
-        CURRENT_PROJECT_VERSION: "706"
+        CURRENT_PROJECT_VERSION: "740"
         IPHONEOS_DEPLOYMENT_TARGET: "17.0"
         ENABLE_USER_SCRIPT_SANDBOXING: YES
         CODE_SIGN_ENTITLEMENTS: HavenShareExtension/Share.entitlements
@@ -484,7 +492,7 @@ targets:
         PRODUCT_MODULE_NAME: HavenIntents
         GENERATE_INFOPLIST_FILE: NO
         MARKETING_VERSION: "2.4.3"
-        CURRENT_PROJECT_VERSION: "706"
+        CURRENT_PROJECT_VERSION: "740"
         IPHONEOS_DEPLOYMENT_TARGET: "17.0"
         ENABLE_USER_SCRIPT_SANDBOXING: YES
         CODE_SIGN_ENTITLEMENTS: HavenIntents/Intents.entitlements
@@ -708,7 +716,12 @@ targets:
       - path: HavenApp/HairpinMediaCrypto.swift
       # When the device registers with, renews at and removes itself from the push relay. Foundation only.
       - path: HavenApp/PushRegistrationPolicy.swift
+      # Miller Suite rules (Suite / Ultimate / Ultimate Lifetime next to Plus). MillerSuite only, no UI.
+      - path: HavenApp/Suite/HavenSuiteRules.swift
+      - path: HavenApp/Suite/HavenSuite.swift
       - path: HavenLogicTests
+    dependencies:
+      - package: MillerSuite
     settings:
       base:
         # Compiles the iOS-only halves of shared rule files (e.g. WatchPrivacy) on macOS for tests.
@@ -806,7 +819,7 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
         MARKETING_VERSION: "2.4.3"
-        CURRENT_PROJECT_VERSION: "706"
+        CURRENT_PROJECT_VERSION: "740"
         MACOSX_DEPLOYMENT_TARGET: "14.0"
         "EXCLUDED_ARCHS[sdk=macosx*]": x86_64
         CODE_SIGN_ENTITLEMENTS: HavenApp/Haven.macOS.uitesthost.entitlements
@@ -906,7 +919,7 @@ targets:
         MARKETING_VERSION: "2.4.3"
         # Keep in lock-step with the host iOS app's build number (Apple requires an embedded
         # watch app to share the companion's version/build).
-        CURRENT_PROJECT_VERSION: "706"
+        CURRENT_PROJECT_VERSION: "740"
         WATCHOS_DEPLOYMENT_TARGET: "10.0"
         TARGETED_DEVICE_FAMILY: "4"
         ENABLE_USER_SCRIPT_SANDBOXING: YES

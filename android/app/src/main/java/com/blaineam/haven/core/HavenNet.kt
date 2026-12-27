@@ -3738,6 +3738,7 @@ object HavenNet : InboundListener {
             // Media stays on the 2-minute cadence (its backup queue skips blobs already present).
             val eventsToo = nowMs - prefs.getLong("lastEventBackfillMs", 0L) > 86_400_000L
             if (eventsToo) prefs.edit().putLong("lastEventBackfillMs", nowMs).apply()
+            scope.launch { runCatching { drainOutbox() } }
             scope.launch { runCatching { for (c in social.circles()) backfillMailbox(c.id, eventsToo = eventsToo) } }
             // Re-publish our account-signed device roster to every known relay, so a HEADLESS relay (which
             // only knows account ids from its operator link) authorizes THIS device's id and stops
@@ -5172,9 +5173,47 @@ object HavenNet : InboundListener {
         for (idHex in dialTargets(circleId)) sendFrame(Wire.EVENT, payload, idHex)
     }
 
+    /** What no mailbox has yet, per identity ([EventOutbox]). */
+    private val outbox: EventOutbox get() = EventOutbox(File(appContext.filesDir, "haven_outbox_${core.nodeIdHex}"))
+    /** Mailbox keys a coroutine of this process is busy sending. */
+    private val outboxBusy: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    /** Send again what no mailbox has taken: the live retries gave up, or the app was closed before they were done.
+     *  Every couple of minutes while the app runs, and from [SyncWorker]. */
+    suspend fun drainOutbox() {
+        if (!ready || HavenOffline.enabled) return
+        val waiting = outbox.list()
+        if (waiting.isEmpty()) return
+        val circles = runCatching { social.circles().map { it.id }.toSet() }.getOrNull() ?: return
+        for ((circleId, entries) in waiting.groupBy { it.circleId }) {
+            if (circleId !in circles) {   // left or deleted since
+                entries.forEach { outbox.remove(it.key) }
+                continue
+            }
+            if (!hasMailbox(circleId)) continue
+            val mine = entries.filter { outboxBusy.add(it.key) }
+            if (mine.isEmpty()) continue
+            try {
+                val heads = runCatching { social.exportEpochHead(circleId) }.getOrDefault(emptyList())
+                durableKeyState()
+                if (!heads.map { uploadEvent(circleId, it) }.all { it }) continue   // still nobody there
+                for (e in mine) {
+                    if (!uploadEvent(circleId, e.env)) break
+                    outbox.remove(e.key)
+                    Log.i(TAG, "outbox: an event of ${circleId.take(16)} reached a mailbox late")
+                }
+            } finally {
+                mine.forEach { outboxBusy.remove(it.key) }
+            }
+        }
+    }
+
     /** Returns a signal that completes once the event is in the circle's mailbox. */
     private fun uploadAuthored(circleId: String, env: ByteArray): CompletableDeferred<Unit> {
         val inMailbox = CompletableDeferred<Unit>()
+        val key = mailboxKey(circleId, env)
+        outboxBusy.add(key)
+        runCatching { outbox.put(key, circleId, env) }.onFailure { Log.w(TAG, "outbox write failed", it) }
         // Store-and-forward via the circle relay so offline members still get it. The epoch HEAD
         // (roster + current key commit) rides along: with the full-history backfill throttled to
         // daily, a relay-only peer could otherwise pull this event long before the commit that opens
@@ -5201,10 +5240,10 @@ object HavenNet : InboundListener {
                         ok = uploadEvent(circleId, head) && ok
                     }
                     val stored = uploadEvent(circleId, env)
-                    if (stored) inMailbox.complete(Unit)
+                    if (stored) { inMailbox.complete(Unit); outbox.remove(key) }
                     ok = stored && ok
                     if (ok || delaySecs > 300) {
-                        if (!ok) Log.i(TAG, "uploadEvent: giving up live retries for an authored event in ${circleId.take(16)} — daily backfill will carry it")
+                        if (!ok) Log.i(TAG, "uploadEvent: giving up live retries for an authored event in ${circleId.take(16)} — the outbox keeps it")
                         landed = ok
                         break
                     }
@@ -5215,6 +5254,7 @@ object HavenNet : InboundListener {
                     delaySecs *= 3
                 }
             } finally {
+                outboxBusy.remove(key)
                 if (failedOnce) uploadRetrying(circleId, false)
                 uploadFinished(circleId, landed)
             }
@@ -11631,6 +11671,7 @@ object HavenNet : InboundListener {
         runCatching { stateFile.delete() }
         runCatching { sealedStateFile.delete() }
         runCatching { stateStore.deleteCopies() }
+        runCatching { outbox.clear() }
         runCatching { legacyStateFile.delete() }
         runCatching { gcPrefs.edit().remove(HISTORY_MISSING).apply() }
         startedEmpty = false

@@ -54,7 +54,7 @@ final class FeedStoreSocialTests: XCTestCase {
         let store = await Harness.feed()
         let contacts = ContactsStore.shared
         let photo = jpeg("first").data.base64EncodedString()
-        let peers = [Peer(byte: 0x61, name: "Ann"), Peer(byte: 0x62, name: "Bea"), Peer(byte: 0x63, name: "Cal")]
+        let peers = [Peer(byte: 0x77, name: "Ann"), Peer(byte: 0x78, name: "Bea"), Peer(byte: 0x79, name: "Cal")]
         for (i, p) in peers.enumerated() {
             contacts.add(name: p.name, idHex: p.hex)
             // Only the first one's profile has a picture so far.
@@ -87,9 +87,9 @@ final class FeedStoreSocialTests: XCTestCase {
     /// A DM that came from another of my devices, before that person's contact did.
     func testADMWithSomebodyWhoIsNoContactYetNamesNobodyElse() async {
         let store = await Harness.feed()
-        let first = Peer(byte: 0x64, name: "First")
+        let first = Peer(byte: 0x75, name: "First")
         ContactsStore.shared.add(name: "First", idHex: first.hex)
-        let stranger = Peer(byte: 0x65, name: "Later")
+        let stranger = Peer(byte: 0x76, name: "Later")
         let dm = store.dmCircleId(with: stranger.hex)
         XCTAssertEqual(store.dmPartnerHex(dm), stranger.hex)
         XCTAssertEqual(store.dmPartnerName(dm), "Someone (\(stranger.hex.prefix(6)))")

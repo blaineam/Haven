@@ -37,11 +37,16 @@ final class ScheduledStoreTests: XCTestCase {
     func testTheQueuePersistsToDisk() throws {
         store.schedule(circleId: "default", isDM: false, body: "survives a relaunch", media: [], at: Date().addingTimeInterval(5400))
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let data = try Data(contentsOf: dir.appendingPathComponent("haven-scheduled.json"))
+        let file = dir.appendingPathComponent("haven-scheduled.json")
+        func queue() throws -> Data {
+            guard case .data(let d) = SealedSidecar.read(file, vault: StateVault.shared) else { throw CocoaError(.fileReadCorruptFile) }
+            return d
+        }
+        let data = try queue()
         let onDisk = try JSONDecoder().decode([ScheduledItem].self, from: data)
         XCTAssertTrue(onDisk.contains { $0.body == "survives a relaunch" })
         store.cancel(store.items.first { $0.body == "survives a relaunch" }!.id)
-        let after = try JSONDecoder().decode([ScheduledItem].self, from: Data(contentsOf: dir.appendingPathComponent("haven-scheduled.json")))
+        let after = try JSONDecoder().decode([ScheduledItem].self, from: queue())
         XCTAssertFalse(after.contains { $0.body == "survives a relaunch" }, "cancelling rewrites the file")
     }
 

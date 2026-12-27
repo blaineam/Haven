@@ -20,4 +20,11 @@ enum SpringboardHygiene {
             if cancel.exists { cancel.tap() } else { prompt.buttons.firstMatch.tap() }
         }
     }
+
+    /// Applying a palette changes the app icon, and iOS announces it with an alert that swallows the next tap.
+    static func dismissIconChangedAlert(timeout: TimeInterval = 5) {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let ok = springboard.alerts.buttons["OK"]
+        if ok.waitForExistence(timeout: timeout) { ok.tap() }
+    }
 }

@@ -871,6 +871,17 @@ const MAILBOX_FETCH_AT_ONCE: usize = 8;
 /// rest of its heartbeat run. With the per-pass cap that is a few thousand envelopes a burst.
 const MAILBOX_BACKLOG_PASSES: u32 = 40;
 
+/// How long to wait after the `tries`-th failed upload of something authored here; None = leave it to the daily
+/// catch-up (a day has passed).
+fn authored_retry_secs(tries: u32) -> Option<u64> {
+    const QUICK: [u64; 4] = [5, 15, 45, 135];
+    match QUICK.get(tries as usize) {
+        Some(s) => Some(*s),
+        None if tries < 292 => Some(300),
+        None => None,
+    }
+}
+
 /// Will the mailbox pass fetch this key? The same cheap tests its loop applies before a GET:
 /// not already seen, not a control blob still in its retry backoff, not a live-call frame (those
 /// belong to the in-call poll), and, for a hello, addressed to one of my ids.
@@ -6097,9 +6108,11 @@ impl Engine {
             // RETRY until the envelope actually LANDS somewhere durable (field bug: one failed
             // attempt — every relay in backoff, or a marked-bad URL — stranded the event until the
             // next launch's backfill; the author had to restart the app for peers to see it).
-            // Bounded backoff, ~10 min worst case; every attempt is idempotent (content-addressed
-            // keys + per-(relay,key) seen skip), and the daily backfill stays the deep backstop.
-            let mut delay_secs = 5u64;
+            // Quick tries for the first few minutes, then one every five minutes for a day (offline, a relay
+            // that is down): the next full catch-up is the daily one or the one after a restart, and until
+            // then the post is on this device only. Every attempt is idempotent (content-addressed keys +
+            // per-(relay,key) seen skip).
+            let mut tries = 0;
             loop {
                 let mut ok = true;
                 let heads = me.social.export_epoch_head(cid.clone());
@@ -6113,14 +6126,16 @@ impl Engine {
                 }
                 ok &= in_mailbox;
                 me.flush_seen_mailbox();
-                if ok || delay_secs > 300 {
-                    if !ok {
-                        log::info!("upload_event: giving up live retries for an authored event in {} — daily backfill will carry it", &cid.chars().take(16).collect::<String>());
-                    }
+                if ok {
                     break;
                 }
-                crate::rt::sleep(std::time::Duration::from_secs(delay_secs)).await;
-                delay_secs *= 3;
+                let here = me.social.circles().iter().any(|c| c.id == cid);
+                let Some(secs) = authored_retry_secs(tries).filter(|_| here) else {
+                    log::info!("upload_event: giving up live retries for an authored event in {} — daily backfill will carry it", &cid.chars().take(16).collect::<String>());
+                    break;
+                };
+                tries += 1;
+                crate::rt::sleep(std::time::Duration::from_secs(secs)).await;
             }
         });
     }
@@ -16784,5 +16799,19 @@ mod page_origin_tests {
         let doc = serde_json::json!({ "urls": ["http://127.0.0.1:45331"] });
         assert!(vet_interface_document(&doc, true).0.is_empty());
         assert!(vet_interface_document(&doc, false).0.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod authored_retry_tests {
+    use super::authored_retry_secs;
+
+    /// It used to give up after a little over three minutes, and the next full catch-up could be a day away.
+    #[test]
+    fn an_upload_is_tried_for_a_day_and_then_left_to_the_daily_catch_up() {
+        let waits: Vec<u64> = (0..).map_while(authored_retry_secs).collect();
+        assert_eq!(waits[..5], [5, 15, 45, 135, 300]);
+        assert!(waits[4..].iter().all(|w| *w == 300));
+        assert!((86_400..87_000).contains(&waits.iter().sum::<u64>()));
     }
 }

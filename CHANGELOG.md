@@ -9,6 +9,13 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Fixed
+- **A post or message made while no relay answers goes out as soon as one does** (Android, desktop, web). After about three minutes of failed
+  tries it waited for the next full catch-up, up to a day later, and on Android closing the app ended even those tries. Android now keeps what no
+  relay has taken on the phone and sends it from the background too; desktop and web keep trying every five minutes.
+- **A post made while many uploads are waiting is no longer dropped from the upload queue** (iPhone, iPad, Mac). With the queue full (200
+  events, for example after a long time with the relay unreachable), an event posted while a retry was running was never sent to the relay.
+
 ### Changed
 - **A GIF picked in the Klipy search is attached as the GIF itself, not sent as a link** (iPhone, iPad, Mac, Android, desktop). The sender's device
   loads it once from Klipy and attaches it as it does a pasted GIF or one from My GIFs: encrypted, removable before sending, together with what
@@ -22,6 +29,12 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - **The GIF search and emoji search boxes are capsules**, of the same glass as the composer on iPhone, iPad, Mac and desktop.
 - **iPhone, iPad and Mac: the Paste button under a post shows only while you write a reply to it.** With an image on the clipboard it sat under
   every post in the feed. The post and message composers keep theirs.
+
+- The optional-support note now says these apps are a hobby project, not a full-time job (all languages).
+
+### Changed
+- **iOS and macOS: Haven sells and accepts the Miller Suite, including the one-time Ultimate Lifetime, next to Haven Plus (version 2.4.2, build 719).** The Plus sheet now also lists Suite and Ultimate (monthly, yearly) and, as its own card with its own button, Ultimate Lifetime (`com.blaineam.kith.suite.ultimate.lifetime`); prices come from the App Store only. Anyone with Haven Plus, anyone who bought Haven while it cost money, and anyone whose Suite, Ultimate or Ultimate Lifetime covers Haven (bought here or in another Suite app) gets the Plus features: the sources are an OR and none takes another away. Nothing changes for people who already pay. The Suite check runs on this device from Apple-signed purchase records (MillerSuite verifies them against the bundled Apple root); the record is kept in a shared keychain group, never in iCloud, and nothing Suite-related is sent anywhere or put in a frame, request, profile or push call. An unreadable record (locked keychain) never takes Plus away. MillerSuite is an in-repo copy of ark 2cfe110 (`apple/Scripts/sync-miller-suite.sh`), replacing the copied offer rule; `MILLER_SUITE_REGISTRY_B64` supplies the private registry to Xcode Cloud (without it a build recognises no Suite purchase and must not be submitted). Tests: `HavenEarlierBuyerTests`, `HavenSuiteLifetimeTests` in HavenLogicTests.
+- **iOS and macOS: Haven Plus shows itself, rarely.** Someone who has published five posts on three different days and has bought nothing sees the Plus sheet once, when they change tabs with nothing else open. Three times in all, weeks apart, never during a call, never next to a review request, never to anyone who paid. It is decided on the device alone and nothing is sent. Settings still opens it any time.
 - **Core: x25519-dalek 3.** Moves the classical key-agreement crate to 3.0.0 (one curve25519-dalek in the tree instead of two). Ephemeral X25519 keys are still drawn as 32 bytes from the same RNG, so the deterministic TreeKEM output is unchanged; all haven-p2p tests pass.
 - **iOS and macOS: the same targeted retry.** A relay restore that missed only because every relay was unreachable or parked (and none said "not here") is requested again 65 s later (the doors are parked 25-60 s), up to 3 times per ref.
 - **Android: media whose relays were only unreachable is retried in ~2 minutes, not at the next sweep.** When a relay restore misses because every relay was unreachable (a front door the phone parked for 120 s, an iroh dial that timed out) and none answered "not here", the restore is queued again once the parked door is forgiven (up to 3 times per ref). Found by the 2026-12-18 full guest run: a video stayed "waiting for the sender" for 4 minutes while a surviving relay held it.

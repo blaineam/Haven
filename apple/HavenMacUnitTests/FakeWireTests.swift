@@ -78,6 +78,7 @@ final class FakeWireTests: XCTestCase {
         let refused = Data(UUID().uuidString.utf8)
         let outage = Data(UUID().uuidString.utf8)
         wire.refuse = true
+        SharedStore.clearAllHttpUrlBad()   // an earlier test's outage may still be on record
         let ok = await SharedStore.uploadEvent(circleId: "default", env: refused)
         XCTAssertFalse(ok, "a 403 does not count as delivered")
         XCTAssertFalse(SharedStore.httpUrlBad(FakeWire.relayBase), "a refusal is not an outage: the URL isn't marked bad")

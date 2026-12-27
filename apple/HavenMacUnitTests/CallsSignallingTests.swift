@@ -312,6 +312,7 @@ final class CallsSignallingTests: XCTestCase {
 
     func testWhenDirectMediaNeverComesUpTheCallRacesTheHairpinRelay() async throws {
         let sid = try await answered(by: below)
+        cm.qaGiveHairpinHalf(to: below.hex)
         // This host can open no UDP socket, so ICE can never pair: after the direct-path grace period
         // the relay takes the call, exactly as it does for two phones behind hard NATs.
         await until("the hairpin relay takes the call") {
@@ -359,6 +360,7 @@ final class CallsSignallingTests: XCTestCase {
     func testAFailedIcePathHandsTheCallToTheRelayAndRecoveryTakesItBack() async throws {
         _ = try await answered(by: below)
         let call = try XCTUnwrap(cm.qaPeerCall(below.hex))
+        cm.qaGiveHairpinHalf(to: below.hex)
         call.onStateChange?(.failed)
         await until("ICE failure engages the hairpin") { self.relayed().contains(self.below.hex) }
         XCTAssertTrue(cm.inCall); XCTAssertFalse(cm.connecting)

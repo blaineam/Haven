@@ -396,6 +396,12 @@
     <string name="settings_caps_desc">정해 둔 용량을 넘지 않도록 오래된 캐시 미디어부터 지워요. 보관한 항목은 지우지 않아요.</string>
     <string name="settings_cleaning_up">정리하는 중…</string>
     <string name="settings_clean_up_unused_media">사용하지 않는 미디어 정리</string>
+    <string name="settings_history_copy_restore">이전 기록 되돌리기</string>
+    <string name="settings_history_copy_working">되돌리는 중…</string>
+    <string name="settings_history_copy_erase">보관된 사본 지우기</string>
+    <string name="settings_history_copy_desc">%1$s에 이 기기의 기록이 갑자기 줄어들어 Haven이 이전 상태를 보관했습니다. 되돌리면 그 이후에 삭제한 항목도 함께 돌아올 수 있습니다. 사본은 7일 후에 지워집니다.</string>
+    <string name="settings_history_copy_done">이전 기록이 돌아왔습니다</string>
+    <string name="settings_history_copy_failed">보관된 사본을 사용할 수 없습니다</string>
     <string name="settings_cleanup_reoptimize_desc">정리하면 더 이상 어디에서도 쓰이지 않는 미디어가 삭제돼요. 이 기기에서만요. 재최적화는 이미 올린 미디어를 더 작은 사본으로 다시 공유해서, 서클 전체가 공간을 되찾을 수 있게 해줘요.</string>
     <string name="settings_checking_shared_media">공유한 미디어를 확인하는 중…</string>
     <string name="settings_reoptimizing_progress">%2$d개 중 %1$d개 다시 최적화 중… (%3$s)</string>

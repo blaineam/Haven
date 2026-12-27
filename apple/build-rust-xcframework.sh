@@ -93,9 +93,6 @@ unset MACOSX_DEPLOYMENT_TARGET
 export CFLAGS_aarch64_apple_darwin="-mmacosx-version-min=14.0"
 export ASMFLAGS_aarch64_apple_darwin="-mmacosx-version-min=14.0"
 echo "▸ Building static libs (device + simulator + Mac Catalyst + native macOS)…"
-( cd "$CORE" && "$CARGO" build -p haven_ffi --lib --release --target aarch64-apple-ios )
-( cd "$CORE" && "$CARGO" build -p haven_ffi --lib --release --target aarch64-apple-ios-sim )
-( cd "$CORE" && "$CARGO" build -p haven_ffi --lib --release --target aarch64-apple-ios-macabi )
 ( cd "$CORE" && "$CARGO" build -p haven_ffi --lib --release --target aarch64-apple-darwin )
 
 # Bindings and the xcframework are assembled in a STAGING dir and only then synced into place by
@@ -121,9 +118,6 @@ echo "▸ Assembling HavenFFI.xcframework…"
 cp "$STAGE/Generated/haven_ffiFFI.h" "$STAGE/headers/"
 cp "$STAGE/Generated/haven_ffiFFI.modulemap" "$STAGE/headers/module.modulemap"
 xcodebuild -create-xcframework \
-  -library "$TARGET/aarch64-apple-ios/release/libhaven_ffi.a" -headers "$STAGE/headers" \
-  -library "$TARGET/aarch64-apple-ios-sim/release/libhaven_ffi.a" -headers "$STAGE/headers" \
-  -library "$TARGET/aarch64-apple-ios-macabi/release/libhaven_ffi.a" -headers "$STAGE/headers" \
   -library "$TARGET/aarch64-apple-darwin/release/libhaven_ffi.a" -headers "$STAGE/headers" \
   -output "$STAGE/HavenFFI.xcframework" >/dev/null
 

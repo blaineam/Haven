@@ -12,7 +12,7 @@ jobs:
         include:
           - { what: full-1, tests: "", times: 1, base: "" }
           - { what: full-2, tests: "", times: 1, base: "" }
-          - { what: repeat, tests: "--tests *HavenNetMediaFlowTest --tests *HavenNetMediaServeTest", times: 20, base: "" }
+          - { what: repeat, tests: "--tests *HavenNetAuthorFlowTest", times: 20, base: "" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: { persist-credentials: false, ref: "${{ matrix.base || github.sha }}" }

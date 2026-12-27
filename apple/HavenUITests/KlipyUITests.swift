@@ -185,6 +185,44 @@ final class KlipyUITests: HavenUITestCase {
         XCTAssertFalse(app.buttons["reaction.:gone#00000000:"].exists)
     }
 
+    /// My comment can be taken back whatever is in it. A GIF alone: a long press on the picture offers Unsend beside
+    /// "Save to My GIFs" (it used to offer only that). Words: the ⋯ under them does.
+    func testMyCommentCanBeUnsentAGifToo() {
+        let app = launch(env: fixture)
+        waitForFeed(app)
+        let reply = element(app, "replyField")
+        XCTAssertTrue(scroll(app, to: reply))
+        openSearch(app, menu: "replyAttach")
+        let result = app.buttons.matching(identifier: "klipy.result").firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 20)); result.tap()
+        XCTAssertTrue(element(app, "reply.attachment").waitForExistence(timeout: 20), "the pick waits in the reply")
+        element(app, "replySend").tap()
+        let gif = element(app, "gif.play")
+        XCTAssertTrue(gif.waitForExistence(timeout: 30), "the comment is a GIF, at rest after playing")
+        XCTAssertTrue(app.buttons["comment.options"].firstMatch.exists, "my own comment has its ⋯")
+        shoot(app, "klipy-comment-gif")
+        // Beside the play button, on the picture itself.
+        gif.coordinate(withNormalizedOffset: CGVector(dx: -1.5, dy: -1.5)).press(forDuration: 1.2)
+        let unsend = app.buttons["Unsend"].firstMatch
+        let offered = unsend.waitForExistence(timeout: 10)
+        shoot(app, "klipy-comment-menu")
+        XCTAssertTrue(offered, "a long press on the GIF offers Unsend")
+        XCTAssertTrue(app.buttons["Save to My GIFs"].exists, "and still Save to My GIFs")
+        unsend.tap()
+        XCTAssertTrue(wait(gif, until: "exists == false", timeout: 20), "the GIF is gone")
+        XCTAssertTrue(app.staticTexts["unsent"].firstMatch.waitForExistence(timeout: 10), "and the comment says so")
+        XCTAssertFalse(app.buttons["comment.options"].firstMatch.exists, "with nothing left to take back")
+        shoot(app, "klipy-comment-unsent")
+
+        type("words to take back", into: element(app, "replyField"))
+        element(app, "replySend").tap()
+        let words = text(app, containing: "words to take back")
+        XCTAssertTrue(words.waitForExistence(timeout: 15))
+        app.buttons["comment.options"].firstMatch.tap()
+        XCTAssertTrue(unsend.waitForExistence(timeout: 10)); unsend.tap()
+        XCTAssertTrue(words.waitForNonExistence(timeout: 20), "the ⋯ takes back a comment of words")
+    }
+
     /// With an image on the clipboard, the Paste button sits under a post only while its reply is being written, and pastes.
     func testPasteButtonShowsOnlyWhileReplying() {
         UIPasteboard.general.image = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 40)).image { UIColor.red.setFill(); $0.fill(CGRect(x: 0, y: 0, width: 40, height: 40)) }

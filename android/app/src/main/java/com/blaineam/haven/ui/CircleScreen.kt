@@ -1391,6 +1391,22 @@ private fun MediaThumb(circleId: String, ref: String, modifier: Modifier, onOpen
     }
 }
 
+/** The ⋯ beside a comment of mine. Unsend takes back everything in it, a GIF too, for everyone (iOS `ownCommentActions`). */
+@Composable
+internal fun CommentOptions(onUnsend: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Icon(Icons.Filled.MoreVert, stringResource(R.string.circle_comment_options_cd), tint = HavenTheme.textSecondary,
+            modifier = Modifier.padding(start = 6.dp).size(18.dp).clip(CircleShape).clickable { open = true })
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.background(HavenTheme.card)) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.circle_comment_unsend), color = Color(0xFFF87171)) },
+                onClick = { open = false; onUnsend() },
+            )
+        }
+    }
+}
+
 /** Renders a `geo:` location ref as a chip; tap to open the spot in the system maps app. */
 @Composable
 fun LocationChip(ref: String) {
@@ -2778,10 +2794,14 @@ fun PostCard(
                 ) {
                     // Tap-and-hold a comment to react to it (parity with iOS).
                     Row(Modifier.combinedClickable(onClick = {},
-                        onLongClick = { commentPicker = if (commentPicker == c.id) null else c.id })) {
+                        onLongClick = { if (!c.unsent) commentPicker = if (commentPicker == c.id) null else c.id })) {
                         Text(if (c.isMe) stringResource(R.string.circle_you_colon) else stringResource(R.string.circle_author_colon_format, HavenNet.displayName(c.authorShort)),
                             color = HavenTheme.pink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        LinkedText(c.body, color = HavenTheme.textPrimary, fontSize = 13.sp, circleId = circleId)
+                        if (c.unsent) Text(stringResource(R.string.circle_comment_unsent), color = HavenTheme.textSecondary, fontSize = 13.sp,
+                            fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
+                        else LinkedText(c.body, color = HavenTheme.textPrimary, fontSize = 13.sp, circleId = circleId,
+                            modifier = Modifier.weight(1f, fill = false))
+                        if (c.isMe && !c.unsent) CommentOptions { HavenNet.unsendPost(circleId, c.id) }
                     }
                     // A reply's own attachments (iOS `commentMediaRow`): voice notes play inline, a
                     // photo/video opens the full-screen viewer.
@@ -2793,7 +2813,7 @@ fun PostCard(
                             }
                         }
                     }
-                    if (c.reactions.isNotEmpty()) {
+                    if (!c.unsent && c.reactions.isNotEmpty()) {
                         Row(Modifier.padding(start = 4.dp, top = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             c.reactions.forEach { r ->
                                 Box(Modifier.clip(RoundedCornerShape(16.dp))
@@ -2806,7 +2826,7 @@ fun PostCard(
                             }
                         }
                     }
-                    if (commentPicker == c.id) {
+                    if (!c.unsent && commentPicker == c.id) {
                         EmojiPickerPanel(QUICK_EMOJI, onPick = { e ->
                             HavenNet.react(circleId, c.id, e); commentPicker = null
                         }, modifier = Modifier.padding(top = 2.dp), circleId = circleId, onGif = { bytes ->

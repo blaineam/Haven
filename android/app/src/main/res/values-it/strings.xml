@@ -280,6 +280,9 @@
     <string name="circle_message_author">Messaggio %1$s</string>
     <string name="circle_report_action">Segnala</string>
     <string name="circle_message_unsent">Messaggio annullato</string>
+    <string name="circle_comment_unsend">Annulla invio</string>
+    <string name="circle_comment_unsent">invio annullato</string>
+    <string name="circle_comment_options_cd">Opzioni commento</string>
     <string name="circle_any_emoji_placeholder">Qualsiasi emoji…</string>
     <string name="circle_you_colon">"Tu: "</string>
     <string name="circle_author_colon_format">"%1$s: "</string>

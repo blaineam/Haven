@@ -289,6 +289,26 @@ test('feed: unsend calls the backend for my own post only', async () => {
   assert.deepEqual(JSON.parse(JSON.stringify(c.args)), { circleId: 'default', target: 'p1' });
 });
 
+test('feed: my own comment can be unsent, a GIF on its own too, and then shows as unsent', async () => {
+  const mine = (id, over = {}) => ({ id, author_short: 'me', author_name: 'You', is_me: true, created_at: NOW, body: '', media: [], unsent: false, reactions: [], ...over });
+  const theirs = { ...mine('c0'), author_short: 'x', author_name: 'Cy', is_me: false, body: 'hey' };
+  const host = (gif) => post({ id: 'host', comments: [theirs, gif, mine('c2', { body: 'words' })] });
+  const gif = mine('c1', { media: ['a'.repeat(64)] });
+  const { app, s } = await boot({ state: { feeds: { default: [host(gif)] } } });
+  const rows = () => app.qa('.card[data-post="host"] .comment');
+  assert.ok(!rows()[0].querySelector('.comment-more'), "nobody else's comment is mine to take back");
+  assert.ok(rows()[1].querySelector('.comment-media'));
+  await click(app, rows()[1].querySelector('.comment-more'));
+  await click(app, menuBtn(app, /Unsend/i));
+  assert.deepEqual(J(lastCall(app, 'unsend_post').args), { circleId: 'default', target: 'c1' });
+  // What the backend then says: the same comment, empty and unsent. Its text did not change, and the card must still repaint.
+  s.feeds.default = [host({ ...gif, media: [], unsent: true })];
+  await app.ev('renderFeed()'); await app.settle();
+  assert.ok(!rows()[1].querySelector('.comment-media') && !rows()[1].querySelector('.comment-more'));
+  assert.match(rows()[1].textContent, /Unsent/);
+  assert.ok(rows()[2].querySelector('.comment-more'), 'the other one can still be taken back');
+});
+
 test('feed: editing a post saves the new text with its media and song untouched', async () => {
   const { app } = await social();
   await click(app, '.card[data-post="p1"] .kebab');

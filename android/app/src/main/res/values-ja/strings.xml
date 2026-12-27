@@ -280,6 +280,9 @@
     <string name="circle_message_author">%1$s さんのメッセージ</string>
     <string name="circle_report_action">報告</string>
     <string name="circle_message_unsent">メッセージの送信を取り消しました</string>
+    <string name="circle_comment_unsend">送信を取り消す</string>
+    <string name="circle_comment_unsent">送信取り消し済み</string>
+    <string name="circle_comment_options_cd">コメントのオプション</string>
     <string name="circle_any_emoji_placeholder">好きな絵文字…</string>
     <string name="circle_you_colon">"自分: "</string>
     <string name="circle_author_colon_format">"%1$s: "</string>

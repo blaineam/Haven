@@ -280,6 +280,9 @@
     <string name="circle_message_author">给 %1$s 发消息</string>
     <string name="circle_report_action">举报</string>
     <string name="circle_message_unsent">消息已撤回</string>
+    <string name="circle_comment_unsend">撤回</string>
+    <string name="circle_comment_unsent">已撤回</string>
+    <string name="circle_comment_options_cd">评论选项</string>
     <string name="circle_any_emoji_placeholder">任意表情…</string>
     <string name="circle_you_colon">我：</string>
     <string name="circle_author_colon_format">%1$s：</string>

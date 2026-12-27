@@ -469,11 +469,13 @@ struct MessageGifTile<Still: View>: View {
 
 /// A reply's image attachment: the usual 56 pt thumb, except an animated image (a GIF a person sent
 /// as their reply) shows at reading size and animates under the calm-playback rules.
-struct CommentImageTile<Still: View>: View {
+struct CommentImageTile<Still: View, More: View>: View {
     let ref: String
     let image: PlatformImage
     var circleId: String?
     @ViewBuilder var still: () -> Still
+    /// The comment's own rows: this tile's long press replaces the comment's, so it has to carry them.
+    @ViewBuilder var menu: () -> More
     @State private var animated = false
 
     var body: some View {
@@ -486,7 +488,10 @@ struct CommentImageTile<Still: View>: View {
                 still()
             }
         }
-        .contextMenu { SaveToMyGifsButton(ref: ref) }
+        .contextMenu {
+            SaveToMyGifsButton(ref: ref)
+            menu()
+        }
         .task(id: ref) { animated = await AnimatedRefIndex.shared.isAnimated(ref) }
     }
 }

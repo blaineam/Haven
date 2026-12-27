@@ -1580,7 +1580,7 @@ async function renderFeed() {
     // everything that has landed.
     items: items.slice(0, Math.max(state.feedRendered || 0, FEED_PAGE)).map((i) => [i.id, i.body, (i.media || []).join("|"), i.unsent ? 1 : 0, i.edited ? 1 : 0,
       (i.reactions || []).map((r) => r.emoji + r.count + (r.mine ? "1" : "0")).join(","),
-      (i.comments || []).map((c) => (c.author_name || "") + c.created_at + (c.body || "")).join("~"),
+      (i.comments || []).map((c) => (c.author_name || "") + c.created_at + (c.body || "") + (c.media || []).length + (c.unsent ? "u" : "")).join("~"),
       i.music ? i.music.title + "·" + i.music.artist : "",
       (reportsByTarget[i.id] || []).length]),
     stories: storyItems.map((s) => [s.id, s.author_name, (s.media || []).join("|"), s.created_at]),
@@ -4237,14 +4237,21 @@ function postCard(it, circleId, reports = []) {
   if ((it.comments || []).length) {
     const cl = el("div", { class: "comment-list" });
     for (const c of it.comments || []) {
+      // My own can be taken back, whatever is in it: a GIF on its own has no text to edit away.
+      const opts = c.is_me && !c.unsent
+        ? el("button", { class: "comment-more", title: t("more"), "aria-label": t("more") }, "⋯") : null;
+      if (opts) opts.addEventListener("click", () => popMenu(opts, [{
+        label: t("unsend"), icon: "arrow.uturn.backward", danger: true,
+        on: async () => { await invoke("unsend_post", { circleId, target: c.id }); toast(t("unsent_toast")); },
+      }]));
       cl.append(el("div", { class: "comment" },
         el("div", { class: "avatar", style: "width:26px;height:26px;font-size:11px" }, avatarContent(c.is_me, c.author_name)),
         el("div", { class: "bubble" },
           el("div", { class: "row", style: "gap:6px" },
             el("span", { class: "who" + (c.is_me ? " me" : "") }, c.is_me ? t("you") : c.author_name),
-            el("span", { class: "when muted small" }, relTime(c.created_at))),
-          richBlock("comment-body", c.body),
-          ...(c.media || []).filter((r) => !isAudioRef(r) && !String(r).startsWith("geo:") && !String(r).includes(":")).map((r) => el("div", { class: "comment-media" }, mediaNode(r, "max-width:240px;border-radius:12px;display:block")))),
+            el("span", { class: "when muted small" }, relTime(c.created_at)), opts),
+          c.unsent ? el("div", { class: "comment-body muted small" }, el("em", {}, t("unsent_toast"))) : richBlock("comment-body", c.body),
+          ...(c.unsent ? [] : c.media || []).filter((r) => !isAudioRef(r) && !String(r).startsWith("geo:") && !String(r).includes(":")).map((r) => el("div", { class: "comment-media" }, mediaNode(r, "max-width:240px;border-radius:12px;display:block")))),
       ));
     }
     comments.append(cl);

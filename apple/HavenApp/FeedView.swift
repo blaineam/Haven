@@ -1445,6 +1445,7 @@ struct PostCommentField: View {
                     GifAttachMenuItems(onRef: { media.append($0) }, showMyGifs: $showMyGifs, showKlipy: $showKlipy)
                 } label: { Image(systemName: "paperclip").foregroundStyle(.secondary) }
                 .menuIndicator(.hidden)   // no macOS disclosure chevron next to the paperclip
+                .accessibilityIdentifier("replyAttach")
                 #if os(macOS)
                 .menuStyle(.borderlessButton).fixedSize()
                 #endif
@@ -1813,7 +1814,7 @@ struct PostCommentsList: View {
                 } else if !c.body.isEmpty {
                     LinkedText(text: c.body, font: .caption)
                 }
-                if !c.unsent && !c.media.isEmpty { commentMediaRow(c.media) }
+                if !c.unsent && !c.media.isEmpty { commentMediaRow(c) }
                 if !c.unsent { commentReactionsRow(c) }
             }
         }
@@ -1826,25 +1827,33 @@ struct PostCommentsList: View {
                         .strokeBorder(HavenTheme.pink.opacity(0.35)))
             }
         }
-        .contextMenu {
-            if !c.unsent {
-                // Flat rows, each reacting on TAP. A ControlGroup here collapsed into a
-                // "❤️ 😎 👍 ›" SUBMENU on macOS: it showed the emoji, then made you open a
-                // second menu to actually pick one.
-                ForEach(EmojiStore.shared.frequentForMenu(3), id: \.self) { e in
-                    Button("React \(e)") { EmojiStore.shared.record(e); FeedStore.shared.react(c.id, e) }
-                }
-                Button { commentReactTarget = PostCard.CommentReactTarget(id: c.id) } label: { Label("More reactions…", systemImage: "face.smiling") }
-                if c.isMe {
-                    if !c.body.isEmpty {
-                        Button { onEditComment(c) } label: {
-                            Label("Edit", systemImage: "pencil")
-                        }
-                    }
-                    Button(role: .destructive) { FeedStore.shared.unsend(c.id) } label: { Label("Delete", systemImage: "trash") }
-                }
+        .contextMenu { commentMenu(c) }
+    }
+
+    /// Everything a long press on a comment offers. A picture in the comment has a long press of its own, which would
+    /// hide this one, so it shows these rows too: a comment that is only a GIF has nowhere else to press.
+    @ViewBuilder private func commentMenu(_ c: FeedCommentFfi) -> some View {
+        if !c.unsent {
+            // Flat rows, each reacting on TAP. A ControlGroup here collapsed into a
+            // "❤️ 😎 👍 ›" SUBMENU on macOS: it showed the emoji, then made you open a
+            // second menu to actually pick one.
+            ForEach(EmojiStore.shared.frequentForMenu(3), id: \.self) { e in
+                Button("React \(e)") { EmojiStore.shared.record(e); FeedStore.shared.react(c.id, e) }
             }
+            Button { commentReactTarget = PostCard.CommentReactTarget(id: c.id) } label: { Label("More reactions…", systemImage: "face.smiling") }
+            if c.isMe { ownCommentActions(c) }
         }
+    }
+
+    /// What I can do with my own comment. Unsend takes back everything in it, for everyone.
+    @ViewBuilder private func ownCommentActions(_ c: FeedCommentFfi) -> some View {
+        if !c.body.isEmpty {
+            Button { onEditComment(c) } label: { Label("Edit", systemImage: "pencil") }
+        }
+        Button(role: .destructive) { withAnimation(HavenTheme.smooth) { FeedStore.shared.unsend(c.id) } } label: {
+            Label("Unsend", systemImage: "arrow.uturn.backward")
+        }
+        .accessibilityIdentifier("comment.unsend")
     }
 
     @ViewBuilder private func commentReactionsRow(_ c: FeedCommentFfi) -> some View {
@@ -1874,6 +1883,15 @@ struct PostCommentsList: View {
                 Image(systemName: "face.smiling").font(.caption2).foregroundStyle(.secondary)
             }
             .buttonStyle(PressableStyle())
+            if c.isMe {
+                Menu { ownCommentActions(c) } label: {
+                    Image(systemName: "ellipsis").font(.caption2).foregroundStyle(.secondary)
+                        .frame(width: 24, height: 18).contentShape(Rectangle())
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .accessibilityLabel("Comment options")
+                .accessibilityIdentifier("comment.options")
+            }
         }
         .animation(HavenTheme.bouncy, value: c.reactions.count)
     }
@@ -1897,9 +1915,9 @@ struct PostCommentsList: View {
         }
     }
 
-    @ViewBuilder private func commentMediaRow(_ refs: [String]) -> some View {
+    @ViewBuilder private func commentMediaRow(_ c: FeedCommentFfi) -> some View {
         HStack(spacing: 6) {
-            ForEach(refs, id: \.self) { ref in
+            ForEach(c.media, id: \.self) { ref in
                 if let m = MediaStore.shared.item(ref) {
                     switch m.kind {
                     case .audio:
@@ -1910,7 +1928,7 @@ struct PostCommentsList: View {
                         }
                     case .image:
                         if let img = m.image {
-                            CommentImageTile(ref: ref, image: img, circleId: FeedStore.shared.activeCircleId) { thumb(img) }
+                            CommentImageTile(ref: ref, image: img, circleId: FeedStore.shared.activeCircleId) { thumb(img) } menu: { commentMenu(c) }
                         }
                     case .file:
                         Image(systemName: "doc.zipper")

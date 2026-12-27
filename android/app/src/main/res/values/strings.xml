@@ -309,6 +309,9 @@
     <string name="circle_message_author">Message %1$s</string>
     <string name="circle_report_action">Report</string>
     <string name="circle_message_unsent">Message unsent</string>
+    <string name="circle_comment_unsend">Unsend</string>
+    <string name="circle_comment_unsent">unsent</string>
+    <string name="circle_comment_options_cd">Comment options</string>
     <string name="circle_any_emoji_placeholder">Any emoji…</string>
     <string name="circle_you_colon">"You: "</string>
     <string name="circle_author_colon_format">"%1$s: "</string>

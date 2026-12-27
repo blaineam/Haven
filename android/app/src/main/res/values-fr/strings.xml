@@ -281,6 +281,9 @@ Tout ce que vous publiez est chiffré de bout en bout pour votre cercle.</string
     <string name="circle_message_author">Envoyer un message à %1$s</string>
     <string name="circle_report_action">Signaler</string>
     <string name="circle_message_unsent">Message retiré</string>
+    <string name="circle_comment_unsend">Annuler l\'envoi</string>
+    <string name="circle_comment_unsent">envoi annulé</string>
+    <string name="circle_comment_options_cd">Options du commentaire</string>
     <string name="circle_any_emoji_placeholder">Un autre emoji…</string>
     <string name="circle_you_colon">"Vous : "</string>
     <string name="circle_author_colon_format">"%1$s : "</string>

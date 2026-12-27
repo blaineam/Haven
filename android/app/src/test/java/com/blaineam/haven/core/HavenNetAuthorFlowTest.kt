@@ -69,6 +69,12 @@ class HavenNetAuthorFlowTest {
     // ---- what no relay has taken yet ----------------------------------------------------------------
 
     private fun outbox() = NetEnv.call("getOutbox") as EventOutbox
+    private fun relayIsBack() {
+        env.relay.forceStatus = null
+        // and its two minutes of being left alone after a failure are over
+        (NetEnv.field("relayHealth").get(HavenNet) as MutableMap<*, *>).clear()
+        (NetEnv.field("httpUrlBad").get(HavenNet) as MutableMap<*, *>).clear()
+    }
     private fun waiting() = outbox().list().map { String(it.env) }
 
     @Test fun a_post_no_relay_took_is_kept_on_disk_until_one_has_it() {
@@ -76,7 +82,8 @@ class HavenNetAuthorFlowTest {
         env.relay.forceStatus = 500
         HavenNet.post("default", "offline")
         assertEquals(listOf("ENV-kept"), waiting())
-        env.relay.forceStatus = null
+        until { env.relay.hits.any { it.method == "PUT" } }   // the first try has been turned down
+        relayIsBack()
         env.social.authorOk = "ENV-taken".toByteArray()
         HavenNet.post("default", "online again")
         until { landed("ENV-taken".toByteArray()) && "ENV-taken" !in waiting() }
@@ -93,9 +100,7 @@ class HavenNetAuthorFlowTest {
         env.relay.forceStatus = 500
         runBlocking { HavenNet.drainOutbox() }
         assertEquals("still nowhere to put them; a circle since left is dropped", setOf("ENV-late", "ENV-group"), waiting().toSet())
-        env.relay.forceStatus = null
-        (NetEnv.field("relayHealth").get(HavenNet) as MutableMap<*, *>).clear()   // the relay's own backoff is over
-        (NetEnv.field("httpUrlBad").get(HavenNet) as MutableMap<*, *>).clear()
+        relayIsBack()
         runBlocking { HavenNet.drainOutbox() }
         assertTrue(landed("ENV-late".toByteArray()) && landed("HEAD-late".toByteArray()))
         assertTrue(env.relay.store.containsKey(HavenKeys.mailboxKey(group, "ENV-group".toByteArray())))

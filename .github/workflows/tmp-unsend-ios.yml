@@ -7,9 +7,10 @@ jobs:
   mac:
     runs-on: macos-26
     timeout-minutes: 120
+    strategy: { fail-fast: false, matrix: { ref: [tmp/unsend-ios, 88314c4d] } }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: { persist-credentials: false }
+        with: { persist-credentials: false, fetch-depth: 0, ref: "${{ matrix.ref }}" }
       - run: best="$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"; sudo xcode-select -s "$best/Contents/Developer"; brew install xcodegen
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with: { toolchain: 1.100.1 }
@@ -30,4 +31,4 @@ jobs:
           set -o pipefail
           O=""; for c in RelayBackgroundUploaderTests FeedStorePushWakeTests FeedStoreCoreTests FeedStoreSocialTests SharedStoreRelayTests SharedStoreLogicTests SharedStoreMailboxEdgeTests ViewsFeedTests; do O="$O -only-testing:HavenMacUnitTests/$c"; done
           xcodebuild test CODE_SIGN_ENTITLEMENTS= ENABLE_HARDENED_RUNTIME=NO -enableCodeCoverage YES -scheme HavenMacUnitTests -destination 'platform=macOS,arch=arm64' ARCHS=arm64 CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= $O > "$RUNNER_TEMP/o.txt" 2>&1 || F=1
-          grep -E "error:|Test Case.*(passed|failed|skipped)|Executed|BUILD |TEST " "$RUNNER_TEMP/o.txt" | sort -u | tail -150; [ -z "$F" ] || { tail -40 "$RUNNER_TEMP/o.txt"; exit 1; }
+          grep -E "\.swift:[0-9]+: error|Test Case.*(failed|skipped)|Executed|TEST " "$RUNNER_TEMP/o.txt" | cut -c1-900 | sort -u; [ -z "$F" ]

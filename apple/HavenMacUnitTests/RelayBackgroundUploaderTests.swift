@@ -91,6 +91,38 @@ final class RelayBackgroundUploaderTests: XCTestCase {
         XCTAssertEqual(uploader.progress.pending(circle), 0)
     }
 
+    /// The backfill walks the same events and may put one on the relay first. With the circle's other relay down,
+    /// it used to count as "retrying" for as long as that lasted, though friends had it.
+    func testAnEventOneRelayAlreadyHasIsNotRetriedForTheOneThatIsDown() async {
+        let second = String(repeating: "d8", count: 32)
+        let r = RelayMailboxStore.shared
+        r.add(circleId: circle, nodeHex: second)
+        r.setHttpInterface(second, urls: [FakeWire.relay2Base], token: "tok")
+        RelayEnrollment.confirm(second)
+        wire.unreachable2 = true
+        defer { wire.unreachable2 = false; r.eraseNow(second); r.dropErased(second); r.unforget(second) }
+        let env = envelope("backfilled")
+        let first = await SharedStore.uploadEvent(circleId: circle, env: env)
+        XCTAssertTrue(first, "one relay took it")
+        uploader.enqueue(circleId: circle, env: env)
+        await Harness.until(FeedStore.shared, "nothing is left to retry") {
+            !self.uploader.hasPending(circleId: self.circle) && !self.uploader.isFlushing
+        }
+        XCTAssertFalse(uploader.progress.retryingCircles.contains(circle))
+        // The other relay still gets it once it is back.
+        wire.unreachable2 = false
+        SharedStore.clearAllHttpUrlBad(); RelayHealth.shared.resetBackoffs()
+        _ = await SharedStore.uploadEvent(circleId: circle, env: env)
+        XCTAssertEqual(wire.relayData(key(env), host: FakeWire.relay2Host), env)
+    }
+
+    func testTheSameEnvelopeWaitsOnce() async {
+        wire.unreachable = true
+        let head = envelope("head")
+        for _ in 0..<3 { uploader.enqueue(circleId: circle, env: head) }
+        XCTAssertEqual(uploader.progress.pending(circle), 1)
+    }
+
     func testMaintenanceUploadsNeverShowInTheSyncPill() async {
         wire.unreachable = true
         uploader.enqueue(circleId: circle, env: envelope("head"), maintenance: true)

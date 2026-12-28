@@ -9,7 +9,22 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## Unreleased
 
+### Added
+- **Your own comments can be unsent, on every platform.** A ⋯ beside a comment of yours offers Unsend (and, on iPhone, iPad and Mac, Edit where
+  there are words), and it takes back everything in the comment, a GIF or photo too, for everyone. On iPhone, iPad and Mac a long press already had
+  "Delete", now called Unsend, but a picture's own long press hid it, so a comment that was only a GIF could not be taken back; the picture's
+  menu now has the same rows. Android and desktop had no way to do it.
+
 ### Fixed
+- **Unsending no longer alerts anyone** (iPhone, iPad, Mac). Taking back a post, comment or message sent everyone an "Unsent a post" alert. It now
+  reaches friends' devices silently, as it already did from Android and desktop, and an alert for the item itself that had not gone out yet is
+  dropped. The sender's app makes these alerts, so friends on older versions stop getting them for what you unsend; an older version's own
+  unsends arrive on an updated iPhone without a sound, and on an updated Mac not at all. An item that arrives already taken back is not
+  announced on Android or desktop either, and taking back the newest item no longer announces the one before it.
+- **"Retrying (2 waiting)" no longer stays after something is unsent** (iPhone, iPad, Mac; also Android until it is restarted). The upload of a
+  picture whose post or comment was taken back kept its place in the count, though nothing would send it again. It is now given up, and what
+  an earlier version left behind is cleared when Haven opens. Two more causes of a pill that never clears: something already on one of your
+  relays counted as unsent while another relay was down, and a circle without any relay made every other circle say "Retrying".
 - **Linux desktop: updated the D-Bus library (zbus 6.9.0) used by notifications** (RUSTSEC-2026-0724). Another program on the same D-Bus could
   send one message that cut that connection off; nothing could be read or changed. The older zbus 5 line, still used by some Tauri plugins, has
   no fixed version yet.
@@ -18,6 +33,8 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   relay has taken on the phone and sends it from the background too; desktop and web keep trying every five minutes.
 - **A post made while many uploads are waiting is no longer dropped from the upload queue** (iPhone, iPad, Mac). With the queue full (200
   events, for example after a long time with the relay unreachable), an event posted while a retry was running was never sent to the relay.
+- **iPhone and iPad: "Save to My GIFs" shows on a long press**, on a GIF in a post or a comment. The menu was built before Haven had
+  looked whether the picture moves, so the row was left out.
 
 ### Changed
 - **A GIF picked in the Klipy search is attached as the GIF itself, not sent as a link** (iPhone, iPad, Mac, Android, desktop). The sender's device

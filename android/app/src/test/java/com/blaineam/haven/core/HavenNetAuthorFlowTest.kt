@@ -150,6 +150,30 @@ class HavenNetAuthorFlowTest {
         assertEquals(listOf("react", "unreact", "comment", "edit", "unsend", "story"), env.social.authored.map { it.verb })
     }
 
+    @Test fun an_unsend_wakes_friends_without_a_banner() {
+        env.social.authorOk = "ENV-unsend".toByteArray()
+        HavenNet.unsendPost("default", "p1")
+        until { landed("ENV-unsend".toByteArray()) }
+        until { pushes().isNotEmpty() }
+        assertTrue("retracting is no news", pushes().all { it.optBoolean("silent") })
+    }
+
+    @Test fun a_comment_taken_back_leaves_the_composer_pill() {
+        env.relay.forceStatus = 500
+        env.social.authorOk = "ENV-gif".toByteArray()
+        val gif = LocalMedia.store("default", ByteArray(3000) { (it % 201).toByte() })
+        val both = LocalMedia.store("default", ByteArray(3000) { (it % 199).toByte() })
+        fun comment(id: String, media: List<String>) = uniffi.haven_ffi.FeedCommentFfi(id, "bbbbbbbb", true, 2uL, "", media, false, false, emptyList())
+        fun feed(vararg c: uniffi.haven_ffi.FeedCommentFfi) = listOf(uniffi.haven_ffi.FeedItemFfi(
+            "p1", "aaaaaaaa", false, 1uL, "post", emptyList(), null, false, false, false, false, c.toList(), emptyList(), null))
+        HavenNet.comment("default", "p1", "", listOf(gif, both))
+        until { HavenNet.authoredUploads.value.mediaPending("default") == 2 }
+        env.social.feeds["default"] = feed(comment("c1", listOf(gif, both)), comment("c2", listOf(both)))
+        env.social.onAuthor = { env.social.feeds["default"] = feed(comment("c2", listOf(both))) }
+        HavenNet.unsendPost("default", "c1")
+        until { HavenNet.authoredUploads.value.mediaPending("default") == 1 }   // the other comment still needs `both`
+    }
+
     @Test fun a_blank_comment_or_story_is_ignored() {
         env.social.authorOk = "x".toByteArray()
         HavenNet.comment("default", "p1", "")

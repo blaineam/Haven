@@ -2047,6 +2047,34 @@ async fn a_reaction_alerts_the_author_only_once_the_reaction_is_on_the_relay() {
 }
 
 #[tokio::test]
+async fn an_unsend_alerts_nobody() {
+    let stub = Stub::start().await;
+    let (a, _) = new_engine(187);
+    let (b, _) = new_engine(188);
+    befriend(&a, &b);
+    wire_to(&a, &stub).await;
+    wire_to(&b, &stub).await;
+    let friend = b.node_id_hex();
+    a.post(DEFAULT_CIRCLE.into(), "never mind".into(), vec![], None, false, None);
+    until("the post is announced", || alerts(&a, &friend).len() == 1).await;
+    let id = a.feed(DEFAULT_CIRCLE).into_iter().find(|i| i.body == "never mind").unwrap().id;
+    for _ in 0..40 {
+        b.poll_mailbox().await;
+        if b.feed(DEFAULT_CIRCLE).iter().any(|i| i.id == id) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let wakes = a.wake_log.lock().len();
+    a.unsend_post(DEFAULT_CIRCLE.into(), id.clone());
+    until("friends are woken to fetch it", || a.wake_log.lock().iter().skip(wakes).any(|(n, _, silent)| *n == friend && *silent)).await;
+    assert_eq!(alerts(&a, &friend).len(), 1, "taking it back says nothing");
+    // The friend's device takes it back too, and keeps quiet about the older one that is now the newest.
+    b.poll_mailbox().await;
+    assert!(b.feed(DEFAULT_CIRCLE).iter().all(|i| i.id != id || i.unsent));
+}
+
+#[tokio::test]
 async fn an_alert_waits_for_a_relay_that_is_down_but_is_never_lost() {
     let stub = Stub::start().await;
     let (a, _) = new_engine(183);

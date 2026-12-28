@@ -9,7 +9,7 @@ import Foundation
 /// { "t": "<sender display name>",
 ///   "b": "<human body line>",
 ///   "c": "<circleId>",            // for locked-circle redaction
-///   "k": "post|story|dm|react|comment|edit|unsend|…",
+///   "k": "post|story|dm|react|comment|edit|…",     // "unsend": only from versions up to 2.4.4 (741)
 ///   "e": "<emoji>",               // optional, reactions
 ///   "p": "<postId>",              // optional — the authored/PARENT post, for an exact tap route
 ///   "mk": "<mailbox key>",        // optional — where the sealed envelope lives (NSE prefetch)
@@ -25,7 +25,6 @@ enum PushBanner: Sendable {
     case reaction(emoji: String, isDM: Bool)
     case comment(preview: String?, isDM: Bool, circleName: String)
     case edit(isDM: Bool, circleName: String)
-    case unsend(isDM: Bool)
     /// Fallback when the caller doesn't know (legacy / rare paths).
     case generic(isDM: Bool, circleName: String, isGroupDM: Bool = false)
     /// Wrapper carrying deep-link/prefetch coordinates alongside any banner: the authored or
@@ -43,7 +42,6 @@ enum PushBanner: Sendable {
         case .reaction:  return "react"
         case .comment:   return "comment"
         case .edit:      return "edit"
-        case .unsend:    return "unsend"
         case .generic:   return "activity"
         case .tagged(let inner, _, _): return inner.kind
         }
@@ -73,8 +71,6 @@ enum PushBanner: Sendable {
             return isDM ? "Replied to your message" : "Commented in \(circle)"
         case .edit(let isDM, let circle):
             return isDM ? "Edited a message" : "Edited a post in \(circle)"
-        case .unsend(let isDM):
-            return isDM ? "Unsent a message" : "Unsent a post"
         case .generic(let isDM, let circle, let isGroup):
             if isDM { return isGroup ? "Messaged the group" : "Sent you a message" }
             return "Posted in \(circle)"
@@ -101,8 +97,6 @@ enum PushBanner: Sendable {
             return isDM ? "Replied to your message" : "Left a comment"
         case .edit(let isDM, _):
             return isDM ? "Edited a message" : "Edited a post"
-        case .unsend(let isDM):
-            return isDM ? "Unsent a message" : "Unsent a post"
         case .generic(let isDM, _, let isGroup):
             if isDM { return isGroup ? "Messaged the group" : "Sent you a message" }
             return "New activity in your circle"
@@ -192,8 +186,9 @@ enum PushBanner: Sendable {
 
     // MARK: - Factories used by FeedStore
     //
-    // Each takes the authored/PARENT post id when the caller has it (reactions, comments, edits
-    // and unsends always do — it's their target), so the recipient's tap opens the exact post.
+    // Taking something back has none: it reaches every device silently (`FeedStore.unsend`).
+    // Each takes the authored/PARENT post id when the caller has it (reactions, comments and edits
+    // always do — it's their target), so the recipient's tap opens the exact post.
     // A nil id keeps the old circle/thread route.
 
     /// A `dm:` circle id encodes its participants as sorted node hexes joined by `-`, so 3+ hexes
@@ -235,10 +230,6 @@ enum PushBanner: Sendable {
 
     static func forEdit(circleId: String, circleName: String, postId: String? = nil) -> PushBanner {
         tag(.edit(isDM: circleId.hasPrefix("dm:"), circleName: circleName), postId)
-    }
-
-    static func forUnsend(circleId: String, postId: String? = nil) -> PushBanner {
-        tag(.unsend(isDM: circleId.hasPrefix("dm:")), postId)
     }
 
     private static func tag(_ inner: PushBanner, _ postId: String?) -> PushBanner {

@@ -17,6 +17,18 @@ final class AlertHoldTests: XCTestCase {
         XCTAssertTrue(AlertHold.ready(looks) { $0 == "img_t" || $0 == "aud_b" })
     }
 
+    func testWhatWasTakenBackIsNeverTheNews() {
+        typealias Item = (id: String, at: UInt64, gone: Bool)
+        func newest(_ items: [Item], announced: Set<String> = []) -> String? {
+            AlertHold.newest(items, at: \.at, takenBack: \.gone) { announced.contains($0.id) }?.id
+        }
+        XCTAssertEqual(newest([("a", 1, false), ("b", 2, false)]), "b")
+        XCTAssertEqual(newest([("a", 1, false), ("b", 2, true)]), "a", "b came and went unseen: a is still news")
+        XCTAssertNil(newest([("a", 1, false), ("b", 2, true)], announced: ["b"]), "b was announced, then taken back: a is not news now")
+        XCTAssertNil(newest([("b", 2, true)]))
+        XCTAssertNil(newest([]))
+    }
+
     func testTheWaitEndsWhenTheContentIsThereOrTheTimeIsSpent() async {
         var looks = 0
         let there = await AlertHold.wait(5, every: 0.01) { looks += 1; return looks == 4 }

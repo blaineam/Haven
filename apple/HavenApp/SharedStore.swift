@@ -116,6 +116,27 @@ final class MediaBackupQueue {
         BackgroundUploader.shared.setAuthoredMediaPending(authored)
     }
 
+    /// Jobs given up on while a pass had them in hand ("ref|circle"): they do not go back to their lane.
+    private var givenUp: Set<String> = []
+
+    /// The circles that media of something I wrote is still on its way to.
+    var authoredCircles: Set<String> { Set((inFlightHi + priorityPending).filter { $0.at != nil }.map(\.cid)) }
+
+    /// Stop uploading media of things I wrote and have taken back: nobody will look at it, and nothing asks for it
+    /// again, so a job that failed once would sit in the composer's pill for good. `unwanted` is asked about each
+    /// job queued before `cutoffMs` (what came later may belong to something newer than the answer).
+    func giveUpAuthored(before cutoffMs: UInt64, where unwanted: (_ ref: String, _ circleId: String) -> Bool) {
+        func drop(_ j: Job) -> Bool { j.at.map { $0 <= cutoffMs } == true && unwanted(j.ref, j.cid) }
+        let going = (inFlightHi + priorityPending).filter(drop)
+        guard !going.isEmpty else { return }
+        for j in inFlightHi where drop(j) { givenUp.insert("\(j.ref)|\(j.cid)") }
+        inFlightHi.removeAll(where: drop)
+        priorityPending.removeAll(where: drop)
+        save()
+        for j in going { MediaLedgerChanges.shared.note(j.ref) }
+        HavenLog.sync("media-backup: gave up \(going.count) upload(s) of something taken back")
+    }
+
     /// Whether a specific blob is still waiting to reach a relay (drives the post upload indicator).
     func hasPending(_ ref: String) -> Bool { pendingRefs.contains(ref) }
 
@@ -297,6 +318,7 @@ final class MediaBackupQueue {
                     preempted.append(job)
                     continue
                 }
+                if isPriority, givenUp.contains("\(job.ref)|\(job.cid)") { continue }   // taken back while it waited its turn
                 // Own hosted store: if the blob is already local under the media key, ledger it and
                 // skip the expensive seal path for that dest (backup still mirrors to remote peers).
                 // A backfill job of my own media that the probe finds already safe on a relay is
@@ -345,11 +367,12 @@ final class MediaBackupQueue {
             // Failures rejoin the BACK of their lane (no head-of-line starvation) — and only if the
             // same ref+circle wasn't re-enqueued while this pass ran.
             priorityPending.append(contentsOf: failedHi.filter { j in
-                !priorityPending.contains(where: { $0.ref == j.ref && $0.cid == j.cid })
+                !givenUp.contains("\(j.ref)|\(j.cid)") && !priorityPending.contains(where: { $0.ref == j.ref && $0.cid == j.cid })
             })
             pending.append(contentsOf: failedLo.filter { j in
                 !pending.contains(where: { $0.ref == j.ref && $0.cid == j.cid })
             })
+            givenUp.removeAll()
             // Preempted backfill never started — it goes back to the FRONT, keeping its place.
             pending.insert(contentsOf: preempted.filter { j in
                 !pending.contains(where: { $0.ref == j.ref && $0.cid == j.cid })
@@ -3524,7 +3547,10 @@ enum SharedStore {
             // "pushes arrive, nothing opens" blackout's sender half). Same fix the hello lane
             // needed. Heads ride every post, so a missed relay converges on the next one.
             if unlanded.isEmpty { return true }
-            var landed = false
+            // One relay is enough, whoever put it there: the backfill walks the same events, and may get to one
+            // first. Counting only what THIS call delivers left such an event "retrying" for as long as the
+            // circle's other relay was down, though friends had it (Android and desktop parity).
+            var landed = unlanded.count < nodes.count
             // A relay held after a pending-enrollment refusal is skipped (the queue retries it on
             // the flat gap) instead of being asked again by every envelope of every pass.
             for node in unlanded where RelayEnrollment.mayAttempt(node) {

@@ -708,6 +708,8 @@ input:focus, textarea:focus, select:focus {
 .comment .bubble { min-width: 0; }
 .comment .bubble .who { font-size: 11px; font-weight: 600; }
 .comment .bubble .who.me { color: var(--tint); }
+.comment-more { background: transparent; border: 0; color: var(--muted); font-size: 14px; line-height: 1; padding: 2px 6px; border-radius: 6px; cursor: pointer; }
+.comment-more:hover { color: var(--text); }
 .reply-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
 .reply-row input {
   border-radius: 999px; border: 1px solid var(--glass-ring); background: var(--panel2);

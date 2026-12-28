@@ -41,7 +41,7 @@ private,encrypted,family,friends,circle,secure,messaging,offline,stories,calls,n
 Free to use. Haven Plus is an optional in-app purchase: custom emoji and GIFs, 30 photos or videos per post, higher-quality photos and bigger calls.
 
 ## whats_new
-2.4.3 — Keeps your history safe.
+2.4.4 — Keeps your history safe.
 • Fixes several ways a device could lose posts, messages, contacts or media. Lost posts are reloaded on their own.
 • A post made while many uploads were waiting is no longer dropped.
 • A GIF you pick from Klipy is now attached as the GIF itself, not as a link.
@@ -49,9 +49,10 @@ Free to use. Haven Plus is an optional in-app purchase: custom emoji and GIFs, 3
 • Videos arrive much more reliably when you are away from home.
 • Alerts wait until there is something to see.
 • Animated custom emoji move again.
+• You can unsend your own comments, GIFs too. Unsending no longer alerts anyone.
 
 ## whats_new_macos
-2.4.3 — Keeps your history safe.
+2.4.4 — Keeps your history safe.
 • Fixes several ways a device could lose posts, messages, contacts or media. Lost posts are reloaded on their own.
 • A post made while many uploads were waiting is no longer dropped.
 • A GIF you pick from Klipy is now attached as the GIF itself, not as a link.
@@ -59,6 +60,7 @@ Free to use. Haven Plus is an optional in-app purchase: custom emoji and GIFs, 3
 • Videos arrive much more reliably when you are away from home.
 • Alerts wait until there is something to see.
 • Animated custom emoji move again.
+• You can unsend your own comments, GIFs too. Unsending no longer alerts anyone.
 
 ## whats_new_windows
 2.3.2 — Stronger privacy protections.
@@ -83,7 +85,7 @@ https://wemiller.com/
 https://wemiller.com/privacy/
 
 ## review_notes
-Haven 2.4.3: fixes that stop history from being lost, more reliable video delivery, and a GIF picked in the Klipy search is now attached as the GIF itself.
+Haven 2.4.4: fixes that stop history from being lost, more reliable video delivery, and a GIF picked in the Klipy search is now attached as the GIF itself. People can unsend their own comments, and unsending alerts nobody.
 
 IN-APP PURCHASES
 Haven is free. Haven Plus is optional: a yearly subscription (haven.plus.yearly) or a one-time purchase (haven.plus.lifetime). Open it from the You tab > Settings (gear) > Appearance > Haven Plus. Everyone can receive, read and reply without it. It adds custom emoji and GIF sending, more photos or videos per post, higher-quality photos, larger calls, longer video and voice messages and more colour palettes.

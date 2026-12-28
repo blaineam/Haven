@@ -1,0 +1,38 @@
+name: tmp-plus-desk
+on: { push: { branches: [tmp/plus-desk] } }
+permissions: { contents: read }
+concurrency: { group: tmp-plus-desk, cancel-in-progress: true }
+jobs:
+  desk:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-latest, windows-latest] } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with: { toolchain: 1.100.1, components: clippy }
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with: { workspaces: desktop/src-tauri }
+      - if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libayatana-appindicator3-dev librsvg2-dev patchelf file nasm > /dev/null
+      - if: matrix.os == 'windows-latest'
+        run: choco install nasm -y --no-progress; echo "C:\Program Files\NASM" >> $env:GITHUB_PATH
+      - shell: bash
+        run: tools/fetch-cloudflared.sh --force
+      - name: Tests
+        shell: bash
+        working-directory: desktop/src-tauri
+        run: |
+          set -o pipefail
+          cargo test --all-targets 2>&1 | grep -vE "Compiling|Download|\.\.\. ok$" | tail -80
+      - name: UI tests
+        shell: bash
+        run: node --test desktop/ui/*.test.mjs desktop/ui-test/*.test.mjs 2>&1 | tail -12
+      - name: The service answers this build (reads only, no purchase)
+        shell: bash
+        run: |
+          curl -fsS https://licensed.wemiller.com/v1/plans/haven; echo
+          curl -sS -w ' HTTP %{http_code}\n' -X POST -H 'content-type: application/json' -d '{"session_id":"none","app":"haven-desktop","install_id":"0123456789abcdef0123456789abcdef"}' https://licensed.wemiller.com/v1/claim

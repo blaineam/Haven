@@ -174,7 +174,7 @@ final class FeedStorePushWakeTests: XCTestCase {
         await store.commentMessageNow(in: "default", post.id, "", [ref])
         await Harness.until(store, "the comment shows") { comments().contains { $0.media.contains(ref) } }
         let mine = try XCTUnwrap(comments().first { $0.media.contains(ref) })
-        XCTAssertTrue(HeldAlertStore.shared.items.contains { $0.eventId == mine.id }, "its alert waits for the upload")
+        await Harness.until(store, "its alert waits for the upload") { HeldAlertStore.shared.items.contains { $0.eventId == mine.id } }
         XCTAssertTrue(MediaBackupQueue.shared.hasPending(ref))
         XCTAssertGreaterThan(BackgroundUploader.shared.progress.mediaPending("default"), 0)
 

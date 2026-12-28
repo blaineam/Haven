@@ -2,12 +2,12 @@ name: tmp-unsend-ios
 on: { push: { branches: [tmp/unsend-ios] } }
 permissions: { contents: read }
 env: { CARGO_PROFILE_RELEASE_LTO: "off", CARGO_PROFILE_RELEASE_OPT_LEVEL: "1", CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16" }
-concurrency: { group: tmp-unsend-mac2, cancel-in-progress: true }
+concurrency: { group: tmp-unsend-mac3, cancel-in-progress: true }
 jobs:
   mac:
     runs-on: macos-26
     timeout-minutes: 120
-    strategy: { fail-fast: false, matrix: { ref: [88314c4d476a076c57886cefd75d6dd0a2c8c3da] } }
+    strategy: { fail-fast: false, matrix: { ref: [tmp/unsend-ios] } }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: { persist-credentials: false, fetch-depth: 0, ref: "${{ matrix.ref }}" }

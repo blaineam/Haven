@@ -48,4 +48,16 @@ class AlertHoldTest {
         assertFalse(AlertHold.wait(null, listOf(listOf("img_a"))) { false })
         assertEquals(2 * AlertHold.HOLD_MS, currentTime)
     }
+
+    @Test fun what_was_taken_back_is_never_the_news() {
+        data class Item(val id: String, val at: ULong, val gone: Boolean = false)
+        fun newest(items: List<Item>, announced: String? = null) =
+            AlertHold.newest(items, { it.at }, { it.gone }) { it.id == announced }?.id
+        assertEquals("b", newest(listOf(Item("a", 1uL), Item("b", 2uL))))
+        val gone = listOf(Item("a", 1uL), Item("b", 2uL, gone = true))
+        assertEquals("b came and went unseen: a is still news", "a", newest(gone))
+        assertEquals("b was announced, then taken back: a is not news now", null, newest(gone, announced = "b"))
+        assertEquals(null, newest(gone.drop(1)))
+        assertEquals(null, newest(emptyList()))
+    }
 }

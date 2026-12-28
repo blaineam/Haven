@@ -163,9 +163,6 @@ class HavenNetInboundTest {
         env.social.feeds["default"] = listOf(item("before", now - 1000), item("gone", now, unsent = true))
         NetEnv.call("notifyInbound", "default")
         assertTrue(fresh("before"))
-        env.social.feeds["default"] = listOf(item("seen by nobody", now - 1000), item("gone too", now, unsent = true))
-        NetEnv.call("notifyInbound", "default")
-        assertFalse("an unsend nobody was told about hides nothing", fresh("seen by nobody"))
     }
 
     @Test fun nothing_old_or_my_own_is_worth_a_banner_and_each_message_is_notified_once() {

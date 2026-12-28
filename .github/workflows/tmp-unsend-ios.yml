@@ -29,5 +29,5 @@ jobs:
         run: |
           set -o pipefail
           O=""; for c in RelayBackgroundUploaderTests FeedStorePushWakeTests FeedStoreCoreTests FeedStoreSocialTests SharedStoreRelayTests SharedStoreLogicTests SharedStoreMailboxEdgeTests ViewsFeedTests; do O="$O -only-testing:HavenMacUnitTests/$c"; done
-          xcodebuild test -enableCodeCoverage YES -scheme HavenMacUnitTests -destination 'platform=macOS,arch=arm64' ARCHS=arm64 CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= $O > "$RUNNER_TEMP/o.txt" 2>&1 || F=1
+          xcodebuild test CODE_SIGN_ENTITLEMENTS= ENABLE_HARDENED_RUNTIME=NO -enableCodeCoverage YES -scheme HavenMacUnitTests -destination 'platform=macOS,arch=arm64' ARCHS=arm64 CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= $O > "$RUNNER_TEMP/o.txt" 2>&1 || F=1
           grep -E "error:|Test Case.*(passed|failed|skipped)|Executed|BUILD |TEST " "$RUNNER_TEMP/o.txt" | sort -u | tail -150; [ -z "$F" ] || { tail -40 "$RUNNER_TEMP/o.txt"; exit 1; }

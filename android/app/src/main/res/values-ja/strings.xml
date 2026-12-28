@@ -990,20 +990,6 @@
     <string name="relay_unsure_text">このリレーがどのように追加されたか確認できませんでした。タップすると、自宅のネットワークで引き続き使えます。</string>
     <string name="relay_unsure_keep">引き続き使う</string>
     <string name="relay_unsure_leave">そのままにする</string>
-    <string name="plus_settings_row">Haven Plus(任意)</string>
-    <string name="plus_support_note">Haven Plus はまったく任意です。Haven は、1人が本業ではなく趣味のプロジェクトとして作っている24以上のアプリのひとつです。いただく支援は、新機能や、新しい端末やソフトウェアアップデートごとに必要になる修正の費用になります。Haven がお役に立てたなら、それはとてもありがたいことです。無料版はこれからも無料のままです。</string>
-    <string name="plus_badge">Plus</string>
-    <string name="plus_locked_cd">%1$s(Haven Plus、有料)</string>
-    <string name="plus_learn_more">Haven Plus について</string>
-    <string name="plus_video_limit">添付できる動画は最長%1$d分です。それより長い動画は Haven Plus の機能です(有料・任意)。</string>
-    <string name="plus_voice_limit">ボイスメモは%1$d分までです。それより長いものは Haven Plus の機能です(有料・任意)。</string>
-    <string name="plus_status_active">この端末では Haven Plus が有効です。</string>
-    <string name="plus_paid_features_heading">有料機能</string>
-    <string name="plus_feature_emoji">スマイリーと人以外の絵文字グループ(有料)</string>
-    <string name="plus_feature_media">最長15分の動画とボイスメモ(無料は3分)(有料)</string>
-    <string name="plus_feature_palettes">さらに6つのカラーパレット(有料)</string>
-    <string name="plus_headline">すべてのメッセージを自分らしく</string>
-    <string name="plus_title">Haven Plus</string>
     <!-- Klipy GIFs (docs/KLIPY-GIFS.md, docs/klipy-gifs.json): optional, tap to load -->
     <string name="klipy_consent_title">KlipyからGIFを読み込みますか？</string>
     <string name="klipy_consent_body">KlipyのGIF検索と、そこに表示されるGIFは、Havenを経由せずKlipyから直接読み込まれます。Klipyには、あなたのIPアドレスと、検索したGIFや表示したGIFが見えます。選んだGIFはGIFそのものとして送られるので、受け取った人がKlipyに接続することはありません。Klipyのリンクとして送られたGIFは、画面に表示されたときにKlipyから読み込まれます（「設定」のGIFの再生が「自動」以外の場合は、タップしたとき）。Havenはこれを一切記録しません。この設定は「設定」でいつでもオフにできます。</string>
@@ -1016,9 +1002,5 @@
     <string name="klipy_settings_toggle">Klipy GIF</string>
     <string name="klipy_settings_footer">KlipyでGIFを検索し、Klipyのリンクとして送られたGIFを読み込みます。KlipyにはあなたのIPアドレスと検索・表示した内容が見えますが、Havenには見えません。選んだGIFはGIFそのものとして送られます。リンクは、GIFの再生が「自動」のときは画面に表示されると読み込まれ、それ以外のときはタップすると読み込まれます。</string>
     <string name="klipy_settings_where">送るには、投稿・返信・メッセージの添付メニューを開いて「GIF検索（Klipy）」を選びます。</string>
-    <string name="plus_feature_content">カスタム絵文字とGIFの送信（有料。すでにお使いなら無料のまま）</string>
-    <string name="plus_feature_post_media">1投稿あたり最大30枚の写真と動画。無料は10（有料）</string>
-    <string name="plus_feature_quality">投稿ごとの高画質写真とオリジナルの送信（有料）</string>
-    <string name="plus_feature_calls">4人以上の通話。無料は最大3人（有料）</string>
     <string name="circle_high_quality_cd">この投稿の写真を高画質にする</string>
 </resources>

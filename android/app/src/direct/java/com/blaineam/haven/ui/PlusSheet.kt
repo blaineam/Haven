@@ -73,9 +73,9 @@ private fun reducedMotion(): Boolean {
 }
 
 /**
- * The Haven Plus sheet on Android: a live hero (emoji, a recording bar growing from 3 to 15 minutes, the paid palettes),
- * a preview row per paid feature, the status, and the optional-support note (always shown). There is no purchase path in
- * the Play build; the direct build adds the licence-code box below the features.
+ * The Haven Plus sheet of the direct Android build (the Play build does not contain this file): a live hero (emoji, a recording bar growing from 3 to 15 minutes, the paid palettes),
+ * a preview row per paid feature, the status, and the optional-support note (always shown). The way to
+ * buy and the licence-code box sit below the features.
  */
 @Composable
 fun PlusSheet(onDismiss: () -> Unit) {
@@ -101,22 +101,19 @@ fun PlusSheet(onDismiss: () -> Unit) {
                 Spacer(Modifier.height(8.dp))
                 FeatureRow(R.string.plus_feature_emoji) { EmojiPreview() }
                 Spacer(Modifier.height(8.dp))
-                // The 2026-12-13 rules apply only where Plus can be unlocked (direct build). The Play build must not advertise them.
-                if (com.blaineam.haven.core.Entitlement.gated) {
-                    FeatureRow(R.string.plus_feature_content) { EmojiPreview() }
-                    Spacer(Modifier.height(8.dp))
-                    FeatureRow(R.string.plus_feature_post_media) { MediaPreview() }
-                    Spacer(Modifier.height(8.dp))
-                    FeatureRow(R.string.plus_feature_quality) { MediaPreview() }
-                    Spacer(Modifier.height(8.dp))
-                    FeatureRow(R.string.plus_feature_calls) { PalettePreview() }
-                    Spacer(Modifier.height(8.dp))
-                }
+                FeatureRow(R.string.plus_feature_content) { EmojiPreview() }
+                Spacer(Modifier.height(8.dp))
+                FeatureRow(R.string.plus_feature_post_media) { MediaPreview() }
+                Spacer(Modifier.height(8.dp))
+                FeatureRow(R.string.plus_feature_quality) { MediaPreview() }
+                Spacer(Modifier.height(8.dp))
+                FeatureRow(R.string.plus_feature_calls) { PalettePreview() }
+                Spacer(Modifier.height(8.dp))
                 FeatureRow(R.string.plus_feature_media) { MediaPreview() }
                 Spacer(Modifier.height(8.dp))
                 FeatureRow(R.string.plus_feature_palettes) { PalettePreview() }
                 Spacer(Modifier.height(14.dp))
-                DirectUnlockSection()   // empty in the Play build
+                DirectUnlockSection()
                 Spacer(Modifier.height(8.dp))
                 // Always shown on every paywall surface (docs/PAID-TIER.md).
                 Text(stringResource(R.string.plus_support_note), color = HavenTheme.textSecondary, fontSize = 12.sp,

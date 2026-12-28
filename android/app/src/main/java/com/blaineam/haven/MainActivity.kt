@@ -147,9 +147,9 @@ class MainActivity : FragmentActivity() {
         setContent {
             HavenAppTheme {
                 RootScreen()
-                // Direct build, free tier: a call over 3 people was refused on this device; offer Plus. Nothing is sent.
+                // A call with more people than this device holds was refused here; say so. Nothing is sent.
                 if (com.blaineam.haven.core.CallManager.callSizeRefused.value) {
-                    com.blaineam.haven.ui.PlusSheet(onDismiss = { com.blaineam.haven.core.CallManager.callSizeRefused.value = false })
+                    com.blaineam.haven.ui.LimitSheet(com.blaineam.haven.core.Limit.CALL_SIZE, onDismiss = { com.blaineam.haven.core.CallManager.callSizeRefused.value = false })
                 }
             }
         }

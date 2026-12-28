@@ -991,20 +991,6 @@ Tout ce que vous publiez est chiffré de bout en bout pour votre cercle.</string
     <string name="relay_unsure_text">Nous n’avons pas pu savoir comment ce relais a été ajouté. Touchez pour continuer à l’utiliser sur votre réseau domestique.</string>
     <string name="relay_unsure_keep">Continuer à l’utiliser</string>
     <string name="relay_unsure_leave">Le laisser tel quel</string>
-    <string name="plus_settings_row">Haven Plus (facultatif)</string>
-    <string name="plus_support_note">Haven Plus est entièrement facultatif. Haven fait partie de plus de 24 apps qu’une seule personne développe comme un projet de loisir, et non comme un emploi à plein temps. Votre soutien finance de nouvelles fonctions et les correctifs qu\'exigent chaque nouvel appareil et chaque mise à jour logicielle. Si Haven vous est utile, c\'est apprécié, et l\'app gratuite reste gratuite dans tous les cas.</string>
-    <string name="plus_badge">Plus</string>
-    <string name="plus_locked_cd">%1$s (Haven Plus, payant)</string>
-    <string name="plus_learn_more">En savoir plus sur Haven Plus</string>
-    <string name="plus_video_limit">Les vidéos que vous joignez peuvent durer jusqu\'à %1$d minutes. Les vidéos plus longues sont une fonction de Haven Plus (payante, facultative).</string>
-    <string name="plus_voice_limit">Les messages vocaux sont limités à %1$d minutes. Les plus longs sont une fonction de Haven Plus (payante, facultative).</string>
-    <string name="plus_status_active">Haven Plus est actif sur cet appareil.</string>
-    <string name="plus_paid_features_heading">Fonctions payantes</string>
-    <string name="plus_feature_emoji">Groupes d\'émojis au-delà de Smileys et Personnes (payant)</string>
-    <string name="plus_feature_media">Vidéos et messages vocaux jusqu\'à 15 minutes ; la version gratuite offre 3 minutes (payant)</string>
-    <string name="plus_feature_palettes">Six palettes de couleurs de plus (payant)</string>
-    <string name="plus_headline">Faites de chaque message le vôtre</string>
-    <string name="plus_title">Haven Plus</string>
     <!-- Klipy GIFs (docs/KLIPY-GIFS.md, docs/klipy-gifs.json): optional, tap to load -->
     <string name="klipy_consent_title">Charger les GIF depuis Klipy ?</string>
     <string name="klipy_consent_body">La recherche de GIF Klipy et les GIF qu’elle affiche se chargent depuis Klipy, pas via Haven. Klipy peut voir votre adresse IP et les GIF que vous recherchez et consultez. Le GIF que vous choisissez est envoyé tel quel : les personnes qui le reçoivent ne contactent pas Klipy. Les GIF envoyés sous forme de liens Klipy se chargent depuis Klipy dès qu’ils apparaissent à l’écran, ou quand vous les touchez si « Lire les GIF » n’est pas réglé sur Automatiquement dans les Réglages. Haven n’en garde aucune trace. Vous pouvez le désactiver à tout moment dans les Réglages.</string>
@@ -1017,9 +1003,5 @@ Tout ce que vous publiez est chiffré de bout en bout pour votre cercle.</string
     <string name="klipy_settings_toggle">GIF Klipy</string>
     <string name="klipy_settings_footer">Recherchez des GIF sur Klipy et chargez les GIF envoyés sous forme de liens Klipy. Klipy voit votre adresse IP et ce que vous recherchez et consultez ; pas Haven. Le GIF que vous choisissez est envoyé tel quel. Les liens se chargent dès qu’ils apparaissent à l’écran si « Lire les GIF » est réglé sur Automatiquement, sinon quand vous les touchez.</string>
     <string name="klipy_settings_where">Pour en envoyer un, ouvrez le menu des pièces jointes dans une publication, une réponse ou un message et choisissez Recherche de GIF (Klipy).</string>
-    <string name="plus_feature_content">Envoyer des emoji personnalisés et des GIF (payant ; gratuit si vous les utilisiez déjà)</string>
-    <string name="plus_feature_post_media">Jusqu’à 30 photos et vidéos par publication ; 10 en gratuit (payant)</string>
-    <string name="plus_feature_quality">Photos en meilleure qualité par publication et envoi de l’original (payant)</string>
-    <string name="plus_feature_calls">Appels de plus de 3 personnes ; jusqu’à 3 en gratuit (payant)</string>
     <string name="circle_high_quality_cd">Photos en meilleure qualité pour cette publication</string>
 </resources>

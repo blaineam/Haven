@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="limit_video_too_long">That video is too long to attach. Trim it and try again.</string>
+    <string name="limit_voice_stopped">The recording stopped because it got long. You can still send it.</string>
+    <string name="limit_post_full">This post can’t hold any more photos or videos. Put the rest in another post.</string>
+    <string name="limit_call_size">There are too many people for this call. Try a smaller group.</string>
+</resources>

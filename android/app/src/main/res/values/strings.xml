@@ -1031,20 +1031,6 @@
     <string name="relay_unsure_text">We could not tell how this relay was added. Tap to keep using it on your home network.</string>
     <string name="relay_unsure_keep">Keep using it</string>
     <string name="relay_unsure_leave">Leave it as it is</string>
-    <string name="plus_settings_row">Haven Plus (optional)</string>
-    <string name="plus_support_note">Haven Plus is completely optional. Haven is one of more than 24 apps that one person makes as a hobby project, not as a full-time job. Your support funds new features and the fixes each new device and software update requires. If you find Haven useful, it is appreciated, and the free app stays free either way.</string>
-    <string name="plus_badge">Plus</string>
-    <string name="plus_locked_cd">%1$s (Haven Plus, paid)</string>
-    <string name="plus_learn_more">Learn about Haven Plus</string>
-    <string name="plus_video_limit">Videos you attach can be up to %1$d minutes. Longer videos are a Haven Plus feature (paid, optional).</string>
-    <string name="plus_voice_limit">Voice notes are limited to %1$d minutes. Longer ones are a Haven Plus feature (paid, optional).</string>
-    <string name="plus_status_active">Haven Plus is active on this device.</string>
-    <string name="plus_paid_features_heading">Paid features</string>
-    <string name="plus_feature_emoji">Emoji groups beyond Smileys &amp; People (paid)</string>
-    <string name="plus_feature_media">Videos and voice notes up to 15 minutes; free is 3 minutes (paid)</string>
-    <string name="plus_feature_palettes">Six more color palettes (paid)</string>
-    <string name="plus_headline">Make every message yours</string>
-    <string name="plus_title">Haven Plus</string>
     <!-- Klipy GIFs (docs/KLIPY-GIFS.md, docs/klipy-gifs.json): optional, tap to load -->
     <string name="klipy_consent_title">Load GIFs from Klipy?</string>
     <string name="klipy_consent_body">Klipy GIF search and the GIFs it shows load from Klipy, not through Haven. Klipy can see your IP address and which GIFs you search for and view. A GIF you pick is sent as the GIF itself, so nobody you send it to contacts Klipy. GIFs that were sent as Klipy links load from Klipy as they come on screen, or when you tap them if Play GIFs in Settings is not on Automatically. Haven keeps no record of this. You can turn this off any time in Settings.</string>
@@ -1057,9 +1043,5 @@
     <string name="klipy_settings_toggle">Klipy GIFs</string>
     <string name="klipy_settings_footer">Search Klipy for GIFs, and load GIFs that were sent as Klipy links. Klipy sees your IP address and what you search for and view; Haven does not. A GIF you pick is sent as the GIF itself. Links load as they come on screen when Play GIFs is set to Automatically, and otherwise when you tap them.</string>
     <string name="klipy_settings_where">To send one, open the attach menu in a post, reply or message and choose GIF search (Klipy).</string>
-    <string name="plus_feature_content">Sending custom emoji and GIFs (paid; free if you already used them)</string>
-    <string name="plus_feature_post_media">Up to 30 photos and videos per post; free is 10 (paid)</string>
-    <string name="plus_feature_quality">Higher quality photos per post, and sending the original (paid)</string>
-    <string name="plus_feature_calls">Calls with more than 3 people; free is up to 3 (paid)</string>
     <string name="circle_high_quality_cd">Higher quality photos for this post</string>
 </resources>

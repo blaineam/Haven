@@ -91,8 +91,8 @@ fun SettingsScreen(onBack: () -> Unit) {
     var retention by remember { mutableIntStateOf(profile.retentionDays) }
     var confirmReset by remember { mutableStateOf(false) }
     var showTransfer by remember { mutableStateOf(false) }
-    var showPlusSheet by remember { mutableStateOf(false) }
-    if (showPlusSheet) PlusSheet(onDismiss = { showPlusSheet = false })
+    var showOriginalLimit by remember { mutableStateOf(false) }
+    if (showOriginalLimit) LimitSheet(com.blaineam.haven.core.Limit.SEND_ORIGINAL, onDismiss = { showOriginalLimit = false })
     var showRestore by remember { mutableStateOf(false) }
     var report by remember { mutableStateOf<uniffi.haven_ffi.SelfTestReport?>(null) }
     val core = remember { com.blaineam.haven.core.HavenCore.get(context) }
@@ -223,8 +223,11 @@ fun SettingsScreen(onBack: () -> Unit) {
 
             Spacer(Modifier.height(16.dp))
             // Klipy GIFs: opt-in, device-local (docs/KLIPY-GIFS.md).
-            Column(Modifier.fillMaxWidth().havenCard().padding(16.dp)) { KlipySettingsRow() }
-            Spacer(Modifier.height(16.dp))
+            // Without GIF search on offer the switch is only the way back out of having accepted it for received links.
+            if (Entitlement.offersGifs || com.blaineam.haven.core.KlipyGifs.isOn) {
+                Column(Modifier.fillMaxWidth().havenCard().padding(16.dp)) { KlipySettingsRow() }
+                Spacer(Modifier.height(16.dp))
+            }
             Column(Modifier.fillMaxWidth().havenCard().padding(16.dp)) {
                 Text(stringResource(R.string.settings_photos_header), color = HavenTheme.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
                 Spacer(Modifier.height(4.dp))
@@ -233,9 +236,9 @@ fun SettingsScreen(onBack: () -> Unit) {
                 SettingSwitch(stringResource(R.string.settings_save_my_posts), profile.saveMyPosts) { profile.saveMyPosts = it }
                 SettingSwitch(stringResource(R.string.settings_save_others_posts), profile.saveOthersPosts) { profile.saveOthersPosts = it }
                 SettingSwitch(stringResource(R.string.settings_auto_optimize_media), profile.autoOptimize) { profile.autoOptimize = it }
-                SettingSwitch(stringResource(R.string.settings_also_send_original) + if (Entitlement.canSendOriginal()) "" else " 🔒",
+                if (Entitlement.showsLocked || Entitlement.canSendOriginal()) SettingSwitch(stringResource(R.string.settings_also_send_original) + if (Entitlement.canSendOriginal()) "" else " 🔒",
                     profile.sendOriginal && Entitlement.canSendOriginal()) { on ->
-                    if (!on || Entitlement.canSendOriginal()) profile.sendOriginal = on else showPlusSheet = true
+                    if (!on || Entitlement.canSendOriginal()) profile.sendOriginal = on else showOriginalLimit = true
                 }
                 SettingSwitch(stringResource(R.string.settings_super_data_saver), profile.superDataSaver) { profile.superDataSaver = it }
                 Spacer(Modifier.height(8.dp))
@@ -1742,26 +1745,29 @@ private fun paletteNameRes(id: String): Int = when (id) {
 @Composable
 private fun AppearanceSection() {
     val plusTier = com.blaineam.haven.core.Entitlement.tier
-    // A saved paid palette without Plus shows as Sunset in this chooser only; posts display unchanged.
-    val selected = com.blaineam.haven.core.PlusPolicy.chooserPaletteId(HavenTheme.paletteId, plusTier)
-    var showPlus by remember { mutableStateOf(false) }
-    if (showPlus) PlusSheet(onDismiss = { showPlus = false })
+    // Where locks are shown, a saved paid palette without the tier reads as Sunset in this chooser only; posts display unchanged.
+    // The Play build has no lock to show: it lists the palettes that can be picked, and the one in use whatever it is.
+    val showsLocked = com.blaineam.haven.core.Entitlement.showsLocked
+    val selected = if (showsLocked) com.blaineam.haven.core.PlusPolicy.chooserPaletteId(HavenTheme.paletteId, plusTier) else HavenTheme.paletteId
+    val offered = Palettes.all.filter { showsLocked || it.id == selected || com.blaineam.haven.core.PlusPolicy.canUsePalette(it.id, plusTier) }
+    var showLimit by remember { mutableStateOf(false) }
+    if (showLimit) LimitSheet(com.blaineam.haven.core.Limit.PALETTE, onDismiss = { showLimit = false })
     Column(Modifier.fillMaxWidth().havenCard().padding(16.dp)) {
         Text(stringResource(R.string.appearance_palette_title), color = HavenTheme.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
         Spacer(Modifier.height(4.dp))
         Text(stringResource(R.string.appearance_palette_desc), color = HavenTheme.textSecondary, fontSize = 12.sp)
         Spacer(Modifier.height(14.dp))
-        Palettes.all.chunked(4).forEach { rowItems ->
+        offered.chunked(4).forEach { rowItems ->
             Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                 rowItems.forEach { p ->
                     val name = stringResource(paletteNameRes(p.id))
                     val isSel = p.id == selected
-                    val locked = !com.blaineam.haven.core.PlusPolicy.canUsePalette(p.id, plusTier)
+                    val locked = showsLocked && !com.blaineam.haven.core.PlusPolicy.canUsePalette(p.id, plusTier)
                     val cd = if (isSel) stringResource(R.string.appearance_palette_selected_cd, name)
-                        else if (locked) stringResource(R.string.plus_locked_cd, name) else name
+                        else if (locked) lockedPaletteName(name) else name
                     Column(
                         Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
-                            .clickable { if (locked) showPlus = true else com.blaineam.haven.core.AppearancePrefs.setPalette(p.id) }
+                            .clickable { if (locked) showLimit = true else com.blaineam.haven.core.AppearancePrefs.setPalette(p.id) }
                             .padding(vertical = 4.dp)
                             .semantics { contentDescription = cd }
                             .testTag("palette:${p.id}"),
@@ -1790,9 +1796,6 @@ private fun AppearanceSection() {
         }
         Spacer(Modifier.height(8.dp))
         Text(stringResource(R.string.appearance_icon_note), color = HavenTheme.textSecondary, fontSize = 12.sp)
-        Spacer(Modifier.height(8.dp))
-        Text(stringResource(R.string.plus_settings_row), color = HavenTheme.pink, fontSize = 14.sp, fontWeight = FontWeight.Medium,
-            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { showPlus = true }.padding(vertical = 8.dp)
-                .testTag("plus:open"))
+        PlusSettingsRow(onOpen = { showLimit = true })   // nothing in the Play build
     }
 }

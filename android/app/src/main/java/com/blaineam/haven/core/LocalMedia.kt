@@ -1463,7 +1463,7 @@ fun readVideoBytes(
     if (seconds != null && seconds > maxSeconds) {
         android.util.Log.w("LocalMedia",
             "video REJECTED — ${seconds.toInt()}s exceeds the ${maxSeconds}s limit")
-        if (maxSeconds < MediaTargets.MAX_VIDEO_SECONDS) PlusToast.videoLimit(context, maxSeconds)
+        if (maxSeconds < MediaTargets.MAX_VIDEO_SECONDS) LimitToast.videoTooLong(context, maxSeconds)
         return null
     }
     // Optimize per the active circle's override (falls back to the app-wide default), same as photos

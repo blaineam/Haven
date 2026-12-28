@@ -129,11 +129,11 @@ object EmojiCatalog {
 @Composable
 fun UnicodeEmojiPanel(quick: List<String>, onPick: (String) -> Unit, modifier: Modifier = Modifier) {
     var query by remember { mutableStateOf("") }
-    // Haven Plus gates PICKING only: groups beyond the free two show locked (tap opens the paywall).
+    // The tier gates PICKING only: groups beyond the free two show locked in the direct build, and are left out of the Play build.
     // Typing or pasting any emoji, and everything received, is never gated.
     val tier = com.blaineam.haven.core.Entitlement.tier
-    var showPlus by remember { mutableStateOf(false) }
-    if (showPlus) PlusSheet(onDismiss = { showPlus = false })
+    var showLimit by remember { mutableStateOf(false) }
+    if (showLimit) LimitSheet(com.blaineam.haven.core.Limit.EMOJI, onDismiss = { showLimit = false })
     Column(modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             quick.forEach { e ->
@@ -164,14 +164,8 @@ fun UnicodeEmojiPanel(quick: List<String>, onPick: (String) -> Unit, modifier: M
             if (!searching) {
                 EmojiCatalog.groups.forEach { (name, items) ->
                     if (!com.blaineam.haven.core.PlusPolicy.canUseEmojiGroup(name, tier)) {
-                        item(span = { GridItemSpan(maxLineSpan) }, key = "h:$name") {
-                            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { showPlus = true }
-                                .padding(top = 8.dp, bottom = 2.dp, start = 2.dp, end = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically) {
-                                androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.Lock, null,
-                                    tint = HavenTheme.textSecondary, modifier = Modifier.size(14.dp))
-                                Text("  $name · " + stringResource(R.string.plus_badge), fontSize = 12.sp, color = HavenTheme.textSecondary)
-                            }
+                        if (Entitlement.showsLocked) item(span = { GridItemSpan(maxLineSpan) }, key = "h:$name") {
+                            LockedEmojiGroup(name, onClick = { showLimit = true })
                         }
                         return@forEach
                     }
@@ -226,11 +220,15 @@ fun EmojiPickerPanel(
     circleId: String? = null,
     onGif: ((ByteArray) -> Unit)? = null,
 ) {
-    if (circleId == null) { UnicodeEmojiPanel(quick, onPick, modifier); return }
+    // A tab whose emoji or GIFs can't be sent from here is shown only where that can be explained (Entitlement.showsLocked).
+    val offersCustom = Entitlement.offersCustomEmoji
+    val offersGif = onGif != null && Entitlement.offersGifs
+    if (circleId == null || (!offersCustom && !offersGif)) { UnicodeEmojiPanel(quick, onPick, modifier); return }
     var tab by remember { mutableStateOf(0) }
     val tabs = buildList {
-        add(R.string.emoji_tab_emoji); add(R.string.emoji_tab_custom)
-        if (onGif != null) add(R.string.emoji_tab_gif)
+        add(R.string.emoji_tab_emoji)
+        if (offersCustom) add(R.string.emoji_tab_custom)
+        if (offersGif) add(R.string.emoji_tab_gif)
     }
     Column(modifier) {
         Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -241,9 +239,9 @@ fun EmojiPickerPanel(
                     modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { tab = i }.padding(horizontal = 10.dp, vertical = 6.dp))
             }
         }
-        when (tab) {
-            0 -> UnicodeEmojiPanel(quick, onPick)
-            1 -> CustomEmojiTab(circleId, onPick)
+        when (tabs.getOrNull(tab)) {
+            null, R.string.emoji_tab_emoji -> UnicodeEmojiPanel(quick, onPick)
+            R.string.emoji_tab_custom -> CustomEmojiTab(circleId, onPick)
             else -> MyGifsTab(onGif ?: {})
         }
     }
@@ -276,8 +274,8 @@ private fun CustomEmojiTab(circleId: String, onPick: (String) -> Unit) {
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { RelayEmojiPacks.refreshIfStale() } }
     val own = CircleEmojiStore.entries(circleId)
     val me = remember { setOf(runCatching { HavenNet.accountNodeHex }.getOrDefault(""), runCatching { HavenNet.nodeIdHex }.getOrDefault("")).filter { it.isNotEmpty() }.map { it.lowercase() } }
-    var showPlusGate by remember { mutableStateOf(false) }
-    if (showPlusGate) PlusSheet(onDismiss = { showPlusGate = false })
+    var showLimit by remember { mutableStateOf(false) }
+    if (showLimit) LimitSheet(com.blaineam.haven.core.Limit.CUSTOM_EMOJI, onDismiss = { showLimit = false })
     var pending by remember { mutableStateOf<ByteArray?>(null) }
     var pendingName by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<Int?>(null) }
@@ -298,14 +296,14 @@ private fun CustomEmojiTab(circleId: String, onPick: (String) -> Unit) {
         }
         item(key = "add") {
             Box(Modifier.padding(4.dp).size(40.dp).clip(RoundedCornerShape(10.dp)).background(HavenTheme.card)
-                .clickable { if (Entitlement.canSendCustomEmoji()) pick.launch("image/*") else showPlusGate = true }, contentAlignment = Alignment.Center) {
+                .clickable { if (Entitlement.canSendCustomEmoji()) pick.launch("image/*") else showLimit = true }, contentAlignment = Alignment.Center) {
                 Text("+", fontSize = 22.sp, color = HavenTheme.pink)
             }
         }
         items(own, key = { "o:${it.name}" }) { e ->
             var menu by remember { mutableStateOf(false) }
             Box(Modifier.padding(4.dp).clip(RoundedCornerShape(10.dp)).combinedClickable(
-                onClick = { if (Entitlement.canSendCustomEmoji()) onPick(e.token) else showPlusGate = true },
+                onClick = { if (Entitlement.canSendCustomEmoji()) onPick(e.token) else showLimit = true },
                 onLongClick = { if (e.author.lowercase() in me) menu = true },
             ).padding(2.dp)) {
                 CustomEmojiGlyph(circleId, e, 36.dp, interactive = false)
@@ -321,7 +319,7 @@ private fun CustomEmojiTab(circleId: String, onPick: (String) -> Unit) {
                     modifier = Modifier.padding(top = 8.dp, bottom = 2.dp))
             }
             items(pack.entries, key = { "r:${pack.id}:${it.name}" }) { e ->
-                Box(Modifier.padding(4.dp).clip(RoundedCornerShape(10.dp)).clickable { if (Entitlement.canSendCustomEmoji()) onPick(e.token) else showPlusGate = true }.padding(2.dp)) {
+                Box(Modifier.padding(4.dp).clip(RoundedCornerShape(10.dp)).clickable { if (Entitlement.canSendCustomEmoji()) onPick(e.token) else showLimit = true }.padding(2.dp)) {
                     CustomEmojiGlyph(circleId, e, 36.dp, interactive = false)
                 }
             }
@@ -384,8 +382,8 @@ private fun CustomEmojiTab(circleId: String, onPick: (String) -> Unit) {
 private fun MyGifsTab(onGif: (ByteArray) -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
-    var showPlusGate by remember { mutableStateOf(false) }
-    if (showPlusGate) PlusSheet(onDismiss = { showPlusGate = false })
+    var showLimit by remember { mutableStateOf(false) }
+    if (showLimit) LimitSheet(com.blaineam.haven.core.Limit.GIF, onDismiss = { showLimit = false })
     MyGifs.version.intValue
     val items = MyGifs.list().filter { it.reactionEligible }
     val add = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -407,7 +405,7 @@ private fun MyGifsTab(onGif: (ByteArray) -> Unit) {
             var poster by remember(g.id) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
             LaunchedEffect(g.id) { poster = withContext(Dispatchers.IO) { decodePoster(g.file.readBytes(), 128) } }
             Box(Modifier.padding(4.dp).size(64.dp).clip(RoundedCornerShape(10.dp)).background(HavenTheme.card)
-                .clickable { if (Entitlement.canSendGif()) scope.launch(Dispatchers.IO) { onGif(g.file.readBytes()) } else showPlusGate = true }) {
+                .clickable { if (Entitlement.canSendGif()) scope.launch(Dispatchers.IO) { onGif(g.file.readBytes()) } else showLimit = true }) {
                 poster?.let { androidx.compose.foundation.Image(it, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop) }
             }
         }
@@ -421,6 +419,7 @@ private fun MyGifsTab(onGif: (ByteArray) -> Unit) {
 /** Long-press menu on an animated image: "Save to My GIFs" (per-device library, ≤ 16 MB). */
 @Composable
 fun GifSaveMenu(circleId: String, ref: String, expanded: Boolean, onDismiss: () -> Unit) {
+    if (!Entitlement.offersGifs) { LaunchedEffect(expanded) { if (expanded) onDismiss() }; return }   // nowhere to use a saved one
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {

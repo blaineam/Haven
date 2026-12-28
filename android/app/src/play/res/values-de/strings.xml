@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="limit_video_too_long">Dieses Video ist zu lang zum Anhängen. Kürze es und versuche es erneut.</string>
+    <string name="limit_voice_stopped">Die Aufnahme wurde beendet, weil sie lang wurde. Du kannst sie trotzdem senden.</string>
+    <string name="limit_post_full">In diesen Beitrag passen keine weiteren Fotos oder Videos. Teile den Rest in einem weiteren Beitrag.</string>
+    <string name="limit_call_size">Für diesen Anruf sind es zu viele Personen. Versuche es mit einer kleineren Gruppe.</string>
+</resources>

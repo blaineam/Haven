@@ -140,9 +140,9 @@ fun CircleScreen(onAddFriend: () -> Unit) {
     var draft by remember { mutableStateOf("") }
     // Staged media for the next post — photos/videos AND a `geo:` location ref (multi-attach, iOS parity).
     val pendingMedia = remember { androidx.compose.runtime.mutableStateListOf<String>() }
-    var showPlusMedia by remember { mutableStateOf(false) }
-    var highQuality by remember { mutableStateOf(false) }   // per post; Plus (direct build) only
-    if (showPlusMedia) PlusSheet(onDismiss = { showPlusMedia = false })
+    var limitHit by remember { mutableStateOf<com.blaineam.haven.core.Limit?>(null) }
+    var highQuality by remember { mutableStateOf(false) }   // per post; the paid tier only
+    limitHit?.let { LimitSheet(it, onDismiss = { limitHit = null }) }
     var pendingMusic by remember { mutableStateOf<uniffi.haven_ffi.TrackRefFfi?>(null) }
     var showMusicDialog by remember { mutableStateOf(false) }
     var showPostGif by remember { mutableStateOf(false) }
@@ -251,10 +251,10 @@ fun CircleScreen(onAddFriend: () -> Unit) {
         val cid = HavenNet.activeCircle.value
         // OFF the main thread: this callback arrives on the main looper, and each video here is a
         // full decode→encode→mux. Doing it inline froze the app until Android killed it.
-        // Direct build, free tier: at most 10 per post (adding only; an over-cap draft still sends).
+        // Without the paid tier at most 10 per post (adding only; an over-cap draft still sends).
         val slots = com.blaineam.haven.core.Entitlement.mediaSlotsLeft(
             com.blaineam.haven.core.MediaVariants.displayRefs(pendingMedia.toList()).size, 0)
-        if (uris.size > slots) showPlusMedia = true
+        if (uris.size > slots) limitHit = com.blaineam.haven.core.Limit.POST_MEDIA
         mediaScope.launch {
             uris.take(slots).forEach { uri ->
                 val refs = com.blaineam.haven.core.MediaProcessing.processing {
@@ -444,7 +444,7 @@ fun CircleScreen(onAddFriend: () -> Unit) {
                 }
             }
             // Composer options: camera · photo/video · music · disappearing (iOS parity).
-            val gifSearch = com.blaineam.haven.core.KlipyGifs.searchAvailable
+            val gifSearch = com.blaineam.haven.core.Entitlement.offersGifSearch
             val slot = if (gifSearch) 36.dp else 40.dp   // one more button in the same row
             Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 2.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -454,10 +454,10 @@ fun CircleScreen(onAddFriend: () -> Unit) {
                     val left = com.blaineam.haven.core.Entitlement.mediaSlotsLeft(
                         com.blaineam.haven.core.MediaVariants.displayRefs(pendingMedia.toList()).size, 0)
                     if (left > 0) picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-                    else if (com.blaineam.haven.core.Entitlement.gated) showPlusMedia = true
+                    else limitHit = com.blaineam.haven.core.Limit.POST_MEDIA
                 }, contentAlignment = Alignment.Center) { Icon(Icons.Filled.AddPhotoAlternate, stringResource(R.string.circle_add_photo_video_cd), tint = HavenTheme.pink) }
-                Box(Modifier.size(slot).clip(CircleShape).clickable {
-                    if (com.blaineam.haven.core.Entitlement.canUseHighQuality()) highQuality = !highQuality else showPlusMedia = true
+                if (com.blaineam.haven.core.Entitlement.showsLocked || com.blaineam.haven.core.Entitlement.canUseHighQuality()) Box(Modifier.size(slot).clip(CircleShape).clickable {
+                    if (com.blaineam.haven.core.Entitlement.canUseHighQuality()) highQuality = !highQuality else limitHit = com.blaineam.haven.core.Limit.PHOTO_QUALITY
                 }, contentAlignment = Alignment.Center) {
                     Icon(Icons.Filled.Hd, stringResource(R.string.circle_high_quality_cd),
                         tint = if (highQuality) HavenTheme.pink else HavenTheme.textSecondary)
@@ -2889,7 +2889,7 @@ fun PostCard(
                         text = { Text(stringResource(R.string.circle_audio_reply_cd), color = HavenTheme.textPrimary) },
                         onClick = { commentAttachMenu = false; showCommentRecorder = true },
                     )
-                    if (com.blaineam.haven.core.KlipyGifs.searchAvailable) DropdownMenuItem(
+                    if (com.blaineam.haven.core.Entitlement.offersGifSearch) DropdownMenuItem(
                         text = { Text(stringResource(R.string.klipy_picker_button), color = HavenTheme.textPrimary) },
                         onClick = { commentAttachMenu = false; showCommentGif = true },
                         modifier = Modifier.testTag("klipy:pickerButton"),

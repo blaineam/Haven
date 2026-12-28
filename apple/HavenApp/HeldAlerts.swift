@@ -13,10 +13,12 @@ struct HeldAlert: Codable, Equatable {
     /// The sealed event, for the push to carry when it is small enough.
     let env: Data
     let members: [String]
-    /// The banner, without its send time (stamped when it goes).
+    /// The banner, without its send time (stamped when it goes). Empty: a silent wake, nothing to show.
     let banner: Data
     /// See `AlertHold.firstLooks`.
     let looks: [[String]]
+    /// The event itself, so that taking it back takes this alert back too.
+    var eventId: String? = nil
 }
 
 @MainActor
@@ -54,6 +56,13 @@ final class HeldAlertStore {
         items.remove(at: i)
         save()
         return true
+    }
+
+    /// I took this event back before anyone was told about it: say nothing.
+    func drop(eventId: String) {
+        guard items.contains(where: { $0.eventId == eventId }) else { return }
+        items.removeAll { $0.eventId == eventId }
+        save()
     }
 
     func wipe() {

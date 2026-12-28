@@ -142,14 +142,30 @@ class HavenNetInboundTest {
 
     // ---- notifying -----------------------------------------------------------------------------------------
 
-    private fun item(id: String, at: Long, mine: Boolean = false) =
-        FeedItemFfi(id, peer.take(8), mine, at.toULong(), "body", emptyList(), null, false, false, false, false, emptyList(), emptyList(), null)
+    private fun item(id: String, at: Long, mine: Boolean = false, unsent: Boolean = false) =
+        FeedItemFfi(id, peer.take(8), mine, at.toULong(), "body", emptyList(), null, false, unsent, false, false, emptyList(), emptyList(), null)
 
     @Test fun the_foreground_app_posts_no_notification() {
         env.social.feeds["default"] = listOf(item("n1", System.currentTimeMillis()))
         HavenNet.isForeground = true
         NetEnv.call("notifyInbound", "default")
         assertTrue("nothing was recorded, so the first real notification can still fire", NetEnv.call("markNotified", peer.take(8), "default:n1") as Boolean)
+    }
+
+    @Test fun an_item_that_was_taken_back_is_not_announced_and_neither_is_the_one_before_it() {
+        HavenNet.isForeground = false
+        val now = System.currentTimeMillis()
+        fun fresh(id: String) = NetEnv.call("markNotified", peer.take(8), "default:$id") as Boolean
+        env.social.feeds["default"] = listOf(item("gone", now, unsent = true))
+        NetEnv.call("notifyInbound", "default")
+        assertTrue("it came with its unsend: nothing to say", fresh("gone"))
+        // Now "gone" counts as announced: taking it back must not announce the older one.
+        env.social.feeds["default"] = listOf(item("before", now - 1000), item("gone", now, unsent = true))
+        NetEnv.call("notifyInbound", "default")
+        assertTrue(fresh("before"))
+        env.social.feeds["default"] = listOf(item("seen by nobody", now - 1000), item("gone too", now, unsent = true))
+        NetEnv.call("notifyInbound", "default")
+        assertFalse("an unsend nobody was told about hides nothing", fresh("seen by nobody"))
     }
 
     @Test fun nothing_old_or_my_own_is_worth_a_banner_and_each_message_is_notified_once() {

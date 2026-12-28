@@ -14,10 +14,15 @@ jobs:
       - run: |
           tools/fetch-cloudflared.sh --out "$RUNNER_TEMP/cf"; CF="$RUNNER_TEMP/cf/cloudflared-x86_64-unknown-linux-gnu"
           mkdir w; echo hello > w/index.html; (cd w && python3 -m http.server 8099 >/dev/null 2>&1 &)
-          for n in $(seq 1 14); do
-            "$CF" tunnel --no-autoupdate --url http://127.0.0.1:8099 > t.log 2>&1 & P=$!
-            sleep 15; u=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' t.log | head -1)
-            for i in $(seq 1 9); do c=$(curl -s -o /dev/null -m 6 -w '%{http_code}' "$u/" || true); [ "$c" = 200 ] && { echo "TUNNELWORKS try $n $(date -u)"; exit 0; }; sleep 5; done
-            echo "try $n $(date -u): $u did not answer"; kill $P; sleep 40
+          for k in 1 2 3; do "$CF" tunnel --no-autoupdate --url http://127.0.0.1:8099 > t$k.log 2>&1 & done
+          "$CF" --version; sleep 12; T0=$(date +%s)
+          # Names are asked for at different first times, so a cached "no such name" shows.
+          for i in $(seq 1 48); do
+            for k in 1 2 3; do [ -f ok$k ] && continue; [ $k = 2 ] && [ $i -lt 13 ] && continue; [ $k = 3 ] && [ $i -lt 31 ] && continue
+              u=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' t$k.log | head -1); h=${u#https://}
+              A=$(dig +short @1.1.1.1 $h | head -1); B=$(dig +short $h | head -1); c=$(curl -s -o /dev/null -m 5 -w '%{http_code}' "$u/" || true)
+              [ $((i%6)) = 1 ] && echo "tunnel $k at $(( $(date +%s)-T0 ))s: 1.1.1.1=[$A] runner=[$B] http=$c"
+              [ "$c" = 200 ] && { echo "TUNNELWORKS $k after $(( $(date +%s)-T0 ))s"; touch ok$k; }
+            done; [ -f ok1 ] && [ -f ok2 ] && [ -f ok3 ] && exit 0; sleep 10
           done
-          exit 1
+          grep -hE "ERR|Registered" t?.log | tail; exit 1

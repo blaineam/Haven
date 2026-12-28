@@ -14,6 +14,10 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   there are words), and it takes back everything in the comment, a GIF or photo too, for everyone. On iPhone, iPad and Mac a long press already had
   "Delete", now called Unsend, but a picture's own long press hid it, so a comment that was only a GIF could not be taken back; the picture's
   menu now has the same rows. Android and desktop had no way to do it.
+- **Haven Plus can be bought and unlocked on Windows, on Linux and in the direct Android download.** The Plus sheet opens Stripe's page, which shows the
+  price first, and picks the purchase up when you come back, or at the next start if Haven was closed. A licence code works there too. Before,
+  Windows and Linux had no way to buy it and accepted no licence at all, and the Android download took only a code. The licence is checked on the
+  device; nothing about it reaches a relay or another person.
 
 ### Fixed
 - **Unsending no longer alerts anyone** (iPhone, iPad, Mac). Taking back a post, comment or message sent everyone an "Unsent a post" alert. It now
@@ -37,6 +41,9 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   looked whether the picture moves, so the row was left out.
 
 ### Changed
+- **The Google Play build is a free edition with no mention of a paid one** (`docs/PAID-TIER.md`). The sheet, the locked rows and every text about it are
+  out of that build, in all nine languages; a control that can't be used there is not shown, and what can still be run into says what to do
+  instead. It now has the same limits as the free tier elsewhere. What is already posted, drafted or in use stays as it is.
 - **A GIF picked in the Klipy search is attached as the GIF itself, not sent as a link** (iPhone, iPad, Mac, Android, desktop). The sender's device
   loads it once from Klipy and attaches it as it does a pasted GIF or one from My GIFs: encrypted, removable before sending, together with what
   was typed. Whoever gets it never contacts Klipy. If the file will not load or is over the 16 MB limit the next smaller one is tried, and if none

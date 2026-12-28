@@ -1,5 +1,5 @@
-2.3.2 — Maggiore protezione della tua privacy.
-• Le chiavi e la cronologia dei tuoi cerchi sono ora cifrate sul tuo dispositivo e escluse dai backup.
-• I cerchi bloccati si bloccano di nuovo quando esci dall’app e restano nascosti negli screenshot e nei Recenti.
-• Le chiamate avviate dall’assistente ora chiedono conferma.
-• Gestione più sicura di file, link e foto condivisi.
+2.4.4 — La tua cronologia è più protetta.
+• Risolve diversi casi in cui un dispositivo poteva perdere post, messaggi, contatti o contenuti multimediali.
+• Ciò che pubblichi o scrivi senza connessione parte appena ritorna.
+• I video arrivano molto più affidabilmente quando sei fuori casa.
+• Puoi annullare l’invio dei tuoi commenti.

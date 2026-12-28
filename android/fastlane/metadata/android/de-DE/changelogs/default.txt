@@ -1,5 +1,5 @@
-2.3.2 — Stärkerer Schutz deiner Privatsphäre.
-• Die Schlüssel und der Verlauf deiner Kreise werden jetzt verschlüsselt auf deinem Gerät gespeichert und aus Backups ausgenommen.
-• Gesperrte Kreise sperren sich wieder, wenn du die App verlässt, und bleiben in Screenshots und der Übersicht verborgen.
-• Vom Assistenten gestartete Anrufe fragen jetzt zuerst nach.
-• Sicherer Umgang mit geteilten Dateien, Links und Fotos.
+2.4.4 — Dein Verlauf ist besser geschützt.
+• Behebt mehrere Wege, auf denen ein Gerät Beiträge, Nachrichten, Kontakte oder Medien verlieren konnte.
+• Ein Beitrag oder eine Nachricht ohne Verbindung geht raus, sobald sie wieder da ist.
+• Videos kommen unterwegs deutlich zuverlässiger an.
+• Du kannst das Senden eigener Kommentare widerrufen.

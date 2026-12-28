@@ -1,7 +1,7 @@
 name: android-direct
 
-# The Android DIRECT (sideload) build: Plus unlocks with a licence code from the Licensing service, so it is the
-# one build that carries the unlock path (the Play build has none and is never touched by this workflow).
+# The Android DIRECT (sideload) build: Plus is bought on Stripe's page through the Licensing service, or unlocked with a
+# licence code, so it is the one build that carries the unlock path (the Play build has none and is never touched by this workflow).
 #
 # Manual only. It is NOT triggered by `v*`, `relay-v*` or `web-v*` tags, so it can never start the desktop, Apple,
 # MS Store or Play lanes, and it publishes nothing to Play. Its output is ONE GitHub Release tagged
@@ -103,6 +103,7 @@ jobs:
           grep -q "Signer #1 certificate SHA-256" <<< "$CERTS"
           unzip -p "$APK" 'classes*.dex' > "$RUNNER_TEMP/dex.bin"
           grep -aq "licensed.wemiller.com" "$RUNNER_TEMP/dex.bin"
+          node Scripts/check-play-artifact.mjs --expect-direct "$APK"
           (cd out && sha256sum ./*.apk | tee SHA256SUMS)
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -122,4 +123,4 @@ jobs:
           gh release create "android-direct-v$VN" out/* \
             --target "${{ github.sha }}" --title "Haven $VN for Android (direct download)" \
             --latest=false \
-            --notes "Direct (sideload) build of Haven $VN. Not the Google Play build. Install unknown apps must be allowed for the app that opens this file. Verify with: gh attestation verify Haven-$VN-direct.apk --repo ${{ github.repository }}. Haven Plus unlocks here with a licence code."
+            --notes "Direct (sideload) build of Haven $VN. Not the Google Play build. Install unknown apps must be allowed for the app that opens this file. Verify with: gh attestation verify Haven-$VN-direct.apk --repo ${{ github.repository }}. Haven Plus, the optional extras, can be bought in this build (Settings), or unlocked with a licence code."

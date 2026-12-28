@@ -1,5 +1,5 @@
-2.3.2 — Mais proteção para a sua privacidade.
-• As chaves e o histórico dos seus círculos agora ficam criptografados no seu dispositivo e fora dos backups.
-• Os círculos bloqueados voltam a ser bloqueados quando você sai do app e ficam ocultos em capturas de tela e em Recentes.
-• Chamadas iniciadas pelo assistente agora pedem confirmação.
-• Tratamento mais seguro de arquivos, links e fotos compartilhados.
+2.4.4 — Seu histórico mais protegido.
+• Corrige várias situações em que um aparelho podia perder publicações, mensagens, contatos ou mídias.
+• O que você publica ou escreve sem conexão é enviado assim que ela volta.
+• Os vídeos chegam com muito mais confiabilidade fora de casa.
+• Você pode cancelar o envio dos seus comentários.

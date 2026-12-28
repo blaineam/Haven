@@ -39,7 +39,7 @@ if (import.meta.url === `file://${argv[1]}`) {
   for (const f of files) {
     const hits = scan(f);
     if (direct) {
-      const need = ['HVL1', 'licensed-test.wemiller.com', '/v1/claim', '/v1/checkout', 'Haven Plus', 'plus_support_note', 'plus_code_activate'];
+      const need = ['HVL1', 'licensed.wemiller.com', '/v1/claim', '/v1/checkout', 'Haven Plus', 'plus_support_note', 'plus_code_activate'];
       const missing = need.filter((m) => !hits.has(m));
       if (missing.length) { bad = true; console.error(`FAIL ${f}: scanner found no ${missing.join(', ')} in a direct build (scanner broken?)`); }
       else console.log(`ok   ${f}: direct build carries the unlock markers (${hits.size} found)`);

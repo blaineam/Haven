@@ -23,8 +23,9 @@ fn open(paths: &Paths, seed: u8) -> Arc<Engine> {
 }
 
 fn say(e: &Arc<Engine>, body: &str) {
-    e.post(DEFAULT_CIRCLE.into(), body.into(), vec![], None, false, None);
-    e.flush_pending_persist();
+    // Not `e.post`: its upload goes on in the background and may save this engine once more, over what the
+    // test has done to the file since. The app never has two engines on one data dir; these tests do.
+    e.social.post(DEFAULT_CIRCLE.into(), body.into(), vec![], None, None, false, false, now_ms()).expect("posted");
     assert!(e.persist());
 }
 

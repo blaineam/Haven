@@ -601,10 +601,6 @@ impl Default for HostingOptions {
 }
 
 pub struct Engine {
-    /// Tests start Haven again in the same process. The one they "closed" may still have an upload under way,
-    /// and must not save over what the next one has written, as no real process can once it is gone.
-    #[cfg(test)]
-    closed: std::sync::atomic::AtomicBool,
     /// A coalesced state write is already scheduled — see `persist_coalesced`.
     persist_pending: std::sync::atomic::AtomicBool,
     /// Held from the export to the end of the write, so that saves reach the disk in the order of what they
@@ -1257,8 +1253,6 @@ impl Engine {
         Ok(Arc::new(Self {
             persist_pending: std::sync::atomic::AtomicBool::new(false),
             persist_order: Default::default(),
-            #[cfg(test)]
-            closed: Default::default(),
             persist_failed: std::sync::atomic::AtomicBool::new(false),
             started_empty: history_missing,
             revoked_told: std::sync::atomic::AtomicBool::new(false),
@@ -1405,8 +1399,6 @@ impl Engine {
         Ok(Arc::new(Self {
             persist_pending: std::sync::atomic::AtomicBool::new(false),
             persist_order: Default::default(),
-            #[cfg(test)]
-            closed: Default::default(),
             persist_failed: std::sync::atomic::AtomicBool::new(false),
             started_empty: history_missing,
             revoked_told: std::sync::atomic::AtomicBool::new(false),
@@ -15277,13 +15269,6 @@ impl Engine {
         });
     }
 
-    /// End this engine as far as its files go: a save under way lands first, and no later one happens.
-    #[cfg(test)]
-    pub(crate) fn close_for_test(&self) {
-        let _order = self.persist_order.lock();
-        self.closed.store(true, std::sync::atomic::Ordering::SeqCst);
-    }
-
     /// Quit: a coalesced (network-driven) write still waiting out its 3 s delay lands now, so the
     /// last few seconds of ingested state survive a Cmd-Q. User actions never wait on it — they
     /// persist synchronously before anything is sent (`after_author_inner`).
@@ -15308,10 +15293,6 @@ impl Engine {
     /// fetched) must then wait.
     fn persist(&self) -> bool {
         let _order = self.persist_order.lock();
-        #[cfg(test)]
-        if self.closed.load(std::sync::atomic::Ordering::SeqCst) {
-            return false;
-        }
         let r = store::write_state(&self.paths, &self.social.export_state());
         if let Err(e) = &r {
             log::error!("persist failed: {e}");

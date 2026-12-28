@@ -8,7 +8,6 @@ import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.blaineam.haven.core.Entitlement
-import com.blaineam.haven.core.PlusPolicy
 import com.blaineam.haven.ui.PlusSheet
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -19,9 +18,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * The Haven Plus sheet on Android: this build sells nothing (no Play Billing), so the sheet carries no product rows or
- * Restore button; the optional-support note and a way out are on it in every state, and an entitled state shows the
- * status line.
+ * The Haven Plus sheet of the direct Android build: two ways to buy (on Stripe's page) and the licence-code box while
+ * Plus is not held, neither once it is; the optional-support note and a way out are on it in every state.
  * The media limits (180 s free, 900 s paid) are covered by PlusPolicyTest.
  */
 @RunWith(AndroidJUnit4::class)
@@ -33,16 +31,13 @@ class PlusSheetInstrumentedTest {
     @Before fun setUp() { Entitlement.setLicensed(false) }
     @After fun tearDown() { Entitlement.setLicensed(false) }
 
-    @Test fun the_sheet_carries_the_optional_note_and_no_purchase_controls() {
+    @Test fun the_sheet_carries_the_optional_note_and_both_ways_to_buy() {
         rule.setContent { PlusSheet(onDismiss = {}) }
         rule.onNodeWithTag("plus:note").assertIsDisplayed()
         val note = res.getString(R.string.plus_support_note)
         assertTrue("the note says Plus is optional", note.contains("optional"))
         rule.onNodeWithText(note).assertIsDisplayed()
-        rule.onNodeWithTag("plus:restore").assertDoesNotExist()
-        for (id in listOf(PlusPolicy.PRODUCT_YEARLY, PlusPolicy.PRODUCT_LIFETIME)) {
-            rule.onNodeWithTag("plus:$id").assertDoesNotExist()
-        }
+        for (tag in listOf("plus:buy-yearly", "plus:buy-once", "plus:code")) rule.onNodeWithTag(tag).assertExists()
     }
 
     @Test fun done_dismisses_the_sheet() {
@@ -57,6 +52,6 @@ class PlusSheetInstrumentedTest {
         rule.setContent { PlusSheet(onDismiss = {}) }
         rule.onNodeWithText(res.getString(R.string.plus_status_active)).assertIsDisplayed()
         rule.onNodeWithTag("plus:note").assertIsDisplayed()
-        rule.onNodeWithTag("plus:restore").assertDoesNotExist()   // no purchase controls, even when entitled
+        for (tag in listOf("plus:buy-yearly", "plus:buy-once", "plus:code")) rule.onNodeWithTag(tag).assertDoesNotExist()   // nothing left to buy
     }
 }

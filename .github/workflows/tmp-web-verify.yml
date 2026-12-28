@@ -7,17 +7,17 @@ permissions:
 jobs:
   tunnel:
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 28
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: { persist-credentials: false }
       - run: |
           tools/fetch-cloudflared.sh --out "$RUNNER_TEMP/cf"; CF="$RUNNER_TEMP/cf/cloudflared-x86_64-unknown-linux-gnu"
           mkdir w; echo hello > w/index.html; (cd w && python3 -m http.server 8099 >/dev/null 2>&1 &)
-          for p in quic http2; do
-            "$CF" tunnel --no-autoupdate --protocol $p --url http://127.0.0.1:8099 > $p.log 2>&1 &
+          for n in $(seq 1 14); do
+            "$CF" tunnel --no-autoupdate --url http://127.0.0.1:8099 > t.log 2>&1 & P=$!
+            sleep 15; u=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' t.log | head -1)
+            for i in $(seq 1 9); do c=$(curl -s -o /dev/null -m 6 -w '%{http_code}' "$u/" || true); [ "$c" = 200 ] && { echo "TUNNELWORKS try $n $(date -u)"; exit 0; }; sleep 5; done
+            echo "try $n $(date -u): $u did not answer"; kill $P; sleep 40
           done
-          sleep 25
-          for p in quic http2; do u=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' $p.log | head -1); echo "== $p $u"; h=${u#https://}
-            for i in 1 2 3 4 5; do echo "try $i code=$(curl -s -o /dev/null -m 8 -w '%{http_code} %{errormsg}' $u/)"; sleep 5; done
-            echo "dns default: $(dig +short $h | tr '\n' ' ') | 1.1.1.1: $(dig +short @1.1.1.1 $h | tr '\n' ' ')"; grep -E "ERR|WRN|Registered" $p.log | tail -5; done
+          exit 1

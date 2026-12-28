@@ -5,6 +5,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.blaineam.haven.core.Entitlement
@@ -33,25 +34,25 @@ class PlusSheetInstrumentedTest {
 
     @Test fun the_sheet_carries_the_optional_note_and_both_ways_to_buy() {
         rule.setContent { PlusSheet(onDismiss = {}) }
-        rule.onNodeWithTag("plus:note").assertIsDisplayed()
+        rule.onNodeWithTag("plus:note").performScrollTo().assertIsDisplayed()
         val note = res.getString(R.string.plus_support_note)
         assertTrue("the note says Plus is optional", note.contains("optional"))
-        rule.onNodeWithText(note).assertIsDisplayed()
+        rule.onNodeWithText(note).performScrollTo().assertIsDisplayed()
         for (tag in listOf("plus:buy-yearly", "plus:buy-once", "plus:code")) rule.onNodeWithTag(tag).assertExists()
     }
 
     @Test fun done_dismisses_the_sheet() {
         var dismissed = 0
         rule.setContent { PlusSheet(onDismiss = { dismissed++ }) }
-        rule.onNodeWithText(res.getString(R.string.common_done)).performClick()
+        rule.onNodeWithText(res.getString(R.string.common_done)).performScrollTo().performClick()
         assertEquals(1, dismissed)
     }
 
     @Test fun an_entitled_state_shows_the_active_or_included_status_and_keeps_the_note() {
         Entitlement.setLicensed(true)
         rule.setContent { PlusSheet(onDismiss = {}) }
-        rule.onNodeWithText(res.getString(R.string.plus_status_active)).assertIsDisplayed()
-        rule.onNodeWithTag("plus:note").assertIsDisplayed()
+        rule.onNodeWithText(res.getString(R.string.plus_status_active)).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("plus:note").performScrollTo().assertIsDisplayed()
         for (tag in listOf("plus:buy-yearly", "plus:buy-once", "plus:code")) rule.onNodeWithTag(tag).assertDoesNotExist()   // nothing left to buy
     }
 }

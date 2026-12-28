@@ -28,6 +28,26 @@ fn say(e: &Arc<Engine>, body: &str) {
     assert!(e.persist());
 }
 
+/// Quit, as far as a test can: nothing this engine still has under way reaches the disk any more.
+fn quit(e: Arc<Engine>) {
+    e.close_for_test();
+}
+
+/// Start, say one thing, quit.
+fn say_once(paths: &Paths, seed: u8, body: &str) {
+    let e = open(paths, seed);
+    say(&e, body);
+    quit(e);
+}
+
+/// What a fresh start finds.
+fn found(paths: &Paths, seed: u8) -> Vec<String> {
+    let e = open(paths, seed);
+    let b = bodies(&e);
+    quit(e);
+    b
+}
+
 fn bodies(e: &Arc<Engine>) -> Vec<String> {
     let mut b: Vec<String> = e.feed(DEFAULT_CIRCLE).into_iter().map(|i| i.body).collect();
     b.sort();
@@ -52,29 +72,30 @@ fn kept_aside(paths: &Paths) -> Vec<Vec<u8>> {
 #[tokio::test]
 async fn a_damaged_history_file_is_kept_and_the_spare_steps_in() {
     let paths = sealed();
-    say(&open(&paths, 171), "before");
+    say_once(&paths, 171, "before");
     replace(&paths.state_file(), b"HSS2 not a state at all, long enough to look like one maybe");
     let e = open(&paths, 171);
     assert_eq!(bodies(&e), ["before"]);
     assert_eq!(kept_aside(&paths).len(), 1, "the damaged file is still there");
     say(&e, "after");
-    assert_eq!(bodies(&open(&paths, 171)), ["after", "before"], "and saving goes on");
+    quit(e);
+    assert_eq!(found(&paths, 171), ["after", "before"], "and saving goes on");
 }
 
 #[tokio::test]
 async fn an_older_version_saving_an_empty_history_over_it_loses_nothing() {
     let paths = sealed();
-    say(&open(&paths, 172), "before");
+    say_once(&paths, 172, "before");
     // What a version from before the state was sealed does: can't read it, starts empty, saves that.
     let (empty, _) = crate::covtest_util::engine(172);
     replace(&paths.state_file(), &empty.social.export_state());
-    assert_eq!(bodies(&open(&paths, 172)), ["before"]);
+    assert_eq!(found(&paths, 172), ["before"]);
 }
 
 #[tokio::test]
 async fn with_no_copy_left_it_starts_over_reads_everything_again_and_can_save() {
     let paths = sealed();
-    say(&open(&paths, 173), "before");
+    say_once(&paths, 173, "before");
     std::fs::write(paths.root.join("mailbox-seen.txt"), "haven/mailbox/default/abc\n").unwrap();
     std::fs::write(paths.root.join("relay-history.journal"), "x").unwrap();
     replace(&paths.state_file(), b"damaged");
@@ -87,7 +108,8 @@ async fn with_no_copy_left_it_starts_over_reads_everything_again_and_can_save() 
     assert!(!paths.root.join("relay-history.journal").exists());
     // It used to refuse every save here, at every launch, without a word.
     say(&e, "after");
-    assert_eq!(bodies(&open(&paths, 173)), ["after"]);
+    quit(e);
+    assert_eq!(found(&paths, 173), ["after"]);
 }
 
 #[tokio::test]
@@ -97,35 +119,35 @@ async fn an_older_copy_put_back_is_merged_and_never_replaces_the_newer_one() {
     say(&e, "one");
     let old = std::fs::read(paths.state_file()).unwrap();
     say(&e, "two");
-    drop(e);
+    quit(e);
     replace(&paths.state_file(), &old);
-    assert_eq!(bodies(&open(&paths, 174)), ["one", "two"], "the spare has both");
+    assert_eq!(found(&paths, 174), ["one", "two"], "the spare has both");
     // The same with no spare: what the older copy holds is still kept.
     let paths = sealed();
     let e = open(&paths, 175);
     say(&e, "one");
     let old = std::fs::read(paths.state_file()).unwrap();
     say(&e, "two");
-    drop(e);
+    quit(e);
     replace(&paths.state_file(), &old);
     std::fs::remove_file(paths.state_spare_file()).unwrap();
     let e = open(&paths, 175);
     assert_eq!(bodies(&e), ["one"]);
     say(&e, "three");
-    assert_eq!(bodies(&open(&paths, 175)), ["one", "three"]);
+    assert_eq!(found(&paths, 175), ["one", "three"]);
 }
 
 #[tokio::test]
 async fn a_history_that_cannot_be_read_right_now_stops_the_start_and_is_not_touched() {
     let paths = sealed();
-    say(&open(&paths, 176), "before");
+    say_once(&paths, 176, "before");
     let on_disk = std::fs::read(paths.state_file()).unwrap();
     at_rest::set_mode_for(&paths.base, Mode::Locked);
     assert!(Engine::new(paths.clone(), [176u8; 32]).is_err(), "an engine started on nothing would save nothing over it");
     assert_eq!(std::fs::read(paths.state_file()).unwrap(), on_disk);
     assert!(kept_aside(&paths).is_empty());
     at_rest::set_mode_for(&paths.base, Mode::Sealed(KEY));
-    assert_eq!(bodies(&open(&paths, 176)), ["before"]);
+    assert_eq!(found(&paths, 176), ["before"]);
     // Something else is in the file's way (a folder reads as an error, not as "no file").
     let paths = sealed();
     std::fs::create_dir(paths.state_file()).unwrap();
@@ -152,8 +174,8 @@ async fn saves_at_the_same_moment_leave_one_whole_and_newest_file() {
     }
     let all = bodies(&e);
     assert_eq!(all.len(), 30);
-    drop(e);
-    assert_eq!(bodies(&open(&paths, 177)), all);
+    quit(e);
+    assert_eq!(found(&paths, 177), all);
     assert!(kept_aside(&paths).is_empty());
     assert!(!std::fs::read_dir(&paths.root).unwrap().flatten().any(|f| f.file_name().to_string_lossy().contains("tmp-write")));
 }
@@ -250,7 +272,7 @@ async fn a_friends_posts_survive_the_whole_story_of_december_25() {
     assert_eq!(before.len(), 2);
     let people = |e: &Arc<Engine>| e.social.circles().into_iter().map(|c| (c.id, c.member_count)).collect::<Vec<_>>();
     let known = people(&a);
-    drop(a);
+    quit(a);
     let (empty, _) = crate::covtest_util::engine(181);
     replace(&paths.state_file(), &empty.social.export_state());
     let a = open(&paths, 181);
@@ -306,7 +328,7 @@ async fn a_history_that_suddenly_shrinks_can_be_brought_back() {
     assert_eq!(week_copy::list(&paths).len(), 1, "a normal save adds none");
 
     // It outlives a restart, and nothing comes back by itself.
-    drop(e);
+    quit(e);
     let e = open(&paths, 191);
     assert!(!e.social.circles().iter().any(|c| c.id == cid));
     std::thread::sleep(std::time::Duration::from_millis(5)); // later than the removal
@@ -315,7 +337,7 @@ async fn a_history_that_suddenly_shrinks_can_be_brought_back() {
     assert_eq!(bodies(&e), ["in my own circle", "written since"]);
     assert!(!e.prefs.lock().is_circle_deleted(&cid), "or the next sync would take it away again");
     assert_eq!(e.history_copy_kept_at(), None);
-    drop(e);
+    quit(e);
     assert_eq!(open(&paths, 191).feed(&cid).len(), before, "and it is saved");
     drop(friend);
 }
@@ -386,11 +408,11 @@ async fn a_missing_history_takes_the_copy_by_itself() {
     let paths = sealed();
     let e = open(&paths, 198);
     many(&e, DEFAULT_CIRCLE);
-    drop(e);
+    quit(e);
     let (empty, _) = crate::covtest_util::engine(198);
     store::write_state(&paths, &empty.social.export_state()).unwrap();
     assert_eq!(week_copy::list(&paths).len(), 1);
     replace(&paths.state_file(), b"damaged");
     replace(&paths.state_spare_file(), b"damaged too");
-    assert_eq!(bodies(&open(&paths, 198)).len(), 40);
+    assert_eq!(found(&paths, 198).len(), 40);
 }

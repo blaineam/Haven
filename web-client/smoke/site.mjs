@@ -76,7 +76,11 @@ try {
       await until("the tunnel's hostname to resolve and answer", async () => {
         try { return (await fetch(`${relay}/_haven`)).ok; } catch { return false; }
       }, waits[attempt - 1]);
-      console.log(`    (the tunnel answered after ${Math.round((Date.now() - since) / 1000)} s)`);
+      const waited = Date.now() - since;
+      console.log(`    (the tunnel answered after ${Math.round(waited / 1000)} s)`);
+      // The primary kept asking its own address meanwhile and backs off up to two minutes after each
+      // miss: let the last pause run out, or its first upload finds its relay still set aside.
+      if (waited > 15000) await new Promise((r) => setTimeout(r, 125000));
       break;
     } catch (err) {
       if (attempt >= waits.length) throw err;

@@ -163,6 +163,8 @@ final class FeedStorePushWakeTests: XCTestCase {
         let post = try XCTUnwrap(store.items.first { $0.body == body })
         func comments() -> [FeedCommentFfi] { store.items.first { $0.id == post.id }?.comments ?? [] }
 
+        // The upload queue is shared by the whole suite: count against what earlier tests left in it.
+        let waitingBefore = BackgroundUploader.shared.progress.mediaPending("default")
         wire.unreachable = true
         let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 40, pixelsHigh: 40, bitsPerSample: 8, samplesPerPixel: 4,
                                    hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
@@ -176,12 +178,12 @@ final class FeedStorePushWakeTests: XCTestCase {
         let mine = try XCTUnwrap(comments().first { $0.media.contains(ref) })
         await Harness.until(store, "its alert waits for the upload") { HeldAlertStore.shared.items.contains { $0.eventId == mine.id } }
         XCTAssertTrue(MediaBackupQueue.shared.hasPending(ref))
-        XCTAssertGreaterThan(BackgroundUploader.shared.progress.mediaPending("default"), 0)
+        XCTAssertGreaterThan(BackgroundUploader.shared.progress.mediaPending("default"), waitingBefore)
 
         store.unsend(mine.id)
         await Harness.until(store, "the comment is gone") { !comments().contains { $0.id == mine.id } }
         await Harness.until(store, "its picture stops uploading") { !MediaBackupQueue.shared.hasPending(ref) }
-        XCTAssertEqual(BackgroundUploader.shared.progress.mediaPending("default"), 0)
+        XCTAssertEqual(BackgroundUploader.shared.progress.mediaPending("default"), waitingBefore, "the taken-back picture is no longer counted")
         XCTAssertFalse(HeldAlertStore.shared.items.contains { $0.eventId == mine.id }, "nobody is told about it any more")
         try await Task.sleep(nanoseconds: 300_000_000)
         XCTAssertTrue(HeldAlertStore.shared.items.isEmpty, "the unsend itself announces nothing")

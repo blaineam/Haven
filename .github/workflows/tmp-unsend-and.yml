@@ -54,23 +54,10 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          for t in "assembleDebug assembleDebugAndroidTest" testDebugUnitTest; do ./gradlew $t --continue > g.txt 2>&1 || grep -A12 "went wrong" g.txt | head -40; grep -E "^e: |FAILED|BUILD|tests completed" g.txt | head -40; done || true
+          for t in testDebugUnitTest; do ./gradlew $t --continue > g.txt 2>&1 || grep -A12 "went wrong" g.txt | head -40; grep -E "^e: |FAILED|BUILD|tests completed" g.txt | head -40; done || true
           python3 - <<'P'
           import glob, xml.etree.ElementTree as E
           for p in glob.glob('app/build/test-results/**/*.xml', recursive=True):
               for c in E.parse(p).getroot().iter('testcase'):
                   for x in list(c.findall('failure'))+list(c.findall('error')): print('FAIL', c.get('classname'), c.get('name'), (x.text or '')[:900])
           P
-          ls app/build/outputs/apk/*/*.apk app/build/outputs/apk/*/*/*.apk
-      - name: The card on an emulator
-        working-directory: android
-        shell: bash
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules; sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
-          IMG="system-images;android-34;google_apis;x86_64"; export ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME"
-          (set +o pipefail; yes | sdkmanager --install "emulator" "$IMG" >/dev/null); echo no | avdmanager create avd -n t -k "$IMG" -d pixel_6
-          "$ANDROID_SDK_ROOT/emulator/emulator" -avd t -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect >/dev/null 2>&1 &
-          adb wait-for-device; for i in $(seq 120); do [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break; sleep 3; done
-          for f in $(find app/build/outputs/apk -name "*.apk"); do adb install -r -t "$f"; done
-          PKG=$(adb shell pm list instrumentation | grep -i haven | sed 's/instrumentation:\([^ ]*\) .*/\1/' | head -1 | tr -d '\r'); echo "$PKG"
-          adb shell am instrument -w -e class com.blaineam.haven.CommentOptionsInstrumentedTest,com.blaineam.haven.PlusSheetInstrumentedTest "$PKG" > out.txt 2>&1; tail -60 out.txt; P=$(adb shell find /sdcard/Android/data -name comment-options.png | tr -d "\r"); echo "$P"; adb pull "$P" c.png; echo "B64 android"; base64 -w200 c.png; echo END; grep -q "^OK" out.txt

@@ -1,30 +1,50 @@
-//! Haven Plus offline license (direct / Linux / Flatpak builds, which have no store).
+//! Haven Plus licence (Windows, Linux and every other desktop build).
 //!
-//! A license is `HVN1.<base64url JSON claims>.<base64url Ed25519 signature>`. The signature covers the
-//! ASCII text `HVN1.<claims>` exactly as written. The app embeds only PUBLIC keys, so it verifies with no
-//! network and no account. Modelled on Enter Space Light's `ESL1` licenses (internal/license/license.go).
+//! The Licensing service signs a licence `HVL1.<base64url JSON claims>.<base64url Ed25519 signature>` after a purchase or a
+//! redeemed code. The signature covers the ASCII text `HVL1.<claims>` exactly as written. The app embeds only the PUBLIC keys
+//! pinned in docs/licensing-endpoints.json, so checking a licence needs no network and no account. Same format and rules as
+//! the direct Android build (android/app/src/direct/.../HavenLicence.kt).
 //!
 //! HARD RULE (docs/PAID-TIER.md): the result of this module is read by the composer / picker /
 //! theme-chooser UI only. It never reaches a wire frame, relay request, push call, signed profile,
 //! backup or sync. Nothing in this module (or `plus.rs`) is imported from core/ or any wire code.
-//!
-//! OWNER ACTION REQUIRED BEFORE SHIPPING: `PUBLIC_KEYS_B64` below holds a PLACEHOLDER. Until the real
-//! base64url Ed25519 public key(s) replace it, `trusted_keys()` is empty and EVERY license is refused
-//! (fails closed: nobody gets Plus from a forged key). `public_key_is_placeholder()` reports this.
 
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use base64::{alphabet, Engine};
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 
-/// The product a token must name; a token for another app is refused.
-pub const PRODUCT: &str = "haven-plus";
-const PREFIX: &str = "HVN1";
+const PREFIX: &str = "HVL1";
+/// The app a licence must name (`p`); one for another app is refused.
+pub const APP: &str = "haven-desktop";
+const FEATURE: &str = "plus";
+/// How long an expired yearly licence keeps working, so a missed background refresh never locks anyone out.
+pub const GRACE_SECS: i64 = 7 * 24 * 3600;
 
-/// Trusted verification keys, base64url (no padding), 32 bytes each. More than one allows rotation.
-/// PLACEHOLDER: replace with the real public key(s) from the issuer (see docs; `plus_mint` example).
-pub const PUBLIC_KEYS_B64: &[&str] = &["REPLACE_ME_WITH_THE_REAL_HAVEN_PLUS_ED25519_PUBLIC_KEY"];
+const ENDPOINTS: &str = include_str!("../../../docs/licensing-endpoints.json");
 
+/// Where the Licensing service is and which keys sign its licences.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Endpoint {
+    pub base_url: String,
+    pub keys: Vec<String>,
+}
+
+fn parse_endpoint(raw: &str, over: Option<&str>) -> Option<Endpoint> {
+    let j: serde_json::Value = serde_json::from_str(raw).ok()?;
+    let envs = j.get("environments")?;
+    let env = over.and_then(|o| envs.get(o)).or_else(|| envs.get(j.get("active")?.as_str()?))?;
+    Some(Endpoint {
+        base_url: env.get("baseUrl")?.as_str()?.trim_end_matches('/').to_string(),
+        keys: env.get("publicKeys")?.as_array()?.iter().filter_map(|k| k.as_str().map(str::to_string)).collect(),
+    })
+}
+
+/// The active environment. `LICENSING_ENV=test` is honoured by debug builds only.
+pub fn endpoint() -> Endpoint {
+    let over = if cfg!(debug_assertions) { std::env::var("LICENSING_ENV").ok() } else { None };
+    parse_endpoint(ENDPOINTS, over.as_deref()).unwrap_or(Endpoint { base_url: String::new(), keys: Vec::new() })
+}
 
 /// Strict base64url: no padding, no trailing bits, no whitespace; the canonical form only.
 const STRICT_B64: GeneralPurpose = GeneralPurpose::new(
@@ -35,41 +55,27 @@ const STRICT_B64: GeneralPurpose = GeneralPurpose::new(
         .with_decode_allow_trailing_bits(false),
 );
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Kind {
-    Lifetime,
-    Yearly,
-    Gift,
-}
-
-impl Kind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Kind::Lifetime => "lifetime",
-            Kind::Yearly => "yearly",
-            Kind::Gift => "gift",
-        }
-    }
-}
-
-/// The signed payload.
+/// The signed payload (Licensing/docs/LICENCE-FORMAT.md).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Claims {
     pub v: u32,
-    /// Order or gift id (for revocation / support).
     pub id: String,
+    /// The app this licence is for.
     #[serde(rename = "p")]
     pub product: String,
-    pub kind: Kind,
+    #[serde(default, rename = "f")]
+    pub features: Vec<String>,
+    #[serde(default, rename = "a")]
+    pub account: String,
     /// Issued, unix seconds.
+    #[serde(default)]
     pub iat: i64,
-    /// Expiry, unix seconds; absent = never (lifetime, gift). Subscription-style keys carry one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub exp: Option<i64>,
+    /// Expiry, unix seconds; 0 = never (bought once).
+    #[serde(default)]
+    pub exp: i64,
     /// Masked holder shown in the app, e.g. `j***@example.com`.
-    #[serde(default, rename = "h", skip_serializing_if = "Option::is_none")]
-    pub holder: Option<String>,
+    #[serde(default, rename = "h")]
+    pub holder: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -96,14 +102,9 @@ impl LicenseError {
     }
 }
 
-/// The compiled-in keys that parse (the placeholder does not, so this is empty until replaced).
+/// The pinned keys that parse. None would mean no licence verifies (fails closed); a test pins that there is one.
 pub fn trusted_keys() -> Vec<VerifyingKey> {
-    PUBLIC_KEYS_B64.iter().filter_map(|s| parse_public_key(s)).collect()
-}
-
-/// True while no compiled-in key parses (the placeholder is still in place): licenses cannot verify.
-pub fn public_key_is_placeholder() -> bool {
-    trusted_keys().is_empty()
+    endpoint().keys.iter().filter_map(|s| parse_public_key(s)).collect()
 }
 
 pub fn parse_public_key(s: &str) -> Option<VerifyingKey> {
@@ -116,10 +117,10 @@ pub fn encode_public_key(k: &VerifyingKey) -> String {
     STRICT_B64.encode(k.to_bytes())
 }
 
-/// Mint a token. Used by the issuer tooling (`examples/plus_mint.rs`) and tests, never by the app.
+/// Mint a token. Used by `examples/plus_mint.rs` and tests, never by the app: only the service holds the real seed.
 pub fn sign(sk: &SigningKey, mut c: Claims) -> Result<String, &'static str> {
-    if c.id.is_empty() {
-        return Err("id is required");
+    if c.id.is_empty() || c.account.is_empty() {
+        return Err("id and account are required");
     }
     c.v = 1;
     let body = serde_json::to_vec(&c).map_err(|_| "claims do not serialize")?;
@@ -128,12 +129,12 @@ pub fn sign(sk: &SigningKey, mut c: Claims) -> Result<String, &'static str> {
     Ok(format!("{payload}.{}", STRICT_B64.encode(sig.to_bytes())))
 }
 
-/// Verify against the compiled-in keys.
+/// Verify against the pinned keys.
 pub fn verify(token: &str, now_unix: i64) -> Result<Claims, LicenseError> {
     verify_with(token, &trusted_keys(), now_unix)
 }
 
-/// Verify against an explicit key set: signature, then product, then expiry. Offline.
+/// Verify against an explicit key set: signature, then app and feature, then expiry with its grace. Offline.
 pub fn verify_with(token: &str, keys: &[VerifyingKey], now_unix: i64) -> Result<Claims, LicenseError> {
     let parts: Vec<&str> = token.trim().split('.').collect();
     if parts.len() != 3 || parts[0] != PREFIX {
@@ -148,143 +149,129 @@ pub fn verify_with(token: &str, keys: &[VerifyingKey], now_unix: i64) -> Result<
     }
     let raw = STRICT_B64.decode(parts[1]).map_err(|_| LicenseError::Malformed)?;
     let c: Claims = serde_json::from_slice(&raw).map_err(|_| LicenseError::Malformed)?;
-    if c.v != 1 || c.id.is_empty() {
+    if c.v != 1 || c.id.is_empty() || c.account.is_empty() {
         return Err(LicenseError::Malformed);
     }
-    if c.product != PRODUCT {
+    if c.product != APP || !c.features.iter().any(|f| f == FEATURE) {
         return Err(LicenseError::Product);
     }
-    if let Some(exp) = c.exp {
-        if now_unix >= exp {
-            return Err(LicenseError::Expired);
-        }
+    if c.exp != 0 && now_unix >= c.exp.saturating_add(GRACE_SECS) {
+        return Err(LicenseError::Expired);
     }
     Ok(c)
 }
 
-/// Mask a holder string for display: `jane@example.com` -> `j***@example.com`, `Jane` -> `J***`.
-pub fn mask_holder(h: &str) -> String {
-    let h = h.trim();
-    let mut it = h.chars();
-    let Some(first) = it.next() else { return String::new() };
-    match h.find('@') {
-        Some(at) if at > 0 => format!("{first}***{}", &h[at..]),
-        _ => format!("{first}***"),
-    }
-}
-
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     // DEV KEYS, TESTS ONLY. Fixed seeds so the vectors are reproducible; these are not the real keys.
-    fn dev_key() -> SigningKey {
+    pub(crate) fn dev_key() -> SigningKey {
         SigningKey::from_bytes(&[7u8; 32])
     }
     fn other_key() -> SigningKey {
         SigningKey::from_bytes(&[9u8; 32])
     }
-    fn claims() -> Claims {
-        Claims { v: 1, id: "ord-1".into(), product: PRODUCT.into(), kind: Kind::Lifetime, iat: 1_000, exp: None, holder: Some("j***@example.com".into()) }
+    pub(crate) fn claims() -> Claims {
+        Claims { v: 1, id: "lic-1".into(), product: APP.into(), features: vec!["plus".into()], account: "acct-1".into(), iat: 1_000, exp: 0, holder: "j***@example.com".into() }
     }
     fn keys() -> Vec<VerifyingKey> {
         vec![dev_key().verifying_key()]
     }
 
     #[test]
-    fn valid_lifetime_verifies() {
+    fn a_licence_bought_once_never_expires() {
         let t = sign(&dev_key(), claims()).unwrap();
-        assert!(t.starts_with("HVN1."));
-        let c = verify_with(&t, &keys(), 2_000).unwrap();
-        assert_eq!(c.kind, Kind::Lifetime);
-        assert_eq!(c.id, "ord-1");
-        assert_eq!(c.exp, None);
+        assert!(t.starts_with("HVL1."));
+        let c = verify_with(&t, &keys(), i64::MAX).unwrap();
+        assert_eq!((c.id.as_str(), c.exp), ("lic-1", 0));
         // Surrounding whitespace from a paste is fine.
         assert!(verify_with(&format!("  {t}\n"), &keys(), 2_000).is_ok());
     }
 
+    /// The claims exactly as the service writes them (Licensing/src/licence.ts), so a change of format shows here.
     #[test]
-    fn every_kind_roundtrips() {
-        for k in [Kind::Lifetime, Kind::Yearly, Kind::Gift] {
-            let t = sign(&dev_key(), Claims { kind: k, ..claims() }).unwrap();
-            assert_eq!(verify_with(&t, &keys(), 2_000).unwrap().kind, k);
-        }
+    fn the_services_own_json_verifies() {
+        let body = STRICT_B64.encode(r#"{"v":1,"id":"x1","p":"haven-desktop","f":["plus"],"a":"acc","iat":1,"exp":0,"h":""}"#);
+        let msg = format!("HVL1.{body}");
+        let t = format!("{msg}.{}", STRICT_B64.encode(dev_key().sign(msg.as_bytes()).to_bytes()));
+        assert_eq!(verify_with(&t, &keys(), 5).unwrap().id, "x1");
     }
 
     #[test]
     fn tampered_claims_or_signature_are_refused() {
         let t = sign(&dev_key(), claims()).unwrap();
         let p: Vec<&str> = t.split('.').collect();
-        let forged = Claims { kind: Kind::Gift, id: "ord-2".into(), ..claims() };
+        let forged = Claims { id: "lic-2".into(), ..claims() };
         let body = STRICT_B64.encode(serde_json::to_vec(&forged).unwrap());
-        assert_eq!(verify_with(&format!("HVN1.{body}.{}", p[2]), &keys(), 2_000), Err(LicenseError::Signature));
+        assert_eq!(verify_with(&format!("HVL1.{body}.{}", p[2]), &keys(), 2_000), Err(LicenseError::Signature));
         let mut sig = STRICT_B64.decode(p[2]).unwrap();
         sig[0] ^= 1;
-        assert_eq!(verify_with(&format!("HVN1.{}.{}", p[1], STRICT_B64.encode(sig)), &keys(), 2_000), Err(LicenseError::Signature));
+        assert_eq!(verify_with(&format!("HVL1.{}.{}", p[1], STRICT_B64.encode(sig)), &keys(), 2_000), Err(LicenseError::Signature));
     }
 
     #[test]
-    fn wrong_product_is_refused() {
-        let t = sign(&dev_key(), Claims { product: "enter-space-windows".into(), ..claims() }).unwrap();
-        assert_eq!(verify_with(&t, &keys(), 2_000), Err(LicenseError::Product));
+    fn a_licence_for_another_app_or_without_plus_is_refused() {
+        for c in [Claims { product: "haven-android".into(), ..claims() }, Claims { features: vec!["pro".into()], ..claims() }, Claims { features: vec![], ..claims() }] {
+            assert_eq!(verify_with(&sign(&dev_key(), c).unwrap(), &keys(), 2_000), Err(LicenseError::Product));
+        }
     }
 
     #[test]
-    fn expiry_is_enforced_and_optional() {
-        let t = sign(&dev_key(), Claims { kind: Kind::Yearly, exp: Some(5_000), ..claims() }).unwrap();
+    fn a_yearly_licence_works_until_expiry_plus_the_grace() {
+        let t = sign(&dev_key(), Claims { exp: 5_000, ..claims() }).unwrap();
         assert!(verify_with(&t, &keys(), 4_999).is_ok());
-        assert_eq!(verify_with(&t, &keys(), 5_000), Err(LicenseError::Expired));
-        assert_eq!(verify_with(&t, &keys(), 9_999), Err(LicenseError::Expired));
+        assert!(verify_with(&t, &keys(), 5_000 + GRACE_SECS - 1).is_ok(), "a missed refresh does not lock anyone out");
+        assert_eq!(verify_with(&t, &keys(), 5_000 + GRACE_SECS), Err(LicenseError::Expired));
     }
 
     #[test]
     fn non_canonical_encodings_are_refused() {
         let t = sign(&dev_key(), claims()).unwrap();
         let p: Vec<&str> = t.split('.').collect();
-        // Wrong prefix, wrong part count, padded signature, standard-alphabet characters, garbage.
-        assert_eq!(verify_with(&format!("HVN2.{}.{}", p[1], p[2]), &keys(), 0), Err(LicenseError::Malformed));
+        // Wrong prefix (also the never-issued HVN1), wrong part count, padded signature, standard-alphabet characters, garbage.
+        assert_eq!(verify_with(&format!("HVN1.{}.{}", p[1], p[2]), &keys(), 0), Err(LicenseError::Malformed));
         assert_eq!(verify_with(&format!("{t}.x"), &keys(), 0), Err(LicenseError::Malformed));
-        assert_eq!(verify_with(&format!("HVN1.{}", p[1]), &keys(), 0), Err(LicenseError::Malformed));
-        assert_eq!(verify_with(&format!("HVN1.{}.{}=", p[1], p[2]), &keys(), 0), Err(LicenseError::Malformed));
-        assert_eq!(verify_with(&format!("HVN1.{}.{}+", p[1], &p[2][..p[2].len() - 1]), &keys(), 0), Err(LicenseError::Malformed));
+        assert_eq!(verify_with(&format!("HVL1.{}", p[1]), &keys(), 0), Err(LicenseError::Malformed));
+        assert_eq!(verify_with(&format!("HVL1.{}.{}=", p[1], p[2]), &keys(), 0), Err(LicenseError::Malformed));
+        assert_eq!(verify_with(&format!("HVL1.{}.{}+", p[1], &p[2][..p[2].len() - 1]), &keys(), 0), Err(LicenseError::Malformed));
         assert_eq!(verify_with("", &keys(), 0), Err(LicenseError::Malformed));
         assert_eq!(verify_with("not a key", &keys(), 0), Err(LicenseError::Malformed));
         // Signature of 63 bytes.
         let short = STRICT_B64.encode(&STRICT_B64.decode(p[2]).unwrap()[..63]);
-        assert_eq!(verify_with(&format!("HVN1.{}.{short}", p[1]), &keys(), 0), Err(LicenseError::Malformed));
+        assert_eq!(verify_with(&format!("HVL1.{}.{short}", p[1]), &keys(), 0), Err(LicenseError::Malformed));
     }
 
     #[test]
     fn wrong_key_is_refused() {
         let t = sign(&other_key(), claims()).unwrap();
         assert_eq!(verify_with(&t, &keys(), 2_000), Err(LicenseError::Signature));
-        // No keys at all (the placeholder state) refuses everything.
         let ok = sign(&dev_key(), claims()).unwrap();
         assert_eq!(verify_with(&ok, &[], 2_000), Err(LicenseError::Signature));
+        assert_eq!(verify(&ok, 2_000), Err(LicenseError::Signature), "the test key is not a shipped key");
+    }
+
+    /// A build that ships must be able to verify a real licence: live service, https, and a key that parses.
+    #[test]
+    fn the_shipped_build_uses_the_live_service_and_a_real_key() {
+        let e = parse_endpoint(ENDPOINTS, None).unwrap();
+        assert_eq!(e.base_url, "https://licensed.wemiller.com");
+        assert!(!e.keys.is_empty() && e.keys.iter().all(|k| parse_public_key(k).is_some()));
+        assert_ne!(parse_endpoint(ENDPOINTS, Some("test")).unwrap(), e);
+        assert_eq!(parse_endpoint(ENDPOINTS, Some("no-such")).unwrap(), e);
+        assert!(parse_endpoint("{}", None).is_none());
     }
 
     #[test]
-    fn placeholder_key_trusts_nothing() {
-        // Flags the open owner action: while this is true, no license verifies in a shipped build.
-        assert_eq!(public_key_is_placeholder(), trusted_keys().is_empty());
-        if public_key_is_placeholder() {
-            let t = sign(&dev_key(), claims()).unwrap();
-            assert_eq!(verify(&t, 2_000), Err(LicenseError::Signature));
-        }
-    }
-
-    #[test]
-    fn public_key_roundtrip_and_mask() {
+    fn public_key_roundtrip() {
         let k = dev_key().verifying_key();
         assert_eq!(parse_public_key(&encode_public_key(&k)).unwrap().to_bytes(), k.to_bytes());
         assert!(parse_public_key("REPLACE_ME").is_none());
-        assert_eq!(mask_holder("jane@example.com"), "j***@example.com");
-        assert_eq!(mask_holder("Jane"), "J***");
-        assert_eq!(mask_holder(""), "");
     }
 
     #[test]
-    fn sign_requires_an_id() {
+    fn sign_requires_an_id_and_an_account() {
         assert!(sign(&dev_key(), Claims { id: String::new(), ..claims() }).is_err());
+        assert!(sign(&dev_key(), Claims { account: String::new(), ..claims() }).is_err());
     }
 }

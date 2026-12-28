@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="plus_code_heading">Haben Sie einen Haven-Plus-Lizenzcode?</string>
+    <string name="plus_code_heading">Hast du einen Haven-Plus-Lizenzcode?</string>
     <string name="plus_code_label">Lizenzcode</string>
     <string name="plus_code_activate">Aktivieren</string>
     <string name="plus_code_invalid">Dieser Code ist ungültig oder wurde bereits verwendet.</string>
     <string name="plus_code_not_entitled">Dieser Kauf ist nicht mehr aktiv.</string>
     <string name="plus_code_install_limit">Dieser Code hat sein Gerätelimit erreicht.</string>
-    <string name="plus_code_offline">Der Lizenzdienst ist nicht erreichbar. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.</string>
+    <string name="plus_code_offline">Der Lizenzdienst ist nicht erreichbar. Prüfe deine Verbindung und versuche es erneut.</string>
     <string name="plus_code_rejected">Die Lizenz konnte nicht überprüft werden, daher wurde nichts geändert.</string>
     <string name="plus_settings_row">Haven Plus (optional)</string>
     <string name="plus_support_note">Haven Plus ist völlig freiwillig. Haven ist eine von mehr als 24 Apps, die eine einzelne Person als Hobbyprojekt entwickelt, nicht als Vollzeitjob. Deine Unterstützung finanziert neue Funktionen und die Anpassungen, die jedes neue Gerät und jedes Software-Update erfordern. Wenn Haven dir nützt, freue ich mich darüber, und die kostenlose App bleibt in jedem Fall kostenlos.</string>

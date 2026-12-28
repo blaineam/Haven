@@ -292,7 +292,7 @@ function loadGates(entitled, HOST_WEB = false) {
   assert.ok(a > 0 && b > a, 'plus-gates block moved in app.js');
   const ctx = vm.createContext({ HOST_WEB });
   vm.runInContext(appSrc.slice(a, b) + '\n' + (entitled === null ? '' : 'plusState.entitled = ' + entitled + ';') + '\n' +
-    'globalThis.o = { PLUS_BUY_URL, PLUS_FREE_EMOJI_GROUPS, PLUS_FREE_PALETTES, PLUS_FREE_MEDIA_SEC, PLUS_PAID_MEDIA_SEC, ' +
+    'globalThis.o = { PLUS_FREE_EMOJI_GROUPS, PLUS_FREE_PALETTES, PLUS_FREE_MEDIA_SEC, PLUS_PAID_MEDIA_SEC, ' +
     'plusEntitled, emojiGroupLocked, paletteLocked, mediaCapSec, splitEmojiGroups, plusState, plusUsed, ' +
     'PLUS_FREE_MEDIA_PER_POST, PLUS_PAID_MEDIA_PER_POST, PLUS_FREE_CALL_PARTICIPANTS, PLUS_HQ_STILL_LONG_EDGE, ' +
     'mediaPerPostLimit, mediaSlotsLeft, mediaCountBlocksSend, customEmojiSendAllowed, gifSendAllowed, highQualityAllowed, sendOriginalAllowed, callSizeAllowed };', ctx);
@@ -312,7 +312,6 @@ test('plus: app.js tables match docs/paid-tier.json', () => {
   assert.deepEqual(ids, [...tierSpec.freePalettes, ...tierSpec.paidPalettes].sort());
   // The paid ceiling is today's cap, untouched.
   assert.match(appSrc, /MAX_DURATION_SEC: 900,/);
-  assert.match(g.PLUS_BUY_URL, /^https:\/\/wemiller\.com\/apps\/haven\/plus$/);
 });
 
 test('plus: free tier locks groups beyond the two free ones, paid palettes and media over 3 minutes', () => {

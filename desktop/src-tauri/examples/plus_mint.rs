@@ -1,12 +1,12 @@
-//! Issuer / dev helper for Haven Plus licenses. NOT shipped in the app.
+//! Dev helper for Haven Plus licences. NOT shipped in the app, and it cannot make one that a shipped build accepts: only the
+//! Licensing service holds the real signing seed.
 //!
 //!   cargo run --example plus_mint -- gen
-//!       prints a new Ed25519 seed (hex) and its public key (base64url). Put the PUBLIC key in
-//!       `license::PUBLIC_KEYS_B64`; keep the seed in a secret store, never in the repo.
-//!   HAVEN_PLUS_SEED=<hex> cargo run --example plus_mint -- sign <id> <lifetime|yearly|gift> [days] [holder]
+//!       prints a new Ed25519 seed (hex) and its public key (base64url), for a test environment.
+//!   HAVEN_PLUS_SEED=<hex> cargo run --example plus_mint -- sign <id> [days, 0 = never] [holder]
 //!   cargo run --example plus_mint -- verify <token> <public-key-b64url>
 use ed25519_dalek::SigningKey;
-use haven_desktop_lib::license::{encode_public_key, parse_public_key, sign, verify_with, Claims, Kind, PRODUCT};
+use haven_desktop_lib::license::{encode_public_key, parse_public_key, sign, verify_with, Claims, APP};
 
 fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
@@ -23,20 +23,14 @@ fn main() {
             println!("seed(hex, SECRET): {}", seed.iter().map(|b| format!("{b:02x}")).collect::<String>());
             println!("public key:        {}", encode_public_key(&sk.verifying_key()));
         }
-        Some("sign") if a.len() >= 3 => {
+        Some("sign") if a.len() >= 2 => {
             let hex = std::env::var("HAVEN_PLUS_SEED").expect("set HAVEN_PLUS_SEED");
             let bytes: Vec<u8> = (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).expect("hex")).collect();
             let sk = SigningKey::from_bytes(&bytes.try_into().expect("32-byte seed"));
-            let kind = match a[2].as_str() {
-                "lifetime" => Kind::Lifetime,
-                "yearly" => Kind::Yearly,
-                "gift" => Kind::Gift,
-                _ => panic!("kind must be lifetime|yearly|monthly|gift"),
-            };
             let iat = now();
-            let exp = a.get(3).and_then(|d| d.parse::<i64>().ok()).map(|d| iat + d * 86_400);
-            let holder = a.get(4).cloned();
-            let c = Claims { v: 1, id: a[1].clone(), product: PRODUCT.into(), kind, iat, exp, holder };
+            let days = a.get(2).and_then(|d| d.parse::<i64>().ok()).unwrap_or(0);
+            let exp = if days > 0 { iat + days * 86_400 } else { 0 };
+            let c = Claims { v: 1, id: a[1].clone(), product: APP.into(), features: vec!["plus".into()], account: "dev".into(), iat, exp, holder: a.get(3).cloned().unwrap_or_default() };
             println!("{}", sign(&sk, c).expect("sign"));
         }
         Some("verify") if a.len() == 3 => {
@@ -46,6 +40,6 @@ fn main() {
                 Err(e) => println!("REFUSED: {e}"),
             }
         }
-        _ => eprintln!("usage: plus_mint gen | sign <id> <kind> [days] [holder] | verify <token> <pubkey>"),
+        _ => eprintln!("usage: plus_mint gen | sign <id> [days] [holder] | verify <token> <pubkey>"),
     }
 }

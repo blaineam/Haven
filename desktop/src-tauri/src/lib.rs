@@ -645,6 +645,9 @@ pub fn run() {
             commands::music_suggestions,
             commands::music_resolve,
             plus::plus_status,
+            plus::plus_checkout,
+            plus::plus_claim,
+            plus::plus_sync,
             plus::plus_apply,
             plus::plus_clear,
         ])

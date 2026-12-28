@@ -44,6 +44,20 @@ pub(crate) fn first_looks(media: &[String]) -> Vec<Vec<String>> {
         .collect()
 }
 
+/// The item of a circle to alert about: the newest one from someone else. One that was taken back is
+/// never it, and when the newest was announced and then taken back, neither is the older one behind it.
+pub(crate) fn newest_news<'a>(feed: &'a [haven_ffi::FeedItemFfi], announced: impl Fn(&str) -> bool) -> Option<&'a haven_ffi::FeedItemFfi> {
+    let inbound = || feed.iter().filter(|i| !i.is_me);
+    let last = inbound().max_by_key(|i| i.created_at)?;
+    if !last.unsent {
+        return Some(last);
+    }
+    if announced(&last.id) {
+        return None;
+    }
+    inbound().filter(|i| !i.unsent).max_by_key(|i| i.created_at)
+}
+
 impl Engine {
     /// Is there a mailbox this circle's events are uploaded to? With none there is nothing to wait for.
     /// The same set `upload_event` writes to.
@@ -85,5 +99,31 @@ mod tests {
             .collect();
         assert_eq!(first_looks(&media), vec![vec!["img_a".to_string(), "img_t".into(), "img_p".into()], vec!["img_b".to_string()]]);
         assert!(first_looks(&[]).is_empty(), "a reaction, a comment, a text: nothing but the event");
+    }
+
+    #[test]
+    fn what_was_taken_back_is_never_the_news() {
+        let item = |id: &str, created_at: u64, unsent: bool, is_me: bool| haven_ffi::FeedItemFfi {
+            id: id.into(),
+            author_short: "aaaaaaaa".into(),
+            is_me,
+            created_at,
+            body: "x".into(),
+            media: vec![],
+            music: None,
+            edited: false,
+            unsent,
+            story: false,
+            mute_video: false,
+            comments: vec![],
+            reactions: vec![],
+            poll: None,
+        };
+        let pick = |feed: &[haven_ffi::FeedItemFfi], told: &str| newest_news(feed, |id| id == told).map(|i| i.id.clone());
+        assert_eq!(pick(&[item("a", 1, false, false), item("b", 2, false, false), item("me", 3, false, true)], "").as_deref(), Some("b"));
+        let gone = [item("a", 1, false, false), item("b", 2, true, false)];
+        assert_eq!(pick(&gone, "").as_deref(), Some("a"), "b came and went unseen: a is still news");
+        assert_eq!(pick(&gone, "b"), None, "b was announced, then taken back: a is not news now");
+        assert_eq!(pick(&gone[1..], ""), None);
     }
 }

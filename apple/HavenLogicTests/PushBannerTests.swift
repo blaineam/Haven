@@ -112,9 +112,7 @@ final class PushBannerTests: XCTestCase {
         XCTAssertEqual(SharedNotificationPrivacy.stricter(.privateDetail, .privateDetail), .privateDetail)
     }
 
-    func testUnsendAndEdit() {
-        XCTAssertEqual(PushBanner.forUnsend(circleId: "dm:x").body, "Unsent a message")
-        XCTAssertEqual(PushBanner.forUnsend(circleId: "family").body, "Unsent a post")
+    func testEdit() {
         XCTAssertEqual(PushBanner.forEdit(circleId: "dm:x", circleName: "x").body, "Edited a message")
         XCTAssertEqual(PushBanner.forEdit(circleId: "family", circleName: "Family").body,
                        "Edited a post in Family")

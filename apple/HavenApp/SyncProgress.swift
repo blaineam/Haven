@@ -28,9 +28,11 @@ struct UploadProgress: Equatable, Sendable {
     /// This pass: user items it set out to send, and how many have landed, per circle.
     var flushTotalByCircle: [String: Int] = [:]
     var flushDoneByCircle: [String: Int] = [:]
-    /// The last pass ended with user items still pending: they wait on a backoff timer (or are in the
-    /// retry pass that timer started). Cleared by a pass that lands everything.
-    var backingOff = false
+    /// Circles whose own items the last pass could not deliver: they wait on a backoff timer (or are in the
+    /// retry pass that timer started). Per circle, or one that has no relay at all (its items wait for good)
+    /// makes every other circle say "Retrying" about things nobody has tried yet.
+    var retryingCircles: Set<String> = []
+    var backingOff: Bool { !retryingCircles.isEmpty }
     /// Media blobs of posts you just authored still on their way to a relay, per circle
     /// (`MediaBackupQueue`'s fresh-post lane). The event envelope is a few KB and lands in well under
     /// a second; the photo or video it names is what actually takes time — a pill that ignored it
@@ -67,7 +69,7 @@ enum SyncBadgeState: Equatable, Sendable {
             guard pending > 0 else { return .synced }
             // Can't reach any relay at all: the queue is real, but it is going nowhere until we're back.
             if !online && !nearbyConnected { return .deviceOnly }
-            if p.backingOff { return .retrying(pending: pending) }
+            if p.retryingCircles.contains(circleId) { return .retrying(pending: pending) }
             if p.flushing, let total = p.flushTotalByCircle[circleId], total > 0 {
                 return .sending(done: min(p.flushDoneByCircle[circleId] ?? 0, total), total: total)
             }

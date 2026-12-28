@@ -11688,7 +11688,8 @@ impl Engine {
     /// re-seals of old events; none of those deserve a banner.
     fn notify_circle(self: &Arc<Self>, circle_id: &str) {
         let feed = self.social.feed(circle_id.to_string(), now_ms(), None);
-        let Some(newest) = feed.iter().filter(|i| !i.is_me).max_by_key(|i| i.created_at) else { return };
+        let announced = |id: &str| self.dyn_state.lock().notified.contains(&format!("{circle_id}:{id}"));
+        let Some(newest) = alerthold::newest_news(&feed, announced) else { return };
         if now_ms().saturating_sub(newest.created_at) > 10 * 60 * 1000 {
             return;
         }

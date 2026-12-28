@@ -2520,7 +2520,9 @@ object HavenNet : InboundListener {
     private fun notifyInbound(circleId: String) {
         if (isForeground) return
         val feed = runCatching { social.feed(circleId, nowMs(), null) }.getOrDefault(emptyList())
-        val newest = feed.filter { !it.isMe }.maxByOrNull { it.createdAt } ?: return
+        val newest = AlertHold.newest(feed.filter { !it.isMe }, { it.createdAt }, { it.unsent }) {
+            alreadyNotified(it.authorShort, "$circleId:${it.id}")
+        } ?: return
         // A DM may land long after it was sent (fresh install, offline stretch): see InboundNotifyPolicy.
         if (InboundNotifyPolicy.isStale(circleId, newest.createdAt.toLong(), nowMs().toLong())) return
         val key = "$circleId:${newest.id}"
@@ -2605,7 +2607,7 @@ object HavenNet : InboundListener {
     private fun postInbound(circleId: String, itemId: String) {
         if (isForeground) return
         val feed = runCatching { social.feed(circleId, nowMs(), null) }.getOrDefault(emptyList())
-        val newest = feed.firstOrNull { it.id == itemId && !it.isMe } ?: return
+        val newest = feed.firstOrNull { it.id == itemId && !it.isMe && !it.unsent } ?: return
         if (!markNotified(newest.authorShort, "$circleId:${newest.id}")) return
         // Kind-aware copy (parity with Apple PushBanner / desktop notify_circle). A reaction or
         // story must never say "Someone posted in your circle".
@@ -2670,7 +2672,7 @@ object HavenNet : InboundListener {
         val mark = runCatching { DmRead.watermark(circleId) }.getOrDefault(0UL)
         val name = circleName(circleId)
         return feed.asSequence()
-            .filter { !it.isMe && !it.story && it.createdAt > mark }
+            .filter { !it.isMe && !it.story && !it.unsent && it.createdAt > mark }
             .filter { it.body.isNotBlank() || it.media.isNotEmpty() }
             .sortedBy { it.createdAt }
             .toList()
@@ -4888,7 +4890,12 @@ object HavenNet : InboundListener {
 
     fun unsendPost(circleId: String, postId: String) {
         if (authorOffMain { unsendPost(circleId, postId) }) return
+        val media = shownMedia(circleId).filterKeys { it == postId }.values.flatten()   // before: taking it back empties it
         val env = runCatching { social.unsend(circleId, postId, nowMs()) }.getOrNull() ?: return
+        if (media.isNotEmpty()) {   // the pill stops counting its uploads, unless something else shows the same media
+            val still = shownMedia(circleId).values.flatten().toSet()
+            for (ref in media.toSet() - still) authoredMediaLanded(ref, circleId)
+        }
         if (HeldPostStore.take(postId) != null) syncHeldEvents()   // never announce what I took back
         afterAuthor(circleId, env)
     }
@@ -11810,6 +11817,16 @@ object HavenNet : InboundListener {
             removed
         }
         if (changed) publishUploadProgress()
+    }
+
+    /** The upload refs of everything [circleId] still shows, by post or comment id. */
+    private fun shownMedia(circleId: String): Map<String, List<String>> {
+        val feed = runCatching { social.feed(circleId, nowMs(), null) }.getOrDefault(emptyList())
+        val all = feed.filterNot { it.unsent }.map { it.id to it.media } +
+            feed.flatMap { it.comments }.filterNot { it.unsent }.map { it.id to it.media }
+        return all.associate { (id, media) ->
+            id to MediaVariants.allPreviews(media) + MediaVariants.allThumbs(media) + MediaVariants.uploadOrder(media)
+        }
     }
 
     private val badgeHistory = SyncBadgeHistory()

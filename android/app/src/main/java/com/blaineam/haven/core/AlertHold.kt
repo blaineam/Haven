@@ -44,6 +44,19 @@ internal object AlertHold {
     fun reactionMedia(emoji: String): List<String> =
         if (emoji.startsWith("gif:") && emoji.length > 4) listOf(emoji.substring(4)) else emptyList()
 
+    /**
+     * The item of a circle to alert about: the newest one from someone else. One that was taken back is never
+     * it, and when the newest was announced and then taken back, neither is the older one behind it.
+     */
+    fun <T> newest(inbound: List<T>, at: (T) -> ULong, takenBack: (T) -> Boolean, announced: (T) -> Boolean): T? {
+        val last = inbound.maxByOrNull(at) ?: return null
+        return when {
+            !takenBack(last) -> last
+            announced(last) -> null
+            else -> inbound.filterNot(takenBack).maxByOrNull(at)
+        }
+    }
+
     fun ready(looks: List<List<String>>, there: (String) -> Boolean): Boolean = looks.all { any -> any.any(there) }
 
     /** Wait for the upload ([landed]) and then a look at every picture. False when the hold ran out first. */

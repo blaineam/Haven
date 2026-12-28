@@ -8040,8 +8040,8 @@ async function settingsSheet() {
     paletteGroup(),
     foot(t("palette_foot")),
 
-    // Haven Plus (optional). Direct builds verify an offline license; see plus.rs.
-    HOST_WEB ? null : group(row(t("plus_title"), "sparkles", () => plusSheet(), { value: plusEntitled() ? t("plus_row_on") : t("plus_row_free") })),
+    // Haven Plus (optional). Direct builds verify an offline license (plus.rs); a browser only explains it.
+    group(row(t("plus_title"), "sparkles", () => plusSheet(), { value: plusEntitled() ? t("plus_row_on") : t("plus_row_free") })),
 
     // The importer reads a multi-gigabyte archive straight off disk by path; a page has no path.
     HOST_WEB ? null : group(row(t("import_from_instagram"), "square.and.arrow.down", () => instagramImportSheet())),
@@ -10490,8 +10490,9 @@ const PLUS_FREE_EMOJI_GROUPS = ["Smileys & Emotion", "People & Body"];
 const PLUS_FREE_PALETTES = ["sunset", "neutral"];
 const PLUS_FREE_MEDIA_SEC = 180;      // 3 minutes
 const PLUS_PAID_MEDIA_SEC = 900;      // 15 minutes (today's cap)
-// A browser build has no license host, so it is not gated; the desktop app starts free until the host answers.
-const plusState = { entitled: HOST_WEB, source: HOST_WEB ? "web" : "none", kind: null, expires: null, holder: null, licenseError: null, checkout: false };
+// The desktop app starts free until the host answers. A browser has no license host, so it stays free: the limits are the
+// same as everywhere else, and Plus itself is only in the apps.
+const plusState = { entitled: false, source: "none", kind: null, expires: null, holder: null, licenseError: null, checkout: false };
 function plusEntitled() { return plusState.entitled === true; }
 function emojiGroupLocked(name) { return !plusEntitled() && !PLUS_FREE_EMOJI_GROUPS.includes(name); }
 function paletteLocked(id) { return !plusEntitled() && !PLUS_FREE_PALETTES.includes(id); }
@@ -10554,7 +10555,7 @@ function plusLoadUsed() {
 }
 /** Once, after the engine is up: did this install already author custom emoji or keep GIFs? Local data only. */
 async function plusDecideUsedBefore() {
-  if (plusUsed.decided || HOST_WEB) return;
+  if (plusUsed.decided) return;
   let emoji = false, gif = false;
   try {
     const circles = await invoke("circles").catch(() => []);
@@ -10590,7 +10591,8 @@ const PLUS_KIND_KEYS = { lifetime: "plus_kind_lifetime", yearly: "plus_kind_year
 /** The optional-support note, shown on every paywall surface. */
 function plusSupportNote() { return el("div", { class: "muted small plus-support-note", style: "margin-top:10px" }, t("paywall_support_note")); }
 
-/** Settings ▸ Haven Plus: what it adds, the two ways to buy, the code box, and the always-visible note. */
+/** Settings ▸ Haven Plus: what it adds, the two ways to buy, the code box, and the always-visible note. In a browser, where
+ *  Plus can't be bought or unlocked, one sentence says so in place of the ways to buy. */
 function plusSheet() {
   const body = el("div", { class: "col", style: "gap:10px" });
   const status = el("div", { class: "set-group" });
@@ -10652,7 +10654,7 @@ function plusSheet() {
       el("li", {}, t("plus_unlock_calls", PLUS_FREE_CALL_PARTICIPANTS))),
     el("div", { class: "muted small" }, t("plus_always_free")),
     status,
-    ...(HOST_WEB ? [] : [buy, codeBox, remove]),
+    ...(HOST_WEB ? [el("div", { class: "small", id: "plus-web-note" }, t("plus_web_note"))] : [buy, codeBox, remove]),
     plusSupportNote());
   sheet(t("plus_title"), body);
 }

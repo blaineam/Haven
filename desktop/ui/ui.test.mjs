@@ -335,8 +335,15 @@ test('plus: entitled (Plus, grandfathered or license) unlocks everything and the
   assert.equal(g.splitEmojiGroups([['Flags', [1]]]).locked.length, 0);
 });
 
-test('plus: a browser build (no license host) is not gated; entitlement is only a strict true', () => {
-  assert.equal(loadGates(null, true).plusEntitled(), true);
+test('plus: a browser build holds the same free limits as every other platform; entitlement is only a strict true', () => {
+  const web = loadGates(null, true);
+  assert.equal(web.plusEntitled(), false);
+  assert.equal(web.mediaCapSec(), tierSpec.limits.freeVideoSeconds);
+  assert.equal(web.mediaPerPostLimit(), tierSpec.limits.freeMediaPerPost);
+  assert.equal(web.callSizeAllowed(tierSpec.limits.freeCallParticipants + 1), false);
+  assert.equal(web.emojiGroupLocked('Flags'), true);
+  for (const id of tierSpec.paidPalettes) assert.equal(web.paletteLocked(id), true, id);
+  for (const allowed of ['customEmojiSendAllowed', 'gifSendAllowed', 'highQualityAllowed', 'sendOriginalAllowed']) assert.equal(web[allowed](), false, allowed);
   const g = loadGates(false);
   g.plusState.entitled = 'yes';
   assert.equal(g.plusEntitled(), false);

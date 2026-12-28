@@ -92,3 +92,31 @@ test('plus sheet: hidden parts are really hidden (an author display would outran
   const css = readFileSync(new URL('../ui/styles.css', import.meta.url), 'utf8');
   for (const id of ['#plus-buy', '#plus-code', '#plus-claim', '#plus-remove']) assert.ok(css.includes(`${id}[hidden]`), id);
 });
+
+// ── in a browser (web-client/): the same free limits, and no way to buy or unlock ───────────────
+const WEB = { web: true, site: 'example.test' };
+
+test('plus in a browser: the sheet says where Plus is, offers nothing to buy, and never asks the host about a licence', async () => {
+  const { app } = await boot({ host: WEB });
+  await app.ev('plusSheet()');
+  assert.match(app.q('#plus-web-note').textContent, /can’t be bought or used in a browser/);
+  assert.match(app.q('#modal-root').textContent, /using the free Haven/);
+  for (const id of ['#plus-buy', '#plus-code', '#plus-claim', '#plus-remove']) assert.ok(!app.q(id), id);
+  assert.deepEqual(app.commands().filter((c) => c.startsWith('plus_')), []);
+});
+
+test('plus in a browser: settings lock the paid palettes, and one already chosen stays', async () => {
+  const { app } = await boot({ host: WEB, local: { 'haven-palette': 'ocean' } });
+  await app.ev('settingsSheet()');
+  await app.settle();
+  assert.equal(app.qa('.palette-row .swatch.locked').length, 6, 'the six paid palettes are locked');
+  assert.equal(app.q('.palette-row .swatch.on').dataset.palette, 'ocean', 'the one in use keeps showing');
+  assert.match(app.q('#modal-root').textContent, /Haven Plus/);
+});
+
+test('plus in a browser: someone who already sent GIFs there keeps sending them', async () => {
+  const kept = await boot({ host: WEB, local: { 'haven.web.mode': 'persist', 'haven-klipy-gifs': 'on' } });
+  assert.deepEqual(JSON.parse(await kept.app.ev('JSON.stringify([plusUsed.decided, gifSendAllowed()])')), [true, true]);
+  const fresh = await boot({ host: WEB });
+  assert.deepEqual(JSON.parse(await fresh.app.ev('JSON.stringify([plusUsed.decided, gifSendAllowed(), customEmojiSendAllowed()])')), [true, false, false]);
+});

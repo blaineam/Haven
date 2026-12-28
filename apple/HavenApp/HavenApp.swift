@@ -271,6 +271,8 @@ final class HavenAppDelegate: NSObject, NSApplicationDelegate {
                         group.cancelAll()   // cancels the waiters, not the prefetch task itself
                     }
                 }
+                // Up to 2.4.4 (741) taking something back was announced: fetch it, say nothing.
+                guard (obj["k"] as? String) != "unsend" else { return }
                 NotificationManager.shared.notify(title: title, body: body, dedupeKey: e, deepLink: deep)
             }
         } else if isCall {

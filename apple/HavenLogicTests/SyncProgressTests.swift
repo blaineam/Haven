@@ -50,7 +50,7 @@ final class SyncProgressTests: XCTestCase {
     func testBackoffShowsRetryingWithTheCount() {
         var p = UploadProgress()
         p.pendingByCircle[c] = 2
-        p.backingOff = true
+        p.retryingCircles = [c]
         XCTAssertEqual(derive(p), .retrying(pending: 2))
         // …including during the retry pass itself (no flicker to "Sending 0 of 2" per attempt)
         p.flushing = true
@@ -58,19 +58,30 @@ final class SyncProgressTests: XCTestCase {
         XCTAssertEqual(derive(p), .retrying(pending: 2))
     }
 
+    /// Another circle's items may wait for good (it has no relay): that says nothing about what was just sent here.
+    func testAnotherCirclesFailuresAreNotThisCirclesRetry() {
+        var p = UploadProgress()
+        p.pendingByCircle = [c: 1, "no relay": 3]
+        p.retryingCircles = ["no relay"]
+        XCTAssertEqual(derive(p), .queued(pending: 1))
+        p.pendingByCircle[c] = nil
+        p.mediaPendingByCircle[c] = 2
+        XCTAssertEqual(derive(p), .queued(pending: 2), "two pictures on their way, not two that failed")
+    }
+
     func testOfflineWithPendingIsDeviceOnly() {
         var p = UploadProgress()
         p.pendingByCircle[c] = 1
-        p.backingOff = true
+        p.retryingCircles = [c]
         XCTAssertEqual(derive(p, online: false), .deviceOnly)
-        p.backingOff = false
+        p.retryingCircles = []
         XCTAssertEqual(derive(p, nearby: true, online: false), .queued(pending: 1))
     }
 
     func testHostingTheRelayIsAlwaysSynced() {
         var p = UploadProgress()
         p.pendingByCircle[c] = 4
-        p.backingOff = true
+        p.retryingCircles = [c]
         XCTAssertEqual(derive(p, hosts: true), .synced)
     }
 

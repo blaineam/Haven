@@ -1135,6 +1135,7 @@ final class FeedStore: ObservableObject {
         // starting another here stacks assertions and keeps the process warm for the whole drain.
         // Foreground open: finish mid-flight uploads so the user sees them land.
         if appIsForeground, let engine { MediaBackupQueue.shared.drainPersisted(engine: engine) }
+        giveUpUnusedUploads()
         await seedDemoIfNeeded()   // HAVEN_DEMO=1 only — PII-free synthetic dataset for screenshots
         restoreReassemblies()   // pick half-finished media transfers back up instead of restarting them
         // Reclaim leaked produce/reassembly scratch every launch (an interrupted big-video export or a
@@ -2501,12 +2502,13 @@ final class FeedStore: ObservableObject {
         guard let engine else { return }
         let ts = now()
         Task { @MainActor [weak self] in
+            let media = await engine.run(readOnly: true) { Self.mediaRefs(of: id, circleId: circleId, in: $0) }
             guard let self, let a = await self.authorEvent(engine, circleId: circleId, createdAt: nil, { s in
                 try s.unsend(circleId: circleId, target: id, createdAt: ts)
             }), self.engine === engine else { return }
             SpotlightIndex.remove(postId: id)   // a message I took back must not stay searchable
-            if HeldPostStore.shared.take(id) != nil { self.syncHeldEvents() }   // never announce what I took back
-            self.broadcastEvent(circleId, a, banner: .forUnsend(circleId: circleId, postId: id)); self.postTick += 1; self.refresh()
+            self.tookBack(id, media: media, circleId: circleId)
+            self.broadcastEvent(circleId, a, silent: true); self.postTick += 1; self.refresh()
         }
     }
 
@@ -5863,7 +5865,7 @@ final class FeedStore: ObservableObject {
         let media = withPreviewMarkers(withThumbMarkers(rawMedia))
         guard let engine else { return }
         let ts = now()
-        guard let a = await authorEvent(engine, circleId: circleId, createdAt: nil, { s in
+        guard let a = await authorEvent(engine, circleId: circleId, createdAt: ts, { s in   // `ts`: its id comes back
             try s.comment(circleId: circleId, target: id, body: body, media: media, createdAt: ts)
         }), self.engine === engine else { return }
         let name = circles.first(where: { $0.id == circleId })?.name ?? "your circle"
@@ -5928,13 +5930,67 @@ final class FeedStore: ObservableObject {
         let cid = activeCircleId
         let ts = now()
         Task { @MainActor [weak self] in
+            let media = await engine.run(readOnly: true) { Self.mediaRefs(of: id, circleId: cid, in: $0) }
             guard let self, let a = await self.authorEvent(engine, circleId: cid, createdAt: nil, { s in
                 try s.unsend(circleId: cid, target: id, createdAt: ts)
             }), self.engine === engine else { return }
             SpotlightIndex.remove(postId: id)   // a message I took back must not stay searchable
-            if HeldPostStore.shared.take(id) != nil { self.syncHeldEvents() }   // never announce what I took back
-            self.broadcastEvent(cid, a, banner: .forUnsend(circleId: cid, postId: id)); self.refresh()
+            self.tookBack(id, media: media, circleId: cid)
+            self.broadcastEvent(cid, a, silent: true); self.refresh()   // retracting is no news: nobody's phone sounds
         }
+    }
+
+    /// The media refs of one post, message or comment of a circle. Read BEFORE it is taken back, which empties it.
+    nonisolated static func mediaRefs(of id: String, circleId: String, in social: HavenSocial) -> [String] {
+        for item in social.feed(circleId: circleId, nowMs: UInt64(Date().timeIntervalSince1970 * 1000), viewerRetentionSecs: nil) {
+            if item.id == id { return item.media }
+            if let c = item.comments.first(where: { $0.id == id }) { return c.media }
+        }
+        return []
+    }
+
+    /// Something of mine was taken back: whatever still waited to announce or upload it stops waiting.
+    private func tookBack(_ id: String, media: [String], circleId: String) {
+        if HeldPostStore.shared.take(id) != nil { syncHeldEvents() }
+        HeldAlertStore.shared.drop(eventId: id)
+        let refs = Set(authoredMediaRefs(media))
+        guard !refs.isEmpty else { return }
+        giveUpUnusedUploads { ref, cid in cid == circleId && refs.contains(ref) }
+    }
+
+    /// Stop the uploads of my own media that nothing in their circle shows any more. At launch this also clears
+    /// what an earlier version left waiting after an unsend.
+    func giveUpUnusedUploads(_ candidate: @escaping (_ ref: String, _ circleId: String) -> Bool = { _, _ in true }) {
+        let circleIds = MediaBackupQueue.shared.authoredCircles
+        // With posts missing, "nothing shows it" can't be known.
+        guard let engine, !circleIds.isEmpty, !MediaSweepGuard.isHeld() else { return }
+        let start = now()
+        Task { @MainActor [weak self] in
+            let used: [String: Set<String>] = await engine.run(readOnly: true) { s in
+                Dictionary(uniqueKeysWithValues: circleIds.map { ($0, Self.mediaStems(circleId: $0, in: s)) })
+            }
+            guard let self, self.engine === engine else { return }
+            MediaBackupQueue.shared.giveUpAuthored(before: start) { ref, cid in
+                guard candidate(ref, cid), let used = used[cid] else { return false }
+                return MediaStore.storedStems(for: ref).isDisjoint(with: used)
+            }
+        }
+    }
+
+    /// The stem of everything a circle still shows: posts, comments, their previews and thumbs, emoji.
+    nonisolated static func mediaStems(circleId: String, in social: HavenSocial) -> Set<String> {
+        var stems = Set<String>()
+        func add(_ media: [String]) {
+            for r in media + MediaVariants.allPreviews(in: media) + MediaVariants.allThumbs(in: media) + MediaVariants.uploadOrder(media) {
+                stems.formUnion(MediaStore.storedStems(for: r))
+            }
+        }
+        for item in social.feed(circleId: circleId, nowMs: UInt64(Date().timeIntervalSince1970 * 1000), viewerRetentionSecs: nil) where !item.unsent {
+            add(item.media)
+            for c in item.comments where !c.unsent { add(c.media) }
+        }
+        add(social.emojiMediaRefs())
+        return stems
     }
 
     // MARK: - Wire protocol  [type][payload]: 0 Hello, 1 Event, 3 MediaReq, 5 MediaChunk
@@ -6997,7 +7053,8 @@ final class FeedStore: ObservableObject {
             Task { @MainActor in await self.sendWakes(a) }
             return
         }
-        HeldAlertStore.shared.add(a)
+        // A silent wake is not kept over a relaunch: without one, friends fetch it on their next look anyway.
+        if !a.banner.isEmpty { HeldAlertStore.shared.add(a) }
         waitThenWake(a)
     }
 
@@ -7006,7 +7063,7 @@ final class FeedStore: ObservableObject {
             // Reacting and leaving the app at once is the normal case: ask iOS for the time to finish.
             await withBackgroundTime("haven.alert") {
                 let there = await AlertHold.wait { [weak self] in self?.friendsCanSee(a) ?? true }
-                guard let self, self.engine != nil, HeldAlertStore.shared.take(a.key) else { return }
+                guard let self, self.engine != nil, a.banner.isEmpty || HeldAlertStore.shared.take(a.key) else { return }
                 if !there { HavenLog.sync("alert for \(a.circleId.prefix(12)) went out before its content was confirmed on a relay") }
                 await self.sendWakes(a)
                 try? await Task.sleep(nanoseconds: 2_000_000_000)   // the requests themselves still have to leave
@@ -7027,7 +7084,12 @@ final class FeedStore: ObservableObject {
     /// Seal + SIGN the banner to each recipient; the relay forwards it blind, their NSE decrypts AND
     /// verifies it really came from us (audit H2). One signature per member, off the main actor.
     private func sendWakes(_ a: HeldAlert) async {
-        guard let engine, var banner = (try? JSONSerialization.jsonObject(with: a.banner)) as? [String: Any] else { return }
+        guard let engine else { return }
+        guard !a.banner.isEmpty else {
+            for hex in a.members { PushManager.shared.wake(hex, ciphertext: nil, event: a.env.base64EncodedString(), silent: true) }
+            return
+        }
+        guard var banner = (try? JSONSerialization.jsonObject(with: a.banner)) as? [String: Any] else { return }
         banner["ts"] = now()   // the send time: a recipient refuses a banner that is too old
         guard let json = try? JSONSerialization.data(withJSONObject: banner) else { return }
         let members = a.members
@@ -7080,17 +7142,13 @@ final class FeedStore: ObservableObject {
         // now while they're online. Strictly an optimisation — the mailbox enqueue below is unconditional
         // and remains what a sleeping/not-yet-linked device gets.
         liveDeliverToMyDevices(1, payload)
-        if notifJSON.isEmpty || silent {
-            for nodeHex in members {
-                PushManager.shared.wake(nodeHex, ciphertext: nil, event: eventB64, silent: silent)
-            }
-        } else {
-            // Nobody's phone sounds before there is something to open: the alert waits for the upload
-            // below (AlertHold). The event's own delivery and the upload do not wait for anything.
-            holdThenWake(HeldAlert(key: mailboxKey, circleId: circleId, env: env, members: members, banner: notifJSON,
-                                   // Only what this device can upload: a blob it does not hold will never land.
-                                   looks: AlertHold.firstLooks(media).filter { $0.contains { MediaStore.shared.has($0) } }))
-        }
+        // Nobody's phone sounds before there is something to open: the alert waits for the upload
+        // below (AlertHold). The event's own delivery and the upload do not wait for anything. A silent
+        // wake waits too: an event is mostly too big for a push to carry, so whoever is woken has to fetch it.
+        holdThenWake(HeldAlert(key: mailboxKey, circleId: circleId, env: env, members: members, banner: silent ? Data() : notifJSON,
+                               // Only what this device can upload: a blob it does not hold will never land.
+                               looks: AlertHold.firstLooks(media).filter { $0.contains { MediaStore.shared.has($0) } },
+                               eventId: authored.eventId))
         nearbyBroadcast(1, payload)   // sealed — only members + the user's own devices open it, so a DM syncs to your other device too
         originateRelay(dests: members, inner: frame(1, payload))   // reach members behind a relay
         // Store-and-forward mailbox upload, queued so it finishes in the background if the user
@@ -12463,10 +12521,13 @@ final class FeedStore: ObservableObject {
         ActivityStore.shared.pull(engine: engine)
     }
 
+    private static func newestToAnnounce(_ items: [FeedItemFfi]) -> FeedItemFfi? {
+        AlertHold.newest(items.filter { !$0.isMe }, at: \.createdAt, takenBack: \.unsent) { NotificationManager.shared.hasNotified($0.id) }
+    }
+
     /// Same rules as `notifyNewest` but with a pre-fetched feed (no engine lock on main).
     private func applyNotifyFromItems(_ items: [FeedItemFfi], circleId: String) {
-        let inbound = items.filter { !$0.isMe && !$0.unsent }
-        guard let newest = inbound.max(by: { $0.createdAt < $1.createdAt }) else { return }
+        guard let newest = Self.newestToAnnounce(items) else { return }
         guard now() &- newest.createdAt < 10 * 60 * 1000 else { return }
         // Mirror into the in-app activity list — the list must be complete even when the banner
         // is suppressed (foreground, deduped, unauthorized). Same event id as the engine pull.
@@ -12576,8 +12637,7 @@ final class FeedStore: ObservableObject {
 
     /// Post a local notification for the newest inbound item in a circle (no server).
     private func notifyNewest(in circleId: String) {
-        let inbound = messages(in: circleId).filter { !$0.isMe && !$0.unsent }
-        guard let newest = inbound.max(by: { $0.createdAt < $1.createdAt }) else { return }
+        guard let newest = Self.newestToAnnounce(messages(in: circleId)) else { return }
         // FRESH items only (mirrors bumpUnseen). This fires on ANY change in the circle — a
         // history backfill, an epoch-rotation re-seal, a reaction to an old post — and then
         // notifies about the newest EXISTING message, not what actually arrived. Combined with

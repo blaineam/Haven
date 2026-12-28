@@ -46,8 +46,8 @@ final class BackgroundUploader: ObservableObject {
     @Published private(set) var progress = UploadProgress()
     private var passTotal: [String: Int] = [:]
     private var passDone: [String: Int] = [:]
-    /// The last pass left items behind and a backoff timer owns the next attempt.
-    private var lastPassFailed = false
+    /// Circles with an item the last pass could not deliver; a backoff timer owns the next attempt.
+    private var lastPassFailed: Set<String> = []
 
     private func publishProgress() {
         var p = UploadProgress()
@@ -57,7 +57,7 @@ final class BackgroundUploader: ObservableObject {
         p.flushDoneByCircle = flushing ? passDone : [:]
         // Stays set through the retry pass itself: flipping to "Sending 0 of 1" for every attempt and
         // back to "Retrying" between them read as noise. A pass that lands everything clears it.
-        p.backingOff = lastPassFailed && !p.pendingByCircle.isEmpty
+        p.retryingCircles = lastPassFailed.intersection(p.pendingByCircle.keys)
         p.mediaPendingByCircle = authoredMediaPending
         if p != progress { progress = p }
     }
@@ -111,6 +111,12 @@ final class BackgroundUploader: ObservableObject {
     /// Queue an authored event for mailbox upload and kick off a flush. `maintenance` marks upkeep the
     /// user didn't author (epoch heads) so it never shows as "Syncing" in the composer.
     func enqueue(circleId: String, env: Data, maintenance: Bool = false) {
+        // The epoch head rides along with every event and stays the same for days: while no relay answers, a
+        // copy per event would fill the queue and push out what the person wrote.
+        guard !queue.contains(where: { $0.circleId == circleId && $0.env == env }) else {
+            if !flushing { Task { await flush() } }
+            return
+        }
         queue.append(Pending(circleId: circleId, env: env, maintenance: maintenance ? true : nil))
         if queue.count > maxQueued { queue.removeFirst(queue.count - maxQueued) }
         if flushing { arrivedDuringPass += 1 }
@@ -203,7 +209,7 @@ final class BackgroundUploader: ObservableObject {
 
         // Re-arm. This is what turns one-shot best-effort into "keeps trying until it's in the
         // relay": mid-pass arrivals go again immediately; failures go again on capped backoff.
-        lastPassFailed = !stillPending.isEmpty
+        lastPassFailed = Set(stillPending.filter(\.isUser).map(\.circleId))
         let hadMidPassArrivals = enqueuedWhileFlushing || !newlyAdded.isEmpty
         enqueuedWhileFlushing = false
         if hadMidPassArrivals && !queue.isEmpty {

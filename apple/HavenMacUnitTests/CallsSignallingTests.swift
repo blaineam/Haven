@@ -50,7 +50,7 @@ final class CallsSignallingTests: XCTestCase {
     private func findPeers() async throws {
         guard Self.above == nil || Self.below == nil else { return }
         var byte: UInt8 = 0x70
-        while (Self.above == nil || Self.below == nil || Self.third == nil), byte < 0xE0 {
+        while (Self.above == nil || Self.below == nil || Self.third == nil), byte < 0xFF {
             let p = Peer(byte: byte, name: "Call peer \(byte)")
             if p.hex > me, Self.above == nil { Self.above = p }
             else if p.hex < me, Self.below == nil { Self.below = p }

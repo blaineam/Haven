@@ -137,8 +137,14 @@ final class FakeWireTests: XCTestCase {
         XCTAssertFalse(ConnectionsStore.shared.pending.contains { $0.idHex == stranger.hex })
         // Addressed to me: ingested.
         wire.putRelay(SharedStore.helloMailboxKey(circleId: "default", toHex: store.myNodeHex, fromHex: stranger.hex, body: hello), hello)
-        _ = await store.pullMailbox(circleIds: ["default"])
-        await until("the request surfaces") { ConnectionsStore.shared.pending.contains { $0.idHex == stranger.hex } }
+        // A pull an earlier test left running can swallow this one, so ask again until it has been read, as the app's polling does.
+        let deadline = Date().addingTimeInterval(45)
+        repeat {
+            _ = await store.pullMailbox(circleIds: ["default"])
+            if ConnectionsStore.shared.pending.contains(where: { $0.idHex == stranger.hex }) { break }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+        } while Date() < deadline
+        XCTAssertTrue(ConnectionsStore.shared.pending.contains { $0.idHex == stranger.hex }, "the request surfaces")
         ConnectionsStore.shared.removePending(stranger.hex)
     }
 

@@ -1,0 +1,25 @@
+name: tmp-web-verify
+on:
+  push:
+    branches: [tmp/web-verify]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: 22 }
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          curl -s https://wemiller.com/apps/haven/app/ -o live.html; grep -oE 'r/[A-Za-z0-9_-]+/' live.html | sort | uniq -c
+          LIVE=$(grep -oE 'r/[A-Za-z0-9_-]+/' live.html | head -1)
+          curl -s "https://wemiller.com/apps/haven/app/${LIVE}strings.js" | grep -c plus_web_note || true
+          for t in v2.4.4 web-v2.4.4-1; do
+            rm -rf site x; mkdir site x; gh release download $t --repo "$GITHUB_REPOSITORY" -p haven-web-site.tar.gz -D x || { echo "no release $t"; continue; }
+            tar -C site -xzf x/haven-web-site.tar.gz; echo "== $t: $(ls site/r)"
+            node Scripts/verify-web-site.mjs site https://wemiller.com/apps/haven/app/ 2>&1 | tail -15 || true
+          done

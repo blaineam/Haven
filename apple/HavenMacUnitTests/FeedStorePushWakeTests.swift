@@ -151,6 +151,50 @@ final class FeedStorePushWakeTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(t), 6)
     }
 
+    /// Taking a comment back is silent, takes the comment's own waiting alert with it, and leaves nothing uploading.
+    func testAnUnsentCommentAlertsNobodyAndLeavesNothingWaiting() async throws {
+        let store = await Harness.feed()
+        let gus = Peer(byte: 0x3D, name: "Gus")
+        await gus.befriend(store)
+        store.setActiveCircle("default")
+        let body = "comment here \(UUID().uuidString.prefix(6))"
+        await gus.post(body, into: store)
+        await Harness.until(store, "the post is in the feed") { store.items.contains { $0.body == body } }
+        let post = try XCTUnwrap(store.items.first { $0.body == body })
+        func comments() -> [FeedCommentFfi] { store.items.first { $0.id == post.id }?.comments ?? [] }
+
+        wire.unreachable = true
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 40, pixelsHigh: 40, bitsPerSample: 8, samplesPerPixel: 4,
+                                   hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        var data = rep.representation(using: .jpeg, properties: [:])!
+        data.append(contentsOf: UUID().uuidString.utf8)
+        let ref = MediaStore.contentRef(.image, data)
+        defer { MediaStore.shared.delete(ref) }
+        XCTAssertTrue(MediaStore.shared.store(ref, data))
+        await store.commentMessageNow(in: "default", post.id, "", [ref])
+        await Harness.until(store, "the comment shows") { comments().contains { $0.media.contains(ref) } }
+        let mine = try XCTUnwrap(comments().first { $0.media.contains(ref) })
+        XCTAssertTrue(HeldAlertStore.shared.items.contains { $0.eventId == mine.id }, "its alert waits for the upload")
+        XCTAssertTrue(MediaBackupQueue.shared.hasPending(ref))
+        XCTAssertGreaterThan(BackgroundUploader.shared.progress.mediaPending("default"), 0)
+
+        store.unsend(mine.id)
+        await Harness.until(store, "the comment is gone") { !comments().contains { $0.id == mine.id } }
+        await Harness.until(store, "its picture stops uploading") { !MediaBackupQueue.shared.hasPending(ref) }
+        XCTAssertEqual(BackgroundUploader.shared.progress.mediaPending("default"), 0)
+        XCTAssertFalse(HeldAlertStore.shared.items.contains { $0.eventId == mine.id }, "nobody is told about it any more")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertTrue(HeldAlertStore.shared.items.isEmpty, "the unsend itself announces nothing")
+
+        wire.unreachable = false
+        SharedStore.clearAllHttpUrlBad()
+        RelayHealth.shared.resetBackoffs()
+        await BackgroundUploader.shared.flush()
+        await Harness.until(store, timeout: 30, "nothing is waiting") {
+            HeldAlertStore.shared.items.isEmpty && !BackgroundUploader.shared.hasPending(circleId: "default")
+        }
+    }
+
     func testMyReactionAlertsFriendsOnlyOnceItIsOnTheRelay() async throws {
         let store = await Harness.feed()
         let flo = Peer(byte: 0x3C, name: "Flo")

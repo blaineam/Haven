@@ -11,7 +11,7 @@ import java.security.MessageDigest
 internal object HavenKeys {
     // ---- Relay mailbox / media store keys ----------------------------------------------------
 
-    private fun sha256Hex(b: ByteArray): String =
+    internal fun sha256Hex(b: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
 
     /** Content-addressed mailbox slot for a sealed event. */

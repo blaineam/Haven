@@ -68,6 +68,11 @@ final class NotificationService: UNNotificationServiceExtension {
             best.interruptionLevel = .passive
         }
         let decoded = NotificationPayloadCodec.authenticated(parsed, sender: sender)
+        // Up to 2.4.4 (741) taking something back was announced. That can't be dropped here, but it need not sound.
+        if decoded.kind == "unsend" {
+            best.sound = nil
+            best.interruptionLevel = .passive
+        }
 
         // Push-inline sync: if the push carried the sealed event itself (`ev`), stash it for the
         // app to ingest on next launch — no mailbox round-trip. We can't open a circle event here

@@ -37,6 +37,14 @@ enum AlertHold {
         emoji.hasPrefix("gif:") && emoji.count > 4 ? [String(emoji.dropFirst(4))] : []
     }
 
+    /// The item of a circle to alert about: the newest one from someone else. One that was taken back is never
+    /// it, and when the newest was announced and then taken back, neither is the older one behind it.
+    static func newest<T>(_ inbound: [T], at: (T) -> UInt64, takenBack: (T) -> Bool, announced: (T) -> Bool) -> T? {
+        guard let last = inbound.max(by: { at($0) < at($1) }) else { return nil }
+        if !takenBack(last) { return last }
+        return announced(last) ? nil : inbound.filter { !takenBack($0) }.max(by: { at($0) < at($1) })
+    }
+
     static func ready(_ looks: [[String]], _ there: (String) -> Bool) -> Bool {
         looks.allSatisfy { $0.contains(where: there) }
     }

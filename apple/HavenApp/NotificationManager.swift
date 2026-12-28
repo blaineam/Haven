@@ -227,6 +227,12 @@ final class NotificationManager {
     /// `deepLink` (a `haven://…` URL) makes the notification OPEN something when tapped instead of
     /// just raising the app — carried in userInfo and routed through the same DeepLink parser as a
     /// pasted or shared link, so there is one route table rather than a parallel one.
+    /// Did this device already alert about it?
+    func hasNotified(_ dedupeKey: String) -> Bool {
+        loadNotifiedIfNeeded()
+        return notified.contains(dedupeKey)
+    }
+
     func notify(title: String, body: String, dedupeKey: String, persist: Bool = true, deepLink: String? = nil) {
         guard authorized else { return }
         guard !PlatformApp.isActive else { return }

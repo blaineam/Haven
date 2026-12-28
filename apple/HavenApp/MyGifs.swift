@@ -300,7 +300,9 @@ struct SaveToMyGifsButton: View {
 
     var body: some View {
         Group {
-            if animated {
+            // A menu on iPhone is built once and never runs the task below, so ask the index: whatever shows the picture has
+            // already looked.
+            if animated || AnimatedRefIndex.shared.cached(ref) == true {
                 Button {
                     Task { @MainActor in saved = await MyGifsStore.shared.save(mediaRef: ref) != nil }
                 } label: { Label(saved ? "Saved to My GIFs" : "Save to My GIFs", systemImage: "sparkles.rectangle.stack") }
@@ -469,11 +471,13 @@ struct MessageGifTile<Still: View>: View {
 
 /// A reply's image attachment: the usual 56 pt thumb, except an animated image (a GIF a person sent
 /// as their reply) shows at reading size and animates under the calm-playback rules.
-struct CommentImageTile<Still: View>: View {
+struct CommentImageTile<Still: View, More: View>: View {
     let ref: String
     let image: PlatformImage
     var circleId: String?
     @ViewBuilder var still: () -> Still
+    /// The comment's own rows: this tile's long press replaces the comment's, so it has to carry them.
+    @ViewBuilder var menu: () -> More
     @State private var animated = false
 
     var body: some View {
@@ -486,7 +490,10 @@ struct CommentImageTile<Still: View>: View {
                 still()
             }
         }
-        .contextMenu { SaveToMyGifsButton(ref: ref) }
+        .contextMenu {
+            SaveToMyGifsButton(ref: ref)
+            menu()
+        }
         .task(id: ref) { animated = await AnimatedRefIndex.shared.isAnimated(ref) }
     }
 }

@@ -5165,6 +5165,13 @@ const MyGifs = {
     });
     return this.dbp;
   },
+  /** Was a library ever made here? Asked without making one: a browser on a shared computer must not be left with a database
+   *  because Haven looked. Where the browser can't say, the answer is no; the desktop app just opens it. */
+  async exists() {
+    if (!HOST_WEB) return true;
+    if (this.dbp) return true;
+    return typeof indexedDB !== "undefined" && !!indexedDB.databases && (await indexedDB.databases()).some((d) => d.name === "haven-my-gifs");
+  },
   async all() {
     const db = await this.db();
     if (!db) return [...this.mem.values()];
@@ -10564,7 +10571,7 @@ async function plusDecideUsedBefore() {
       if (set.list.some((e) => e.is_me)) { emoji = true; break; }
     }
   } catch (_) {}
-  try { gif = (await MyGifs.list()).length > 0 || KlipyGif.enabled(); } catch (_) {}
+  try { gif = KlipyGif.enabled() || ((await MyGifs.exists()) && (await MyGifs.list()).length > 0); } catch (_) {}
   plusUsed.emoji = emoji; plusUsed.gif = gif; plusUsed.decided = true;
   personal.setItem(PLUS_USED_KEY, JSON.stringify({ emoji, gif, decided: true }));
 }

@@ -120,3 +120,16 @@ test('plus in a browser: someone who already sent GIFs there keeps sending them'
   const fresh = await boot({ host: WEB });
   assert.deepEqual(JSON.parse(await fresh.app.ev('JSON.stringify([plusUsed.decided, gifSendAllowed(), customEmojiSendAllowed()])')), [true, false, false]);
 });
+
+test('plus in a browser: looking for GIFs kept there before never makes the GIF database', async () => {
+  const { app } = await boot({ host: WEB });
+  const seen = await app.ev(`(async () => {
+    const opened = [];
+    globalThis.indexedDB = { databases: async () => [{ name: 'haven' }], open: (n) => { opened.push(n); return {}; } };
+    MyGifs.dbp = null; plusUsed.decided = false;
+    await plusDecideUsedBefore();
+    globalThis.indexedDB.databases = async () => [{ name: 'haven-my-gifs' }];
+    return JSON.stringify([opened, plusUsed.gif, await MyGifs.exists()]);
+  })()`);
+  assert.deepEqual(JSON.parse(seen), [[], false, true]);
+});

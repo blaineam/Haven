@@ -5,21 +5,19 @@ on:
 permissions:
   contents: read
 jobs:
-  check:
+  tunnel:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: { persist-credentials: false }
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with: { node-version: 22 }
-      - env: { GH_TOKEN: "${{ github.token }}" }
-        run: |
-          curl -s https://wemiller.com/apps/haven/app/ -o live.html; grep -oE 'r/[A-Za-z0-9_-]+/' live.html | sort | uniq -c
-          LIVE=$(grep -oE 'r/[A-Za-z0-9_-]+/' live.html | head -1)
-          curl -s "https://wemiller.com/apps/haven/app/${LIVE}strings.js" | grep -c plus_web_note || true
-          for t in v2.4.4 web-v2.4.4-1; do
-            rm -rf site x; mkdir site x; gh release download $t --repo "$GITHUB_REPOSITORY" -p haven-web-site.tar.gz -D x || { echo "no release $t"; continue; }
-            tar -C site -xzf x/haven-web-site.tar.gz; echo "== $t: $(ls site/r)"
-            node Scripts/verify-web-site.mjs site https://wemiller.com/apps/haven/app/ 2>&1 | tail -15 || true
+      - run: |
+          tools/fetch-cloudflared.sh --out "$RUNNER_TEMP/cf"; CF="$RUNNER_TEMP/cf/cloudflared-x86_64-unknown-linux-gnu"
+          mkdir w; echo hello > w/index.html; (cd w && python3 -m http.server 8099 >/dev/null 2>&1 &)
+          for p in quic http2; do
+            "$CF" tunnel --no-autoupdate --protocol $p --url http://127.0.0.1:8099 > $p.log 2>&1 &
           done
+          sleep 25
+          for p in quic http2; do u=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' $p.log | head -1); echo "== $p $u"; h=${u#https://}
+            for i in 1 2 3 4 5; do echo "try $i code=$(curl -s -o /dev/null -m 8 -w '%{http_code} %{errormsg}' $u/)"; sleep 5; done
+            echo "dns default: $(dig +short $h | tr '\n' ' ') | 1.1.1.1: $(dig +short @1.1.1.1 $h | tr '\n' ' ')"; grep -E "ERR|WRN|Registered" $p.log | tail -5; done

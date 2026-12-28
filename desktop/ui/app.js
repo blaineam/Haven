@@ -10486,14 +10486,12 @@ function initTheme() {
 // relay, push, profile, backup or sync). The desktop host keeps it in the local config dir
 // (src-tauri/src/plus.rs); this file only asks `plus_status`. Limits mirror docs/paid-tier.json.
 // plus-gates:begin
-// PLANNED page, not live yet: the owner must publish it (or change this constant) before release.
-const PLUS_BUY_URL = "https://wemiller.com/apps/haven/plus";
 const PLUS_FREE_EMOJI_GROUPS = ["Smileys & Emotion", "People & Body"];
 const PLUS_FREE_PALETTES = ["sunset", "neutral"];
 const PLUS_FREE_MEDIA_SEC = 180;      // 3 minutes
 const PLUS_PAID_MEDIA_SEC = 900;      // 15 minutes (today's cap)
 // A browser build has no license host, so it is not gated; the desktop app starts free until the host answers.
-const plusState = { entitled: HOST_WEB, source: HOST_WEB ? "web" : "none", kind: null, expires: null, holder: null, licenseError: null };
+const plusState = { entitled: HOST_WEB, source: HOST_WEB ? "web" : "none", kind: null, expires: null, holder: null, licenseError: null, checkout: false };
 function plusEntitled() { return plusState.entitled === true; }
 function emojiGroupLocked(name) { return !plusEntitled() && !PLUS_FREE_EMOJI_GROUPS.includes(name); }
 function paletteLocked(id) { return !plusEntitled() && !PLUS_FREE_PALETTES.includes(id); }
@@ -10533,12 +10531,19 @@ function applyPlusStatus(st) {
   plusState.expires = (st && st.expires) || null;
   plusState.holder = (st && st.holder) || null;
   plusState.licenseError = (st && st.license_error) || (st && st.licenseError) || null;
+  plusState.checkout = !!(st && st.checkout);   // a purchase started here and not picked up yet
 }
-/** Ask the host (never the network). */
+/** Ask the host; this reads the licence kept on this device, never the network. */
 async function refreshPlus() {
   if (HOST_WEB) return plusState;
   try { applyPlusStatus(await hostInvoke("plus_status")); } catch (_) {}
   return plusState;
+}
+/** Once after start, in the background: the host picks up a purchase finished while the app was closed, and renews a yearly
+ *  licence near its date. A failure changes nothing. */
+async function syncPlus() {
+  if (HOST_WEB) return;
+  try { applyPlusStatus(await hostInvoke("plus_sync")); } catch (_) {}
 }
 const PLUS_USED_KEY = "haven-plus-used-before";
 function plusLoadUsed() {
@@ -10578,19 +10583,23 @@ function plusCheckTypedEmoji(cmd, args) {
 }
 /** Say why, and open the Plus sheet from the toast. Used by every sending gate. */
 function plusGate(msg) { toast(msg, plusSheet); }
-const PLUS_ERR_KEYS = { malformed: "plus_err_malformed", signature: "plus_err_signature", product: "plus_err_product", expired: "plus_err_expired" };
-const PLUS_KIND_KEYS = { lifetime: "plus_kind_lifetime", yearly: "plus_kind_yearly", gift: "plus_kind_gift" };
+const PLUS_ERR_KEYS = { malformed: "plus_err_malformed", signature: "plus_err_signature", product: "plus_err_product", expired: "plus_err_expired",
+  code: "plus_err_code", not_entitled: "plus_err_not_entitled", install_limit: "plus_err_install_limit", offline: "plus_err_offline", rejected: "plus_err_rejected", pending: "plus_buy_pending" };
+const PLUS_KIND_KEYS = { lifetime: "plus_kind_lifetime", yearly: "plus_kind_yearly" };
 
 /** The optional-support note, shown on every paywall surface. */
 function plusSupportNote() { return el("div", { class: "muted small plus-support-note", style: "margin-top:10px" }, t("paywall_support_note")); }
 
-/** Settings ▸ Haven Plus: what it adds, the license key box, how to buy, and the always-visible note. */
+/** Settings ▸ Haven Plus: what it adds, the two ways to buy, the code box, and the always-visible note. */
 function plusSheet() {
-  const on = plusEntitled();
   const body = el("div", { class: "col", style: "gap:10px" });
   const status = el("div", { class: "set-group" });
   const draw = () => {
-    const rows = [];
+    const rows = [], on = plusEntitled();
+    buy.hidden = on;
+    claim.hidden = on || !plusState.checkout;
+    codeBox.hidden = on;
+    remove.hidden = !on && !plusState.licenseError;
     const stateKey = on ? "plus_state_license" : "plus_state_free";
     rows.push(el("div", { class: "set-row" }, el("span", { style: "flex:1;font-weight:600" }, t(stateKey))));
     if (plusState.kind && PLUS_KIND_KEYS[plusState.kind]) rows.push(el("div", { class: "set-row muted small" }, t("plus_kind", t(PLUS_KIND_KEYS[plusState.kind]))));
@@ -10599,23 +10608,38 @@ function plusSheet() {
     if (plusState.licenseError && PLUS_ERR_KEYS[plusState.licenseError]) rows.push(el("div", { class: "set-row small" }, t("plus_saved_key_bad", t(PLUS_ERR_KEYS[plusState.licenseError]))));
     status.replaceChildren(...rows);
   };
-  draw();
+  let busy = false;
+  /** Run one host call at a time, then show what is true now. The host refuses with a stable code (PLUS_ERR_KEYS). */
+  const ask = async (cmd, args, fallback, done) => {
+    if (busy) return;
+    busy = true;
+    try { await done(await hostInvoke(cmd, args)); }
+    catch (e) { toast(t(PLUS_ERR_KEYS[String(e)] || fallback)); await refreshPlus(); }
+    busy = false;
+    draw();
+  };
+  const thanks = (st) => { applyPlusStatus(st); toast(t("plus_applied")); };
+  // Stripe's page opens in the browser and shows the price first. Nothing is paid inside Haven.
+  const pay = (plan) => ask("plus_checkout", { plan }, "plus_buy_failed", async (url) => { openExternal(url); await refreshPlus(); });
+  const claim = el("button", { class: "btn small", id: "plus-claim", onclick: () => ask("plus_claim", {}, "plus_buy_pending", thanks) }, t("plus_buy_claim"));
+  const buy = el("div", { class: "col", id: "plus-buy", style: "gap:6px" },
+    el("div", { style: "font-weight:600" }, t("plus_buy")),
+    el("div", { class: "row", style: "gap:8px" },
+      el("button", { class: "btn small", onclick: () => pay("yearly") }, t("plus_buy_yearly")),
+      el("button", { class: "btn small", onclick: () => pay("once") }, t("plus_buy_once")), claim),
+    el("div", { class: "muted small" }, t("plus_buy_note")));
   const input = el("input", { type: "text", placeholder: t("plus_key_ph"), "aria-label": t("plus_key_label"), autocomplete: "off", spellcheck: "false" });
-  const apply = el("button", { class: "btn small", onclick: async () => {
+  const apply = el("button", { class: "btn small", onclick: () => {
     const key = input.value.trim();
-    if (!key) return;
-    try {
-      applyPlusStatus(await hostInvoke("plus_apply", { key }));
-      input.value = "";
-      toast(t("plus_applied"));
-      draw();
-    } catch (e) {
-      toast(t(PLUS_ERR_KEYS[String(e)] || "plus_err_malformed"));
-    }
+    if (key) ask("plus_apply", { key }, "plus_err_malformed", (st) => { input.value = ""; thanks(st); });
   } }, t("plus_apply"));
-  const remove = el("button", { class: "btn small ghost", onclick: async () => {
+  const remove = el("button", { class: "btn small ghost", id: "plus-remove", onclick: async () => {
     try { applyPlusStatus(await hostInvoke("plus_clear")); toast(t("plus_removed")); draw(); } catch (_) {}
   } }, t("plus_remove_key"));
+  const codeBox = el("div", { class: "col", id: "plus-code", style: "gap:6px" },
+    el("div", { style: "font-weight:600" }, t("plus_key_label")), input,
+    el("div", { class: "row", style: "gap:8px" }, apply));
+  draw();
   body.append(
     el("div", { class: "muted small" }, t("plus_intro")),
     el("ul", { class: "small", style: "margin:0;padding-left:18px" },
@@ -10628,12 +10652,7 @@ function plusSheet() {
       el("li", {}, t("plus_unlock_calls", PLUS_FREE_CALL_PARTICIPANTS))),
     el("div", { class: "muted small" }, t("plus_always_free")),
     status,
-    HOST_WEB ? null : el("div", { class: "col", style: "gap:6px" },
-      el("div", { style: "font-weight:600" }, t("plus_key_label")), input,
-      el("div", { class: "row", style: "gap:8px" }, apply, remove)),
-    el("div", { class: "col", style: "gap:4px" },
-      el("button", { class: "btn small", onclick: () => openExternal(PLUS_BUY_URL) }, t("plus_buy")),
-      el("div", { class: "muted small" }, t("plus_buy_note"))),
+    ...(HOST_WEB ? [] : [buy, codeBox, remove]),
     plusSupportNote());
   sheet(t("plus_title"), body);
 }
@@ -11062,6 +11081,7 @@ function endSplash() { $("#boot-splash")?.remove(); }
 async function boot() {
   initTheme();
   await refreshPlus();
+  if (plusState.checkout || plusState.expires) syncPlus();   // not awaited: start never waits for the network
   plusLoadUsed();
   initPalette();
   // Fresh install → no identity/engine yet. Show the welcome screen and stop before touching any

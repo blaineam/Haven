@@ -112,7 +112,7 @@
 -keepnames class com.blaineam.haven.core.HeldPostStore
 -keepnames class com.blaineam.haven.core.IdentityGate
 -keepnames class com.blaineam.haven.core.Entitlement
--keepnames class com.blaineam.haven.core.PlusToast
+-keepnames class com.blaineam.haven.core.LimitToast
 -keepnames class com.blaineam.haven.core.PlusPolicy
 -keepnames class com.blaineam.haven.core.AnimationHost
 -keepnames class com.blaineam.haven.core.MotionPrefs

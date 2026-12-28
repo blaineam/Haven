@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="limit_video_too_long">这个视频太长，无法添加。请剪短后重试。</string>
+    <string name="limit_voice_stopped">录音时间较长，已停止。你仍然可以发送。</string>
+    <string name="limit_post_full">这条帖子放不下更多照片或视频了。请把其余的放到另一条帖子里。</string>
+    <string name="limit_call_size">这次通话的人数太多。请换个人数较少的群组。</string>
+</resources>

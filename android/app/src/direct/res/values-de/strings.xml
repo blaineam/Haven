@@ -1,11 +1,36 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="plus_code_heading">Haben Sie einen Haven-Plus-Lizenzcode?</string>
+    <string name="plus_code_heading">Hast du einen Haven-Plus-Lizenzcode?</string>
     <string name="plus_code_label">Lizenzcode</string>
     <string name="plus_code_activate">Aktivieren</string>
     <string name="plus_code_invalid">Dieser Code ist ungültig oder wurde bereits verwendet.</string>
     <string name="plus_code_not_entitled">Dieser Kauf ist nicht mehr aktiv.</string>
     <string name="plus_code_install_limit">Dieser Code hat sein Gerätelimit erreicht.</string>
-    <string name="plus_code_offline">Der Lizenzdienst ist nicht erreichbar. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.</string>
+    <string name="plus_code_offline">Der Lizenzdienst ist nicht erreichbar. Prüfe deine Verbindung und versuche es erneut.</string>
     <string name="plus_code_rejected">Die Lizenz konnte nicht überprüft werden, daher wurde nichts geändert.</string>
+    <string name="plus_settings_row">Haven Plus (optional)</string>
+    <string name="plus_support_note">Haven Plus ist völlig freiwillig. Haven ist eine von mehr als 24 Apps, die eine einzelne Person als Hobbyprojekt entwickelt, nicht als Vollzeitjob. Deine Unterstützung finanziert neue Funktionen und die Anpassungen, die jedes neue Gerät und jedes Software-Update erfordern. Wenn Haven dir nützt, freue ich mich darüber, und die kostenlose App bleibt in jedem Fall kostenlos.</string>
+    <string name="plus_badge">Plus</string>
+    <string name="plus_locked_cd">%1$s (Haven Plus, kostenpflichtig)</string>
+    <string name="plus_learn_more">Mehr über Haven Plus</string>
+    <string name="plus_video_limit">Angehängte Videos können bis zu %1$d Minuten lang sein. Längere Videos sind eine Funktion von Haven Plus (kostenpflichtig, optional).</string>
+    <string name="plus_voice_limit">Sprachnachrichten sind auf %1$d Minuten begrenzt. Längere sind eine Funktion von Haven Plus (kostenpflichtig, optional).</string>
+    <string name="plus_status_active">Haven Plus ist auf diesem Gerät aktiv.</string>
+    <string name="plus_paid_features_heading">Kostenpflichtige Funktionen</string>
+    <string name="plus_feature_emoji">Emoji-Gruppen über Smileys &amp; Personen hinaus (kostenpflichtig)</string>
+    <string name="plus_feature_media">Videos und Sprachnachrichten bis zu 15 Minuten; kostenlos sind 3 Minuten (kostenpflichtig)</string>
+    <string name="plus_feature_palettes">Sechs weitere Farbpaletten (kostenpflichtig)</string>
+    <string name="plus_headline">Mach jede Nachricht zu deiner</string>
+    <string name="plus_title">Haven Plus</string>
+    <string name="plus_feature_content">Eigene Emojis und GIFs senden (Plus; kostenlos, wenn du sie schon genutzt hast)</string>
+    <string name="plus_feature_post_media">Bis zu 30 Fotos und Videos pro Beitrag; kostenlos sind 10 (Plus)</string>
+    <string name="plus_feature_quality">Fotos in höherer Qualität pro Beitrag und das Original senden (Plus)</string>
+    <string name="plus_feature_calls">Anrufe mit mehr als 3 Personen; kostenlos bis zu 3 (Plus)</string>
+    <string name="plus_buy_heading">Haven Plus holen</string>
+    <string name="plus_buy_yearly">Jährlich zahlen</string>
+    <string name="plus_buy_once">Einmal zahlen</string>
+    <string name="plus_buy_note">Du bezahlst auf der Seite von Stripe im Browser. Dort siehst du zuerst den Preis. Danach kommst du hierher zurück.</string>
+    <string name="plus_buy_claim">Ich habe bezahlt</string>
+    <string name="plus_buy_pending">Deine Zahlung ist noch nicht bestätigt. Versuche es gleich noch einmal.</string>
+    <string name="plus_buy_failed">Der Kauf konnte nicht gestartet werden. Prüfe deine Verbindung und versuche es erneut.</string>
 </resources>

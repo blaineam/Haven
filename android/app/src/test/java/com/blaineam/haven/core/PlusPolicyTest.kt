@@ -25,8 +25,6 @@ class PlusPolicyTest {
         assertFalse("no monthly plan", p.has("monthly"))
         assertEquals("5.99", p.getJSONObject("yearly").getString("usd"))
         assertEquals("14.99", p.getJSONObject("lifetime").getString("usd"))
-        assertEquals(PlusPolicy.PRODUCT_YEARLY, p.getJSONObject("yearly").getString("id"))
-        assertEquals(PlusPolicy.PRODUCT_LIFETIME, p.getJSONObject("lifetime").getString("id"))
         val l = j.getJSONObject("limits")
         assertEquals(l.getInt("freeVideoSeconds"), PlusPolicy.FREE_VIDEO_SECONDS)
         assertEquals(l.getInt("paidVideoSeconds"), PlusPolicy.PAID_VIDEO_SECONDS)
@@ -97,31 +95,22 @@ class PlusPolicyTest {
     }
 
     @Test fun mediaPerPostAddingOnlyAndOverCapDraftStillSends() {
-        assertEquals(10, PlusPolicy.mediaPerPostLimit(Tier.FREE, gated = true))
-        assertEquals(30, PlusPolicy.mediaPerPostLimit(Tier.PLUS, gated = true))
-        assertEquals(4, PlusPolicy.mediaSlotsLeft(4, 2, Tier.FREE, gated = true))
-        assertEquals(0, PlusPolicy.mediaSlotsLeft(14, 0, Tier.FREE, gated = true))   // over-cap draft: no more slots, send is never blocked
+        assertEquals(10, PlusPolicy.mediaPerPostLimit(Tier.FREE))
+        assertEquals(30, PlusPolicy.mediaPerPostLimit(Tier.PLUS))
+        assertEquals(4, PlusPolicy.mediaSlotsLeft(4, 2, Tier.FREE))
+        assertEquals(0, PlusPolicy.mediaSlotsLeft(14, 0, Tier.FREE))   // over-cap draft: no more slots, send is never blocked
     }
 
-    @Test fun playBuildIsNeverGatedByTheNewRules() {
-        assertEquals(30, PlusPolicy.mediaPerPostLimit(Tier.FREE, gated = false))
-        assertTrue(PlusPolicy.customEmojiAllowed(Tier.FREE, usedBefore = false, gated = false))
-        assertTrue(PlusPolicy.gifAllowed(Tier.FREE, usedBefore = false, gated = false))
-        assertTrue(PlusPolicy.highQualityAllowed(Tier.FREE, gated = false))
-        assertTrue(PlusPolicy.sendOriginalAllowed(Tier.FREE, gated = false))
-        assertTrue(PlusPolicy.callSizeAllowed(9, Tier.FREE, gated = false))
-    }
-
-    @Test fun directBuildGatesAndGrandfathersByLocalUse() {
-        assertFalse(PlusPolicy.customEmojiAllowed(Tier.FREE, usedBefore = false, gated = true))
-        assertTrue(PlusPolicy.customEmojiAllowed(Tier.FREE, usedBefore = true, gated = true))
-        assertTrue(PlusPolicy.customEmojiAllowed(Tier.PLUS, usedBefore = false, gated = true))
-        assertFalse(PlusPolicy.gifAllowed(Tier.FREE, usedBefore = false, gated = true))
-        assertTrue(PlusPolicy.gifAllowed(Tier.FREE, usedBefore = true, gated = true))
-        assertFalse(PlusPolicy.highQualityAllowed(Tier.FREE, gated = true))
-        assertFalse(PlusPolicy.sendOriginalAllowed(Tier.FREE, gated = true))
-        assertTrue(PlusPolicy.callSizeAllowed(3, Tier.FREE, gated = true))
-        assertFalse(PlusPolicy.callSizeAllowed(4, Tier.FREE, gated = true))
-        assertTrue(PlusPolicy.callSizeAllowed(12, Tier.PLUS, gated = true))
+    @Test fun everyBuildHoldsTheLimitsAndKeepsWhatWasAlreadyUsed() {
+        assertFalse(PlusPolicy.customEmojiAllowed(Tier.FREE, usedBefore = false))
+        assertTrue(PlusPolicy.customEmojiAllowed(Tier.FREE, usedBefore = true))
+        assertTrue(PlusPolicy.customEmojiAllowed(Tier.PLUS, usedBefore = false))
+        assertFalse(PlusPolicy.gifAllowed(Tier.FREE, usedBefore = false))
+        assertTrue(PlusPolicy.gifAllowed(Tier.FREE, usedBefore = true))
+        assertFalse(PlusPolicy.highQualityAllowed(Tier.FREE))
+        assertFalse(PlusPolicy.sendOriginalAllowed(Tier.FREE))
+        assertTrue(PlusPolicy.callSizeAllowed(3, Tier.FREE))
+        assertFalse(PlusPolicy.callSizeAllowed(4, Tier.FREE))
+        assertTrue(PlusPolicy.callSizeAllowed(12, Tier.PLUS))
     }
 }

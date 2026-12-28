@@ -195,7 +195,7 @@ fun KlipySettingsRow() {
         )
     }
     Text(stringResource(R.string.klipy_settings_footer), color = HavenTheme.textSecondary, fontSize = 12.sp)
-    if (KlipyGifs.isOn && KlipyGifs.searchAvailable) Text(stringResource(R.string.klipy_settings_where), color = HavenTheme.textSecondary, fontSize = 12.sp,
+    if (KlipyGifs.isOn && com.blaineam.haven.core.Entitlement.offersGifSearch) Text(stringResource(R.string.klipy_settings_where), color = HavenTheme.textSecondary, fontSize = 12.sp,
         modifier = Modifier.padding(top = 4.dp).testTag("klipy:where"))
     if (askConsent) KlipyConsentDialog(onAccept = { askConsent = false }, onDecline = { askConsent = false })
 }
@@ -207,7 +207,7 @@ fun KlipySettingsRow() {
 @Composable
 fun KlipySearchEntry(visible: Boolean, circleId: String, onRef: (String) -> Unit, onDismiss: () -> Unit) {
     if (!visible) return
-    if (!com.blaineam.haven.core.Entitlement.canSendGif()) { PlusSheet(onDismiss = onDismiss); return }
+    if (!com.blaineam.haven.core.Entitlement.canSendGif()) { LimitSheet(com.blaineam.haven.core.Limit.GIF, onDismiss = onDismiss); return }
     if (!KlipyGifs.isOn) {
         KlipyConsentDialog(onAccept = {}, onDecline = onDismiss)
     } else {

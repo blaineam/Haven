@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="limit_video_too_long">この動画は長すぎて添付できません。短くしてからもう一度お試しください。</string>
+    <string name="limit_voice_stopped">録音が長くなったため停止しました。このまま送信できます。</string>
+    <string name="limit_post_full">この投稿にはこれ以上写真や動画を追加できません。残りは別の投稿に入れてください。</string>
+    <string name="limit_call_size">この通話には人数が多すぎます。少ない人数でお試しください。</string>
+</resources>

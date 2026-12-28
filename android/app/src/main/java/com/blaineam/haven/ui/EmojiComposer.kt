@@ -44,6 +44,7 @@ import kotlinx.coroutines.withContext
  */
 @Composable
 fun EmojiSuggestionStrip(circleId: String, draft: String, modifier: Modifier = Modifier, onDraft: (String) -> Unit) {
+    if (!com.blaineam.haven.core.Entitlement.canSendCustomEmoji()) return   // completing a name is a custom-emoji send like the picker's
     val q = EmojiTokens.autocompleteQuery(draft, draft.length) ?: return
     HavenNet.feedVersion.value
     RelayEmojiPacks.version.intValue

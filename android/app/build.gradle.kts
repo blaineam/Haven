@@ -136,9 +136,11 @@ android {
     sourceSets {
         getByName("main") {
             if (haven_direct) { kotlin.directories += "src/direct/java"; res.directories += "src/direct/res" }
-            else kotlin.directories += "src/play/java"
+            else { kotlin.directories += "src/play/java"; res.directories += "src/play/res" }
         }
         getByName("test").kotlin.directories += if (haven_direct) "src/directTest/java" else "src/playTest/java"
+        // Each distribution has its own screens for a limit (the paid-features sheet, or one plain sentence) and tests for them.
+        getByName("androidTest").kotlin.directories += if (haven_direct) "src/directAndroidTest/java" else "src/playAndroidTest/java"
         // The demo dataset's photos/avatars live with the debug-only assets; the minified smoke
         // run seeds the same dataset, so it needs them too. Release never sees them.
         getByName("minified").assets.directories += "src/debug/assets"

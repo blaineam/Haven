@@ -16,9 +16,6 @@ enum class Tier { FREE, PLUS }
 
 /** The pure spec table and gate rules. No Android, no state: unit-tested against docs/paid-tier.json. */
 object PlusPolicy {
-    const val PRODUCT_YEARLY = "haven.plus.yearly"
-    const val PRODUCT_LIFETIME = "haven.plus.lifetime"
-
     const val FREE_VIDEO_SECONDS = 180
     const val PAID_VIDEO_SECONDS = 900
     const val FREE_VOICE_SECONDS = 180
@@ -46,25 +43,25 @@ object PlusPolicy {
     fun videoAllowed(seconds: Double, tier: Tier): Boolean = seconds <= videoLimitSeconds(tier)
     fun voiceAllowed(seconds: Int, tier: Tier): Boolean = seconds <= voiceLimitSeconds(tier)
 
-    // Owner decisions 2026-12-13. `gated` is true only in the DIRECT build (it can be unlocked); the Play build has no
-    // unlock path, so these rules never apply there and it stays fully free.
+    // Owner decisions 2026-12-13, and 2026-12-27: the limits hold on EVERY Android build, because no paid feature is
+    // given away on one store. The Play build has no unlock path and never names one (src/play).
     const val FREE_MEDIA_PER_POST = 10
     const val PAID_MEDIA_PER_POST = 30
     const val FREE_CALL_PARTICIPANTS = 3
     const val HQ_STILL_LONG_EDGE = 3072
     const val HQ_STILL_JPEG_QUALITY = 85
 
-    private fun open(tier: Tier, gated: Boolean) = !gated || tier == Tier.PLUS
-    fun mediaPerPostLimit(tier: Tier, gated: Boolean): Int = if (open(tier, gated)) PAID_MEDIA_PER_POST else FREE_MEDIA_PER_POST
+    private fun open(tier: Tier) = tier == Tier.PLUS
+    fun mediaPerPostLimit(tier: Tier): Int = if (open(tier)) PAID_MEDIA_PER_POST else FREE_MEDIA_PER_POST
     /** Slots left for ADDING media. A draft already over the limit gets 0 but is never blocked from sending. */
-    fun mediaSlotsLeft(current: Int, pending: Int, tier: Tier, gated: Boolean): Int =
-        maxOf(0, mediaPerPostLimit(tier, gated) - current - pending)
-    fun customEmojiAllowed(tier: Tier, usedBefore: Boolean, gated: Boolean): Boolean = open(tier, gated) || usedBefore
-    fun gifAllowed(tier: Tier, usedBefore: Boolean, gated: Boolean): Boolean = open(tier, gated) || usedBefore
-    fun highQualityAllowed(tier: Tier, gated: Boolean): Boolean = open(tier, gated)
-    fun sendOriginalAllowed(tier: Tier, gated: Boolean): Boolean = open(tier, gated)
+    fun mediaSlotsLeft(current: Int, pending: Int, tier: Tier): Int =
+        maxOf(0, mediaPerPostLimit(tier) - current - pending)
+    fun customEmojiAllowed(tier: Tier, usedBefore: Boolean): Boolean = open(tier) || usedBefore
+    fun gifAllowed(tier: Tier, usedBefore: Boolean): Boolean = open(tier) || usedBefore
+    fun highQualityAllowed(tier: Tier): Boolean = open(tier)
+    fun sendOriginalAllowed(tier: Tier): Boolean = open(tier)
     /** Local only: nothing about anyone's tier is an input or is sent. */
-    fun callSizeAllowed(participants: Int, tier: Tier, gated: Boolean): Boolean = open(tier, gated) || participants <= FREE_CALL_PARTICIPANTS
+    fun callSizeAllowed(participants: Int, tier: Tier): Boolean = open(tier) || participants <= FREE_CALL_PARTICIPANTS
 
     /** Plus only with a verified licence (direct build). There is no grandfathering on Android: Haven was never sold there. */
     fun tier(licensed: Boolean): Tier = if (licensed) Tier.PLUS else Tier.FREE
@@ -82,8 +79,8 @@ object Entitlement {
      *  from the stored licence on every start, so nothing here can be forged by editing preferences. The Play build never calls this. */
     fun setLicensed(value: Boolean) { hasLicence = value }
 
-    /** True only in the direct build; the Play build is never gated by the 2026-12-13 rules. */
-    val gated: Boolean get() = DirectUnlock.AVAILABLE
+    /** The direct build shows what is locked and how to unlock it. The Play build leaves a locked thing out altogether. */
+    val showsLocked: Boolean get() = DirectUnlock.AVAILABLE
 
     private var usedEmoji by mutableStateOf(false)
     private var usedGifs by mutableStateOf(false)
@@ -112,22 +109,28 @@ object Entitlement {
         usedEmoji = p.getBoolean("emoji", false); usedGifs = p.getBoolean("gif", false)
     }
 
-    fun canSendCustomEmoji(): Boolean { ensureDecided(); return PlusPolicy.customEmojiAllowed(tier, usedEmoji, gated) }
-    fun canSendGif(): Boolean { ensureDecided(); return PlusPolicy.gifAllowed(tier, usedGifs, gated) }
-    fun canUseHighQuality() = PlusPolicy.highQualityAllowed(tier, gated)
-    fun canSendOriginal() = PlusPolicy.sendOriginalAllowed(tier, gated)
-    fun mediaSlotsLeft(current: Int, pending: Int) = PlusPolicy.mediaSlotsLeft(current, pending, tier, gated)
-    fun callSizeAllowed(participants: Int) = PlusPolicy.callSizeAllowed(participants, tier, gated)
+    fun canSendCustomEmoji(): Boolean { ensureDecided(); return PlusPolicy.customEmojiAllowed(tier, usedEmoji) }
+    fun canSendGif(): Boolean { ensureDecided(); return PlusPolicy.gifAllowed(tier, usedGifs) }
+    fun canUseHighQuality() = PlusPolicy.highQualityAllowed(tier)
+    fun canSendOriginal() = PlusPolicy.sendOriginalAllowed(tier)
+    fun mediaSlotsLeft(current: Int, pending: Int) = PlusPolicy.mediaSlotsLeft(current, pending, tier)
+    fun callSizeAllowed(participants: Int) = PlusPolicy.callSizeAllowed(participants, tier)
+
+    /** Whether to show the custom-emoji and GIF controls at all: always where the lock can be explained, else only when they work. */
+    val offersCustomEmoji: Boolean get() = showsLocked || canSendCustomEmoji()
+    val offersGifs: Boolean get() = showsLocked || canSendGif()
+    val offersGifSearch: Boolean get() = KlipyGifs.searchAvailable && offersGifs
 }
 
+/** What a person ran into. `LimitSheet` (src/play and src/direct, package ui) says something about it in that build's own words. */
+enum class Limit { EMOJI, CUSTOM_EMOJI, GIF, POST_MEDIA, PHOTO_QUALITY, SEND_ORIGINAL, PALETTE, VOICE_LENGTH, CALL_SIZE }
+
 /** Main-thread toast for a refused send-side clip (the refusal channel itself stays `null`). */
-object PlusToast {
-    fun videoLimit(context: Context, seconds: Int) {
+object LimitToast {
+    fun videoTooLong(context: Context, seconds: Int) {
         val app = context.applicationContext
         android.os.Handler(android.os.Looper.getMainLooper()).post {
-            android.widget.Toast.makeText(app,
-                app.getString(com.blaineam.haven.R.string.plus_video_limit, seconds / 60),
-                android.widget.Toast.LENGTH_LONG).show()
+            android.widget.Toast.makeText(app, com.blaineam.haven.ui.videoTooLongText(app, seconds), android.widget.Toast.LENGTH_LONG).show()
         }
     }
 }

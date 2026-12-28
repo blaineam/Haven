@@ -607,7 +607,7 @@ fun DmThread(circleId: String, partner: Contact, onBack: () -> Unit) {
                             leadingIcon = { Icon(Icons.Filled.MusicNote, null, tint = HavenTheme.pink) },
                             text = { Text(stringResource(R.string.msg_song)) },
                             onClick = { showOptions = false; showMusicDialog = true })
-                        if (com.blaineam.haven.core.KlipyGifs.searchAvailable) DropdownMenuItem(
+                        if (com.blaineam.haven.core.Entitlement.offersGifSearch) DropdownMenuItem(
                             text = { Text(stringResource(R.string.klipy_picker_button)) },
                             onClick = { showOptions = false; showKlipy = true },
                             modifier = Modifier.testTag("klipy:pickerButton"))

@@ -434,7 +434,7 @@ object CallManager {
     fun startCallDirect(others: List<String>, name: String, session: String? = null) = onCall { startCallOnCall(others, name, session) }
 
     private fun startCallOnCall(others: List<String>, name: String, session: String?) {
-        // Direct build, free tier: at most 3 people (counting me) in a call I start. Local check; nothing is sent.
+        // At most 3 people (counting me) in a call I start without the paid tier. Local check; nothing is sent.
         if (!inCall.value && !ringing.value && !connecting.value && !Entitlement.callSizeAllowed(others.toSet().size + 1)) {
             Log.i(TAG, "startCall refused — free tier call size"); callSizeRefused.value = true; return
         }

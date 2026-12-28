@@ -996,20 +996,6 @@ Se configura para arrancar en cada reinicio y luego muestra un id de nodo. Añá
     <string name="relay_unsure_text">No pudimos saber cómo se añadió este relay. Toca para seguir usándolo en tu red doméstica.</string>
     <string name="relay_unsure_keep">Seguir usándolo</string>
     <string name="relay_unsure_leave">Dejarlo como está</string>
-    <string name="plus_settings_row">Haven Plus (opcional)</string>
-    <string name="plus_support_note">Haven Plus es totalmente opcional. Haven es una de las más de 24 apps que una sola persona hace como proyecto por afición, no como trabajo a tiempo completo. Tu apoyo financia nuevas funciones y los arreglos que exige cada dispositivo y cada actualización de software. Si Haven te resulta útil, se agradece, y la app gratuita seguirá siendo gratuita de todos modos.</string>
-    <string name="plus_badge">Plus</string>
-    <string name="plus_locked_cd">%1$s (Haven Plus, de pago)</string>
-    <string name="plus_learn_more">Conoce Haven Plus</string>
-    <string name="plus_video_limit">Los vídeos que adjuntes pueden durar hasta %1$d minutos. Los vídeos más largos son una función de Haven Plus (de pago, opcional).</string>
-    <string name="plus_voice_limit">Las notas de voz están limitadas a %1$d minutos. Las más largas son una función de Haven Plus (de pago, opcional).</string>
-    <string name="plus_status_active">Haven Plus está activo en este dispositivo.</string>
-    <string name="plus_paid_features_heading">Funciones de pago</string>
-    <string name="plus_feature_emoji">Grupos de emojis más allá de Caras y Personas (de pago)</string>
-    <string name="plus_feature_media">Vídeos y notas de voz de hasta 15 minutos; en la versión gratuita son 3 minutos (de pago)</string>
-    <string name="plus_feature_palettes">Seis paletas de color más (de pago)</string>
-    <string name="plus_headline">Haz tuyo cada mensaje</string>
-    <string name="plus_title">Haven Plus</string>
     <!-- Klipy GIFs (docs/KLIPY-GIFS.md, docs/klipy-gifs.json): optional, tap to load -->
     <string name="klipy_consent_title">¿Cargar GIF de Klipy?</string>
     <string name="klipy_consent_body">La búsqueda de GIF de Klipy y los GIF que muestra se cargan desde Klipy, no a través de Haven. Klipy puede ver tu dirección IP y qué GIF buscas y ves. El GIF que eliges se envía como el propio GIF, así que nadie que lo reciba contacta con Klipy. Los GIF que se enviaron como enlaces de Klipy se cargan desde Klipy cuando aparecen en pantalla, o cuando los tocas si «Reproducir GIF» no está en Automáticamente en Ajustes. Haven no guarda ningún registro de esto. Puedes desactivarlo cuando quieras en Ajustes.</string>
@@ -1022,9 +1008,5 @@ Se configura para arrancar en cada reinicio y luego muestra un id de nodo. Añá
     <string name="klipy_settings_toggle">GIF de Klipy</string>
     <string name="klipy_settings_footer">Busca GIF en Klipy y carga los GIF que se enviaron como enlaces de Klipy. Klipy ve tu dirección IP y lo que buscas y ves; Haven no. El GIF que eliges se envía como el propio GIF. Los enlaces se cargan al aparecer en pantalla si «Reproducir GIF» está en Automáticamente; si no, cuando los tocas.</string>
     <string name="klipy_settings_where">Para enviar uno, abre el menú de adjuntar en una publicación, respuesta o mensaje y elige Buscar GIF (Klipy).</string>
-    <string name="plus_feature_content">Enviar emojis personalizados y GIF (de pago; gratis si ya los usabas)</string>
-    <string name="plus_feature_post_media">Hasta 30 fotos y vídeos por publicación; en gratis, 10 (de pago)</string>
-    <string name="plus_feature_quality">Fotos de mayor calidad por publicación y envío del original (de pago)</string>
-    <string name="plus_feature_calls">Llamadas con más de 3 personas; en gratis, hasta 3 (de pago)</string>
     <string name="circle_high_quality_cd">Fotos de mayor calidad para esta publicación</string>
 </resources>

@@ -1,5 +1,5 @@
-2.3.2 — Une meilleure protection de votre vie privée.
-• Les clés et l’historique de vos cercles sont désormais chiffrés sur votre appareil et exclus des sauvegardes.
-• Les cercles verrouillés se reverrouillent quand vous quittez l’app et restent masqués dans les captures et les Récents.
-• Les appels lancés par l’assistant demandent désormais confirmation.
-• Gestion plus sûre des fichiers, liens et photos partagés.
+2.4.4 — Votre historique est mieux protégé.
+• Corrige plusieurs cas où un appareil pouvait perdre des publications, des messages, des contacts ou des médias.
+• Ce que vous publiez ou écrivez sans connexion part dès qu’elle revient.
+• Les vidéos arrivent bien plus sûrement quand vous n’êtes pas chez vous.
+• Vous pouvez annuler l’envoi de vos commentaires.

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="limit_video_too_long">이 동영상은 너무 길어서 첨부할 수 없습니다. 길이를 줄인 뒤 다시 시도하세요.</string>
+    <string name="limit_voice_stopped">녹음이 길어져 중지되었습니다. 이대로 보낼 수 있습니다.</string>
+    <string name="limit_post_full">이 게시물에는 사진이나 동영상을 더 넣을 수 없습니다. 나머지는 다른 게시물에 올리세요.</string>
+    <string name="limit_call_size">이 통화에는 인원이 너무 많습니다. 더 적은 인원으로 시도하세요.</string>
+</resources>

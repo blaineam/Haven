@@ -65,10 +65,12 @@ Gratuito. Haven Plus è un acquisto integrato facoltativo: emoji personalizzate 
 • Puoi annullare l’invio dei tuoi commenti, GIF comprese, e nessuno riceve più un avviso.
 
 ## whats_new_windows
-2.3.2 — Maggiore protezione della tua privacy.
-• I link di invito ora chiedono conferma prima di collegarti.
-• Le chiavi e la cronologia dei tuoi cerchi sono ora salvate cifrate sul tuo dispositivo.
-• Gestione più sicura di file, link e foto condivisi e relay più robusti.
+2.4.4 — La tua cronologia è più protetta.
+• Risolve diversi casi in cui un dispositivo poteva perdere post, messaggi, contatti o contenuti multimediali.
+• Ciò che pubblichi o scrivi senza connessione parte appena ritorna.
+• I video arrivano molto più affidabilmente quando sei fuori casa.
+• Puoi annullare l’invio dei tuoi commenti.
+• Haven Plus, gli extra facoltativi, ora si può acquistare e attivare dentro l’app.
 
 ## marketing_url
 https://wemiller.com/apps/haven/

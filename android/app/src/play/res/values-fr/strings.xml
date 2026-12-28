@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="limit_video_too_long">Cette vidéo est trop longue pour être jointe. Raccourcissez-la et réessayez.</string>
+    <string name="limit_voice_stopped">L’enregistrement s’est arrêté car il devenait long. Vous pouvez quand même l’envoyer.</string>
+    <string name="limit_post_full">Cette publication ne peut pas contenir plus de photos ou de vidéos. Mettez le reste dans une autre publication.</string>
+    <string name="limit_call_size">Il y a trop de personnes pour cet appel. Essayez avec un groupe plus petit.</string>
+</resources>

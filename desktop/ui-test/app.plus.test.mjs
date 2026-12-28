@@ -1,0 +1,94 @@
+// desktop/ui-test/app.plus.test.mjs — buying and unlocking Haven Plus on Windows and Linux (docs/PAID-TIER.md),
+// against the REAL app.js. The host's side (src-tauri/src/plus.rs) has its own tests.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { boot, click, tab } from './uiharness.mjs';
+
+const FREE = { entitled: false, source: 'none', kind: null, expires: null, holder: null, license_error: null, checkout: false };
+const ON = { ...FREE, entitled: true, source: 'license', kind: 'lifetime' };
+const PAGE = 'https://checkout.stripe.com/c/pay/cs_1';
+
+/** Open Settings ▸ Haven Plus with a host whose answers the test controls. */
+async function openPlus(be) {
+  const { app } = await boot({ be });
+  const opened = [];
+  app.ctx.__TAURI__.opener = { openUrl: (u) => { opened.push(u); } };
+  await tab(app, 'you');
+  await click(app, '#tb-right button.icon-btn');
+  await click(app, app.qa('#modal-root .set-row').find((r) => /Haven Plus/.test(r.textContent)));
+  return { app, opened, button: (label) => app.qa('#modal-root button').find((b) => b.textContent.trim() === label) };
+}
+const shown = (app, id) => { const n = app.q(id); return !!n && !n.hidden; };
+
+test('plus sheet: a free install can pay yearly or once, on Stripe\'s page in the browser', async () => {
+  let st = FREE;
+  const plans = [];
+  const { app, opened, button } = await openPlus({
+    plus_status: () => st,
+    plus_checkout: ({ plan }) => { plans.push(plan); st = { ...FREE, checkout: true }; return PAGE; },
+  });
+  assert.ok(shown(app, '#plus-buy') && shown(app, '#plus-code'));
+  assert.ok(!shown(app, '#plus-claim'), 'nothing to pick up before a purchase was started');
+  await click(app, button('Pay once'));
+  assert.deepEqual([plans, opened], [['once'], [PAGE]]);
+  assert.ok(shown(app, '#plus-claim'), 'now the purchase can be picked up');
+  await click(app, button('Pay yearly'));
+  assert.deepEqual(plans, ['once', 'yearly']);
+});
+
+test('plus sheet: picking up a paid purchase turns Plus on and takes the ways to buy away', async () => {
+  let paid = false;
+  const { app } = await openPlus({
+    plus_status: () => ({ ...FREE, checkout: true }),
+    plus_sync: () => ({ ...FREE, checkout: true }),
+    plus_claim: () => { if (!paid) throw 'pending'; return ON; },
+  });
+  await click(app, '#plus-claim');
+  assert.match(app.q('body').textContent, /payment isn’t confirmed yet/);
+  assert.ok(shown(app, '#plus-buy') && shown(app, '#plus-claim'), 'still there to try again');
+  paid = true;
+  await click(app, '#plus-claim');
+  assert.match(app.q('#modal-root').textContent, /Haven Plus is active/);
+  assert.ok(!shown(app, '#plus-buy') && !shown(app, '#plus-code') && shown(app, '#plus-remove'));
+});
+
+test('plus sheet: a code or key unlocks; a refusal says why and changes nothing', async () => {
+  const seen = [];
+  const { app, button } = await openPlus({
+    plus_status: () => FREE,
+    plus_apply: ({ key }) => { seen.push(key); if (key !== 'ABCD-EFGH') throw 'install_limit'; return ON; },
+  });
+  const box = app.q('#plus-code input');
+  box.value = ' ZZZZ-ZZZZ ';
+  await click(app, button('Apply'));
+  assert.match(app.q('body').textContent, /limit of devices/);
+  assert.ok(shown(app, '#plus-buy'));
+  box.value = 'ABCD-EFGH';
+  await click(app, button('Apply'));
+  assert.deepEqual(seen, ['ZZZZ-ZZZZ', 'ABCD-EFGH']);
+  assert.match(app.q('#modal-root').textContent, /Haven Plus is active/);
+});
+
+test('plus sheet: when the purchase cannot start, nothing opens and it says so', async () => {
+  const { app, opened, button } = await openPlus({ plus_status: () => FREE, plus_checkout: () => { throw 'boom'; } });
+  await click(app, button('Pay yearly'));
+  assert.deepEqual(opened, []);
+  assert.match(app.q('body').textContent, /Couldn’t start the purchase/);
+});
+
+test('plus: start picks up a purchase finished while the app was closed, and stays off the network otherwise', async () => {
+  let synced = 0;
+  const sync = () => { synced += 1; return ON; };
+  await boot({ be: { plus_status: () => FREE, plus_sync: sync } });
+  await boot({ be: { plus_status: () => ON, plus_sync: sync } });
+  assert.equal(synced, 0, 'free, or bought once: no call');
+  await boot({ be: { plus_status: () => ({ ...FREE, checkout: true }), plus_sync: sync } });
+  await boot({ be: { plus_status: () => ({ ...ON, kind: 'yearly', expires: 4102444800 }), plus_sync: sync } });
+  assert.equal(synced, 2);
+});
+
+test('plus sheet: hidden parts are really hidden (an author display would outrank the attribute)', () => {
+  const css = readFileSync(new URL('../ui/styles.css', import.meta.url), 'utf8');
+  for (const id of ['#plus-buy', '#plus-code', '#plus-claim', '#plus-remove']) assert.ok(css.includes(`${id}[hidden]`), id);
+});

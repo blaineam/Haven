@@ -1157,6 +1157,8 @@ button.set-row:hover { background: var(--panel); }
    rendered ALWAYS, blinking dot and all, while the hidden attribute sat there correctly set
    (reported directly; the DOM probe read the attribute and was blind to the computed style). */
 .tab.call-tab[hidden] { display: none; }
+/* Same for the Haven Plus sheet: once Plus is on, the ways to buy it are gone. */
+#plus-buy[hidden], #plus-code[hidden], #plus-claim[hidden], #plus-remove[hidden] { display: none; }
 .call-tab-dot { width: 8px; height: 8px; border-radius: 4px; background: #34d399; box-shadow: 0 0 8px #34d399; animation: call-pulse 2s ease-in-out infinite; }
 @keyframes call-pulse { 50% { opacity: .45; } }
 .btn.sm { padding: 6px 12px; font-size: 12px; }

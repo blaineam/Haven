@@ -17,7 +17,7 @@ jobs:
         run: |
           U=https://wemiller.com/apps/haven/app/
           curl -s "$U?c=$RANDOM" -o live.html; LIVE=$(grep -oE 'r/[A-Za-z0-9_-]+/' live.html | head -1); echo "LIVE $LIVE"
-          curl -s "$U${LIVE}strings.js" | grep -c plus_web_note | sed 's/^/LIVE notes /' || true
-          mkdir site x; gh release download web-v2.4.4-2 --repo "$GITHUB_REPOSITORY" -p haven-web-site.tar.gz -D x || { echo "NO RELEASE"; exit 0; }
-          tar -C site -xzf x/haven-web-site.tar.gz; echo "RELEASE r/$(ls site/r)/ notes $(grep -c plus_web_note site/r/*/strings.js)"
+          curl -s "$U${LIVE}storage.js" | grep -c haven-my-gifs | sed "s|^|LIVE gifs-cleared |" || true
+          mkdir site x; gh release download web-v2.4.4-3 --repo "$GITHUB_REPOSITORY" -p haven-web-site.tar.gz -D x || { echo "NO RELEASE"; exit 0; }
+          tar -C site -xzf x/haven-web-site.tar.gz; echo "RELEASE r/$(ls site/r)/ gifs $(grep -c haven-my-gifs site/r/*/storage.js)"
           node Scripts/verify-web-site.mjs site $U > v.txt 2>&1 || true; echo "KINDS $(awk '{print $1}' v.txt | sort | uniq -c | tr '\n' ' ')"; grep -vE '^(HEADER|REDIRECT)' v.txt | sed 's/^/V /' | tail -12

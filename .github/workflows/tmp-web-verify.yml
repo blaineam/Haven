@@ -5,24 +5,19 @@ on:
 permissions:
   contents: read
 jobs:
-  tunnel:
+  check:
     runs-on: ubuntu-latest
-    timeout-minutes: 28
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: { persist-credentials: false }
-      - run: |
-          tools/fetch-cloudflared.sh --out "$RUNNER_TEMP/cf"; CF="$RUNNER_TEMP/cf/cloudflared-x86_64-unknown-linux-gnu"
-          mkdir w; echo hello > w/index.html; (cd w && python3 -m http.server 8099 >/dev/null 2>&1 &)
-          for k in 1 2 3; do "$CF" tunnel --no-autoupdate --url http://127.0.0.1:8099 > t$k.log 2>&1 & done
-          "$CF" --version; sleep 12; T0=$(date +%s)
-          # Names are asked for at different first times, so a cached "no such name" shows.
-          for i in $(seq 1 48); do
-            for k in 1 2 3; do [ -f ok$k ] && continue; [ $k = 2 ] && [ $i -lt 13 ] && continue; [ $k = 3 ] && [ $i -lt 31 ] && continue
-              u=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' t$k.log | head -1); h=${u#https://}
-              A=$(dig +short @1.1.1.1 $h | head -1); B=$(dig +short $h | head -1); c=$(curl -s -o /dev/null -m 5 -w '%{http_code}' "$u/" || true)
-              [ $((i%6)) = 1 ] && echo "tunnel $k at $(( $(date +%s)-T0 ))s: 1.1.1.1=[$A] runner=[$B] http=$c"
-              [ "$c" = 200 ] && { echo "TUNNELWORKS $k after $(( $(date +%s)-T0 ))s"; touch ok$k; }
-            done; [ -f ok1 ] && [ -f ok2 ] && [ -f ok3 ] && exit 0; sleep 10
-          done
-          grep -hE "ERR|Registered" t?.log | tail; exit 1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with: { node-version: 22 }
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          U=https://wemiller.com/apps/haven/app/
+          curl -s "$U?c=$RANDOM" -o live.html; LIVE=$(grep -oE 'r/[A-Za-z0-9_-]+/' live.html | head -1); echo "LIVE $LIVE"
+          curl -s "$U${LIVE}strings.js" | grep -c plus_web_note | sed 's/^/LIVE notes /' || true
+          mkdir site x; gh release download web-v2.4.4-2 --repo "$GITHUB_REPOSITORY" -p haven-web-site.tar.gz -D x || { echo "NO RELEASE"; exit 0; }
+          tar -C site -xzf x/haven-web-site.tar.gz; echo "RELEASE r/$(ls site/r)/ notes $(grep -c plus_web_note site/r/*/strings.js)"
+          node Scripts/verify-web-site.mjs site $U > v.txt 2>&1 || true; echo "KINDS $(awk '{print $1}' v.txt | sort | uniq -c | tr '\n' ' ')"; grep -vE '^(HEADER|REDIRECT)' v.txt | sed 's/^/V /' | tail -12

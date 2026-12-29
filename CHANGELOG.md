@@ -26,6 +26,10 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   browser, and its sheet there says so.
 
 ### Fixed
+- **Haven in a browser on a shared computer no longer leaves saved GIFs behind.** GIFs added to My GIFs were kept in the browser after the tab was
+  closed, and even after signing out, where the next person could find them. Outside "this is my computer" they now last only as long as the page,
+  and any that an earlier version left are deleted on the next visit. Signing out or being removed deletes them on any computer. On "this is
+  my computer" they stay as before.
 - **Unsending no longer alerts anyone** (iPhone, iPad, Mac). Taking back a post, comment or message sent everyone an "Unsent a post" alert. It now
   reaches friends' devices silently, as it already did from Android and desktop, and an alert for the item itself that had not gone out yet is
   dropped. The sender's app makes these alerts, so friends on older versions stop getting them for what you unsend; an older version's own

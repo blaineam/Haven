@@ -24,6 +24,8 @@ const personal = {
   getItem(k) { try { return this._store().getItem(k); } catch (_) { return null; } },
   setItem(k, v) { try { this._store().setItem(k, v); } catch (_) {} },
   removeItem(k) { try { this._store().removeItem(k); } catch (_) {} },
+  /** May this device keep what the person saves? Always in the app; in a browser only on "my computer". */
+  kept() { try { return !HOST_WEB || localStorage.getItem("haven.web.mode") === "persist"; } catch (_) { return false; } },
 };
 const hostInvoke = TAURI.core ? TAURI.core.invoke : async () => { throw new Error("Tauri not ready"); };
 // Most commands need nothing but the engine and are shared with the browser build
@@ -5147,28 +5149,37 @@ const KlipyGif = {
 };
 
 // ---- My GIFs: a per-device library of saved animated images -----------------------------------
+// In a browser that is not "my computer" (shared, public, or not linked) the library lives in this page only and is gone
+// with it: these are plain pictures, and nothing else of the person's is readable there once the tab is closed.
+// web-client/storage.js deletes the database when a browser is unlinked, and one an older version left on a shared computer.
 
 const MyGifs = {
   MAX: 60,
   mem: new Map(),
   dbp: null,
   db() {
+    if (!personal.kept()) return Promise.resolve(null);
     if (this.dbp) return this.dbp;
     this.dbp = new Promise((res) => {
       try {
         if (typeof indexedDB === "undefined") return res(null);
         const rq = indexedDB.open("haven-my-gifs", 1);
         rq.onupgradeneeded = () => rq.result.createObjectStore("gifs", { keyPath: "id" });
-        rq.onsuccess = () => res(rq.result);
+        rq.onsuccess = () => {
+          // Signing out deletes this database, from this tab or another one; an open connection would hold that up.
+          rq.result.onversionchange = () => { rq.result.close(); this.dbp = null; };
+          res(rq.result);
+        };
         rq.onerror = () => res(null);
       } catch (_) { res(null); }
     });
     return this.dbp;
   },
-  /** Was a library ever made here? Asked without making one: a browser on a shared computer must not be left with a database
-   *  because Haven looked. Where the browser can't say, the answer is no; the desktop app just opens it. */
+  /** Was a library ever made here? Asked without making one. Where the browser can't say, the answer is no; the desktop app
+   *  just opens it. */
   async exists() {
     if (!HOST_WEB) return true;
+    if (!personal.kept()) return this.mem.size > 0;
     if (this.dbp) return true;
     return typeof indexedDB !== "undefined" && !!indexedDB.databases && (await indexedDB.databases()).some((d) => d.name === "haven-my-gifs");
   },

@@ -450,3 +450,29 @@ test('an emoji this device cannot draw is never offered as most used, and a frie
   assert.equal(app.ev('reactGlyph("🫫").getAttribute("aria-label")'), '🫫');
   assert.equal(app.ev('reactGlyph("🎉")'), '🎉');
 });
+
+// ── My GIFs in a browser: kept only on "my computer" ─────────────────────────────────────────────
+const REC = '{ id: "g1", name: "wave", size: 9, mime: "image/gif", savedAt: 1, bytes: new Uint8Array([1]), poster: null }';
+const OPENS = 'globalThis.opened = []; globalThis.indexedDB = { open: (n) => { opened.push(n); const rq = {}; queueMicrotask(() => rq.onerror?.()); return rq; }, databases: async () => [] };';
+
+test('my GIFs in a browser: on a shared computer they stay in the page and never touch its disk', async () => {
+  const { app } = await boot({ host: { web: true, site: 'example.test' } });
+  const seen = await app.ev(`(async () => { ${OPENS} MyGifs.dbp = null; await MyGifs.put(${REC});
+    return JSON.stringify([opened, (await MyGifs.list()).length, await MyGifs.exists()]); })()`);
+  assert.deepEqual(JSON.parse(seen), [[], 1, true]);
+});
+
+test('my GIFs in a browser: "my computer" and the desktop app keep them on disk', async () => {
+  for (const over of [{ host: { web: true, site: 'example.test' }, local: { 'haven.web.mode': 'persist' } }, {}]) {
+    const { app } = await boot(over);
+    assert.equal(await app.ev(`(async () => { ${OPENS} MyGifs.dbp = null; await MyGifs.list(); return JSON.stringify(opened); })()`), '["haven-my-gifs"]');
+  }
+});
+
+test('my GIFs in a browser: signing out closes the open library, so its deletion is not held up', async () => {
+  const { app } = await boot({ host: { web: true, site: 'example.test' }, local: { 'haven.web.mode': 'persist' } });
+  const closed = await app.ev(`(async () => { let closed = 0; const db = { close: () => { closed++; } };
+    globalThis.indexedDB = { open: () => { const rq = { result: db }; queueMicrotask(() => rq.onsuccess()); return rq; } };
+    MyGifs.dbp = null; await MyGifs.db(); db.onversionchange(); return JSON.stringify([closed, MyGifs.dbp]); })()`);
+  assert.deepEqual(JSON.parse(closed), [1, null]);
+});

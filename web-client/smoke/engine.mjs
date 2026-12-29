@@ -304,6 +304,8 @@ await run(
     // under the test, which has not been run down; Chromium runs all of it.
     // A GIF saved on a shared computer is there to use, and is never written to its disk.
     await saveGif(page);
+    if ((await databases(page)).includes("haven-my-gifs")) throw new Error("a GIF saved on a shared computer was written to its disk");
+    step("a GIF saved on a shared computer can be used there and is not written to its disk");
     if (process.env.SMOKE_THROUGH === "media") return;
 
     // ── At rest, and after the tab is left ───────────────────────────────────────────────────
@@ -322,6 +324,13 @@ await run(
 
     // Leaving the page (anything but a reload) ends a shared-computer session for good.
     if (!process.env.SMOKE_SHOTS) {
+      // What versions up to 2.4.4-2 left on a shared computer: it goes too, on the next visit.
+      await page.evaluate(() => new Promise((ok, no) => {
+        const r = indexedDB.open("haven-my-gifs", 1);
+        r.onupgradeneeded = () => r.result.createObjectStore("gifs", { keyPath: "id" }).put({ id: "old", savedAt: 1 });
+        r.onsuccess = () => { r.result.close(); ok(); };
+        r.onerror = () => no(r.error);
+      }));
       await page.goto(`${origin}/app/`);
       await page.waitForFunction(() => !!window.__HAVEN_WEB__, null, { timeout: 30000 });
       await page.evaluate(() => window.__HAVEN_WEB__.ready);

@@ -64,3 +64,20 @@ test('a link left by an earlier client on this origin is erased once; one made b
   globalThis.localStorage = webStorage({ ...NOTES, 'haven.web.mode': 'persist' });
   assert.equal(await storage.resumeMode(), 'persist');
 });
+
+test('saved GIFs go with a shared computer and with unlinking, and stay on "my computer"', async () => {
+  const gifs = () => deleted.includes('haven-my-gifs');
+  deleted.length = 0;
+  globalThis.localStorage = webStorage();
+  globalThis.sessionStorage = webStorage();
+  await storage.resumeMode();
+  assert.ok(gifs(), 'a browser that is not kept: what an older version left is deleted');
+
+  deleted.length = 0;
+  globalThis.localStorage = webStorage({ 'haven.web.mode': 'persist' });
+  assert.equal(await storage.resumeMode(), 'persist');
+  assert.ok(!gifs(), 'the person\'s own computer keeps them');
+
+  await storage.eraseStorage();
+  assert.ok(gifs(), 'unlinking deletes them');
+});

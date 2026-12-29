@@ -122,7 +122,7 @@ test('plus in a browser: someone who already sent GIFs there keeps sending them'
 });
 
 test('plus in a browser: looking for GIFs kept there before never makes the GIF database', async () => {
-  const { app } = await boot({ host: WEB });
+  const { app } = await boot({ host: WEB, local: { 'haven.web.mode': 'persist' } });
   const seen = await app.ev(`(async () => {
     const opened = [];
     globalThis.indexedDB = { databases: async () => [{ name: 'haven' }], open: (n) => { opened.push(n); return {}; } };

@@ -23,6 +23,7 @@
 // compromised (a keylogger, a malicious extension). See docs/WEB-PARITY.md.
 
 const PERSIST_DB = "haven";
+const MY_GIFS_DB = "haven-my-gifs";         // app.js's library of saved GIFs: plain pictures, only on "my computer"
 const FILES = "files";
 const KEYS = "keys";
 const MODE_KEY = "haven.web.mode";          // localStorage: "persist" once chosen
@@ -136,7 +137,10 @@ export async function resumeMode({ eraseUnmarked = false } = {}) {
 
   const persist = localStorage.getItem(MODE_KEY) === "persist";
   // Outside "my computer" mode, nothing about the person belongs in long-lived storage.
-  if (!persist) forgetPersonalNotes();
+  if (!persist) {
+    forgetPersonalNotes();
+    await deleteDatabase(MY_GIFS_DB);   // saved GIFs an older version kept on a shared computer
+  }
   if (session) return "session";
   return persist ? "persist" : null;
 }
@@ -266,6 +270,7 @@ export async function eraseStorage() {
   for (const name of names) await deleteDatabase(name);
   registry.write([]);
   await deleteDatabase(PERSIST_DB);
+  await deleteDatabase(MY_GIFS_DB);
   // Then every key the page keeps, in both stores. (A "haven.web.*" flag in sessionStorage stays:
   // the page sets one just before erasing, to explain on the next screen why it was unlinked.)
   for (const k of keysOf(localStorage, HAVEN_KEY)) localStorage.removeItem(k);

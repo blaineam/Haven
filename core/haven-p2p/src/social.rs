@@ -246,7 +246,7 @@ struct RecipientKey {
 }
 
 /// Tags a binary envelope. Absent on the legacy JSON form, which always starts with `{`.
-const ENVELOPE_MAGIC: &[u8; 4] = b"HVE1";
+pub(crate) const ENVELOPE_MAGIC: &[u8; 4] = b"HVE1";
 
 /// The opaque, on-wire form of a sealed event. Reveals nothing to a relay.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -613,6 +613,21 @@ pub fn content_key_from_tail(me: &Identity, tail: &[u8]) -> Option<[u8; 32]> {
             let (entry, _) = postcard::take_from_bytes::<RecipientKey>(&tail[at..]).ok()?;
             unwrap_entry(me, &entry)
         })
+}
+
+/// [`content_key_from_tail`] by way of a circle's epoch entry, for media being played before all of it is here.
+pub fn content_key_of_epoch_from_tail(epoch_key: &[u8; 32], tail: &[u8]) -> Option<[u8; 32]> {
+    let kek = epoch_wrap_kek(epoch_key);
+    // The whole `member`, or the part of it every additional circle's entry shares, after its length (32).
+    [&EPOCH_RECIPIENT[..], &EPOCH_XCIRCLE_PREFIX[..]].iter().find_map(|name| {
+        tail.windows(1 + name.len())
+            .enumerate()
+            .filter(|(_, w)| w[0] == 32 && w[1..] == **name)
+            .find_map(|(at, _)| {
+                let (entry, _) = postcard::take_from_bytes::<RecipientKey>(&tail[at..]).ok()?;
+                open(&kek, &entry.wrapped).ok()?.try_into().ok()
+            })
+    })
 }
 
 /// Open a blob with its own content key. Like the epoch path, this proves the bytes were sealed

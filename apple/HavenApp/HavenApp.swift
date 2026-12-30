@@ -323,6 +323,7 @@ struct HavenApp: App {
         #endif
         // Register the background-refresh task at launch (required before didFinishLaunching).
         NotificationManager.shared.registerBackgroundTask()
+        BackgroundPosting.shared.start()   // lets a post finish after its author has left
         NotificationManager.shared.registerTapRouting()   // notification taps route to what they're about
         // Start watching the path BEFORE anything can send: the core answers every "may I send
         // this?" against the constraint reported here, and an unseeded monitor would answer the
@@ -399,6 +400,7 @@ struct HavenApp: App {
                 NotificationManager.shared.scheduleRefresh()
                 #if os(iOS)
                 NotificationManager.shared.scheduleHistoryProcessing()
+                NotificationManager.shared.scheduleFinishPosts()
                 #endif
                 BiometricGate.shared.relockAll()   // re-lock biometric circles on the way out
                 // Re-derive the screen-awake assertion. A latched `isIdleTimerDisabled` from a call

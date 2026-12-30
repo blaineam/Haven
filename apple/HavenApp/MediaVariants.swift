@@ -50,9 +50,19 @@ enum MediaVariants {
         guard let colon = rest.lastIndex(of: ":") else { return nil }
         let video = String(rest[..<colon])
         let poster = String(rest[rest.index(after: colon)...])
-        guard !video.isEmpty, !poster.isEmpty else { return nil }
+        guard !video.isEmpty, !poster.isEmpty, !video.contains(",") else { return nil }   // see `piecesVideo`
         return (video, poster)
     }
+
+    /// `poster:<video>,<bytes>,<piece bytes>,<hashes>:<poster>`: what the post says about a video's pieces, so it can be
+    /// played while it loads. The core writes and reads it (`mediaPiecesEntry`, `openMediaStream`). It looks like a poster
+    /// marker so that older versions show nothing for it. Here: which video it is about.
+    static func piecesVideo(_ ref: String) -> String? {
+        guard ref.hasPrefix("poster:"), let comma = ref.firstIndex(of: ",") else { return nil }
+        let video = String(ref[ref.index(ref.startIndex, offsetBy: "poster:".count)..<comma])
+        return video.isEmpty || video.contains(":") ? nil : video
+    }
+    static func pieces(for video: String, in media: [String]) -> String? { media.first { piecesVideo($0) == video } }
 
     /// `orig:<optimized>:<original>` → (optimized, original).
     static func parseOriginal(_ ref: String) -> (optimized: String, original: String)? {
@@ -104,6 +114,7 @@ enum MediaVariants {
         var out: Set<String> = [ref]
         for m in media {
             if let p = parsePoster(m), p.video == ref { out.insert(m); out.insert(p.poster) }
+            if piecesVideo(m) == ref { out.insert(m) }
             if let t = parseThumb(m), t.content == ref { out.insert(m); out.insert(t.thumb) }
             if let v = parsePreview(m), v.content == ref { out.insert(m); out.insert(v.preview) }
             if let o = parseOriginal(m), o.optimized == ref { out.insert(m); out.insert(o.original) }
@@ -242,7 +253,7 @@ enum MediaVariants {
         // once full — the moment the full copy landed.
         let previewImages = Set(allPreviews(in: media))
         return media.filter { ref in
-            if parsePoster(ref) != nil { return false }
+            if parsePoster(ref) != nil || piecesVideo(ref) != nil { return false }
             if parseOriginal(ref) != nil { return false }
             if parseThumb(ref) != nil { return false }
             if parsePreview(ref) != nil { return false }
@@ -364,6 +375,10 @@ enum MediaVariants {
         var emittedPosterFor = Set<String>() // old video refs already paired
 
         for ref in media {
+            if let v = piecesVideo(ref) {
+                if swap[v] == nil && posters[v] == nil { out.append(ref) }   // another file, or still, has another list
+                continue
+            }
             if let (v, p) = parsePoster(ref) {
                 if posters[v] != nil {
                     // Replacing this video's poster — marker re-inserted next to the video.

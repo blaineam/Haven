@@ -917,6 +917,7 @@ final class AccountStore: ObservableObject {
         // Reset the in-memory singletons too, so the LIVE UI reverts now (not just after a relaunch).
         ConnectionsStore.shared.wipe()
         HeldPostStore.shared.wipe()
+        PostOutbox.shared.wipe()
         RecoverDetails.shared.wipe()
         HeldAlertStore.shared.wipe()
         ScheduledStore.shared.wipe()

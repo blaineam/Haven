@@ -139,7 +139,9 @@ struct HeldPostNotice: View {
                 }
                 .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
                 if let why = queue.trouble(post.media, circleId: post.circleId) { UploadTroubleText(trouble: why) }
-                Text("Uploading. Friends see this once they can play it. Friends nearby get it directly.")
+                (uploader.progress.retryingCircles.contains(post.circleId)
+                 ? Text("No relay answers right now. This goes out by itself as soon as one does, and friends nearby get it directly.")
+                 : Text("Uploading. Friends see this once they can play it. Friends nearby get it directly."))
                     .font(.caption2).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

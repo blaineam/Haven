@@ -1140,6 +1140,7 @@ final class FeedStore: ObservableObject {
         // Foreground open: finish mid-flight uploads so the user sees them land.
         for p in HeldPostStore.shared.items { MediaBackupQueue.shared.learnItems(p.media, circleId: p.circleId) }
         if appIsForeground, let engine { MediaBackupQueue.shared.drainPersisted(engine: engine) }
+        PostOutbox.shared.resume()   // posts that were still being prepared when Haven was last quit
         giveUpUnusedUploads()
         await seedDemoIfNeeded()   // HAVEN_DEMO=1 only — PII-free synthetic dataset for screenshots
         restoreReassemblies()   // pick half-finished media transfers back up instead of restarting them
@@ -2442,6 +2443,7 @@ final class FeedStore: ObservableObject {
     @discardableResult
     func sendMessage(to circleId: String, _ body: String, media rawMedia: [String], music: TrackRefFfi?, retentionSecs: UInt64? = nil) -> Bool {
         guard engine != nil else { return false }
+        BackgroundPosting.shared.posted(rawMedia)
         Task { @MainActor in _ = await self.authorMessage(to: circleId, body, media: rawMedia, music: music, retentionSecs: retentionSecs) }
         return true
     }
@@ -2449,7 +2451,7 @@ final class FeedStore: ObservableObject {
     /// share-sheet drain and the QA driver wait for this; the UI fires and forgets).
     @discardableResult
     func authorMessage(to circleId: String, _ rawBody: String, media rawMedia: [String], music: TrackRefFfi?, retentionSecs: UInt64? = nil) async -> Bool {
-        let media = withPreviewMarkers(withThumbMarkers(rawMedia))
+        let media = await withPieces(withPreviewMarkers(withThumbMarkers(rawMedia)))
         let body = CustomEmojiStore.shared.rewrite(rawBody, circleId: circleId)   // `:name:` → `:name#ref8:` on the wire
         let ts = now()
         guard let engine else { return false }
@@ -2557,7 +2559,7 @@ final class FeedStore: ObservableObject {
         guard let engine, !DemoEnv.isDemo, !purgedCircles.contains(circleId) else { return }
         purgedCircles.insert(circleId)
         let nowMs = now()
-        let scheduledRefs = ScheduledStore.shared.items.flatMap(\.media)
+        let scheduledRefs = ScheduledStore.shared.items.flatMap(\.media) + PostOutbox.shared.refs
         let pinnedStems = PinnedMediaStore.shared.inUseStems()   // device-pinned blobs are cleanup-exempt
         Task { @MainActor [weak self] in
             let (purged, inUseFinal): ([String], Set<String>) = await engine.run { s in
@@ -2640,7 +2642,7 @@ final class FeedStore: ObservableObject {
     /// Asked for, it does what was asked, and ends the hold the person was warned about.
     func cleanupUnusedMedia(grace: TimeInterval = 3600, unasked: Bool = false) async -> (bytes: Int64, files: Int) {
         guard let engine, !DemoEnv.isDemo else { return (0, 0) }
-        let scheduledRefs = ScheduledStore.shared.items.flatMap(\.media)
+        let scheduledRefs = ScheduledStore.shared.items.flatMap(\.media) + PostOutbox.shared.refs
         let pinnedStems = PinnedMediaStore.shared.inUseStems()   // device-pinned blobs are cleanup-exempt
         var inUse: Set<String> = await engine.run { s in
             var inUse = Self.mediaInUseStems(s)
@@ -2700,7 +2702,7 @@ final class FeedStore: ObservableObject {
         let pinned = PinnedMediaStore.shared.refs
         let circleNames = Dictionary(circles.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
         var scheduledStems = Set<String>()
-        for r in ScheduledStore.shared.items.flatMap(\.media) { scheduledStems.formUnion(MediaStore.storedStems(for: r)) }
+        for r in ScheduledStore.shared.items.flatMap(\.media) + PostOutbox.shared.refs { scheduledStems.formUnion(MediaStore.storedStems(for: r)) }
         // stem -> the event that references it (first/newest wins). Built from every circle's feed
         // + comments so a row can name where its bytes came from.
         let owner: [String: (circleId: String, snippet: String, ts: UInt64)] = await engine.run { s in
@@ -2829,7 +2831,7 @@ final class FeedStore: ObservableObject {
             enqueueAuthoredMedia(media, circleId: target.circleId, engine: engine)
             return true
         }
-        let media = withPreviewMarkers(withThumbMarkers(media))
+        let media = await withPieces(withPreviewMarkers(withThumbMarkers(media)))
         let old = Set(authoredMediaRefs(target.media))
         // The new files, and any earlier one that friends still can't fetch.
         let new = authoredMediaRefs(media).filter {
@@ -2885,6 +2887,7 @@ final class FeedStore: ObservableObject {
         // What still has to be uploaded exists nowhere else: deleting it here would lose it, not free it.
         let pinnedStems = PinnedMediaStore.shared.inUseStems().union(MediaBackupQueue.shared.onlyHereStems)
             .union(ReplacedMedia.all().keys.flatMap { MediaStore.storedStems(for: $0) })
+            .union(PostOutbox.shared.refs.flatMap { MediaStore.storedStems(for: $0) })
             .union(RecoverDetails.shared.neededStems())
         let historyMissing = MediaSweepGuard.isHeld()
         Task { @MainActor [weak self] in
@@ -3838,10 +3841,11 @@ final class FeedStore: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 if !HeldPostStore.shared.items.isEmpty { self.announceWatchablePosts() }
+                PostOutbox.shared.resume()
                 RecoverDetails.shared.carryOn()
                 #if os(iOS)
                 // One device does this. Two would each replace the same video, and friends would load it twice.
-                Task { await MediaReoptimizer.shared.tidyNext() }
+                Task { await MediaReoptimizer.shared.tidyNext(); await self.offerEarlyPlay() }
                 #endif
                 #if os(iOS)
                 // Pocketed → no hello fan-out, no media backfill sweep, no Multipeer. Those are
@@ -5486,6 +5490,51 @@ final class FeedStore: ObservableObject {
         return out
     }
 
+    /// Add what a friend's device needs to play a long video while it still loads: the hash of each of its pieces, inside the
+    /// SIGNED post (`VideoStreams`). Shorter ones travel in one go and need none. Reads the file once, off the main actor.
+    private func withPieces(_ media: [String]) async -> [String] {
+        var out = media
+        for m in media {
+            guard let p = MediaVariants.parsePoster(m), media.contains(p.video), MediaVariants.pieces(for: p.video, in: media) == nil,
+                  let url = MediaStore.shared.storagePath(for: p.video) else { continue }
+            let entry = await Task.detached(priority: .userInitiated) { () -> String? in
+                guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > VideoFront.longEnough,
+                      let file = try? FileHandle(forReadingFrom: url) else { return nil }
+                defer { try? file.close() }
+                guard let head = try? file.read(upToCount: 1 << 20), VideoFront.startsWithIndex(head) else { return nil }
+                return mediaPiecesEntry(video: p.video, poster: p.poster, path: url.path)
+            }.value
+            if let entry { out.append(entry) }
+        }
+        return out
+    }
+
+    private var earlyPlay: [ReoptimizeTarget]?
+    /// From the heartbeat: my long videos of the last two weeks went out before posts said how to play them early. Add it,
+    /// one post at a time, by the silent edit a re-optimized copy uses. Only to posts that are out and settled.
+    func offerEarlyPlay() async {
+        guard !DemoEnv.isDemo, ProcessInfo.processInfo.systemUptime - startedAt > 180, earlyPlay?.isEmpty != true,
+              MediaBackupQueue.shared.authoredCircles.isEmpty else { return }
+        if earlyPlay == nil {
+            earlyPlay = []   // also: not twice at once
+            let ms = now(), day: UInt64 = 86_400_000
+            let mine = await reoptimizeTargets().filter { t in
+                !t.keptStory && t.createdAtMs + 14 * day > ms && t.media.contains { m in
+                    MediaVariants.parsePoster(m).map { MediaVariants.pieces(for: $0.video, in: t.media) == nil } ?? false
+                }
+            }
+            earlyPlay = Array(mine.sorted { $0.createdAtMs > $1.createdAtMs }.prefix(40))
+            return
+        }
+        guard let next = earlyPlay?.removeFirst(),
+              let post = await reoptimizeTargets().first(where: { $0.eventId == next.eventId && $0.circleId == next.circleId }),
+              post.createdAtMs + 600_000 < now(), friendsCanWatch(authoredMediaRefs(post.media).filter { !MediaStore.isSynthetic($0) }, circleId: post.circleId) else { return }
+        let media = await withPieces(post.media)
+        guard media != post.media else { return }
+        if await applyReoptimized(post, media: media) { HavenLog.sync("early play: a post of mine now says how to play its video while it loads") }
+    }
+    private let startedAt = ProcessInfo.processInfo.systemUptime
+
     /// The refs a post's media enqueues for upload, in order: previews and thumbs first, then the rest.
     private func authoredMediaRefs(_ media: [String]) -> [String] {
         MediaVariants.allPreviews(in: media) + MediaVariants.allThumbs(in: media) + MediaVariants.uploadOrder(media)
@@ -5554,11 +5603,33 @@ final class FeedStore: ObservableObject {
             if targets.count > 1 { PostGroups.shared.register(members) }
         }
     }
+    enum PostedOnce { case posted(String), notNow, circleGone }
+    /// `postNow`, for a post whose sending can be taken up again after a kill (`PostOutbox`). The id of a post comes from
+    /// its author and `createdAt`, so one that is in my history already is not written a second time.
+    func postOnce(_ body: String, media: [String], music: TrackRefFfi?, retentionSecs: UInt64?, muteVideo: Bool,
+                  circleId: String, createdAt: UInt64) async -> PostedOnce {
+        guard let engine else { return .notNow }
+        await awaitPendingCircleOp(circleId)
+        guard circles.contains(where: { $0.id == circleId }) else { return circles.isEmpty ? .notNow : .circleGone }
+        if let id = await engine.run({ $0.lastAuthoredEventId(circleId: circleId, createdAt: createdAt) }) {
+            // Stopped between writing it and noting that down. Queueing its files again changes nothing if they are.
+            enqueueAuthoredMedia(withPreviewMarkers(withThumbMarkers(media)), circleId: circleId, engine: engine)
+            return .posted(id)
+        }
+        guard let id = await postNow(body, media: media, music: music, retentionSecs: retentionSecs, muteVideo: muteVideo,
+                                     circleId: circleId, createdAt: createdAt) else { return .notNow }
+        return .posted(id)
+    }
+    /// One post to several circles: its files are sealed once, for all of them (`MediaCircleSets`).
+    func shareSeal(of media: [String], with circleIds: [String]) {
+        MediaCircleSets.shared.register(refs: authoredMediaRefs(withPreviewMarkers(withThumbMarkers(media))), circleIds: circleIds)
+    }
+
     /// The awaitable form of `post`: the new post's id once it is sealed and handed to every transport
     /// (nil when the engine is down or the seal failed). The QA driver dumps after it.
     @discardableResult
     func postNow(_ rawBody: String, media rawMedia: [String] = [], music: TrackRefFfi? = nil, retentionSecs: UInt64? = nil, story: Bool = false, muteVideo: Bool = false, circleId: String? = nil, createdAt: UInt64? = nil) async -> String? {
-        let media = withPreviewMarkers(withThumbMarkers(rawMedia))
+        let media = await withPieces(withPreviewMarkers(withThumbMarkers(rawMedia)))
         let ts = createdAt ?? now()
         let cid = circleId ?? activeCircleId
         let body = CustomEmojiStore.shared.rewrite(rawBody, circleId: cid)   // `:name:` → `:name#ref8:` on the wire
@@ -5720,7 +5791,7 @@ final class FeedStore: ObservableObject {
     /// landing in a heap at today's date.
     func postImported(circleId: String, body: String, media rawMedia: [String],
                       music: TrackRefFfi? = nil, story: Bool = false, createdAt: UInt64) async {
-        let media = withPreviewMarkers(withThumbMarkers(rawMedia))
+        let media = await withPieces(withPreviewMarkers(withThumbMarkers(rawMedia)))
         guard let engine else { return }
         guard let a = await authorEvent(engine, circleId: circleId, createdAt: createdAt, { s in
             try s.post(circleId: circleId, body: body, media: media, music: music, retentionSecs: nil,
@@ -5756,6 +5827,7 @@ final class FeedStore: ObservableObject {
         let ts = now()
         guard let engine else { return }
         Task { @MainActor [weak self] in
+            guard let media = await self?.withPieces(media) else { return }
             guard let self, let a = await self.authorEvent(engine, circleId: circleId, createdAt: ts, { s in
                 try s.post(circleId: circleId, body: body, media: media, music: nil, retentionSecs: nil, story: false, muteVideo: false, createdAt: ts)
             }), self.engine === engine else { return }
@@ -5798,6 +5870,7 @@ final class FeedStore: ObservableObject {
     /// `withPosterCompanions` is the same helper the camera path uses, and it is idempotent: a ref
     /// that already declares a poster passes through untouched, and non-video refs are left alone.
     func postStory(media: [String], caption: String = "", music: TrackRefFfi? = nil) {
+        BackgroundPosting.shared.posted(media)
         post(caption, media: CameraView.withPosterCompanions(media), music: music,
              retentionSecs: 86_400, story: true)
     }
@@ -5912,7 +5985,7 @@ final class FeedStore: ObservableObject {
         // Same media treatment as post/sendMessage: markers so previews/thumbs exist, and
         // enqueueAuthoredMedia so the BLOB reaches the relay — a photo/voice reply used to be
         // announced while its bytes were never queued for backup anywhere.
-        let media = withPreviewMarkers(withThumbMarkers(rawMedia))
+        let media = await withPieces(withPreviewMarkers(withThumbMarkers(rawMedia)))
         guard let engine else { return }
         let ts = now()
         guard let a = await authorEvent(engine, circleId: circleId, createdAt: ts, { s in   // `ts`: its id comes back
@@ -5950,6 +6023,7 @@ final class FeedStore: ObservableObject {
         let base = now()
         Task { @MainActor [weak self] in
             guard let self else { return }
+            let media = await self.withPieces(media)
             if let a = await self.authorEvent(engine, circleId: cid, createdAt: nil, { s in
                 try s.edit(circleId: cid, target: id, body: body, media: media, music: music, muteVideo: muteVideo, createdAt: base)
             }), self.engine === engine {

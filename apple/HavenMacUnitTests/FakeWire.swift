@@ -7,7 +7,7 @@ final class SlowLink: @unchecked Sendable {
     let latency: Double, bytesPerSecond: Double
     var silent = Set<String>(), stuck = Set<String>()
     private let queue = DispatchQueue(label: "slow-link")
-    private var open: [(left: Int, arrived: @Sendable (Bool) -> Void)] = []
+    private var open: [(all: Int, left: Int, arrived: @Sendable (Int, Bool) -> Void)] = []
     private var busy = false
 
     init(latency: Double, bytesPerSecond: Double) { self.latency = latency; self.bytesPerSecond = bytesPerSecond }
@@ -16,11 +16,11 @@ final class SlowLink: @unchecked Sendable {
         HavenHTTP.testPace = { [self] req, bytes, arrived in
             let path = req.url?.path(percentEncoded: false) ?? ""
             if silent.contains(req.url?.host ?? "") || stuck.contains(where: { path.contains($0) }) {
-                queue.asyncAfter(deadline: .now() + (req.timeoutInterval > 0 ? req.timeoutInterval : 60)) { arrived(false) }
+                queue.asyncAfter(deadline: .now() + (req.timeoutInterval > 0 ? req.timeoutInterval : 60)) { arrived(-1, true) }
                 return
             }
             queue.asyncAfter(deadline: .now() + latency) {
-                self.open.append((max(bytes, 1), arrived))
+                self.open.append((bytes, bytes, arrived))
                 self.pump()
             }
         }
@@ -31,7 +31,11 @@ final class SlowLink: @unchecked Sendable {
         let next = open.removeFirst(), piece = min(32 * 1024, next.left)
         queue.asyncAfter(deadline: .now() + Double(piece) / bytesPerSecond) {
             self.busy = false
-            if next.left > piece { self.open.append((next.left - piece, next.arrived)) } else { next.arrived(true) }
+            let left = next.left - piece, soFar = next.all - left
+            if left > 0 {
+                if soFar / 262_144 > (soFar - piece) / 262_144 { next.arrived(soFar, false) }
+                self.open.append((next.all, left, next.arrived))
+            } else { next.arrived(next.all, true) }
             self.pump()
         }
     }

@@ -64,6 +64,14 @@ final class MediaProcessing: ObservableObject {
     }
 }
 
+/// `MediaProcessingCard` in the feed's composer, which has moved on once the post is sent: from then on the post in the
+/// feed says it.
+struct ComposerProcessingCard: View {
+    let waiting: Bool
+    @ObservedObject private var box = PostOutbox.shared
+    var body: some View { if waiting || box.posts.isEmpty { MediaProcessingCard() } }
+}
+
 /// The card the composer shows while something is being prepared.
 struct MediaProcessingCard: View {
     @ObservedObject private var processing = MediaProcessing.shared

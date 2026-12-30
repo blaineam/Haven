@@ -71,7 +71,7 @@ final class RecoverDetails: ObservableObject {
         stopping = true
         ledger = RecoverLedger()
         ledger.use(settings: Self.settings)
-        asking = [:]; steps = [:]; order = []; offered = nil
+        asking = [:]; steps = [:]; order = []; offered = nil; measured = []
         try? FileManager.default.removeItem(at: file)
     }
 
@@ -175,6 +175,7 @@ final class RecoverDetails: ObservableObject {
     /// From the heartbeat: go on with what quitting or leaving Haven cut short.
     func carryOn() {
         guard !running, FeedStore.shared.appIsForeground, !DemoEnv.isDemo else { return }
+        checkSizes()
         let left = !ledger.queue.isEmpty
         // Made, but the post could not be changed then.
         let now = ProcessInfo.processInfo.systemUptime
@@ -182,6 +183,47 @@ final class RecoverDetails: ObservableObject {
         lastLook = now
         if !left { change { l in l.queue = Array(l.made.keys) } }
         go()
+    }
+
+    // MARK: copies that came out far too large
+
+    /// Copies looked at since Haven was opened.
+    private var measured: Set<String> = []
+    private var checking = false
+
+    /// 2.4.4 (744) could put a copy in a post that was many times larger than a video of its length may be, and every
+    /// friend loads that. Those get a right-sized one, with nothing to press and no alert. Only copies this made, never
+    /// another post. `asked`: Recover details is open on the screen; else it waits for Wi-Fi, since the new one is sent.
+    func checkSizes(asked: Bool = false) {
+        guard !checking, !DemoEnv.isDemo, asked || HeavyWorkMonitor.current.onWiFi else { return }
+        let waiting = Set(HeldPostStore.shared.items.flatMap { $0.needs ?? [] })
+        let look = Set(ledger.replaced.values).subtracting(measured).filter { MediaKind(ref: $0) == .video && MediaStore.shared.hasLocalFile($0) }
+        let spent = (ledger.spent ?? []).filter { !waiting.contains($0) }
+        guard !look.isEmpty || !spent.isEmpty else { return }
+        checking = true
+        Task { @MainActor in
+            defer { checking = false }
+            measured.formUnion(look)
+            var found: [String] = []
+            for ref in look.sorted() {
+                guard let m = await RecoverFrames.measure(postedURL(ref), video: true) else { continue }
+                if !RecoverMatch.isWithinLimit(m.facts, bytes: m.bytes) { found.append(ref) }
+            }
+            guard FeedStore.shared.engineForUploads != nil, !MediaSweepGuard.isHeld() else { return measured.subtract(look) }
+            let used = Set(await FeedStore.shared.reoptimizeTargets().flatMap(\.media))
+            // Nobody waits for these and no post shows them: hundreds of megabytes for nothing.
+            for ref in spent where !used.contains(ref) { MediaStore.shared.delete(ref) }
+            let queue = found.filter { used.contains($0) && !ledger.queue.contains($0) }
+            change { l in
+                if !spent.isEmpty { l.spent = (l.spent ?? []).filter { !spent.contains($0) } }
+                l.queue = (running ? Array(l.queue.prefix(1)) : []) + queue + l.queue.dropFirst(running ? 1 : 0)
+            }
+            guard !queue.isEmpty else { return }
+            HavenLog.sync("recover: \(queue.count) copies are too large for their length, making them again")
+            for ref in queue { steps[ref] = .waiting }
+            order = queue + order.filter { !queue.contains($0) }
+            go(awake: asked)
+        }
     }
 
     /// The person looked at both pictures.
@@ -223,18 +265,20 @@ final class RecoverDetails: ObservableObject {
 
     // MARK: the work
 
-    private func go() {
+    /// `awake`: someone asked for this and watches, so the screen stays on.
+    private func go(awake: Bool = true) {
         guard !running else { return }
         running = true
         stopping = false
         Task { @MainActor in
             #if os(iOS)
-            let awake = UIApplication.shared.isIdleTimerDisabled
-            UIApplication.shared.isIdleTimerDisabled = true
-            defer { UIApplication.shared.isIdleTimerDisabled = awake }
+            let before = UIApplication.shared.isIdleTimerDisabled
+            if awake { UIApplication.shared.isIdleTimerDisabled = true }
+            defer { if awake { UIApplication.shared.isIdleTimerDisabled = before } }
             #endif
             var tries: [String: Int] = [:]
             while !stopping, let ref = ledger.queue.first {
+                if !order.contains(ref) { order.append(ref) }
                 await untilCalm()
                 await AppPresence.shared.untilOpen()
                 if stopping { break }
@@ -251,7 +295,7 @@ final class RecoverDetails: ObservableObject {
                 steps[ref] = .finished(result)
                 HavenLog.sync("recover: \(ref.prefix(12)) \(result.name)")
                 switch result {
-                case .better, .fine, .noGain, .unused: offered?.removeAll { $0 == ref }
+                case .better, .corrected, .fine, .noGain, .unused: offered?.removeAll { $0 == ref }
                 default: break
                 }
             }
@@ -283,7 +327,7 @@ final class RecoverDetails: ObservableObject {
     func flow() -> RecoverFlow {
         RecoverFlow(
             posted: { [self] ref in
-                steps[ref] = .looking
+                if ref == ledger.queue.first { steps[ref] = .looking }      // a new copy is measured this way too
                 return await posted(ref)
             },
             own: { [self] ref, posted in await own(ref, posted) },
@@ -527,19 +571,23 @@ final class RecoverDetails: ObservableObject {
     /// Through the same door as a new attachment, so it gets whatever settings new videos get.
     private func encode(_ original: URL, _ ref: String, _ source: RecoverSource) async -> RecoverFlow.Encoded {
         steps[ref] = .compressing
-        var from: String?
-        if case .haven(let r) = source.place { from = r }
+        var from: String?, asset: String?
+        switch source.place {
+        case .haven(let r): from = r
+        case .photos(let id, _): asset = id
+        case .file: break
+        }
         guard MediaKind(ref: ref) == .video else {
             let prepared = await Task.detached(priority: .utility) { MediaStore.prepareImage(fileURL: original, optimize: true) }.value
             guard let prepared else { return .failed }
-            return .made(.init(ref: MediaStore.shared.adopt(prepared), poster: nil, bytes: prepared.jpeg.count, from: from))
+            return .made(.init(ref: MediaStore.shared.adopt(prepared), poster: nil, bytes: prepared.jpeg.count, from: from, asset: asset))
         }
         let left = AppPresence.shared.timesLeft
         let before = await RecoverFrames.measure(original, video: true)
         let made = await MediaStore.shared.prepareVideo(url: original, forceOptimize: true, alsoOriginal: false, quiet: true)
         let trouble: RecoverFlow.Encoded = AppPresence.shared.timesLeft != left ? .interrupted : .failed
         guard !made.isEmpty, let after = await RecoverFrames.measure(postedURL(made.videoRef), video: true) else { return trouble }
-        let result = RecoverLedger.Made(ref: made.videoRef, poster: made.posterRef, bytes: after.bytes, from: from)
+        let result = RecoverLedger.Made(ref: made.videoRef, poster: made.posterRef, bytes: after.bytes, from: from, asset: asset)
         let mine = await RecoverFrames.measure(postedURL(ref), video: true)
         // Compressing can fail and hand the camera's file on; and nothing is replaced by less than the whole of it.
         let passedOn = after.codec != "avc1" || (Double(after.bytes) > Double(before?.bytes ?? 0) * 0.9
@@ -562,6 +610,10 @@ final class RecoverDetails: ObservableObject {
             guard await store.applyReoptimized(target, media: media) else { return nil }
         }
         if let from = made.from { ReplacedMedia.note([from: made.ref]) }
+        let larger = ReplacedMedia.all().filter { $0.value == old }.map(\.key)
+        ReplacedMedia.note(Dictionary(larger.map { ($0, made.ref) }, uniquingKeysWith: { a, _ in a }))
+        // The original is found at once if this is ever done again.
+        Self.remember([made.ref], from: made.asset ?? Self.source(of: old))
         store.refresh()
         return await store.reoptimizeTargets().filter { $0.media.contains(made.ref) }.count
     }

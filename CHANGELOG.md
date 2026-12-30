@@ -15,6 +15,9 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   compresses it again with today's quality and updates the same post: place, date, comments and reactions stay, nobody gets an alert, and friends keep the
   copy they have until the better one is ready for them. A trimmed post is found inside the longer video. When Haven isn't sure it shows both and asks,
   and when an original is gone, or a new copy wouldn't look better, the post stays as it is. Everything is compared on your device.
+- **A recovered video is never larger than a new post of its length may be** (iPhone, iPad, Mac). In TestFlight build 744 some came out many times
+  too large. Those are replaced by a right-sized copy by themselves, on Wi-Fi or when Recover details is opened, without an alert, and the large ones
+  are no longer sent.
 - **A profile photo can be moved and zoomed before it is used, on every platform.** Picking a picture opens it behind a round window: drag, pinch,
   scroll, a slider, arrow keys and VoiceOver or TalkBack all work, and Adjust opens it again where you left it (on iPhone, iPad and Mac any time later,
   elsewhere while the screen is open). Before, Haven always used the middle of the picture. The photo friends receive is no bigger than before,

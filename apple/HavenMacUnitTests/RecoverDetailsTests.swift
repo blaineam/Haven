@@ -227,7 +227,7 @@ final class RecoverDetailsTests: XCTestCase {
     /// Haven was closed after the copy was made and before the post was changed.
     func testAnInterruptedOneIsFinishedAfterOpeningHavenAgain() async throws {
         let (store, id, ref) = try await post(scene: 7)
-        let made = MediaStore.shared.importTrimmed(try await clip(scene: 7, seconds: 3, bitrate: 6_000_000))
+        let made = MediaStore.shared.importTrimmed(try await clip(scene: 7, seconds: 3, bitrate: 3_000_000))
         refs.append(made)
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("recover-ledger-\(UUID().uuidString).json")
         scratch.append(file)
@@ -245,5 +245,52 @@ final class RecoverDetailsTests: XCTestCase {
         let left = try JSONDecoder().decode(RecoverLedger.self, from: Data(contentsOf: file))
         XCTAssertTrue(left.made.isEmpty)
         XCTAssertEqual(left.replaced[ref], made)
+    }
+
+    /// What 744 did on a phone: the recovered copy in the post is many times larger than its length allows.
+    func testAHugeRecoveredCopyIsReplacedByItselfAndNoLongerSent() async throws {
+        let (store, id, small) = try await post(scene: 8)
+        let huge = MediaStore.shared.importTrimmed(try await clip(scene: 8, seconds: 3, bitrate: 60_000_000))
+        refs.append(huge)
+        let before = try XCTUnwrap(store.feedItems.first { $0.id == id })
+        for t in await store.reoptimizeTargets() where t.media.contains(small) {
+            let swapped = await store.applyReoptimized(t, media: MediaVariants.rewriteMedia(t.media, swap: [small: huge], posters: [:]))
+            XCTAssertTrue(swapped)
+        }
+        store.refresh()
+        await Harness.until(store, "the huge one is in the post") { store.feedItems.first { $0.id == id }?.media.contains(huge) == true }
+        let was = await RecoverFrames.measure(try XCTUnwrap(MediaStore.shared.storagePath(for: huge)), video: true)
+        let large = try XCTUnwrap(was)
+        XCTAssertFalse(RecoverMatch.isWithinLimit(large.facts, bytes: large.bytes), "the test is about something: \(large.bytes)")
+
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("recover-ledger-\(UUID().uuidString).json")
+        scratch.append(file)
+        var ledger = RecoverLedger()
+        ledger.use(settings: RecoverDetails.settings)
+        ledger.replaced = [small: huge]
+        ledger.settled = [small: .recovered, huge: .recovered]
+        try JSONEncoder().encode(ledger).write(to: file)
+        let r = RecoverDetails(file: file), library = Library()
+        r.library = library
+        r.checkSizes(asked: true)
+        await Harness.until(store, timeout: 90, "the post has another copy") { store.feedItems.first { $0.id == id }?.media.contains(huge) == false }
+        await Harness.until(store, "it is through") { !r.running }
+
+        let after = try XCTUnwrap(store.feedItems.first { $0.id == id })
+        let new = try XCTUnwrap(MediaVariants.displayRefs(after.media).first)
+        refs.append(new)
+        XCTAssertNotEqual(new, small)
+        XCTAssertEqual(after.createdAt, before.createdAt)
+        XCTAssertEqual(after.body, before.body)
+        let is_ = await RecoverFrames.measure(try XCTUnwrap(MediaStore.shared.storagePath(for: new)), video: true)
+        let made = try XCTUnwrap(is_)
+        XCTAssertTrue(RecoverMatch.isWithinLimit(made.facts, bytes: made.bytes), "\(made.bytes)")
+        XCTAssertEqual(made.facts.seconds, large.facts.seconds, accuracy: 0.3)
+        XCTAssertTrue(library.opened.isEmpty)
+        XCTAssertEqual(r.steps[huge], .finished(.corrected(from: large.bytes, to: made.bytes)))
+        await Harness.until(store, "the huge one is not sent any more") { !MediaBackupQueue.shared.hasPending(huge) }
+        XCTAssertFalse(HeldPostStore.shared.items.contains { $0.needs?.contains(huge) == true }, "no friend waits for it")
+        XCTAssertEqual(r.ledger.replaced[small], new)
+        await ViewBench.renderDrawn(RecoverDetailsView(post: [huge]).frame(width: 480, height: 500), height: 500)
     }
 }

@@ -132,6 +132,8 @@ enum UploadPatience {
         guard let e = error as? URLError else { return false }
         return [.networkConnectionLost, .badServerResponse, .cannotParseResponse, .secureConnectionFailed].contains(e.code)
     }
+    /// The longest a just-posted file waits after a failure of its own.
+    static let freshWaitMs: UInt64 = 60_000
     /// Between two just-posted files: next to nothing, unless uploading has to make room
     /// (`HeavyWorkPolicy.Conditions.slowFreshUploads`).
     static func restMs(_ c: HeavyWorkPolicy.Conditions) -> UInt64 { c.slowFreshUploads ? 2_000 : 30 }

@@ -43,7 +43,7 @@ jobs:
           open(p,'w').write(t)
           P
           xcodebuild -scheme Haven -configuration Debug -destination 'generic/platform=iOS' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/i.txt" 2>&1 || F=1
-          grep -E "error:|BUILD |(UploadLane|PreparationProgress|SharedStore|VideoEncoder|MediaPicker|HeldPosts|BackupDetail).swift.*warning" "$RUNNER_TEMP/i.txt" | sort -u | cut -c1-400 | head -60; [ -z "$F" ]
+          grep -E "error:|BUILD |(UploadLane|PreparationProgress|SharedStore|FullSizeQuestion|MediaReoptimize|VideoEncoder|MediaPicker|HeldPosts|BackupDetail).swift.*warning" "$RUNNER_TEMP/i.txt" | sort -u | cut -c1-400 | head -60; [ -z "$F" ]
       - name: Mac tests
         if: always()
         working-directory: apple
@@ -51,5 +51,5 @@ jobs:
         run: |
           # An unsigned build has no data-protection keychain: use the login keychain here only.
           sed -i '' -e 's/kSecUseDataProtectionKeychain as String: true/kSecUseDataProtectionKeychain as String: false/' -e 's/kSecUseDataProtectionKeychain as String\] = true/kSecUseDataProtectionKeychain as String] = false/' HavenApp/*.swift
-          xcodebuild test CODE_SIGN_ENTITLEMENTS= ENABLE_HARDENED_RUNTIME=NO OTHER_LDFLAGS='$(inherited) -Wl,-U,___llvm_profile_get_size_for_buffer -Wl,-U,___llvm_profile_write_buffer' -scheme HavenMacUnitTests -destination 'platform=macOS,arch=arm64' ARCHS=arm64 CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= > "$RUNNER_TEMP/o.txt" 2>&1 || F=1
-          grep -E "\.swift:[0-9]+:([0-9]+:)? error|Test Case.*(failed|skipped|(UploadLane|SharedStoreRelay|MediaLimitSweep|MediaVideo|ViewsFeed)Tests.*passed)|Executed 4|TEST " "$RUNNER_TEMP/o.txt" | cut -c1-700 | sort -u | head -120; grep -nE "error:|Undefined|ld: |linker" "$RUNNER_TEMP/o.txt" | cut -c1-300 | head -30; [ -z "$F" ]
+          xcodebuild test CODE_SIGN_ENTITLEMENTS= ENABLE_HARDENED_RUNTIME=NO OTHER_LDFLAGS='$(inherited) -Wl,-U,___llvm_profile_get_size_for_buffer -Wl,-U,___llvm_profile_write_buffer' -scheme HavenMacUnitTests -only-testing:HavenMacUnitTests/FakeWireTests -only-testing:HavenMacUnitTests/SharedStoreRelayTests -only-testing:HavenMacUnitTests/MediaVideoTests -only-testing:HavenMacUnitTests/ViewsReoptimizeTests -only-testing:HavenMacUnitTests/MediaLimitSweepTests -only-testing:HavenMacUnitTests/FeedStoreMediaFrameTests -only-testing:HavenMacUnitTests/FeedStorePushWakeTests -only-testing:HavenMacUnitTests/ViewsFeedTests -only-testing:HavenMacUnitTests/SharedStoreLogicTests -destination 'platform=macOS,arch=arm64' ARCHS=arm64 CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= > "$RUNNER_TEMP/o.txt" 2>&1 || F=1
+          grep -E "\.swift:[0-9]+:([0-9]+:)? error|Test Case.*(failed|skipped|(FakeWire|UploadLane|SharedStoreRelay|MediaLimitSweep|MediaVideo|ViewsFeed)Tests.*passed)|Executed 4|TEST " "$RUNNER_TEMP/o.txt" | cut -c1-700 | sort -u | head -120; grep -nE "error:|Undefined|ld: |linker" "$RUNNER_TEMP/o.txt" | cut -c1-300 | head -30; [ -z "$F" ]

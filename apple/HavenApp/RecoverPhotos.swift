@@ -277,7 +277,6 @@ final class PhotosRecoverLibrary: RecoverLibrary {
         let image: PlatformImage? = await withCheckedContinuation { c in
             let once = Once()
             PHImageManager.default().requestImage(for: a, targetSize: CGSize(width: 360, height: 360), contentMode: .aspectFit, options: o) { image, _ in
-                nonisolated(unsafe) let image = image
                 once.run { c.resume(returning: image) }
             }
         }

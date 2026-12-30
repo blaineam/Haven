@@ -32,20 +32,20 @@ enum VideoEncoder {
     /// or is the smallest of the attempts.
     ///
     /// `look`: what everyone sends, or the finer one of Haven Plus. `progress`: 0…1 through the encode under way, and which one it is.
-    static func encode(_ src: URL, to dst: URL, look: VideoEncoderTargets.Look = .standard, maxDimension: CGFloat = 1920,
+    static func encode(_ src: URL, to dst: URL, look: VideoEncoderTargets.Look = .standard, maxDimension: CGFloat = 1920, stop: StopFlag? = nil,
                        progress: @escaping @Sendable (Double, Int) -> Void = { _, _ in }) async -> Encoded? {
         let seconds = (try? await AVURLAsset(url: src).load(.duration).seconds) ?? 0
         let ceiling = VideoEncoderTargets.ceiling(seconds: seconds, sourceBytes: size(src), look: look)
-        var aim = await tryOut(src, near: dst, look: look, seconds: seconds, ceiling: ceiling, maxDimension: Double(maxDimension))
+        var aim = await tryOut(src, near: dst, look: look, seconds: seconds, ceiling: ceiling, maxDimension: Double(maxDimension), stop: stop)
             ?? .first(look, maxDimension: Double(maxDimension))
-        guard var done = await encodeOnce(src, to: dst, aim: aim, look: look, seconds: seconds, progress: { progress($0, 1) }) else { return nil }
+        guard var done = await encodeOnce(src, to: dst, aim: aim, look: look, seconds: seconds, stop: stop, progress: { progress($0, 1) }) else { return nil }
         for pass in 2...VideoEncoderTargets.maxPasses {
             let got = overall(dst, seconds: seconds)
             guard got > ceiling else { break }
             aim = aim.lowered(got: got, ceiling: ceiling, look: look)
             let retry = dst.deletingLastPathComponent().appendingPathComponent("retry-\(UUID().uuidString).mp4")
             defer { try? FileManager.default.removeItem(at: retry) }
-            guard let again = await encodeOnce(src, to: retry, aim: aim, look: look, seconds: seconds, progress: { progress($0, pass) }),
+            guard let again = await encodeOnce(src, to: retry, aim: aim, look: look, seconds: seconds, stop: stop, progress: { progress($0, pass) }),
                   overall(retry, seconds: seconds) < got else { break }
             try? FileManager.default.removeItem(at: dst)
             guard (try? FileManager.default.moveItem(at: retry, to: dst)) != nil else { return nil }
@@ -64,7 +64,7 @@ enum VideoEncoder {
     /// What our quality takes on a few short stretches of the clip, and from that how to encode all of it. A few seconds
     /// of encoding, however long the clip. nil: it could not be tried.
     static func tryOut(_ src: URL, near dst: URL, look: VideoEncoderTargets.Look, seconds: Double, ceiling: Int,
-                       maxDimension: Double, route: EncodingRoute = .composed) async -> VideoEncoderTargets.Aim? {
+                       maxDimension: Double, route: EncodingRoute = .composed, stop: StopFlag? = nil) async -> VideoEncoderTargets.Aim? {
         let first = VideoEncoderTargets.Aim.first(look, maxDimension: maxDimension)
         let starts = VideoEncoderTargets.sampleStarts(seconds: seconds)
         guard !starts.isEmpty else { return first }
@@ -73,7 +73,7 @@ enum VideoEncoder {
             let piece = dst.deletingLastPathComponent().appendingPathComponent("sample-\(UUID().uuidString).mp4")
             defer { try? FileManager.default.removeItem(at: piece) }
             guard await encodeOnce(src, to: piece, aim: first, look: look, seconds: seconds,
-                                   only: (start, VideoEncoderTargets.sampleLength), route: route) != nil else { return nil }
+                                   only: (start, VideoEncoderTargets.sampleLength), route: route, stop: stop) != nil else { return nil }
             bits += Double(size(piece)) * 8
         }
         // A tenth more, for the stretches that were not looked at.
@@ -84,8 +84,9 @@ enum VideoEncoder {
     /// One encode of the whole clip, or (`only`) of one stretch of it, without sound.
     static func encodeOnce(_ src: URL, to dst: URL, aim: VideoEncoderTargets.Aim, look: VideoEncoderTargets.Look, seconds: Double,
                            only stretch: (start: Double, length: Double)? = nil, still: Bool? = nil,
-                           route: EncodingRoute = .composed,
+                           route: EncodingRoute = .composed, stop: StopFlag? = nil,
                            progress: @escaping @Sendable (Double) -> Void = { _ in }) async -> Encoded? {
+        guard stop?.isSet != true else { return nil }
         try? FileManager.default.removeItem(at: dst)
         let asset = AVURLAsset(url: src)
         guard let vTrack = try? await asset.loadTracks(withMediaType: .video).first,
@@ -162,7 +163,9 @@ enum VideoEncoder {
         if let stretch {
             from = CMTime(seconds: stretch.start, preferredTimescale: 600)
             until = CMTime(seconds: stretch.start + stretch.length, preferredTimescale: 600)
-            reader.timeRange = CMTimeRange(start: from, end: until)
+            // Never a hair past the clip's own end: rounded up to a six-hundredth it could be, and a composition that has
+            // nothing to say for the last bit fails the whole read. That was the last part of about every second clip.
+            reader.timeRange = CMTimeRange(start: from, end: CMTimeMinimum(until, instruction.timeRange.end))
         }
 
         func settings(quality: Double?) -> [String: Any] {
@@ -228,23 +231,14 @@ enum VideoEncoder {
         let posterSink = FirstFrame()
         let clock = ProgressClock(from: stretch?.start ?? 0, seconds: stretch?.length ?? seconds, tell: progress)
         let wantsPoster = still ?? (stretch == nil)
-        // A reader that stops giving frames without failing (the decoder was taken away) would leave this video,
-        // and every one waiting its turn behind it, preparing for ever.
-        nonisolated(unsafe) let watched = reader
-        let watchdog = Task.detached {
-            var last = -1, still = 0
-            while !Task.isCancelled {
-                guard (try? await Task.sleep(nanoseconds: 5_000_000_000)) != nil else { return }
-                let now = clock.frames
-                still = now == last ? still + 1 : 0
-                last = now
-                if still >= 9 { watched.cancelReading(); return }
-            }
-        }
-        defer { watchdog.cancel() }
+        // A reader that stops giving frames without failing (the decoder was taken away), or a writer that stops asking
+        // for them, would leave this video, and every one waiting its turn behind it, preparing for ever.
+        let watch = EncodeWatch(stretch == nil ? "the encode" : "a part", stop: stop)
+        let watching = watch.start(reader: reader, writer: writer)
+        defer { watching.cancel() }
         nonisolated(unsafe) let turn = turner
         let ends = until, begins = from
-        async let video: Void = pump(vIn, vOut, reader: reader, label: "video", keep: { buf in
+        async let video: Void = pump(vIn, vOut, reader: reader, label: "video", watch: watch, keep: { buf in
             // At a fixed rate the composition also draws black where the clip has sound and no picture.
             let at = CMSampleBufferGetPresentationTimeStamp(buf)
             guard at >= picture.start && at < picture.end && at >= begins && at < ends else { return false }
@@ -258,16 +252,17 @@ enum VideoEncoder {
             clock.saw(CMSampleBufferGetPresentationTimeStamp(buf).seconds)
         }
         if let aIn, let aOut {
-            async let audio: Void = pump(aIn, aOut, reader: reader, label: "audio")
+            async let audio: Void = pump(aIn, aOut, reader: reader, label: "audio", watch: watch)
             _ = await (video, audio)
         } else {
             await video
         }
 
+        guard await !gaveUp(watch, writer) else { return nil }
         guard reader.status == .completed || (reader.status == .reading && writer.status == .writing) else {
             writer.cancelWriting(); return nil
         }
-        await writer.finishWriting()
+        await finish(writer, watch)
         // Handed back with ITS video. It was kept in one place for all encodes, so two at a time could swap stills.
         return writer.status == .completed ? Encoded(poster: posterSink.image) : nil
     }
@@ -300,8 +295,6 @@ enum VideoEncoder {
     private final class ProgressClock: @unchecked Sendable {
         private let lock = NSLock()
         private var shown = -1
-        private var _frames = 0
-        var frames: Int { lock.lock(); defer { lock.unlock() }; return _frames }
         private let from: Double, seconds: Double
         private let tell: @Sendable (Double) -> Void
         init(from: Double = 0, seconds: Double, tell: @escaping @Sendable (Double) -> Void) {
@@ -309,7 +302,6 @@ enum VideoEncoder {
         }
 
         func saw(_ time: Double) {
-            lock.lock(); _frames += 1; lock.unlock()
             guard seconds > 0, time.isFinite else { return }
             let done = min(1, max(0, (time - from) / seconds))
             lock.lock()
@@ -397,9 +389,13 @@ enum VideoEncoder {
         writer.shouldOptimizeForNetworkUse = true
         guard reader.startReading(), writer.startWriting() else { return false }
         writer.startSession(atSourceTime: .zero)
-        await pump(input, out, reader: reader, label: "audio-only")
+        let watch = EncodeWatch("the sound")
+        let watching = watch.start(reader: reader, writer: writer)
+        defer { watching.cancel() }
+        await pump(input, out, reader: reader, label: "audio-only", watch: watch)
+        guard await !gaveUp(watch, writer) else { return false }
         guard reader.status != .failed else { writer.cancelWriting(); return false }
-        await writer.finishWriting()
+        await finish(writer, watch)
         return writer.status == .completed
     }
 
@@ -409,10 +405,12 @@ enum VideoEncoder {
     /// run many times; the continuation must be resumed exactly ONCE or the task traps. Hence the
     /// lock-guarded latch rather than a bare `c.resume()`.
     /// `change`: what goes in instead of what came out; nil gives the whole encode up.
+    /// `watch`: told of every sample, and what ends the wait when no more come or nobody asks for them.
     static func pump(_ input: AVAssetWriterInput,
                              _ output: AVAssetReaderOutput,
                              reader: AVAssetReader,
                              label: String,
+                             watch: EncodeWatch,
                              keep: @escaping (CMSampleBuffer) -> Bool = { _ in true },
                              change: @escaping (CMSampleBuffer) -> CMSampleBuffer? = { $0 },
                              onSample: ((CMSampleBuffer) -> Void)? = nil) async {
@@ -423,14 +421,16 @@ enum VideoEncoder {
         nonisolated(unsafe) let outRef = output
         nonisolated(unsafe) let readerRef = reader
         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            watch.onEnd { latch.fire { c.resume() } }
             inRef.requestMediaDataWhenReady(on: DispatchQueue(label: "haven.encode.\(label)")) {
-                while inRef.isReadyForMoreMediaData {
+                while !latch.done, inRef.isReadyForMoreMediaData {
                     guard readerRef.status == .reading, let buf = outRef.copyNextSampleBuffer() else {
                         inRef.markAsFinished()
                         latch.fire { c.resume() }
                         return
                     }
-                    guard keep(buf) else { continue }
+                    watch.beat()
+                    guard keep(buf), !latch.done else { continue }
                     let went = autoreleasepool { () -> Bool in
                         guard let out = change(buf) else { readerRef.cancelReading(); return false }
                         onSample?(out)
@@ -447,11 +447,32 @@ enum VideoEncoder {
         }
     }
 
+    /// The job was given up while its samples were on their way. What is on its way still lands: a writer must not be
+    /// cancelled from under a sample.
+    static func gaveUp(_ watch: EncodeWatch, _ writer: AVAssetWriter) async -> Bool {
+        guard watch.over else { return false }
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        if writer.status == .writing { writer.cancelWriting() }
+        return true
+    }
+    /// `finishWriting`, which on a phone that took the encoder away may never come back either.
+    static func finish(_ writer: AVAssetWriter, _ watch: EncodeWatch) async {
+        watch.beat()
+        nonisolated(unsafe) let writer = writer
+        let latch = ResumeOnce()
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            watch.onEnd { latch.fire { c.resume() } }
+            writer.finishWriting { latch.fire { c.resume() } }
+        }
+        if writer.status == .writing { writer.cancelWriting() }
+    }
+
     /// One-shot latch. `requestMediaDataWhenReady`'s block is re-entrant across queues, so a plain
     /// Bool would race and a double resume is a crash, not a warning.
-    private final class ResumeOnce: @unchecked Sendable {
+    final class ResumeOnce: @unchecked Sendable {
         private let lock = NSLock()
         private var fired = false
+        var done: Bool { lock.lock(); defer { lock.unlock() }; return fired }
         func fire(_ body: () -> Void) {
             lock.lock()
             let first = !fired

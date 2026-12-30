@@ -1085,8 +1085,9 @@ final class MediaStore: ObservableObject {
     /// `quiet`: nobody asked for this one just now, so no composer says that it is preparing a video.
     /// `highQuality`: Haven Plus's finer look, chosen for this post (never read on receive).
     /// `work`: where the finished pieces of a long video are kept, so that a second call goes on from them.
+    /// `stop`: set when its author takes it back. Then nothing comes of it, and nobody is asked anything.
     func prepareVideo(url src: URL, forceOptimize: Bool = false, highQuality: Bool = false,
-                      alsoOriginal: Bool? = nil, quiet: Bool = false, work kept: URL? = nil) async -> PreparedVideo {
+                      alsoOriginal: Bool? = nil, quiet: Bool = false, work kept: URL? = nil, stop: StopFlag? = nil) async -> PreparedVideo {
         let empty = PreparedVideo(videoRef: "", posterRef: nil, originalRef: nil, mediaRefs: [])
         // Transcode into scratch first: the ref is the digest of the FINAL bytes, so it can only be
         // known once the export has produced them.
@@ -1143,11 +1144,17 @@ final class MediaStore: ObservableObject {
             await PreparationTurn.video.take(first: !forceOptimize)
             if !quiet { MediaProcessing.shared.started(turn) }
             ok = await VideoShrink.untilSmall(interruptions: { AppPresence.shared.timesLeft + BackgroundPosting.shared.turnedDown },
-                                              untilOpen: { posting ? await BackgroundPosting.shared.untilMayEncode() : await AppPresence.shared.untilOpen() }) {
+                                              untilOpen: { posting ? await BackgroundPosting.shared.untilMayEncode() : await AppPresence.shared.untilOpen() },
+                                              stopped: { stop?.isSet == true }) {
                 encoded = nil
-                return await self.shrink(src, to: scratch, look: look, turn: turn, seconds: seconds, work: work, keep: { encoded = $0 })
+                return await self.shrink(src, to: scratch, look: look, turn: turn, work: work, stop: stop, keep: { encoded = $0 })
             }
             await PreparationTurn.video.give()
+            if stop?.isSet == true {
+                try? FileManager.default.removeItem(at: scratch)
+                HavenLog.sync("video add: taken back by its author")
+                return empty
+            }
             // Re-optimizing and imports have a file that is already shared, or nobody watching: as before.
             if ok || !wantOptimize || forceOptimize || VideoShrink.fineAsItIs(bytes: inBytes, seconds: seconds) { break }
             HavenLog.sync("video add: could not be made smaller, asking (\(inBytes / 1_048_576)MB, \(Int(seconds))s)")
@@ -1237,7 +1244,7 @@ final class MediaStore: ObservableObject {
     #endif
 
     /// One go at making `src` small: at our own bitrate, then the two system exports.
-    private func shrink(_ src: URL, to scratch: URL, look: VideoEncoderTargets.Look, turn: UUID, seconds: Double, work: URL?,
+    private func shrink(_ src: URL, to scratch: URL, look: VideoEncoderTargets.Look, turn: UUID, work: URL?, stop: StopFlag?,
                         keep: (VideoEncoder.Encoded?) -> Void) async -> Bool {
         #if DEBUG
         if let gate = Self.testEncoder, await !gate() { return false }
@@ -1248,11 +1255,14 @@ final class MediaStore: ObservableObject {
         }
         let posting = BackgroundPosting.shared, left = AppPresence.shared.timesLeft
         var done: VideoEncoder.Encoded?
-        if let work, posting.rights.encoding != .composed || seconds >= VideoPieces.fromSeconds {
-            done = await VideoEncoder.encodeInPieces(src, to: scratch, work: work, look: look, route: {
-                await MainActor.run { BackgroundPosting.shared.rights.encoding }
+        if let work {
+            // Never the graphics chip, on screen either: no iPhone lets it work off screen, and a video whose parts were made
+            // both ways need not go together again.
+            done = await VideoEncoder.encodeInPieces(src, to: scratch, work: work, look: look, stop: stop, route: {
+                await MainActor.run { BackgroundPosting.shared.rights.encoding == nil ? nil : .direct }
             }, progress: tell)
             if done == nil {
+                if stop?.isSet == true { return false }
                 // Left in the middle of it: go on another way. What is finished is kept.
                 if AppPresence.shared.timesLeft != left { return false }
                 // Off screen the steps below would fail just the same.
@@ -1260,20 +1270,26 @@ final class MediaStore: ObservableObject {
                     if posting.rights.encoding != nil { posting.encodingRefused() }
                     return false
                 }
+                HavenLog.sync("video add: not in parts, all of it at once")
+                MediaProcessing.shared.startedOver(turn)
             }
         }
-        if done == nil { done = await VideoEncoder.encode(src, to: scratch, look: look, progress: tell) }
+        if done == nil { done = await VideoEncoder.encode(src, to: scratch, look: look, stop: stop, progress: tell) }
         if let done {
             keep(done)
             HavenLog.sync("video add: encoded, SDR H.264, \(look)")
             return true
         }
+        if stop?.isSet == true { return false }
+        // Left meanwhile: the exports below need the graphics chip, and would fail for the same reason.
+        if AppPresence.shared.timesLeft != left { return false }
         HavenLog.sync("video add: bitrate encode FAILED — falling back to the preset export")
         // 1080p H.264 with a faststart moov atom — small and universally playable, including on Androids that
         // can't decode the iPhone's native HEVC. Then a smaller preset: 720p is still a perfectly good
         // story/post, and it is enormously better than uploading the original.
         for preset in [AVAssetExportPreset1920x1080, AVAssetExportPreset960x540] {
             try? FileManager.default.removeItem(at: scratch)
+            if stop?.isSet == true { return false }
             if await Self.optimizeVideo(src, to: scratch, preset: preset, turn: turn) { return true }
         }
         HavenLog.sync("video add: both exports FAILED too")

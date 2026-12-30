@@ -1152,6 +1152,7 @@ final class FeedStore: ObservableObject {
         for p in HeldPostStore.shared.items { MediaBackupQueue.shared.learnItems(p.media, circleId: p.circleId) }
         if appIsForeground, let engine { MediaBackupQueue.shared.drainPersisted(engine: engine) }
         PostOutbox.shared.resume()   // posts that were still being prepared when Haven was last quit
+        BackgroundPosting.shared.askAgain()   // iOS ended what kept them going along with Haven
         giveUpUnusedUploads()
         await seedDemoIfNeeded()   // HAVEN_DEMO=1 only — PII-free synthetic dataset for screenshots
         restoreReassemblies()   // pick half-finished media transfers back up instead of restarting them
@@ -6063,9 +6064,9 @@ final class FeedStore: ObservableObject {
             }
         }
     }
-    func unsend(_ id: String) {
+    func unsend(_ id: String) { takeBack(id, circleId: activeCircleId) }
+    func takeBack(_ id: String, circleId cid: String) {
         guard let engine else { return }
-        let cid = activeCircleId
         let ts = now()
         Task { @MainActor [weak self] in
             let media = await engine.run(readOnly: true) { Self.mediaRefs(of: id, circleId: cid, in: $0) }
@@ -6095,6 +6096,7 @@ final class FeedStore: ObservableObject {
         let refs = Set(authoredMediaRefs(media))
         guard !refs.isEmpty else { return }
         giveUpUnusedUploads { ref, cid in cid == circleId && refs.contains(ref) }
+        BackgroundPosting.shared.tookBack()
     }
 
     /// Stop the uploads of my own media that nothing in their circle shows any more. At launch this also clears

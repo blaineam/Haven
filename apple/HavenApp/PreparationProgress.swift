@@ -37,6 +37,12 @@ struct PreparationProgress: Equatable, Sendable {
         current = max(current, done)
         refresh()
     }
+    /// The video under way has to begin again. Said as it is: a bar that stood still at nine tenths until the second go had
+    /// caught up looked like a post that would never go out.
+    mutating func startOver() {
+        current = 0; shown = 0
+        refresh()
+    }
     /// `wasCurrent`: false for one that ended without its turn (too long to attach), beside the one being worked on.
     mutating func end(wasCurrent: Bool = true) {
         guard busy else { return }

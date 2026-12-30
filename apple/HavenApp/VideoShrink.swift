@@ -16,15 +16,20 @@ enum VideoShrink {
     /// Run `attempt` until it works. One that was cut short by leaving the app says nothing about the video: it waits
     /// for the app to be open and starts over. `interruptions` only grows.
     @MainActor
-    static func untilSmall(interruptions: () -> Int, untilOpen: () async -> Void,
+    static func untilSmall(interruptions: () -> Int, untilOpen: () async -> Void, stopped: () -> Bool = { false },
                            rest: () async -> Void = { try? await Task.sleep(nanoseconds: restMs * 1_000_000) },
                            attempt: () async -> Bool) async -> Bool {
         var failures = 0, cutShort = 0
         while failures < failuresBeforeAsking, cutShort < maxInterruptions {
             await untilOpen()
+            // Taken back by its author: that is no failure, and nothing to ask about.
+            if stopped() { return false }
             let before = interruptions()
             if await attempt() { return true }
-            if interruptions() != before { cutShort += 1 } else { failures += 1 }
+            if stopped() { return false }
+            // Cut short: go on at once, the author may be looking at it again.
+            if interruptions() != before { cutShort += 1; continue }
+            failures += 1
             if failures < failuresBeforeAsking { await rest() }
         }
         return false

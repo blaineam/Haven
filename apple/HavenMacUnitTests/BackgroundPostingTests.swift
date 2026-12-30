@@ -23,6 +23,8 @@ final class BackgroundPostingTests: XCTestCase {
     override func tearDown() async throws {
         BackgroundPosting.shared.testRights = nil
         MediaStore.testEncoder = nil
+        VideoEncoder.testJoinHangs = nil
+        EncodeWatch.patience = 20
         for p in PostOutbox.shared.posts { PostOutbox.shared.discard(p.id) }
         // What a test left in line belongs to nobody any more; the next tests count uploads.
         MediaBackupQueue.shared.giveUpAuthored(before: .max) { _, _ in true }
@@ -356,6 +358,261 @@ final class BackgroundPostingTests: XCTestCase {
         XCTAssertTrue(late.isEmpty, "and what lands late goes nowhere")
     }
 
+    // MARK: Dec 30, 2026, build 744 on a real iPhone: it stood at 88% off screen, and stayed there
+
+    func testWhenItCountsAsStandingStill() {
+        func s(_ now: Double, last: Double, opened: Double = -1, looked: Double? = nil) -> Bool {
+            EncodeWatch.stalled(now: now, last: last, opened: opened, lookedAt: looked ?? now - 0.25)
+        }
+        XCTAssertFalse(s(110, last: 100)); XCTAssertTrue(s(120, last: 100))
+        XCTAssertFalse(s(500, last: 100, looked: 101), "the phone slept, and so did the encoder: it gets its chance")
+        XCTAssertFalse(s(501, last: 100, opened: 500)); XCTAssertTrue(s(502, last: 100, opened: 500), "back on screen it is quick")
+        XCTAssertFalse(s(510, last: 509, opened: 500), "it moves again")
+    }
+
+    /// Putting the finished parts together stands still with Haven off screen. Opening Haven takes it up within seconds,
+    /// from where it was: no part is made again, nobody is asked, no force quit.
+    func testAStandstillAfterTheLastPartIsOverAsSoonAsHavenIsOpened() async throws {
+        let box = PostOutbox.shared, body = "stood still \(UUID().uuidString.prefix(6))"
+        let token = try pick(try await clip(seconds: 25))
+        DraftLanding.forgetAll()
+        let asked = watchQuestions()
+        defer { asked.stop() }
+        let hangs = StopFlag(), joins = Counter()
+        hangs.set(true)
+        VideoEncoder.testJoinHangs = { _ = joins.next(); return hangs.isSet }
+        box.send(body, media: [token], track: nil, retentionSecs: nil, muteVideo: false, to: ["default"])
+        await until("compressing") { MediaProcessing.shared.videos.fraction > 0.02 }
+        BackgroundPosting.shared.testRights = away
+        await until("all parts are there") { joins.count == 1 }
+        let work = try XCTUnwrap(PostingFiles.work(token))
+        let parts = ((try? FileManager.default.contentsOfDirectory(atPath: work.path)) ?? []).filter { $0.hasPrefix("piece-") }.sorted()
+        XCTAssertEqual(parts.count, VideoPieces.cut(25).count)
+        func made() -> [Date?] { parts.map { (try? FileManager.default.attributesOfItem(atPath: work.appendingPathComponent($0).path))?[.modificationDate] as? Date } }
+        let before = made()
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        hangs.set(false)
+        BackgroundPosting.shared.testRights = nil
+        BackgroundPosting.shared.opened()
+        let from = Date()
+        await until("it goes on") { joins.count >= 2 }
+        XCTAssertLessThan(Date().timeIntervalSince(from), 5)
+        XCTAssertTrue(made() == before || made().allSatisfy { $0 == nil }, "no part was made twice")
+        await until("it is out", timeout: 20) { self.mine(body).count == 1 && box.posts.isEmpty }
+        XCTAssertEqual(asked.count, 0)
+    }
+
+    /// Nobody opens Haven: the try is given up by itself, iOS is told that the post waits for its author, and when Haven is
+    /// opened it goes on.
+    func testAStandstillOffScreenEndsByItselfAndSaysWhatItWaitsFor() async throws {
+        let box = PostOutbox.shared, body = "given up \(UUID().uuidString.prefix(6))"
+        let token = try pick(try await clip(seconds: 4))
+        DraftLanding.forgetAll()
+        let asked = watchQuestions()
+        defer { asked.stop() }
+        EncodeWatch.patience = 3
+        VideoEncoder.testJoinHangs = { true }
+        BackgroundPosting.shared.testRights = away
+        box.send(body, media: [token], track: nil, retentionSecs: nil, muteVideo: false, to: ["default"])
+        await until("it says so") { PostingEnd.now(BackgroundPosting.shared.left(), open: false) == .needsAuthor }
+        XCTAssertEqual(asked.count, 0, "it says nothing about the video")
+        XCTAssertEqual(box.posts.count, 1)
+        VideoEncoder.testJoinHangs = nil
+        EncodeWatch.patience = 20
+        BackgroundPosting.shared.testRights = nil
+        BackgroundPosting.shared.opened()
+        await until("it is out") { self.mine(body).count == 1 && box.posts.isEmpty }
+        XCTAssertEqual(asked.count, 0)
+    }
+
+    /// Every time Haven is left with a post under way iOS is asked to keep it going, also after a relaunch, and not when
+    /// there is nothing to send.
+    func testEveryTimeHavenIsLeftIOSIsAskedAgain() async throws {
+        let box = PostOutbox.shared, me = BackgroundPosting.shared, body = "twice \(UUID().uuidString.prefix(6))"
+        var n = me.testAsked
+        me.askAgain()
+        XCTAssertEqual(me.testAsked, n, "nothing is on its way")
+        let token = try pick(try await clip(seconds: 2))
+        DraftLanding.forgetAll()   // as after a relaunch: whoever was preparing it is gone
+        VideoEncoder.testJoinHangs = { true }
+        box.send(body, media: [token], track: nil, retentionSecs: nil, muteVideo: false, to: ["default"])
+        n = me.testAsked
+        for i in 1...3 {
+            me.testRights = nil; me.opened(); me.askAgain()
+            XCTAssertEqual(me.testAsked, n + i, "each time")
+            me.testRights = asleep
+            me.askAgain()
+            XCTAssertEqual(me.testAsked, n + i, "iOS takes no request from an app off screen")
+        }
+        VideoEncoder.testJoinHangs = nil
+        me.testRights = nil; me.opened()
+        await until("it is out") { self.mine(body).count == 1 && box.posts.isEmpty }
+        n = me.testAsked
+        me.askAgain()
+        XCTAssertEqual(me.testAsked, n)
+    }
+
+    /// Parts left by build 744, some made on screen and some off, may not go together: only the odd ones are made again.
+    func testPartsThatDoNotGoTogetherAreMadeAgainAndOnlyThose() async throws {
+        let src = try await clip(seconds: 34), dst = temp("mixed").appendingPathExtension("mp4"), work = temp("work")
+        let asked = Counter()
+        let n = VideoPieces.cut(34).count
+        let first = await VideoEncoder.encodeInPieces(src, to: dst, work: work, route: { asked.next() <= n ? .direct : nil })
+        XCTAssertNil(first, "all but one")
+        let small = temp("small").appendingPathExtension("mp4"), other = try await clip(seconds: 10, size: CGSize(width: 192, height: 320))
+        let odd = await VideoEncoder.encodeInPieces(other, to: small, work: temp("w"), route: { .direct })
+        XCTAssertNotNil(odd)
+        let one = work.appendingPathComponent("piece-1.mp4"), zero = work.appendingPathComponent("piece-0.mp4")
+        try FileManager.default.removeItem(at: one)
+        try FileManager.default.copyItem(at: small, to: one)
+        func date(_ u: URL) -> Date? { (try? FileManager.default.attributesOfItem(atPath: u.path))?[.modificationDate] as? Date }
+        let kept = date(zero)
+        let done = await VideoEncoder.encodeInPieces(src, to: dst, work: work, route: { .direct })
+        XCTAssertNotNil(done)
+        XCTAssertEqual(date(zero), kept)
+        let seen = try await look(dst)
+        XCTAssertEqual(seen.times.count, 34 * 30)
+        XCTAssertEqual(seen.size, CGSize(width: 320, height: 192))
+    }
+
+    /// A clip rarely ends on a round number, and its last part must not be asked for more than there is.
+    func testClipsOfAnyLengthComeOutWhole() async throws {
+        for (seconds, fps) in [(13.37, 30.0), (10.0333, 30), (14.0143, 29.97)] {
+            let src = try await clip(seconds: seconds, fps: fps, sound: false)
+            for route in [EncodingRoute.direct, .composed] {
+                let out = temp("o").appendingPathExtension("mp4")
+                let made = await VideoEncoder.encodeInPieces(src, to: out, work: temp("w"), route: { route })
+                XCTAssertNotNil(made, "\(seconds) s, \(route)")
+                guard made != nil else { continue }
+                let seen = try await look(out)
+                XCTAssertEqual(Double(seen.times.count), seconds * fps, accuracy: 2, "\(seconds) s, \(route)")
+            }
+        }
+    }
+
+    // MARK: taking it back
+
+    private final class Questions { var count = 0; var stop: () -> Void = {} }
+    private func watchQuestions() -> Questions {
+        let q = Questions(), was = MediaStore.askAboutFullSize
+        MediaStore.askAboutFullSize = { _ in q.count += 1; return .leaveOut }
+        q.stop = { MediaStore.askAboutFullSize = was }
+        return q
+    }
+    /// Discarded at `moment`: nothing goes on, nothing is asked, nothing is left, and the next post is not in its way.
+    private func discard(_ name: String, seconds: Double = 25, rights: PostingRights? = nil, at moment: @escaping @MainActor () -> Bool) async throws {
+        let box = PostOutbox.shared, body = "\(name) \(UUID().uuidString.prefix(6))"
+        let token = try pick(try await clip(seconds: seconds))
+        DraftLanding.forgetAll()
+        let asked = watchQuestions()
+        defer { asked.stop() }
+        BackgroundPosting.shared.testRights = rights
+        box.send(body, media: [token], track: nil, retentionSecs: nil, muteVideo: false, to: ["default"])
+        await until("\(name): the moment") { moment() }
+        box.discard(try XCTUnwrap(box.posts.first, name).id)
+        XCTAssertTrue(box.posts.isEmpty && box.stills[token] == nil, "\(name): gone at once")
+        await until("\(name): nothing goes on", timeout: 5) { rights == PostingRights(open: false) || !MediaProcessing.shared.isBusy }
+        XCTAssertNil(PostingFiles.source(token), name)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: PostingFiles.work(token)?.deletingLastPathComponent().path ?? "?"), "\(name): its files are gone")
+        XCTAssertEqual(PostingEnd.now(BackgroundPosting.shared.left(), open: false), .done, name)
+        BackgroundPosting.shared.testRights = nil
+        BackgroundPosting.shared.opened()
+        await until("\(name): the encoder is free again", timeout: 5) { !MediaProcessing.shared.isBusy }
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        XCTAssertEqual(asked.count, 0, "\(name): \"couldn't be made smaller\" is no answer to taking it back")
+        XCTAssertTrue(mine(body).isEmpty, name)
+        XCTAssertNil(PostingFiles.place(URL(fileURLWithPath: "/dev/null"), for: token), "\(name): a picker that is late brings nothing back")
+    }
+    func testDiscardedBeforeItWasTouched() async throws {
+        try await discard("untouched", seconds: 2, rights: asleep) { true }
+    }
+    func testDiscardedWhileItIsMadeSmaller() async throws {
+        try await discard("on screen") { MediaProcessing.shared.videos.fraction > 0.05 }
+        try await discard("off screen", rights: away) { MediaProcessing.shared.videos.fraction > 0.05 }
+    }
+    func testDiscardedWhileItStandsStill() async throws {
+        let joins = Counter()
+        VideoEncoder.testJoinHangs = { _ = joins.next(); return true }
+        try await discard("standing still", seconds: 2, rights: away) { joins.count > 0 }
+        // The next one has the encoder to itself.
+        VideoEncoder.testJoinHangs = nil
+        let box = PostOutbox.shared, body = "the next \(UUID().uuidString.prefix(6))", token = try pick(try await clip(seconds: 1))
+        DraftLanding.forgetAll()
+        box.send(body, media: [token], track: nil, retentionSecs: nil, muteVideo: false, to: ["default"])
+        await until("it is out") { self.mine(body).count == 1 && box.posts.isEmpty }
+    }
+    /// In the moment it is sealed, whichever way that falls: afterwards it is in nobody's feed.
+    func testDiscardedWhileItIsSealed() async throws {
+        let box = PostOutbox.shared
+        let photo = MediaStore.shared.addImage(NSImage(size: CGSize(width: 64, height: 48), flipped: false) { NSColor.systemOrange.setFill(); $0.fill(); return true })
+        defer { MediaStore.shared.delete(photo) }
+        for pause in [0, 5, 20, 60] as [UInt64] {
+            let body = "sealing \(UUID().uuidString.prefix(6))", token = try pick(try await clip(seconds: 1))
+            box.send(body, media: [token], track: nil, retentionSecs: nil, muteVideo: false, to: ["default"])
+            let id = try XCTUnwrap(box.posts.first).id
+            // The picker is done with it, and in the same moment it is sealed.
+            DraftLanding.settle(token, with: [photo], in: .constant([]))
+            try await Task.sleep(nanoseconds: pause * 1_000_000)
+            let early = box.posts.contains { $0.id == id }
+            box.discard(id)
+            if !early { for p in mine(body) { FeedStore.shared.unsend(p.id) } }
+            try await Task.sleep(nanoseconds: 1_500_000_000)
+            XCTAssertTrue(mine(body).allSatisfy(\.unsent), "after \(pause) ms")
+            XCTAssertTrue(box.posts.isEmpty)
+        }
+    }
+    func testTakenBackWhileItUploads() async throws {
+        startRelay()
+        let wire = FakeWire.shared
+        var data = Data(count: 9 * 1024 * 1024)
+        data.withUnsafeMutableBytes { _ = SecRandomCopyBytes(kSecRandomDefault, $0.count, $0.baseAddress!) }
+        let ref = MediaStore.contentRef(.video, data), body = "uploading \(UUID().uuidString.prefix(6))"
+        XCTAssertTrue(MediaStore.shared.store(ref, data))
+        defer { MediaStore.shared.delete(ref) }
+        wire.unreachable = true
+        BackgroundPosting.shared.testRights = away
+        let id = await FeedStore.shared.postNow(body, media: [ref])
+        await until("on its way") { BackgroundPosting.shared.left().files > 0 }
+        FeedStore.shared.unsend(try XCTUnwrap(id))
+        await until("nothing of it is left to upload", timeout: 10) { BackgroundPosting.shared.left().files == 0 }
+        XCTAssertFalse(HeldPostStore.shared.isHeld(id ?? ""))
+        wire.unreachable = false
+        try await Task.sleep(nanoseconds: 2_000_000_000)
+        XCTAssertNil(wire.relayData("haven/media/\(ref)"))
+        XCTAssertTrue(mine(body).allSatisfy(\.unsent))
+    }
+    /// What build 744 left behind when a post was taken back goes at the next launch; a post that is still waiting keeps its files.
+    func testLeftoversGoAtLaunchAndWaitingPostsKeepTheirs() async throws {
+        let left = try pick(try await clip(seconds: 1, sound: false)), waiting = try pick(try await clip(seconds: 1, sound: false))
+        DraftLanding.forgetAll()
+        PostingFiles.sweep(keeping: [waiting])
+        XCTAssertNil(PostingFiles.source(left))
+        XCTAssertNotNil(PostingFiles.source(waiting))
+        PostingFiles.drop(waiting)
+    }
+
+    // MARK: the card
+
+    /// One picture fills the width in its own shape, several are pages as in the feed: nothing jumps when it is out.
+    func testTheCardHasTheShapeOfThePostItBecomes() {
+        XCTAssertEqual(OutgoingMedia.height(width: 360, aspect: 1.5, tallest: 680), 240)
+        XCTAssertEqual(OutgoingMedia.height(width: 360, aspect: 0.4, tallest: 680), 680)
+        XCTAssertEqual(OutgoingMedia.aspect([0.56, 0.56, 1.78]), 0.56, "the median, as the feed")
+        XCTAssertEqual(OutgoingMedia.aspect([]), 4.0 / 3.0)
+        func tall(_ size: CGSize, _ n: Int, width: CGFloat = 358) -> CGFloat {
+            let refs = (0..<n).map { _ in PendingAttachment.prefix + UUID().uuidString }
+            let image = NSImage(size: size, flipped: false) { NSColor.systemTeal.setFill(); $0.fill(); return true }
+            let v = NSHostingView(rootView: OutgoingMedia(media: refs, stills: Dictionary(uniqueKeysWithValues: refs.map { ($0, image) }),
+                                                          progress: ("Making your video smaller", 0.4)).frame(width: width))
+            for _ in 0..<5 { v.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+            return v.fittingSize.height
+        }
+        XCTAssertEqual(tall(CGSize(width: 400, height: 300), 1), 268.5, accuracy: 1)
+        XCTAssertEqual(tall(CGSize(width: 300, height: 400), 3), 358 * 4 / 3, accuracy: 1)
+        XCTAssertEqual(tall(CGSize(width: 400, height: 300), 12), 306, accuracy: 1)
+        XCTAssertEqual(tall(CGSize(width: 300, height: 600), 1, width: 900), 820, accuracy: 1, "a Mac window")
+    }
+
     // MARK: sending
 
     private let relay = String(repeating: "e7", count: 32)
@@ -423,6 +680,7 @@ private final class Counter: @unchecked Sendable {
     private let lock = NSLock()
     private var n = 0
     func next() -> Int { lock.withLock { n += 1; return n } }
+    var count: Int { lock.withLock { n } }
 }
 private final class Told: @unchecked Sendable {
     private let lock = NSLock()

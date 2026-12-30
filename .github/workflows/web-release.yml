@@ -2,7 +2,8 @@ name: web-release
 
 # Web-client-ONLY release path. A fix that touches nothing but the browser client (a style, a
 # string, the page's own script) does not need new installers or a store submission: tag it
-# `web-vX.Y.Z-N` (the app version it follows, then a counter) and this builds the client from
+# `web-vX.Y.Z-N` (the app version it follows, then a counter; add `-rc.M` for a candidate that is
+# published as a pre-release and never deployed) and this builds the client from
 # that commit, drives it end to end in a browser, and publishes the two archives as a Release.
 #
 # The Release is never marked "latest": the desktop updater, the relay installer and everything
@@ -19,12 +20,27 @@ permissions:
   contents: read
 
 jobs:
+  # The tag decides who gets a version (blaineam/ark, release/): X.Y.Z everyone, X.Y.Z-rc.N testers only.
+  # Any other release tag is refused here, before anything goes out.
+  channel:
+    name: Who gets this version
+    runs-on: ubuntu-latest
+    outputs:
+      production: ${{ steps.c.outputs.production }}
+      prerelease: ${{ steps.c.outputs.prerelease }}
+    steps:
+      - id: c
+        uses: blaineam/ark/release@2928728f403962702b1f021f1ba82784c17119c5 # release-tags
+        with:
+          prefix: web-v
+          counter: 'true'
+
   # The build and the whole browser smoke. A failure here publishes nothing.
   client:
     uses: ./.github/workflows/web-client.yml
 
   publish:
-    needs: client
+    needs: [channel, client]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -35,12 +51,8 @@ jobs:
         with:
           name: web-client
       - name: Write SHA256SUMS
-        env:
-          # Via env, never `${{ }}` in the script: a tag name is text someone else can choose.
-          TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          [[ "$TAG" =~ ^web-v[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$ ]] || { echo "::error::tag must be web-vX.Y.Z-N"; exit 1; }
           test -s haven-web-site.tar.gz && test -s haven-web-client.tar.gz
           sha256sum haven-web-client.tar.gz haven-web-site.tar.gz > SHA256SUMS
           cat SHA256SUMS | tee -a "$GITHUB_STEP_SUMMARY"
@@ -55,10 +67,12 @@ jobs:
       - name: Publish the web client
         env:
           GH_TOKEN: ${{ github.token }}
+          # Via env, never `${{ }}` in the script: a tag name is text someone else can choose.
           TAG: ${{ github.ref_name }}
+          PRERELEASE: ${{ needs.channel.outputs.prerelease }}
         run: |
           set -euo pipefail
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false \
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false --prerelease="$PRERELEASE" \
             --title "Haven web client ${TAG#web-v}" \
             --notes "The browser client only. Installers and store apps are unchanged; see CHANGELOG.md." \
             haven-web-site.tar.gz haven-web-client.tar.gz SHA256SUMS
@@ -66,7 +80,8 @@ jobs:
   # Is a deploy configured? A job-level `if:` cannot read secrets, so a tiny job reads them and says
   # so. Without CLOUDFLARE_API_TOKEN and the PAGES_PROJECT variable the deploy is skipped (green).
   deploy-gate:
-    needs: publish
+    needs: [channel, publish]
+    if: needs.channel.outputs.production == 'true'
     runs-on: ubuntu-latest
     outputs:
       enabled: ${{ steps.gate.outputs.enabled }}
@@ -87,8 +102,8 @@ jobs:
   # only: set in repository settings, docs/WEB-HOSTING.md), checks the archive's attestation before
   # unpacking, and checks byte for byte what the host then serves.
   deploy:
-    needs: [publish, deploy-gate]
-    if: needs.deploy-gate.outputs.enabled == 'true'
+    needs: [channel, publish, deploy-gate]
+    if: needs.channel.outputs.production == 'true' && needs.deploy-gate.outputs.enabled == 'true'
     runs-on: ubuntu-latest
     environment: web-production
     permissions:
@@ -148,7 +163,8 @@ jobs:
 
   # A refreshed address for the portfolio-hosted copy of the page, while that still exists.
   portfolio:
-    needs: publish
+    needs: [channel, publish]
+    if: needs.channel.outputs.production == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read

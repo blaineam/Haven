@@ -43,8 +43,10 @@ export function violations(wf) {
     for (const s of steps.filter((x) => /--aab\b/.test(x.run ?? ''))) {
       for (const need of ['--metadata_path', '--track', '--release_status'])
         if (!s.run.includes(need)) bad.push(`${jn}: ${s.name} must pass ${need} in the same call as --aab`);
+      // The store page is shared by every track, so testing tracks leave it alone. That one guarded line is allowed.
+      const always = s.run.replace(/^\s*\[ "\$TRACK" = production \] \|\| args\+=\(.*\)$/m, '');
       for (const skip of ['skip_upload_metadata', 'skip_upload_images', 'skip_upload_screenshots', 'skip_upload_changelogs'])
-        if (s.run.includes(skip)) bad.push(`${jn}: ${s.name} skips listing parts (${skip}); the release edit must include them`);
+        if (always.includes(skip)) bad.push(`${jn}: ${s.name} skips listing parts (${skip}); the release edit must include them`);
     }
     // No listing sync (supply without an aab) after/beside a release in the same job.
     const hasRelease = steps.some((x) => /--aab\b/.test(x.run ?? ''));
@@ -124,6 +126,10 @@ test('fails when the release step skips the listing', () => {
   const s = d.jobs.build.steps.find((x) => /--aab\b/.test(x.run ?? ''));
   s.run += ' --skip_upload_images true';
   assert.match(violations(d).join('\n'), /skips listing parts/);
+});
+test('a candidate never changes the store page everyone sees', () => {
+  const s = android.jobs.build.steps.find((x) => x.id === 'playpublish');
+  assert.match(s.run, /\[ "\$TRACK" = production \] \|\| args\+=\(--skip_upload_metadata true --skip_upload_images true --skip_upload_screenshots true\)/);
 });
 test('fails when a job leaves the shared concurrency group or cancels', () => {
   const d = structuredClone(android);

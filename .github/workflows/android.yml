@@ -200,6 +200,17 @@ jobs:
             echo "::notice::No ANDROID_KEYSTORE_BASE64 secret — building a DEBUG-signed beta APK."
           fi
 
+      # ── Who gets this version ─────────────────────────────────────────────────────────────────
+      # The rule every app shares (blaineam/ark, release/). A mistyped tag, or one whose X.Y.Z isn't
+      # MARKETING_VERSION, stops here instead of reading as an ordinary release.
+      - name: The project's version
+        id: project
+        run: echo "version=$(grep -m1 -E 'MARKETING_VERSION:' apple/project.yml | sed -E 's/.*"([^"]+)".*/\1/')" >> "$GITHUB_OUTPUT"
+      - id: channel
+        uses: blaineam/ark/release@2928728f403962702b1f021f1ba82784c17119c5 # release-tags
+        with:
+          version: ${{ steps.project.outputs.version }}
+
       # ── Resolve the Play target (version name + track + rollout) ──────────────────────────────
       # PROMOTION POLICY — THE TAG DECIDES THE CHANNEL. `vX.Y.Z-rc.N` is a release candidate and
       # goes to testers only; `vX.Y.Z` is a release and goes live. Precedence:
@@ -228,6 +239,8 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           REF_TYPE: ${{ github.ref_type }}
           EVENT: ${{ github.event_name }}
+          TESTERS: ${{ steps.channel.outputs.testers }}
+          PROJECT: ${{ steps.project.outputs.version }}
           IN_TRACK: ${{ github.event.inputs.play_track }}
           IN_ROLLOUT: ${{ github.event.inputs.play_rollout }}
           VAR_TRACK: ${{ vars.PLAY_TRACK }}
@@ -240,14 +253,10 @@ jobs:
           if [ "$REF_TYPE" = "tag" ]; then
             VN="${REF_NAME#v}"
           else
-            VN="$(grep -m1 -E 'MARKETING_VERSION:' apple/project.yml | sed -E 's/.*"([^"]+)".*/\1/')"
+            VN="$PROJECT"
           fi
-          # Is this a release CANDIDATE? `vX.Y.Z-rc.N` is the only pre-release shape release.yml
-          # accepts, and it is the whole basis of the channel split below.
-          case "$REF_NAME" in
-            *-rc.*) IS_RC=1 ;;
-            *)      IS_RC=0 ;;
-          esac
+          # A tester tag? The shared rule above read it, and it is the whole basis of the channel split below.
+          if [ "$TESTERS" = true ]; then IS_RC=1; else IS_RC=0; fi
           # track: dispatch input > repo variable > THE TAG'S OWN CHANNEL.
           #
           #   rc tag      → internal   (testers try it first; nothing public sees it)
@@ -386,8 +395,8 @@ jobs:
           fail_on_unmatched_files: true
           # This workflow races release.yml, and whichever arrives first CREATES the release — so
           # both must agree on these or an rc could land as a normal "Latest" release.
-          prerelease: ${{ contains(github.ref, '-rc') }}
-          make_latest: ${{ !contains(github.ref, '-rc') }}
+          prerelease: ${{ steps.channel.outputs.prerelease == 'true' }}
+          make_latest: ${{ steps.channel.outputs.latest }}
 
       # ── Google Play: build a signed AAB on tags + publish to the internal track ──────────────
       # Needs the release keystore (ANDROID_KEYSTORE_* — same one Play App Signing was enrolled
@@ -462,8 +471,8 @@ jobs:
         with:
           files: out/*.aab
           fail_on_unmatched_files: false
-          prerelease: ${{ contains(github.ref, '-rc') }}
-          make_latest: ${{ !contains(github.ref, '-rc') }}
+          prerelease: ${{ steps.channel.outputs.prerelease == 'true' }}
+          make_latest: ${{ steps.channel.outputs.latest }}
 
       - name: Check Play credentials
         id: play
@@ -564,6 +573,9 @@ jobs:
           )
           # Empty = not staged; a fraction only goes with status=inProgress (resolved above).
           [ -n "$FRACTION" ] && args+=(--rollout "$FRACTION")
+          # Play keeps ONE store page for every track, so listing text and pictures sent with a candidate would
+          # show to everyone. Only a production release carries them; a testing track gets its bundle and what's-new.
+          [ "$TRACK" = production ] || args+=(--skip_upload_metadata true --skip_upload_images true --skip_upload_screenshots true)
           Scripts/supply-with-hold.sh "${args[@]}"
 
       # ── The companion track (internal ⇄ alpha) — RC TAGS ONLY ───────────────────────────────

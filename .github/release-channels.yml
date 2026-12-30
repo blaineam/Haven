@@ -1,0 +1,41 @@
+# Where each release tag of this repository may go. The rule: a plain tag is for everyone, an rc is for testers only.
+# .github/workflows/release-rule.yml plays both kinds against the real workflows and fails when a tester tag reaches
+# anything marked "everyone", when a plain tag misses one, or when something is sent to a place not listed here.
+repository: blaineam/Haven
+version: { file: apple/project.yml, match: 'MARKETING_VERSION: "([\d.]+)"' }
+files:
+  "*/publish": [dist/haven-relay-x86_64-unknown-linux-musl, dist/Haven_amd64.deb, haven-web-site.tar.gz, haven-web-client.tar.gz]
+  "release/msix-submit": [out/Haven.msixbundle]
+  "android/build": [out/haven.aab]
+build_steps:
+  - "release/desktop: Fetch cloudflared*"
+  - "web-release/deploy: Verify what the host serves*"
+  - "android/build: Build signed release AAB*"
+stand_ins: [Scripts/install-fastlane.sh, tools/ci-node/wrangler/node_modules/.bin/wrangler]
+ignore: ["^install-fastlane"]
+tags:
+  - prefix: v
+    variables: [{ MSSTORE_PUBLISH: 'true' }]
+    destinations:
+      - { name: GitHub pre-release, who: testers, match: '^uses softprops/action-gh-release .*prerelease=true make_latest=false' }
+      - { name: GitHub release, who: everyone, match: '^uses softprops/action-gh-release .*prerelease=false make_latest=true' }
+      - { name: Google Play store page, who: everyone, match: 'supply .*--metadata_path (?!.*--skip_upload_metadata true --skip_upload_images true --skip_upload_screenshots true)' }
+      - { name: Google Play testers, who: testers, match: 'supply .*--track internal' }
+      - { name: Microsoft Store, who: everyone, match: 'ms-store-submit .*mode=submit' }
+      - { name: Arch packages, who: everyone, match: 'aur\.archlinux\.org|^git .*push' , at: '^release/aur' }
+      - { name: website, who: everyone, match: 'blaineam\.github\.io/dispatches' }
+      - { name: TestFlight, who: testers, match: 'asc-autosubmit\.mjs .*--testflight-only' }
+      - { name: App Review, who: everyone, match: 'asc-autosubmit\.mjs ' }
+      - { name: next version on main, who: everyone, match: '^git push origin HEAD:main', at: '^apple-store' }
+  - prefix: relay-v
+    destinations:
+      - { name: GitHub pre-release, who: testers, match: '^uses softprops/action-gh-release .*prerelease=true make_latest=false' }
+      - { name: GitHub release, who: everyone, match: '^uses softprops/action-gh-release ' }
+  - prefix: web-v
+    counter: true
+    variables: [{ PAGES_PROJECT: pretend }]
+    destinations:
+      - { name: GitHub pre-release, who: testers, match: '^gh release create .*--latest=false --prerelease=true' }
+      - { name: GitHub release, who: everyone, match: '^gh release create .*--latest=false --prerelease=false' }
+      - { name: haven.wemiller.com, who: everyone, match: 'wrangler pages deploy' }
+      - { name: website, who: everyone, match: 'blaineam\.github\.io/dispatches' }

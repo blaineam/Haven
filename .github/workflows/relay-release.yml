@@ -6,6 +6,7 @@ name: relay-release
 #
 # A full `v*` tag is handled by release.yml (relay + desktop + Flatpak in one Release). Use a
 # `relay-v*` tag here when you want to ship JUST a new relay without rebuilding the desktop app.
+# `relay-vX.Y.Z` is for everyone; `relay-vX.Y.Z-rc.N` is a pre-release that only relays on the rc channel install.
 
 on:
   push:
@@ -24,14 +25,21 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
+      # Incl. any -rc.N: what the binary reports and its signature binds.
+      full_version: ${{ steps.v.outputs.full_version }}
+      production: ${{ steps.channel.outputs.production }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: channel
+        uses: blaineam/ark/release@2928728f403962702b1f021f1ba82784c17119c5 # release-tags
+        with:
+          prefix: relay-v
       - id: v
         # Via env, not `${{ }}` interpolation — a tag name is attacker-controllable text and
         # must never be pasted into a shell.
         env:
-          REF_NAME: ${{ github.ref_name }}
-          REF_TYPE: ${{ github.ref_type }}
+          CORE: ${{ steps.channel.outputs.core }}
+          FULL: ${{ steps.channel.outputs.version }}
         run: |
           set -euo pipefail
 
@@ -47,20 +55,11 @@ jobs:
           PY
           )"
 
-          if [ "$REF_TYPE" = "tag" ]; then
-            version="${REF_NAME#relay-v}"
-          else
-            # workflow_dispatch dry-run off a branch: build what the next relay WOULD be,
-            # instead of stamping the branch name ("main") in as a version.
-            version="$asc"
-          fi
+          # No tag: a dry run off a branch builds what the next relay WOULD be, instead of stamping
+          # the branch name ("main") in as a version.
+          version="${CORE:-$asc}"
 
-          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "::error::'$REF_NAME' is not a plain relay-vX.Y.Z. Haven releases track the App" \
-                 "Store marketing version — no -beta/-rc/-alpha suffixes. See docs/RELEASING.md."
-            exit 1
-          fi
-
+          echo "full_version=${FULL:-$asc}" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "haven-relay **$version**" >> "$GITHUB_STEP_SUMMARY"
 
@@ -89,7 +88,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # `haven-relay version` reports this — the self-updater compares it to the release tag.
-      HAVEN_RELAY_BUILD_VERSION: ${{ needs.meta.outputs.version }}
+      HAVEN_RELAY_BUILD_VERSION: ${{ needs.meta.outputs.full_version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
@@ -157,7 +156,7 @@ jobs:
         target: [aarch64-apple-darwin, x86_64-apple-darwin]
     runs-on: macos-latest
     env:
-      HAVEN_RELAY_BUILD_VERSION: ${{ needs.meta.outputs.version }}
+      HAVEN_RELAY_BUILD_VERSION: ${{ needs.meta.outputs.full_version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
@@ -200,7 +199,7 @@ jobs:
         target: [x86_64-pc-windows-msvc, aarch64-pc-windows-msvc]
     runs-on: windows-latest
     env:
-      HAVEN_RELAY_BUILD_VERSION: ${{ needs.meta.outputs.version }}
+      HAVEN_RELAY_BUILD_VERSION: ${{ needs.meta.outputs.full_version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
@@ -256,7 +255,7 @@ jobs:
       - name: Sign relay binaries (fails closed without RELAY_SIGNING_KEY)
         env:
           RELAY_SIGNING_KEY: ${{ secrets.RELAY_SIGNING_KEY }}
-          FULL_VERSION: ${{ needs.meta.outputs.version }}
+          FULL_VERSION: ${{ needs.meta.outputs.full_version }}
         run: |
           set -euo pipefail
           if [ -z "${RELAY_SIGNING_KEY:-}" ]; then
@@ -299,3 +298,6 @@ jobs:
         with:
           files: dist/*
           fail_on_unmatched_files: true
+          prerelease: ${{ needs.meta.outputs.production != 'true' }}
+          # 'legacy' is GitHub's own choice (the newest full release), as before; a candidate never becomes "Latest".
+          make_latest: ${{ needs.meta.outputs.production == 'true' && 'legacy' || 'false' }}

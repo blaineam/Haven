@@ -62,11 +62,11 @@ jobs:
   meta:
     runs-on: ubuntu-latest
     outputs:
-      version: ${{ steps.v.outputs.version }}
+      version: ${{ steps.channel.outputs.core }}
       # The FULL version incl. any -rc.N — what the relay binary reports (HAVEN_RELAY_BUILD_VERSION)
       # and what its release signature binds, so a candidate is never mistaken for the final.
-      full_version: ${{ steps.v.outputs.full_version }}
-      is_rc: ${{ steps.v.outputs.is_rc }}
+      full_version: ${{ steps.channel.outputs.version }}
+      is_rc: ${{ steps.channel.outputs.testers }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: v
@@ -101,47 +101,17 @@ jobs:
               raw="v$asc"
             fi
           fi
-          version="${raw#v}"
+          { echo "tag=v${raw#v}"; echo "project=$asc"; } >> "$GITHUB_OUTPUT"
 
-          # A release-candidate tag is `vX.Y.Z-rc.N`: it BUILDS + QAs (see qa.yml)
-          # but publishes NOTHING to a production store (guards below + in android.yml).
-          # `-rc.N` is the ONLY allowed pre-release suffix; -beta/-alpha stay rejected.
-          # The core X.Y.Z still has to match MARKETING_VERSION so an rc can't drift.
-          core="${version%%-rc.*}"
-          is_rc=false
-          [ "$core" != "$version" ] && is_rc=true
-
-          if [ "$is_rc" = true ] && ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$'; then
-            echo "::error::'$raw' — the only allowed pre-release suffix is -rc.N (release candidate)." \
-                 "No -beta/-alpha. See docs/QA.md + docs/RELEASING.md."
-            exit 1
-          fi
-
-          if ! printf '%s' "$core" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "::error::'$raw' is not a plain semver x.y.z (optionally -rc.N). Haven releases track" \
-                 "the App Store marketing version. See docs/RELEASING.md."
-            exit 1
-          fi
-
-          if [ "$core" != "$asc" ]; then
-            echo "::error::Version drift: tag says '$core' but apple/project.yml" \
-                 "MARKETING_VERSION says '$asc'. One product, one version — bump" \
-                 "MARKETING_VERSION and re-tag. See docs/RELEASING.md."
-            exit 1
-          fi
-
-          # Downstream stamping always uses the clean X.Y.Z (an rc stamps the same
-          # version it's a candidate for).
-          {
-            echo "version=$core"
-            echo "full_version=$version"
-            echo "is_rc=$is_rc"
-          } >> "$GITHUB_OUTPUT"
-          if [ "$is_rc" = true ]; then
-            echo "Haven **$core** — release CANDIDATE ($raw): builds + QAs, no production publish." >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "Haven **$core** — matches apple/project.yml MARKETING_VERSION." >> "$GITHUB_STEP_SUMMARY"
-          fi
+      # The rule every app shares (blaineam/ark, release/): vX.Y.Z is for everyone, vX.Y.Z-rc.N for testers only,
+      # anything else is refused, and so is a tag whose X.Y.Z isn't MARKETING_VERSION. One product, one version:
+      # bump MARKETING_VERSION and re-tag. Downstream stamping uses the clean X.Y.Z (an rc stamps the version it is
+      # a candidate for). See docs/RELEASING.md.
+      - id: channel
+        uses: blaineam/ark/release@2928728f403962702b1f021f1ba82784c17119c5 # release-tags
+        with:
+          ref: refs/tags/${{ steps.v.outputs.tag }}
+          version: ${{ steps.v.outputs.project }}
 
   # ── Relay: static binary for every installer arch + macOS, plus .deb packages ───────────
   relay:
@@ -683,9 +653,8 @@ jobs:
   # ── Publish one Release with every artifact + a version-pinned Flatpak manifest ─────────
   publish:
     needs: [meta, relay, relay-windows, desktop, flatpak]
-    # Tags cut/refresh their release. A manual workflow_dispatch ALSO updates the existing release
-    # for the current version (v<MARKETING_VERSION>) in place — so rebuilding to add an arch (arm64)
-    # or fix an asset actually refreshes the download, instead of stranding artifacts in a CI run.
+    # Tags cut/refresh their release, and only tags: the tag decides who gets a version. To refresh a published
+    # release (add an arch, fix an asset), run this workflow by hand AT ITS TAG; a run from a branch builds only.
     #
     # rc TAGS PUBLISH TOO, as a PRE-RELEASE under their own tag (`v1.1.4-rc.31`), never under the
     # clean `v1.1.4`. Testers need somewhere to download a candidate from — a build that exists only
@@ -694,7 +663,7 @@ jobs:
     #   • `prerelease: true` + `make_latest: false`, so `/releases/latest` and the website's download
     #     cards keep pointing at the last STABLE release, not at a candidate.
     # The `aur` job stays stable-only (it publishes to Arch) — see its own guard.
-    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:
       contents: write       # publishes the Release
@@ -833,10 +802,9 @@ jobs:
         uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           # A tag push publishes to THAT tag verbatim — which for an rc is `vX.Y.Z-rc.N`, so a
-          # candidate can never overwrite the stable `vX.Y.Z` release's assets. A workflow_dispatch
-          # (no tag) updates the existing v<MARKETING_VERSION> release in place. Same-named assets
+          # candidate can never overwrite the stable `vX.Y.Z` release's assets. Same-named assets
           # are replaced.
-          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('v{0}', needs.meta.outputs.version) }}
+          tag_name: ${{ github.ref_name }}
           files: dist/*
           body_path: NOTES.md
           fail_on_unmatched_files: true

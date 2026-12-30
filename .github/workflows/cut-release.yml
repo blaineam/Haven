@@ -2,7 +2,7 @@
 #
 #   version: X.Y.Z        → v X.Y.Z: desktop GH release + Play PRODUCTION + App Store submit
 #   rc:      N (optional) → vX.Y.Z-rc.N: testers only (Play testing track, prerelease GH assets,
-#                           NO App Store submission — rc→Apple is a hand decision by policy)
+#                           TestFlight; NO App Store submission)
 #
 # The tag is pushed with the default token, which deliberately does NOT auto-trigger workflows
 # (GitHub's recursion guard) — so this workflow then dispatches each pipeline AT THE TAG REF,
@@ -46,7 +46,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::version must be X.Y.Z"; exit 1; }
-          [[ -z "$RC" || "$RC" =~ ^[0-9]+$ ]] || { echo "::error::rc must be a number"; exit 1; }
+          [[ -z "$RC" || "$RC" =~ ^[1-9][0-9]*$ ]] || { echo "::error::rc must be a number from 1"; exit 1; }
           TAG="v$V"; [ -n "$RC" ] && TAG="v$V-rc.$RC"
           git rev-parse -q --verify "refs/tags/$TAG" >/dev/null && { echo "::error::$TAG already exists"; exit 1; }
           if [ -z "$RC" ]; then

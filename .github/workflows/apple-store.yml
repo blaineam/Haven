@@ -5,7 +5,8 @@ name: apple-store
 #   vX.Y.Z        → find the Xcode Cloud build of THIS commit (or start one), wait for it,
 #                   create the App Store version, set What's New from appstore-metadata*.md,
 #                   attach the build, submit for review. Both platforms.
-#   vX.Y.Z-rc.N   → nothing. Testers already get every push to main via Xcode Cloud → TestFlight.
+#   vX.Y.Z-rc.N   → TestFlight only: the tagged commit's Xcode Cloud build is found or started, and testers have it.
+# The tag is read by the rule every app shares (blaineam/ark, release/).
 #
 # Xcode Cloud still does every build (it is the only place Haven's Apple binaries come from);
 # this workflow only talks to App Store Connect. It is gated on the ASC API secrets below and
@@ -51,8 +52,8 @@ jobs:
   meta:
     runs-on: ubuntu-latest
     outputs:
-      version: ${{ steps.v.outputs.version }}
-      is_rc: ${{ steps.v.outputs.is_rc }}
+      version: ${{ steps.channel.outputs.core }}
+      is_rc: ${{ steps.channel.outputs.testers }}
       commit: ${{ steps.v.outputs.commit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -78,27 +79,17 @@ jobs:
             [ "$REF_TYPE" = "tag" ] || { echo "::error::run this from a v* tag, or pass a version"; exit 1; }
             raw="$REF_NAME"
           fi
-          version="${raw#v}"
-          core="${version%%-rc.*}"
-          is_rc=false; [ "$core" != "$version" ] && is_rc=true
-          if ! printf '%s' "$core" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "::error::'$raw' is not X.Y.Z (optionally -rc.N)"; exit 1
-          fi
-          if [ "$core" != "$asc" ]; then
-            echo "::error::Version drift: tag says '$core' but apple/project.yml MARKETING_VERSION says '$asc'."; exit 1
-          fi
           # The commit the tag points at — resolve through the tag object so an annotated tag
           # yields the commit, not the tag's own sha.
           commit="${INPUT_COMMIT:-}"
           if [ -z "$commit" ]; then commit="$(git rev-parse "${GITHUB_SHA}^{commit}")"; fi
-          echo "version=$core" >> "$GITHUB_OUTPUT"
-          echo "is_rc=$is_rc" >> "$GITHUB_OUTPUT"
-          echo "commit=$commit" >> "$GITHUB_OUTPUT"
-          if [ "$is_rc" = true ]; then
-            echo "Haven **$core** — release candidate ($raw): TestFlight-only: the tagged commit gets an Xcode Cloud build found/started and waited to VALID." >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "Haven **$core** @ \`${commit:0:10}\` — submitting to the App Store." >> "$GITHUB_STEP_SUMMARY"
-          fi
+          { echo "tag=v${raw#v}"; echo "project=$asc"; echo "commit=$commit"; } >> "$GITHUB_OUTPUT"
+      # Refuses anything but vX.Y.Z and vX.Y.Z-rc.N, and a tag that isn't for MARKETING_VERSION.
+      - id: channel
+        uses: blaineam/ark/release@2928728f403962702b1f021f1ba82784c17119c5 # release-tags
+        with:
+          ref: refs/tags/${{ steps.v.outputs.tag }}
+          version: ${{ steps.v.outputs.project }}
 
   submit:
     needs: meta

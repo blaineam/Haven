@@ -3822,6 +3822,10 @@ final class FeedStore: ObservableObject {
                 guard let self else { return }
                 if !HeldPostStore.shared.items.isEmpty { self.announceWatchablePosts() }
                 #if os(iOS)
+                // One device does this. Two would each replace the same video, and friends would load it twice.
+                Task { await MediaReoptimizer.shared.tidyNext() }
+                #endif
+                #if os(iOS)
                 // Pocketed → no hello fan-out, no media backfill sweep, no Multipeer. Those are
                 // foreground work; background delivery is push + slimBackgroundSync only.
                 guard self.appIsForeground else { return }

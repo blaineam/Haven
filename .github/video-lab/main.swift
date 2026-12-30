@@ -11,6 +11,27 @@ if args[1] == "caps" {
     say("supported: " + keys.joined(separator: " "))
     exit(0)
 }
+if args[1] == "about" || args[1] == "middle" {
+    let a = AVURLAsset(url: URL(fileURLWithPath: args[2])), t = try await a.loadTracks(withMediaType: .video).first!
+    let sec = try await a.load(.duration).seconds, n = try await t.load(.naturalSize), fps = try await t.load(.nominalFrameRate), (mb, kbps) = await rate(URL(fileURLWithPath: args[2]))
+    if args[1] == "middle" { say(String(format: "%.2f", sec / 2)) }
+    else { say(String(format: "  original: %.0fx%.0f, %.0f fps, %.1f s, %.1f MB, %.0f kbps", n.width, n.height, fps, sec, mb, kbps)) }
+    exit(0)
+}
+if args[1] == "score" {      // lab score ref file...
+    for f in args.dropFirst(3) {
+        let u = URL(fileURLWithPath: f), (mb, kbps) = await rate(u), s = try await score(URL(fileURLWithPath: args[2]), u)
+        say(String(format: "S %@ %6.2f MB %6.0f kbps  ssim %.4f  dark %2.0f%%: block %.2f worst %.2f colour %.2f detail %.2f psnr %.1f",
+                   u.lastPathComponent.padding(toLength: 30, withPad: " ", startingAt: 0), mb, kbps, s.ssim, s.dark * 100, s.block, s.worst, s.colour, s.detail, s.psnr))
+    }
+    exit(0)
+}
+if args[1] == "sheet" {      // lab sheet out.jpg ref seconds side label file label file ...
+    var files: [(String, URL)] = []
+    for i in stride(from: 6, to: args.count - 1, by: 2) { files.append((args[i], URL(fileURLWithPath: args[i + 1]))) }
+    try await sheet(URL(fileURLWithPath: args[2]), ref: URL(fileURLWithPath: args[3]), at: Double(args[4])!, side: Int(args[5])!, files)
+    exit(0)
+}
 let src = URL(fileURLWithPath: args[2]), dst = URL(fileURLWithPath: args[3])
 try? FileManager.default.removeItem(at: dst)
 var o = Opt(); for a in args.dropFirst(4) { let k = a.split(separator: "=", maxSplits: 1); o.d[String(k[0])] = k.count > 1 ? String(k[1]) : "1" }

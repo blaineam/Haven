@@ -7,8 +7,8 @@ $F -hide_banner -encoders 2>/dev/null | grep -q libx265 || { brew install ffmpeg
 sw_vers | tr '\n' ' '; sysctl -n machdep.cpu.brand_string hw.ncpu | tr '\n' ' '; echo
 APP=../../apple/HavenApp
 perl -pe 's/^(\s*)(aim = aim\.lowered\(got: got\))/$1$2; print("  over: \\(got \/ 1000) kbps, now asks for \\(aim.bitrate \/ 1000) at \\(Int(aim.maxDimension))")/' $APP/VideoEncoder.swift > $T/VideoEncoder.swift
-cp main.swift lab.swift $APP/VideoEncoderTargets.swift $T/
-(cd $T && swiftc -swift-version 5 -O main.swift lab.swift VideoEncoder.swift VideoEncoderTargets.swift -o lab 2>&1 | grep -E "error" -A3); ls -la $T/lab || exit 1
+cp main.swift lab.swift measure.swift $APP/VideoEncoderTargets.swift $T/
+(cd $T && swiftc -swift-version 5 -O main.swift lab.swift measure.swift VideoEncoder.swift VideoEncoderTargets.swift -o lab 2>&1 | grep -E "error" -A3); ls -la $T/lab || exit 1
 # the encoder people have today (2.4.4), which kept every frame of a 120 fps clip
 git show origin/main:apple/HavenApp/VideoEncoder.swift > /dev/null 2>&1 || git fetch -q --depth 1 origin main:refs/remotes/origin/main
 mkdir -p $T/old; for f in VideoEncoder VideoEncoderTargets; do git show origin/main:apple/HavenApp/$f.swift > $T/old/$f.swift; done
@@ -31,6 +31,12 @@ for s in lights crowd street long; do echo "$s"; ./lab app $s.mov ${s}_app.mp4; 
 echo "=== others"
 while read -r name how opts; do for s in lights crowd street; do echo "$s $name $how $opts"; ./lab $how $s.mov ${s}_$name.mp4 $opts 2>&1 | cut -c1-300; done; done < $B/variants.txt
 for s in lights crowd street; do echo "=== $s"; $PY $B/measure.py $F ref_$s.mov $(ls ${s}_*.mp4); done
+echo "=== the same without ffmpeg (what the Mac script uses)"
+for s in lights street; do ./lab score ref_$s.mov ${s}_app.mp4 ${s}_b2400.mp4 ${s}_b5000.mp4 ${s}_b10000.mp4 ${s}_s3500.mp4; done
+./lab about fast.mov; ./lab middle fast.mov
+./lab sheet pics/sheet1.jpg ref_lights.mov 2.5 400 today lights_app.mp4 "3.5 Mbps" lights_b3500.mp4 "7 Mbps" lights_b7000.mp4
+./lab sheet pics/sheet0.jpg ref_lights.mov 2.5 0 today lights_app.mp4 "7 Mbps" lights_b7000.mp4
+for n in sheet0 sheet1; do base64 -i pics/$n.jpg | fold -w 50000 | sed "s/^/PIC $n /"; done
 echo "=== pictures"
 pic() { $F -hide_banner -loglevel error -y -ss ${5:-2.5} -i $2 -vf "scale=$4:flags=bicubic,crop=$3" -frames:v 1 -c:v mjpeg -q:v 4 -pix_fmt yuvj420p pics/$1.jpg; base64 -i pics/$1.jpg | fold -w 50000 | sed "s/^/PIC $1 /"; }
 for v in ref app b2400 b3500 b5000 b7000 s3500 q50 hevc3500; do for s in lights street; do f=${s}_$v.mp4; [ $v = ref ] && f=ref_$s.mov

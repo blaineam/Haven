@@ -84,6 +84,10 @@ class MinifiedSmokeTest {
     fun onboarding_feed_post_photo_settings() {
         launch()
 
+        // A fresh install agrees to the ground rules before anything else (ui/TermsGate.kt).
+        waitFor(By.text("The ground rules"), LONG * 2, "the terms gate")
+        waitFor(By.text("I agree")).click()
+
         // Onboarding → identity creation (Account generation + persisted seed through the FFI).
         waitFor(By.text("I'm new to Haven"), LONG * 2)
         waitFor(By.clazz("android.widget.EditText")).text = "Smoke Tester"

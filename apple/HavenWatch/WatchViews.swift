@@ -241,6 +241,15 @@ private struct WatchMediaCarousel: View {
         .aspectRatio(aspect, contentMode: .fit)
         .frame(maxWidth: .infinity)
         .clipShape(RoundedRectangle(cornerRadius: 9))
+        // The row reads as one element, and what sits inside a scroll view is not part of that: say that there is a picture.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken)
+    }
+
+    /// Nothing when the first thumbnail doesn't open.
+    private var spoken: Text {
+        guard let m = media.first, UIImage(data: m.thumbnail) != nil else { return Text(verbatim: "") }
+        return m.isVideo ? Text("Video") : Text("Photo")
     }
 
     @ViewBuilder private func tile(_ m: WatchMedia) -> some View {

@@ -71,6 +71,8 @@ enum RestoreAdmission {
 
     /// May a sweep start one more download in `lane`, with `running` of that lane going?
     static func admits(_ lane: Lane, running: Int) -> Bool { running < cap(lane) }
+    /// Something on screen never waits for what is not: it starts beside a full lane, one at a time.
+    static func admitsOnScreen(_ lane: Lane, running: Int, onScreen: Int) -> Bool { admits(lane, running: running) || onScreen < 1 }
 }
 
 enum AtomicFile {

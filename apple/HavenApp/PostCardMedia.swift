@@ -565,8 +565,8 @@ struct PostMediaView: View {
             // placeholder is already drawing.
             // Preview first, then thumb — the same order the placeholder itself uses, so the
             // blurred backdrop and the fitted image on top are always the same picture.
-            let waitingThumb = MediaVariants.preview(for: ref, in: item.media)
-                ?? MediaVariants.thumb(for: ref, in: item.media)
+            let stills = MediaVariants.stills(for: ref, in: item.media)
+            let waitingThumb = stills.first { MediaStore.shared.hasLocalFile($0) } ?? stills.first
             mediaLoadingPlaceholder(ref)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background { pageBackdrop(waitingThumb ?? ref, containerAspect: containerAspect) }

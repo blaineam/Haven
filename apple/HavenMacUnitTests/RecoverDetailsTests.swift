@@ -258,8 +258,8 @@ final class RecoverDetailsTests: XCTestCase {
         let (store, id, ref) = try await post(scene: 7)
         let made = MediaStore.shared.importTrimmed(try await clip(scene: 7, seconds: 3, bitrate: 3_000_000))
         refs.append(made)
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("recover-ledger-\(UUID().uuidString).json")
-        scratch.append(file)
+        let list = FileManager.default.temporaryDirectory.appendingPathComponent("recover-ledger-\(UUID().uuidString).json")
+        scratch.append(list)
         var ledger = RecoverLedger()
         ledger.made[ref] = .init(ref: made, poster: nil, bytes: 2_000_000)
         try JSONEncoder().encode(ledger).write(to: file)
@@ -279,7 +279,13 @@ final class RecoverDetailsTests: XCTestCase {
     /// What 744 did on a phone: the recovered copy in the post is many times larger than its length allows.
     func testAHugeRecoveredCopyIsReplacedByItselfAndNoLongerSent() async throws {
         let (store, id, small) = try await post(scene: 8)
-        let huge = MediaStore.shared.importTrimmed(try await clip(scene: 8, seconds: 3, bitrate: 60_000_000))
+        // A small picture can't be made this large by any encoder: an empty part at its end does it.
+        let file = try await clip(scene: 8, seconds: 3, bitrate: 25_000_000)
+        let end = try FileHandle(forWritingTo: file), empty = 12_000_000
+        try end.seekToEnd()
+        try end.write(contentsOf: withUnsafeBytes(of: UInt32(empty).bigEndian) { Data($0) } + Data("free".utf8) + Data(count: empty - 8))
+        try end.close()
+        let huge = MediaStore.shared.importTrimmed(file)
         refs.append(huge)
         let before = try XCTUnwrap(store.feedItems.first { $0.id == id })
         for t in await store.reoptimizeTargets() where t.media.contains(small) {
@@ -292,16 +298,16 @@ final class RecoverDetailsTests: XCTestCase {
         let large = try XCTUnwrap(was)
         XCTAssertFalse(RecoverMatch.isWithinLimit(large.facts, bytes: large.bytes), "the test is about something: \(large.bytes)")
 
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("recover-ledger-\(UUID().uuidString).json")
-        scratch.append(file)
+        let list = FileManager.default.temporaryDirectory.appendingPathComponent("recover-ledger-\(UUID().uuidString).json")
+        scratch.append(list)
         var ledger = RecoverLedger()
         ledger.use(settings: RecoverDetails.settings)
         ledger.replaced = [small: huge]
         ledger.settled = [small: .recovered, huge: .recovered]
-        try JSONEncoder().encode(ledger).write(to: file)
+        try JSONEncoder().encode(ledger).write(to: list)
         // On its way to a second relay too.
         MediaBackupQueue.shared.enqueue(huge, circleId: "second", engine: try XCTUnwrap(store.engineForUploads), mine: true)
-        let r = RecoverDetails(file: file), library = Library()
+        let r = RecoverDetails(file: list), library = Library()
         r.library = library
         r.checkSizes(asked: true)
         await Harness.until(store, timeout: 90, "the post has another copy") { store.feedItems.first { $0.id == id }?.media.contains(huge) == false }

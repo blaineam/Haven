@@ -19,6 +19,12 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   Windows and Linux had no way to buy it and accepted no licence at all, and the Android download took only a code. The licence is checked on the
   device; nothing about it reaches a relay or another person.
 
+### Changed
+- **Haven in a browser has the same free limits as the apps.** It gave the Plus features away: every emoji group, custom emoji and GIF sending,
+  15-minute clips, 30 photos a post, higher-quality photos, all palettes and larger calls. Someone who already used custom emoji or GIFs in a
+  browser keeps them, and a palette already chosen stays. Seeing what others send is not limited. Haven Plus can't be bought or used in a
+  browser, and its sheet there says so.
+
 ### Fixed
 - **A Miller Suite purchase now reaches Haven from the other apps, and Haven's reaches them** (iPhone, iPad, Mac). Haven looked in one shared
   keychain place and not in iCloud, so a Suite bought in an app that keeps it elsewhere, or on another device, was not found. It now reads and
@@ -40,6 +46,10 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - **Videos are prepared faster, and the draft stays still** (iPhone, iPad, Mac). Videos are compressed one at a time at up to 30 frames a second, and the
   right quality is found on a short sample; before, all were compressed at once at the camera's frame rate, up to four times each. Every photo and
   video has its place in the draft from the start, photos show at once, and one steady bar covers all the videos.
+- **Haven in a browser on a shared computer no longer leaves saved GIFs behind.** GIFs added to My GIFs were kept in the browser after the tab was
+  closed, and even after signing out, where the next person could find them. Outside "this is my computer" they now last only as long as the page,
+  and any that an earlier version left are deleted on the next visit. Signing out or being removed deletes them on any computer. On "this is
+  my computer" they stay as before.
 - **Unsending no longer alerts anyone** (iPhone, iPad, Mac). Taking back a post, comment or message sent everyone an "Unsent a post" alert. It now
   reaches friends' devices silently, as it already did from Android and desktop, and an alert for the item itself that had not gone out yet is
   dropped. The sender's app makes these alerts, so friends on older versions stop getting them for what you unsend; an older version's own

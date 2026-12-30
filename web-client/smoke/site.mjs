@@ -65,18 +65,26 @@ let failed = false;
 try {
   let relay = await peer.line("ORIGIN=", 180000);
   let account = await peer.line("ACCOUNT=");
-  // A free quick tunnel sometimes never comes up (a hostname that never answers is the tunnel
-  // provider's, not Haven's): give each one 75 s, then start the primary again for a fresh tunnel,
-  // up to three times, before calling it a failure.
+  // A free quick tunnel's name can take minutes to appear in DNS (seconds until 2026-12-28, five to
+  // eight minutes since), and now and then one never comes up; both are the tunnel provider's, not
+  // Haven's. A new tunnel starts that wait again, so give the first ten minutes, then start the
+  // primary once more for a fresh one and give that five, before calling it a failure.
+  const waits = [600000, 300000];
   for (let attempt = 1; relay.startsWith("https://"); attempt++) {
     try {
+      const since = Date.now();
       await until("the tunnel's hostname to resolve and answer", async () => {
         try { return (await fetch(`${relay}/_haven`)).ok; } catch { return false; }
-      }, 75000);
+      }, waits[attempt - 1]);
+      const waited = Date.now() - since;
+      console.log(`    (the tunnel answered after ${Math.round(waited / 1000)} s)`);
+      // The primary kept asking its own address meanwhile and backs off up to two minutes after each
+      // miss: let the last pause run out, or its first upload finds its relay still set aside.
+      if (waited > 15000) await new Promise((r) => setTimeout(r, 125000));
       break;
     } catch (err) {
-      if (attempt >= 3) throw err;
-      console.log(`    (the tunnel ${relay} never answered; starting the primary again for a new one, ${attempt + 1} of 3)`);
+      if (attempt >= waits.length) throw err;
+      console.log(`    (the tunnel ${relay} never answered; starting the primary again for a new one, ${attempt + 1} of ${waits.length})`);
       peer.kill();
       peer = startPrimary();
       relay = await peer.line("ORIGIN=", 180000);

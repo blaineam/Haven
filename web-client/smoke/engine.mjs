@@ -14,8 +14,9 @@
 // Proves: the relay serves the page; a fresh browser is offered linking and nothing else; pasting
 // a `haven-enroll:` ticket and the primary's approval link it; the linked state survives the
 // reloads (IndexedDB); posts and pictures travel EACH way; the posts show in the rendered feed;
-// everything stored is ciphertext; a shared-computer session is gone once the page is left; "this
-// is my computer" survives, under a non-extractable key; and Start over erases it all.
+// everything the engine stores is ciphertext; a shared-computer session, saved GIFs included, is
+// gone once the page is left; "this is my computer" survives, under a non-extractable key; and
+// Start over erases it all.
 //
 // SMOKE_SHOTS=<dir> saves screenshots at phone, tablet and desktop widths.
 import { mkdirSync } from "node:fs";
@@ -92,6 +93,24 @@ async function linkWith(page, ticket, remember) {
   await code.fill(ticket);
   if (remember) await page.locator('input[type="checkbox"]').first().check();
   await page.locator("button.btn.primary").first().click();
+}
+
+// ── Saved GIFs (My GIFs): plain pictures, so a shared computer must never be left with them ─────
+const TWO_FRAME_GIF = Buffer.from("47494638396101000100800000ff0000ffffff21f9040014000000" + "2c00000000010001000002024401" + "0021f9040014000000" + "2c0000000001000100000202" + "4c01" + "003b", "hex");
+const databases = (page) => page.evaluate(async () => (await indexedDB.databases()).map((d) => d.name));
+/** Open the GIF tab of a post's reaction picker, the way a person does. */
+async function openGifs(page) {
+  await page.locator('.tab[data-view="circle"]').click();
+  await page.locator(".post-actions .quick button.more").first().click();
+  await page.locator('.emoji-picker .emoji-tab[data-tab="gif"]').click();
+  await page.locator('.emoji-picker input[type="file"]').waitFor({ state: "attached" });
+}
+const closeGifs = (page) => page.evaluate(() => document.querySelector("#menu-root .menu-backdrop")?.click());
+async function saveGif(page) {
+  await openGifs(page);
+  await page.locator('.emoji-picker input[type="file"]').setInputFiles({ name: "smoke.gif", mimeType: "image/gif", buffer: TWO_FRAME_GIF });
+  await page.locator(".emoji-picker .emoji-cell.gif").first().waitFor({ timeout: 15000 });
+  await closeGifs(page);
 }
 
 const SIZES = { phone: [390, 844], tablet: [820, 1180], desktop: [1440, 900] };
@@ -283,6 +302,10 @@ await run(
     // CI's WebKit run ends here. It is there for what a person sees and plays. The rest (leaving,
     // relinking by code, the service worker, Start over) fails there with the page navigating
     // under the test, which has not been run down; Chromium runs all of it.
+    // A GIF saved on a shared computer is there to use, and is never written to its disk.
+    await saveGif(page);
+    if ((await databases(page)).includes("haven-my-gifs")) throw new Error("a GIF saved on a shared computer was written to its disk");
+    step("a GIF saved on a shared computer can be used there and is not written to its disk");
     if (process.env.SMOKE_THROUGH === "media") return;
 
     // ── At rest, and after the tab is left ───────────────────────────────────────────────────
@@ -301,6 +324,13 @@ await run(
 
     // Leaving the page (anything but a reload) ends a shared-computer session for good.
     if (!process.env.SMOKE_SHOTS) {
+      // What versions up to 2.4.4-2 left on a shared computer: it goes too, on the next visit.
+      await page.evaluate(() => new Promise((ok, no) => {
+        const r = indexedDB.open("haven-my-gifs", 1);
+        r.onupgradeneeded = () => r.result.createObjectStore("gifs", { keyPath: "id" }).put({ id: "old", savedAt: 1 });
+        r.onsuccess = () => { r.result.close(); ok(); };
+        r.onerror = () => no(r.error);
+      }));
       await page.goto(`${origin}/app/`);
       await page.waitForFunction(() => !!window.__HAVEN_WEB__, null, { timeout: 30000 });
       await page.evaluate(() => window.__HAVEN_WEB__.ready);
@@ -357,6 +387,16 @@ await run(
       });
       if (extractable !== false) throw new Error(`the storage key must be a non-extractable CryptoKey (got ${extractable})`);
       step("'this is my computer' stays linked across visits; records are ciphertext under a non-extractable key");
+
+      // GIFs saved here stay, as the rest does.
+      await saveGif(page);
+      await page.goto(`${origin}/app/`);
+      await page.waitForFunction(() => !!window.__HAVEN_WEB__, null, { timeout: 30000 });
+      await page.evaluate(() => window.__HAVEN_WEB__.ready);
+      await openGifs(page);
+      await page.locator(".emoji-picker .emoji-cell.gif").first().waitFor({ timeout: 15000 });
+      await closeGifs(page);
+      step("on 'this is my computer' a saved GIF is still there on the next visit");
 
       // Web Push, as far as a harness can take it (this page is kept off the push worker, and a
       // headless browser has no push service): the relay serves the service worker, the browser

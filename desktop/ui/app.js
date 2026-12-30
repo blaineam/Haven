@@ -24,6 +24,8 @@ const personal = {
   getItem(k) { try { return this._store().getItem(k); } catch (_) { return null; } },
   setItem(k, v) { try { this._store().setItem(k, v); } catch (_) {} },
   removeItem(k) { try { this._store().removeItem(k); } catch (_) {} },
+  /** May this device keep what the person saves? Always in the app; in a browser only on "my computer". */
+  kept() { try { return !HOST_WEB || localStorage.getItem("haven.web.mode") === "persist"; } catch (_) { return false; } },
 };
 const hostInvoke = TAURI.core ? TAURI.core.invoke : async () => { throw new Error("Tauri not ready"); };
 // Most commands need nothing but the engine and are shared with the browser build
@@ -5147,23 +5149,39 @@ const KlipyGif = {
 };
 
 // ---- My GIFs: a per-device library of saved animated images -----------------------------------
+// In a browser that is not "my computer" (shared, public, or not linked) the library lives in this page only and is gone
+// with it: these are plain pictures, and nothing else of the person's is readable there once the tab is closed.
+// web-client/storage.js deletes the database when a browser is unlinked, and one an older version left on a shared computer.
 
 const MyGifs = {
   MAX: 60,
   mem: new Map(),
   dbp: null,
   db() {
+    if (!personal.kept()) return Promise.resolve(null);
     if (this.dbp) return this.dbp;
     this.dbp = new Promise((res) => {
       try {
         if (typeof indexedDB === "undefined") return res(null);
         const rq = indexedDB.open("haven-my-gifs", 1);
         rq.onupgradeneeded = () => rq.result.createObjectStore("gifs", { keyPath: "id" });
-        rq.onsuccess = () => res(rq.result);
+        rq.onsuccess = () => {
+          // Signing out deletes this database, from this tab or another one; an open connection would hold that up.
+          rq.result.onversionchange = () => { rq.result.close(); this.dbp = null; };
+          res(rq.result);
+        };
         rq.onerror = () => res(null);
       } catch (_) { res(null); }
     });
     return this.dbp;
+  },
+  /** Was a library ever made here? Asked without making one. Where the browser can't say, the answer is no; the desktop app
+   *  just opens it. */
+  async exists() {
+    if (!HOST_WEB) return true;
+    if (!personal.kept()) return this.mem.size > 0;
+    if (this.dbp) return true;
+    return typeof indexedDB !== "undefined" && !!indexedDB.databases && (await indexedDB.databases()).some((d) => d.name === "haven-my-gifs");
   },
   async all() {
     const db = await this.db();
@@ -8040,8 +8058,8 @@ async function settingsSheet() {
     paletteGroup(),
     foot(t("palette_foot")),
 
-    // Haven Plus (optional). Direct builds verify an offline license; see plus.rs.
-    HOST_WEB ? null : group(row(t("plus_title"), "sparkles", () => plusSheet(), { value: plusEntitled() ? t("plus_row_on") : t("plus_row_free") })),
+    // Haven Plus (optional). Direct builds verify an offline license (plus.rs); a browser only explains it.
+    group(row(t("plus_title"), "sparkles", () => plusSheet(), { value: plusEntitled() ? t("plus_row_on") : t("plus_row_free") })),
 
     // The importer reads a multi-gigabyte archive straight off disk by path; a page has no path.
     HOST_WEB ? null : group(row(t("import_from_instagram"), "square.and.arrow.down", () => instagramImportSheet())),
@@ -10490,8 +10508,9 @@ const PLUS_FREE_EMOJI_GROUPS = ["Smileys & Emotion", "People & Body"];
 const PLUS_FREE_PALETTES = ["sunset", "neutral"];
 const PLUS_FREE_MEDIA_SEC = 180;      // 3 minutes
 const PLUS_PAID_MEDIA_SEC = 900;      // 15 minutes (today's cap)
-// A browser build has no license host, so it is not gated; the desktop app starts free until the host answers.
-const plusState = { entitled: HOST_WEB, source: HOST_WEB ? "web" : "none", kind: null, expires: null, holder: null, licenseError: null, checkout: false };
+// The desktop app starts free until the host answers. A browser has no license host, so it stays free: the limits are the
+// same as everywhere else, and Plus itself is only in the apps.
+const plusState = { entitled: false, source: "none", kind: null, expires: null, holder: null, licenseError: null, checkout: false };
 function plusEntitled() { return plusState.entitled === true; }
 function emojiGroupLocked(name) { return !plusEntitled() && !PLUS_FREE_EMOJI_GROUPS.includes(name); }
 function paletteLocked(id) { return !plusEntitled() && !PLUS_FREE_PALETTES.includes(id); }
@@ -10554,7 +10573,7 @@ function plusLoadUsed() {
 }
 /** Once, after the engine is up: did this install already author custom emoji or keep GIFs? Local data only. */
 async function plusDecideUsedBefore() {
-  if (plusUsed.decided || HOST_WEB) return;
+  if (plusUsed.decided) return;
   let emoji = false, gif = false;
   try {
     const circles = await invoke("circles").catch(() => []);
@@ -10563,7 +10582,7 @@ async function plusDecideUsedBefore() {
       if (set.list.some((e) => e.is_me)) { emoji = true; break; }
     }
   } catch (_) {}
-  try { gif = (await MyGifs.list()).length > 0 || KlipyGif.enabled(); } catch (_) {}
+  try { gif = KlipyGif.enabled() || ((await MyGifs.exists()) && (await MyGifs.list()).length > 0); } catch (_) {}
   plusUsed.emoji = emoji; plusUsed.gif = gif; plusUsed.decided = true;
   personal.setItem(PLUS_USED_KEY, JSON.stringify({ emoji, gif, decided: true }));
 }
@@ -10590,7 +10609,8 @@ const PLUS_KIND_KEYS = { lifetime: "plus_kind_lifetime", yearly: "plus_kind_year
 /** The optional-support note, shown on every paywall surface. */
 function plusSupportNote() { return el("div", { class: "muted small plus-support-note", style: "margin-top:10px" }, t("paywall_support_note")); }
 
-/** Settings ▸ Haven Plus: what it adds, the two ways to buy, the code box, and the always-visible note. */
+/** Settings ▸ Haven Plus: what it adds, the two ways to buy, the code box, and the always-visible note. In a browser, where
+ *  Plus can't be bought or unlocked, one sentence says so in place of the ways to buy. */
 function plusSheet() {
   const body = el("div", { class: "col", style: "gap:10px" });
   const status = el("div", { class: "set-group" });
@@ -10652,7 +10672,7 @@ function plusSheet() {
       el("li", {}, t("plus_unlock_calls", PLUS_FREE_CALL_PARTICIPANTS))),
     el("div", { class: "muted small" }, t("plus_always_free")),
     status,
-    ...(HOST_WEB ? [] : [buy, codeBox, remove]),
+    ...(HOST_WEB ? [el("div", { class: "small", id: "plus-web-note" }, t("plus_web_note"))] : [buy, codeBox, remove]),
     plusSupportNote());
   sheet(t("plus_title"), body);
 }

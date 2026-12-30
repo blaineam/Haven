@@ -1,0 +1,55 @@
+name: tmp-video-bench
+on: { push: { branches: [tmp/video-bench-ci] } }
+permissions: { contents: read }
+env: { CARGO_PROFILE_RELEASE_LTO: "off", CARGO_PROFILE_RELEASE_OPT_LEVEL: "1", CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16" }
+concurrency: { group: tmp-video-bench, cancel-in-progress: true }
+jobs:
+  bench:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - run: brew install ffmpeg 2>&1 | tail -1
+      - name: Build old and new encoder
+        shell: bash
+        run: |
+          set -e
+          mkdir -p /tmp/o /tmp/n
+          git show origin/main:apple/HavenApp/VideoEncoder.swift > /tmp/o/VideoEncoder.swift
+          git show origin/main:apple/HavenApp/VideoEncoderTargets.swift > /tmp/o/VideoEncoderTargets.swift
+          cp .github/bench/*.swift /tmp/o/; cp .github/bench/main.swift apple/HavenApp/VideoEncoder.swift apple/HavenApp/VideoEncoderTargets.swift /tmp/n/
+          (cd /tmp/o && swiftc -swift-version 5 -O -D OLD *.swift -o old 2>&1 | grep error: || true)
+          (cd /tmp/n && swiftc -swift-version 5 -O *.swift -o new 2>&1 | grep error: || true)
+          ls -la /tmp/o/old /tmp/n/new
+      - name: Clips
+        shell: bash
+        run: |
+          set -e; cd /tmp; F="ffmpeg -hide_banner -loglevel error -y"
+          HLG="-colorspace bt2020nc -color_primaries bt2020 -color_trc arib-std-b67"
+          $F -f lavfi -i "testsrc2=s=1920x1080:r=60:d=60" -f lavfi -i "sine=d=60" -vf "noise=alls=12:allf=t,format=yuv420p10le" -c:v libx265 -preset ultrafast -x265-params "colorprim=bt2020:transfer=arib-std-b67:colormatrix=bt2020nc:log-level=error" -b:v 20M $HLG -tag:v hvc1 -c:a aac hlg60.mov
+          $F -f lavfi -i "testsrc2=s=3840x2160:r=30:d=30" -f lavfi -i "sine=d=30" -vf "format=yuv420p10le" -c:v libx265 -preset ultrafast -x265-params "colorprim=bt2020:transfer=arib-std-b67:colormatrix=bt2020nc:log-level=error" -b:v 30M $HLG -tag:v hvc1 -c:a aac hlg4k.mov
+          $F -display_rotation 90 -i hlg4k.mov -c copy portrait.mov
+          $F -f lavfi -i "smptebars=s=1920x1080:r=30:d=30" -f lavfi -i "sine=d=30.4" -pix_fmt yuv420p -c:v libx264 -c:a aac sdr30.mp4
+          for f in hlg60.mov hlg4k.mov portrait.mov sdr30.mp4; do ls -la $f; done
+      - name: Compare
+        shell: bash
+        run: |
+          cd /tmp
+          for f in hlg60.mov hlg4k.mov portrait.mov sdr30.mp4; do
+            echo "=== $f"; b=${f%.*}
+            /tmp/o/old $f old_$b.mp4; /tmp/n/new $f new_$b.mp4
+            for v in old new; do
+              ffprobe -v error -select_streams v -show_entries stream=width,height,avg_frame_rate,nb_frames,duration,bit_rate,color_transfer,color_primaries,color_space:stream_side_data=rotation -of compact ${v}_$b.mp4
+              ffprobe -v error -show_entries format=duration,bit_rate,size -of compact ${v}_$b.mp4
+              ffmpeg -hide_banner -loglevel error -y -ss 2 -i ${v}_$b.mp4 -frames:v 1 ${v}_$b.png
+              ffmpeg -hide_banner -loglevel error -y -sseof -0.1 -i ${v}_$b.mp4 -update 1 last_${v}_$b.png
+            done
+            ffmpeg -hide_banner -i old_$b.png -i new_$b.png -lavfi "[1][0]scale2ref[a][c];[a][c]ssim" -f null - 2>&1 | grep SSIM
+            ffmpeg -hide_banner -i new_$b.png -vf signalstats,metadata=print:key=lavfi.signalstats.YAVG -f null - 2>&1 | grep YAVG
+            ffmpeg -hide_banner -i old_$b.png -vf signalstats,metadata=print:key=lavfi.signalstats.YAVG -f null - 2>&1 | grep YAVG
+            ffmpeg -hide_banner -i last_new_$b.png -vf signalstats,metadata=print:key=lavfi.signalstats.YAVG -f null - 2>&1 | grep YAVG
+          done
+          mkdir pics; for b in hlg60 hlg4k portrait sdr30; do for v in old new; do sips -Z 480 ${v}_$b.png --out pics/${v}_$b.png >/dev/null; done; done
+      - uses: actions/upload-artifact@
+        with: { name: pics, path: /tmp/pics }

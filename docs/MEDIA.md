@@ -222,6 +222,10 @@ steps and what survives quitting, `RecoverDetails.swift` does the work, `Recover
 - **Worth it**: detail kept in 8 by 8 squares, old and new copy against the original. Nothing is sent unless a fifth of the loss is won back.
 - **Settings**: `MediaStore.prepareVideo` / `prepareImage`, the same as a new attachment. This feature has none of its own.
 - **Swap**: `FeedStore.applyReoptimized`, the silent edit held until the new file is on a relay. The old file stays until then.
+- **Size**: `RecoverMatch.isWithinLimit`, the ceiling of a new post plus 15 %, measured on the finished file and again before a copy made earlier
+  goes into the post. Nothing above it goes out, whatever the encoder reports. `RecoverDetails.checkSizes` looks at copies this feature
+  made before (`ledger.replaced`), makes a right-sized one from the large one, and swaps it the same way: the large file leaves the upload queue
+  with the edit and is deleted once no friend waits for it. No other post is ever touched by itself.
 
 ## Shipped: "Re-optimize media I already shared" (Apple, Android)
 

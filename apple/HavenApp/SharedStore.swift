@@ -204,6 +204,16 @@ final class MediaBackupQueue {
         HavenLog.sync("media-backup: gave up \(going.count) upload(s) of something taken back")
     }
 
+    /// No further copies of a file that is in no post any more: those for a second relay wait in the lane for old media.
+    /// One being sent this moment is finished.
+    func dropSpares(of ref: String) {
+        let before = pending.count
+        pending.removeAll { $0.ref == ref }
+        guard pending.count != before else { return }
+        save()
+        MediaLedgerChanges.shared.note(ref)
+    }
+
     /// Whether a specific blob is still waiting to reach a relay (drives the post upload indicator).
     func hasPending(_ ref: String) -> Bool { pendingRefs.contains(ref) }
 

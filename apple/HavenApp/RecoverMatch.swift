@@ -249,6 +249,14 @@ enum RecoverMatch {
         return new > old && (1 - new) <= (1 - old) * 0.8
     }
 
+    /// May a recovered copy weigh this much? What a new post of this length may weigh, and a little more for an encoder that
+    /// runs over. Photos have their size from their pixels.
+    static func isWithinLimit(_ f: Facts, bytes: Int) -> Bool {
+        guard f.video else { return true }
+        guard f.seconds.isFinite, f.seconds > 0 else { return false }
+        return Double(bytes) * 8 / f.seconds <= Double(VideoEncoderTargets.ceiling(seconds: f.seconds)) * 1.15 + 8 * 200_000 / f.seconds
+    }
+
     /// Videos worth looking at when all posts are gone through: made by Haven, at a rate earlier versions used.
     /// One made since at a higher rate is not looked at again.
     static let earlierCeiling = 3_400_000

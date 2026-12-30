@@ -17,7 +17,11 @@ final class RecoverFlowTests: XCTestCase {
         var opens: RecoverFlow.File = .here(URL(fileURLWithPath: "/original.mov"))
         var details: [String: Double] = ["vid_small": 0.82, "vid_new": 0.97]
         var makes: RecoverFlow.Encoded = .made(.init(ref: "vid_new", poster: "img_still", bytes: 9_000_000))
+        /// What the second and later encodes make, if not the same.
+        var makesNext: RecoverFlow.Encoded?
         var applies = true
+        /// Bytes per file, where it matters. All are 12 seconds long.
+        var bytes: [String: Int] = [:]
         var log: [String] = []
         /// Haven is closed right after this step: nothing later happens, and what is on disk stays as it was then.
         var closesAfter: String?
@@ -26,7 +30,7 @@ final class RecoverFlowTests: XCTestCase {
 
         @MainActor func flow() -> RecoverFlow {
             RecoverFlow(
-                posted: { ref in self.files.contains(ref) ? .init(facts: Facts(video: true, seconds: 12, width: 1080, height: 1920, bitrate: 2_400_000), bytes: 3_600_000) : nil },
+                posted: { ref in self.files.contains(ref) ? .init(facts: Facts(video: true, seconds: 12, width: 1080, height: 1920, bitrate: 2_400_000), bytes: self.bytes[ref] ?? 3_600_000) : nil },
                 own: { _, _ in self.own },
                 photos: { _, _ in self.did("photos"); return self.photos },
                 open: { _, _ in self.opens },
@@ -34,7 +38,9 @@ final class RecoverFlowTests: XCTestCase {
                 encode: { _, _, _ in
                     if case .made(let m) = self.makes, !self.closed { self.files.insert(m.ref) }
                     self.did("encode")
-                    return self.makes
+                    let out = self.makes
+                    if let next = self.makesNext { self.makes = next }
+                    return out
                 },
                 discard: { m in self.files.remove(m.ref); self.did("discard") },
                 has: { self.files.contains($0) },
@@ -138,6 +144,98 @@ final class RecoverFlowTests: XCTestCase {
         XCTAssertFalse(p.files.contains("vid_new"))
         XCTAssertEqual(p.posts["post"], ["vid_small", "img_other"])
         XCTAssertEqual(p.ledger.settled["vid_small"], .noGain)
+    }
+
+    // MARK: copies that come out far too large (seen on a phone, Dec 30, 2026: 122 MB for half a minute)
+
+    func testACopyFarOverTheLimitForItsLengthNeverGoesOut() async {
+        let p = Phone(); p.photos = .found(camera)
+        p.makes = .made(.init(ref: "vid_new", poster: nil, bytes: 50_000_000)); p.bytes["vid_new"] = 50_000_000
+        let r = await p.flow().recover("vid_small")
+        XCTAssertEqual(r, .tooLarge)
+        XCTAssertEqual(p.posts, ["post": ["vid_small", "img_other"]])
+        XCTAssertFalse(p.files.contains("vid_new"), "thrown away")
+        XCTAssertTrue(p.ledger.made.isEmpty)
+        XCTAssertNil(p.ledger.settled["vid_small"], "it may be tried again")
+    }
+
+    func testACopyThatCameOutTooLargeIsCompressedOnceMore() async {
+        let p = Phone(); p.photos = .found(camera)
+        p.makes = .made(.init(ref: "vid_huge", poster: "img_still", bytes: 50_000_000, asset: "photo")); p.bytes["vid_huge"] = 50_000_000
+        p.makesNext = .made(.init(ref: "vid_new", poster: "img_still", bytes: 9_000_000))
+        let r = await p.flow().recover("vid_small")
+        XCTAssertEqual(r, .better(from: 3_600_000, to: 9_000_000))
+        XCTAssertEqual(p.posts["post"], ["vid_new", "img_other"])
+        XCTAssertEqual(p.log, ["photos", "encode", "encode", "discard", "apply"])
+        XCTAssertFalse(p.files.contains("vid_huge"))
+    }
+
+    func testWhatTheEncoderSaysAboutTheSizeIsNotBelieved() async {
+        let p = Phone(); p.photos = .found(camera)
+        p.bytes["vid_new"] = 50_000_000         // it says 9 MB
+        let r = await p.flow().recover("vid_small")
+        XCTAssertEqual(r, .tooLarge)
+        XCTAssertEqual(p.posts["post"], ["vid_small", "img_other"])
+    }
+
+    func testATooLargeCopyFromBeforeAnUpdateIsMadeAgainInsteadOfGoingOut() async {
+        let p = Phone(); p.photos = .found(camera)
+        p.files.insert("vid_huge"); p.bytes["vid_huge"] = 50_000_000
+        p.ledger.made["vid_small"] = .init(ref: "vid_huge", poster: nil, bytes: 50_000_000)
+        let r = await p.flow().recover("vid_small")
+        XCTAssertEqual(r, .better(from: 3_600_000, to: 9_000_000))
+        XCTAssertEqual(p.posts["post"], ["vid_new", "img_other"])
+        XCTAssertFalse(p.files.contains("vid_huge"))
+    }
+
+    /// vid_small was replaced by vid_huge, which is in the post now.
+    private func withAHugeOneInThePost() -> Phone {
+        let p = Phone()
+        p.files.insert("vid_huge"); p.bytes["vid_huge"] = 50_000_000
+        p.posts = ["post": ["vid_huge", "img_other"]]
+        p.ledger.replaced = ["vid_small": "vid_huge"]
+        p.ledger.settled = ["vid_small": .recovered, "vid_huge": .recovered]
+        return p
+    }
+
+    func testAHugeCopyThatWentOutIsReplacedInTheSamePost() async {
+        let p = withAHugeOneInThePost()
+        let r = await p.flow().recover("vid_huge")
+        XCTAssertEqual(r, .corrected(from: 50_000_000, to: 9_000_000))
+        XCTAssertEqual(p.posts, ["post": ["vid_new", "img_other"]])
+        XCTAssertEqual(p.log, ["encode", "apply"], "nothing is looked for or downloaded")
+        XCTAssertEqual(p.ledger.replaced, ["vid_small": "vid_new", "vid_huge": "vid_new"])
+        XCTAssertEqual(p.ledger.settled["vid_new"], .recovered)
+        XCTAssertEqual(p.ledger.spent, ["vid_huge"], "deleted once nobody waits for it")
+        XCTAssertEqual(p.ledger.neededFiles(waiting: ["vid_new"]), ["vid_small", "vid_huge"], "friends show one of these until then")
+    }
+
+    func testClosingHavenWhileAHugeOneIsReplacedEndsWithTheRightOne() async {
+        for step in ["encode", "apply"] {
+            let p = withAHugeOneInThePost(); p.closesAfter = step
+            _ = await p.flow().recover("vid_huge")
+            p.closesAfter = nil; p.closed = false
+            _ = await p.flow().recover("vid_huge")
+            XCTAssertEqual(p.posts["post"], ["vid_new", "img_other"], step)
+            XCTAssertEqual(p.ledger.replaced["vid_small"], "vid_new", step)
+            XCTAssertTrue(p.ledger.made.isEmpty, step)
+        }
+    }
+
+    func testIfItCantBeMadeSmallerThePostIsLeftAlone() async {
+        let p = withAHugeOneInThePost(); p.bytes["vid_new"] = 48_000_000
+        p.makes = .made(.init(ref: "vid_new", poster: nil, bytes: 48_000_000))
+        let r = await p.flow().recover("vid_huge")
+        XCTAssertEqual(r, .tooLarge)
+        XCTAssertEqual(p.posts["post"], ["vid_huge", "img_other"])
+        XCTAssertNil(p.ledger.spent)
+    }
+
+    func testALedgerFromAnEarlierVersionIsStillRead() throws {
+        let old = #"{"queue":[],"made":{"a":{"ref":"b","bytes":3}},"settled":{"a":"recovered"},"asking":{},"replaced":{"a":"b"},"settings":"x"}"#
+        let l = try JSONDecoder().decode(RecoverLedger.self, from: Data(old.utf8))
+        XCTAssertEqual(l.replaced, ["a": "b"])
+        XCTAssertEqual(l.made["a"]?.ref, "b")
     }
 
     func testOneThatAlreadyLooksLikeTheOriginalIsNotTouched() async {

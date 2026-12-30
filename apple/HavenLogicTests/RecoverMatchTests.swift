@@ -144,6 +144,20 @@ final class RecoverMatchTests: XCTestCase {
         XCTAssertFalse(RecoverMatch.isWorthIt(old: nil, new: nil, oldBytes: 100, newBytes: 110))
     }
 
+    func testNothingFarOverWhatANewPostMayWeighIsWithinTheLimit() {
+        func video(_ s: Double) -> RecoverMatch.Facts { .init(video: true, seconds: s, width: 1080, height: 1920) }
+        XCTAssertFalse(RecoverMatch.isWithinLimit(video(29), bytes: 122_200_000))
+        XCTAssertFalse(RecoverMatch.isWithinLimit(video(24), bytes: 102_500_000))
+        XCTAssertFalse(RecoverMatch.isWithinLimit(video(3), bytes: 11_100_000))
+        for s in [2.0, 10, 29, 120, 300, 900] {
+            let most = Int(Double(VideoEncoderTargets.ceiling(seconds: s)) * s / 8)
+            XCTAssertTrue(RecoverMatch.isWithinLimit(video(s), bytes: most), "all that a new post may weigh, \(s) s")
+            XCTAssertFalse(RecoverMatch.isWithinLimit(video(s), bytes: most * 3 / 2), "\(s) s")
+        }
+        XCTAssertFalse(RecoverMatch.isWithinLimit(video(0), bytes: 5), "a length that can't be read proves nothing")
+        XCTAssertTrue(RecoverMatch.isWithinLimit(.init(video: false, width: 2048, height: 1536), bytes: 900_000))
+    }
+
     func testOnlyWhatEarlierVersionsMadeIsGoneThrough() {
         XCTAssertTrue(RecoverMatch.mayLackDetail(clip(12, 1080, 1920, 2_600_000), codec: "avc1"))
         XCTAssertFalse(RecoverMatch.mayLackDetail(clip(12, 1080, 1920, 7_000_000), codec: "avc1"), "made since at a higher rate")

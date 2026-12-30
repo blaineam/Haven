@@ -130,9 +130,9 @@ extension VideoEncoder {
         guard let seconds = try? await AVURLAsset(url: src).load(.duration).seconds, seconds.isFinite, seconds > 0,
               let bytes = (try? fm.attributesOfItem(atPath: src.path)[.size]) as? Int else { return nil }
         try? fm.createDirectory(at: work, withIntermediateDirectories: true)
-        let note = work.appendingPathComponent("pieces.json")
+        let plans = work.appendingPathComponent("pieces.json")
         func piece(_ i: Int) -> URL { work.appendingPathComponent("piece-\(i).mp4") }
-        func save(_ p: VideoPieces) { if let d = try? JSONEncoder().encode(p) { try? d.write(to: note, options: .atomic) } }
+        func save(_ p: VideoPieces) { if let d = try? JSONEncoder().encode(p) { try? d.write(to: plans, options: .atomic) } }
         let ceiling = VideoEncoderTargets.ceiling(seconds: seconds, sourceBytes: bytes, look: look)
         func start(_ aim: VideoEncoderTargets.Aim, pass: Int) -> VideoPieces {
             for f in (try? fm.contentsOfDirectory(at: work, includingPropertiesForKeys: nil)) ?? []
@@ -143,14 +143,17 @@ extension VideoEncoder {
         }
 
         var plan: VideoPieces
-        if let d = try? Data(contentsOf: note), var kept = try? JSONDecoder().decode(VideoPieces.self, from: d),
+        if let d = try? Data(contentsOf: plans), var kept = try? JSONDecoder().decode(VideoPieces.self, from: d),
            kept.fits(sourceBytes: bytes, seconds: seconds, high: look == .high) {
             kept.finished = kept.finished.filter { fm.fileExists(atPath: piece($0).path) }
             plan = kept
         } else {
-            guard let r = await route(),
-                  let aim = await tryOut(src, near: dst, look: look, seconds: seconds, ceiling: ceiling,
-                                         maxDimension: Double(maxDimension), route: r) else { return nil }
+            guard let r = await route() else { return nil }
+            var aim: VideoEncoderTargets.Aim? = .steady(look, ceiling: ceiling, maxDimension: Double(maxDimension))
+            if QualitySetting.works {
+                aim = await tryOut(src, near: dst, look: look, seconds: seconds, ceiling: ceiling, maxDimension: Double(maxDimension), route: r)
+            }
+            guard let aim else { return nil }
             plan = start(aim, pass: 1)
         }
 
@@ -174,11 +177,19 @@ extension VideoEncoder {
                 if fm.fileExists(atPath: piece(0).path), !stopDirect.isSet { _ = start(plan.aim, pass: plan.pass) }
                 return nil
             }
-            let got = overall(dst, seconds: seconds)
-            guard got > ceiling, plan.pass < VideoEncoderTargets.maxPasses else { break }
+            let got = overall(dst, seconds: seconds), keeps = size(dst) <= VideoEncoderTargets.mostBytes(seconds: seconds, look: look)
+            if got <= ceiling || (keeps && plan.pass >= VideoEncoderTargets.settleFrom) { break }
+            guard plan.pass < VideoEncoderTargets.maxPasses else {
+                // Over the promise is a failure, not a result. Next time from the start.
+                note("video made: in pieces, NOTHING under the limit, last \(plan.aim.said) \(size(dst) / 1000) KB of \(Int(seconds)) s")
+                try? fm.removeItem(at: dst)
+                try? fm.removeItem(at: plans)
+                return nil
+            }
             plan = start(plan.aim.lowered(got: got, ceiling: ceiling, look: look), pass: plan.pass + 1)
         }
         progress(1, VideoEncoderTargets.maxPasses)
+        note("video made: \(await about(src)) → \(await about(dst)), \(look), in pieces, pass \(plan.pass), \(plan.aim.said)")
         return Encoded(poster: savedStill(in: work))
     }
 

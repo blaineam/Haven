@@ -515,7 +515,7 @@ final class MediaReoptimizer: ObservableObject {
         guard let src = MediaStore.shared.storagePath(for: candidate.ref) else { return (nil, nil) }
         switch candidate.kind {
         case .video:
-            let prepared = await MediaStore.shared.prepareVideo(url: src, forceOptimize: true, quiet: quiet)
+            let prepared = await MediaStore.shared.prepareVideo(url: src, forceOptimize: true, quiet: quiet, orNothing: true)
             if prepared.isEmpty { return (nil, nil) }
             return (prepared.videoRef, prepared.posterRef)
         case .audio:

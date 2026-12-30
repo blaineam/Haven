@@ -706,7 +706,8 @@ final class RecoverDetails: ObservableObject {
             steps[ref] = .compressing(pace)
         }
         defer { MediaProcessing.shared.follow(turn, nil) }
-        let made = await MediaStore.shared.prepareVideo(url: original, forceOptimize: true, alsoOriginal: false, quiet: true, work: work, turn: turn)
+        let made = await MediaStore.shared.prepareVideo(url: original, forceOptimize: true, alsoOriginal: false, quiet: true,
+                                                              orNothing: true, work: work, turn: turn)
         // Leaving Haven in the middle keeps the finished pieces for the next start.
         if AppPresence.shared.timesLeft == left { try? FileManager.default.removeItem(at: work) }
         let trouble: RecoverFlow.Encoded = AppPresence.shared.timesLeft != left ? .interrupted : .failed
@@ -718,7 +719,7 @@ final class RecoverDetails: ObservableObject {
             && !VideoShrink.fineAsItIs(bytes: after.bytes, seconds: after.facts.seconds))
         let whole = VideoShrink.isWhole(oldSeconds: mine?.facts.seconds ?? 0, newSeconds: after.facts.seconds,
                                         oldHasSound: mine?.sound ?? false, newHasSound: after.sound)
-        guard !passedOn, whole else {
+        guard !passedOn, whole, after.bytes <= VideoEncoderTargets.mostBytes(seconds: after.facts.seconds) else {
             flow().discard(result)
             return trouble
         }

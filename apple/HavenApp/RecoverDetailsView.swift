@@ -217,10 +217,10 @@ struct RecoverDetailsView: View {
     @ViewBuilder private func compressing(_ pace: RecoverPace, quiet: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             if let f = pace.fraction {
-                Text(pace.pass > 1 ? "Once more, to keep it small… \(percent(f))" : "Compressing… \(percent(f))").monospacedDigit()
+                Text(pace.pass > 1 ? "Compressing once more… \(percent(f))" : "Compressing… \(percent(f))").monospacedDigit()
                 ProgressView(value: f).progressViewStyle(.linear)
             } else {
-                working(pace.pass > 1 ? "Once more, to keep it small…" : "Trying out the best settings…")
+                working(pace.pass > 1 ? "Compressing once more…" : "Trying out the best settings…")
             }
             if quiet {
                 Text("This one stopped moving. Haven starts it again by itself.").font(.caption).foregroundStyle(.orange)

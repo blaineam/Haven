@@ -195,6 +195,100 @@ final class MediaVideoTests: XCTestCase {
         for p in [full.posterRef, small.posterRef].compactMap({ $0 }) { store.delete(p) }
     }
 
+    /// Grain at 120 frames a second, about as hard to compress as a clip can be.
+    private func grain(seconds: Double = 2.5, size: CGSize = CGSize(width: 1280, height: 720)) async throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("grain-\(UUID().uuidString).mov")
+        scratch.append(url)
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoWidthKey: Int(size.width), AVVideoHeightKey: Int(size.height),
+            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 90_000_000, AVVideoExpectedSourceFrameRateKey: 120]])
+        input.expectsMediaDataInRealTime = false
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
+        writer.add(input)
+        XCTAssertTrue(writer.startWriting())
+        writer.startSession(atSourceTime: .zero)
+        let stride = Int(size.width) * 4, noise = [UInt8](unsafeUninitializedCapacity: stride * (Int(size.height) + 997)) { b, n in
+            arc4random_buf(b.baseAddress!, b.count); n = b.count
+        }
+        for i in 0..<Int(seconds * 120) {
+            while !input.isReadyForMoreMediaData { await Task.yield() }
+            var pb: CVPixelBuffer?
+            CVPixelBufferCreate(kCFAllocatorDefault, Int(size.width), Int(size.height), kCVPixelFormatType_32BGRA, nil, &pb)
+            let buf = try XCTUnwrap(pb)
+            CVPixelBufferLockBaseAddress(buf, [])
+            if let base = CVPixelBufferGetBaseAddress(buf) {
+                let row = CVPixelBufferGetBytesPerRow(buf)
+                noise.withUnsafeBytes { n in for y in 0..<Int(size.height) { memcpy(base + y * row, n.baseAddress! + (y + i * 131 % 997) * stride, stride) } }
+            }
+            CVPixelBufferUnlockBaseAddress(buf, [])
+            adaptor.append(buf, withPresentationTime: CMTime(value: CMTimeValue(i), timescale: 120))
+        }
+        input.markAsFinished()
+        await writer.finishWriting()
+        XCTAssertEqual(writer.status, .completed)
+        return url
+    }
+
+    /// Dec 30, 2026: when our encoder gave nothing, the system's export was used however large it came out.
+    func testNoVideoIsEverLargerThanItsLimit() async throws {
+        typealias Targets = VideoEncoderTargets
+        let store = MediaStore.shared, clip = try await grain()
+        final class Lines: @unchecked Sendable { var all: [String] = []; let lock = NSLock(); func add(_ s: String) { lock.withLock { all.append(s) } } }
+        let log = Lines()
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("out-\(UUID().uuidString).mp4")
+        scratch.append(out)
+        defer { VideoEncoder.testEncoder = nil; VideoEncoder.note = { _ in }; VideoEncoder.QualitySetting.forget() }
+        let limit = Targets.mostBytes(seconds: 2.5)
+        XCTAssertGreaterThan(VideoEncoder.size(clip), limit * 4)
+
+        // Our encoder, with every setting working, with only a rate, only without the graphics chip, and by a rate from the start.
+        let encoders: [((Targets.Aim, EncodingRoute) -> Bool)?] = [nil, { a, _ in a.bitrate != nil }, { _, r in r == .direct }]
+        for (i, encoder) in encoders.enumerated() {
+            VideoEncoder.testEncoder = encoder
+            VideoEncoder.note = { log.add($0) }
+            let done = await VideoEncoder.encode(clip, to: out)
+            XCTAssertNotNil(done, "\(i)")
+            XCTAssertLessThanOrEqual(VideoEncoder.size(out), limit, "\(i)"); XCTAssertGreaterThan(VideoEncoder.size(out), 100_000)
+            let rate = try await XCTUnwrap(AVURLAsset(url: out).loadTracks(withMediaType: .video).first).load(.nominalFrameRate)
+            XCTAssertEqual(rate, 30, accuracy: 2)
+            VideoEncoder.QualitySetting.forget()
+        }
+        VideoEncoder.testEncoder = nil
+        VideoEncoder.QualitySetting.doubt(90_000_000, look: .standard, seconds: 2)
+        XCTAssertFalse(VideoEncoder.QualitySetting.works)
+        let steady = await VideoEncoder.encode(clip, to: out)
+        XCTAssertNotNil(steady); XCTAssertLessThanOrEqual(VideoEncoder.size(out), limit)
+        let lines = log.all, made = lines.filter { $0.hasPrefix("video made: ") && $0.contains("→") }
+        XCTAssertEqual(made.count, 4, "\(lines)")
+        XCTAssertFalse(lines.contains { $0.contains(clip.lastPathComponent) || $0.contains("/var") }, "no names")
+
+        // Our encoder gives nothing: what the system's export makes keeps to the limit too, or it isn't used.
+        VideoEncoder.testEncoder = { _, _ in false }
+        for kept in [true, false] {
+            let p = await store.prepareVideo(url: clip, forceOptimize: true, quiet: true, orNothing: kept)
+            print("SIZE system export: \(p.isEmpty ? 0 : store.rawBytes(p.videoRef)?.count ?? 0) of \(limit)")
+            if kept, !p.isEmpty { XCTAssertLessThanOrEqual(try XCTUnwrap(store.rawBytes(p.videoRef)).count, limit) }
+            if !p.isEmpty { store.delete(p.videoRef); if let s = p.posterRef { store.delete(s) } }
+        }
+        print("SIZE lines: \(lines.joined(separator: " | "))")
+    }
+
+    /// Story slides and muted copies are the system's exports as well.
+    func testASlideAndAMutedCopyKeepToTheLimit() async throws {
+        let store = MediaStore.shared, clip = try await grain()
+        let big = store.importTrimmed(clip)
+        let muted = await store.muteVideo(big)
+        let m = try XCTUnwrap(muted)
+        print("SIZE muted: \(VideoEncoder.size(clip)) → \(store.rawBytes(m)?.count ?? 0)")
+        XCTAssertLessThanOrEqual(try XCTUnwrap(store.rawBytes(m)).count, VideoEncoderTargets.mostBytes(seconds: 2.5, look: .high))
+        VideoEncoder.testEncoder = { _, _ in false }
+        defer { VideoEncoder.testEncoder = nil }
+        let none = await store.muteVideo(big)
+        XCTAssertNil(none, "a failure, not a large file")
+        store.delete(big); store.delete(m)
+    }
+
     func testTheOriginalRidesAlongWhenAskedFor() async throws {
         let store = MediaStore.shared
         let clip = try await makeClip(frames: 8)

@@ -32,6 +32,11 @@ xcodegen generate >/dev/null
 # with a `HavenStub.bundle` sitting next to it. That broke the ENTIRE cross-device suite at
 # bootstrap — no assertion in it had run since. Build under the real product name and rename
 # afterwards instead.
+# SOREN_ADHOC_SIGN=1 (a machine with no signing identity, such as a GitHub runner): leave the build unsigned.
+# qa-e2e-vm.mjs signs the copy it stages ad hoc in any case, with the stub entitlements that need no profile.
+SIGN=(DEVELOPMENT_TEAM=8ZVSPZYSVF)
+[[ "${SOREN_ADHOC_SIGN:-0}" == 1 ]] && SIGN=(CODE_SIGNING_ALLOWED=NO ARCHS=arm64)
+
 xcodebuild \
   -project Haven.xcodeproj \
   -scheme HavenMac \
@@ -41,7 +46,7 @@ xcodebuild \
   PRODUCT_BUNDLE_IDENTIFIER=com.blaineam.kith.qa.stub \
   CODE_SIGN_ENTITLEMENTS="HavenApp/Haven.macOS.stub.entitlements" \
   OTHER_SWIFT_FLAGS='$(inherited) -DHAVEN_QA_STUB' \
-  DEVELOPMENT_TEAM=8ZVSPZYSVF \
+  "${SIGN[@]}" \
   build >"$LOG" 2>&1 || { echo "stub build FAILED — tail of $LOG:"; tail -30 "$LOG"; exit 1; }
 
 grep -q "BUILD SUCCEEDED" "$LOG" || { echo "no BUILD SUCCEEDED in $LOG"; exit 1; }
@@ -69,10 +74,10 @@ APP="$DD/Build/Products/Debug/HavenStub.app"
 if [[ -d "$BUILT" ]]; then
   rm -rf "$APP"
   mv "$BUILT" "$APP"
-  codesign -v "$APP" >>"$LOG" 2>&1 || { echo "stub signature broke on rename — see $LOG"; exit 1; }
+  [[ "${SOREN_ADHOC_SIGN:-0}" == 1 ]] || codesign -v "$APP" >>"$LOG" 2>&1 || { echo "stub signature broke on rename — see $LOG"; exit 1; }
 fi
 [[ -d "$APP" ]] || { echo "missing $APP after build"; exit 1; }
-codesign -d --entitlements - "$APP" 2>/dev/null | grep -q 'HavenQA' \
+[[ "${SOREN_ADHOC_SIGN:-0}" == 1 ]] || codesign -d --entitlements - "$APP" 2>/dev/null | grep -q 'HavenQA' \
   || { echo "stub is missing the HavenQA temporary-exception entitlement"; exit 1; }
 # Debug builds keep the code in Haven.debug.dylib next to the launcher; search the whole MacOS dir.
 grep -rqa 'Application Support/HavenQA/stub' "$APP/Contents/MacOS" \

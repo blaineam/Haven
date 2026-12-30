@@ -1,0 +1,107 @@
+name: fleet
+
+# The cross-device suite (`soren run Haven e2e`: four apps, two accounts) on GitHub's free runners.
+#
+#   phone   Linux with KVM: the Android emulator and a TURN server for the call steps
+#   fleet   macOS: the iPhone simulator, the Mac stub (account B and the relay), the desktop app and the harness
+#
+# The two machines are joined for the length of the run by blaineam/ark's `peer` action. docs/QA.md, "e2e on GitHub".
+# No secrets: every account, key and credential is made inside the run.
+on:
+  push:
+    branches: [qa-fleet]
+    paths: ['.github/workflows/fleet.yml', 'Scripts/qa-e2e*', 'Scripts/lib/**']
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: fleet-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ARK: 9e6802b8749f94459834165d8a4b6abea1adc63c
+  CARGO_PROFILE_RELEASE_LTO: "off"
+  CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: qa, persist-credentials: false }
+      - uses: ./qa/.github/actions/qa-setup
+        with:
+          sha: ${{ github.sha }}
+          ark: ${{ env.ARK }}
+          rust-cache: core
+          rust-targets: x86_64-linux-android,aarch64-linux-android,armv7-linux-androideabi,i686-linux-android
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with: { distribution: temurin, java-version: "17" }
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with: { packages: platform-tools }
+      - name: The debug app for an x86_64 emulator
+        env: { ABIS: x86_64 }
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q >/dev/null; sudo apt-get install -yq nasm pkg-config libdbus-1-dev >/dev/null
+          sdkmanager --install "ndk;27.1.12297006" >/dev/null
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.1.12297006"
+          cargo install cargo-ndk --version 4.1.2 --locked
+          bash Haven/android/build-rust.sh
+          cd Haven/android && ./gradlew assembleDebug -q
+          ls -la app/build/outputs/apk/debug/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: fleet-apk, path: Haven/android/app/build/outputs/apk/debug/app-universal-debug.apk, if-no-files-found: error, retention-days: 3 }
+
+  apple:
+    runs-on: xcode-27
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: qa, persist-credentials: false }
+      - uses: ./qa/.github/actions/qa-setup
+        with:
+          sha: ${{ github.sha }}
+          ark: ${{ env.ARK }}
+          apple: 'true'
+          rust-cache: core
+          rust-targets: aarch64-apple-ios,aarch64-apple-ios-sim,aarch64-apple-ios-macabi,aarch64-apple-darwin
+      # The Rust programs stay the same as long as their sources do; only what they produce is kept.
+      - id: key
+        run: echo "key=fleet-rust-1-$(git -C Haven rev-parse HEAD:core HEAD:desktop HEAD:apple/build-rust-xcframework.sh | shasum -a 256 | cut -c1-40)" >> "$GITHUB_OUTPUT"
+      - id: rust
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with: { path: fleet-rust.tgz, key: "${{ steps.key.outputs.key }}" }
+      - name: What this machine lets a test do
+        run: |
+          sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; csrutil status || true; df -h / | tail -1
+          sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "select service,client,auth_value from access where service like '%Micro%' or service like '%Screen%' or service like '%Camera%'" || true
+          sqlite3 "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "select service,client,auth_value from access where service like '%Micro%' or service like '%Camera%'" || true
+          system_profiler SPAudioDataType || true
+          command -v ffmpeg node adb cargo || true; echo "ANDROID_HOME=${ANDROID_HOME:-}"
+          xcrun simctl list runtimes available
+      - name: Build and stage the Apple half
+        working-directory: Haven
+        env:
+          SOREN_ADHOC_SIGN: '1'
+          E2E_SKIP_RUST: ${{ steps.rust.outputs.cache-hit == 'true' && '1' || '0' }}
+        run: |
+          set -euo pipefail
+          export RUSTUP="$(command -v rustup)" CARGO="$(rustup which cargo)" RUSTC="$(rustup which rustc)"
+          rm -rf apple/Generated
+          brew list nasm >/dev/null 2>&1 || brew install -q nasm
+          tools/fetch-cloudflared.sh --apple-helpers; tools/fetch-cloudflared.sh
+          rust=(apple/HavenFFI.xcframework apple/Generated desktop/src-tauri/target/qa/haven-desktop core/target/debug/haven-relay)
+          [ "$E2E_SKIP_RUST" = 1 ] && tar -xzf ../fleet-rust.tgz
+          node Scripts/qa-e2e-vm.mjs --stage "$RUNNER_TEMP/stage"
+          [ "$E2E_SKIP_RUST" = 1 ] || tar -czf ../fleet-rust.tgz "${rust[@]}"
+          du -sh "$RUNNER_TEMP/stage"/*
+          tar -C "$RUNNER_TEMP/stage" -czf "$RUNNER_TEMP/fleet.tgz" .
+      - if: failure()
+        run: tail -60 /tmp/*-build.log || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: fleet-apple, path: "${{ runner.temp }}/fleet.tgz", if-no-files-found: error, retention-days: 3 }

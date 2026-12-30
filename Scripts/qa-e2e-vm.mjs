@@ -15,6 +15,12 @@
 //   E2E_ANDROID=0 node Scripts/...             no emulator
 // Any other E2E_* variable (E2E_STEPS, E2E_REQUIRE_PERF, …) is passed to the harness.
 //
+// The same run on a throwaway machine that is itself the clean guest (a GitHub runner): E2E_WHERE=here, the default when
+// soren says there is no guest (SOREN_VM=0). There the builds may come from another machine:
+//   node Scripts/qa-e2e-vm.mjs --stage DIR     build and stage only (what the fleet needs from a Mac)
+//   E2E_STAGE=DIR E2E_WHERE=here node …        run a fleet staged that way
+// and the emulator is one that adb on this machine already reaches at E2E_EMU_PORT. docs/QA.md, "e2e on GitHub".
+//
 // One-time guest setup is in docs/QA.md ("e2e in the QA guest").
 
 import { spawn, spawnSync } from 'node:child_process';
@@ -29,7 +35,11 @@ const SHARED = process.env.SOREN_SHARED || join(ROOT, '../_shared');
 import { connect } from 'node:net';
 import { forwardOverSsh } from './lib/tcp-over-ssh.mjs';
 import { mintTurnCredentials } from './lib/turn-creds.mjs';
-const { acquireLock, ensureHostStartingVm, resolveVmConfig, sshBaseArgs, target } = await import(join(SHARED, 'soren/lib/vm.mjs'));
+const HERE = (process.env.E2E_WHERE || (process.env.SOREN_VM === '0' ? 'here' : 'guest')) === 'here';
+const STAGE_ONLY = process.argv[2] === '--stage' ? process.argv[3] : '';
+const ADHOC = process.env.SOREN_ADHOC_SIGN === '1';
+const { acquireLock, ensureHostStartingVm, resolveVmConfig, sshBaseArgs, target } =
+  HERE || STAGE_ONLY ? {} : await import(join(SHARED, 'soren/lib/vm.mjs'));
 const log = (m) => console.log(`[e2e-vm] ${m}`);
 const ANDROID = process.env.E2E_ANDROID !== '0';
 // Where the emulator runs. A Docker host with KVM (E2E_EMU_DOCKER=ssh://host, or "emulatorDocker" in
@@ -38,7 +48,7 @@ function remoteEmulatorHost() {
   if (process.env.E2E_EMU_DOCKER) return process.env.E2E_EMU_DOCKER;
   try { return JSON.parse(readFileSync(join(homedir(), '.soren/vm.json'), 'utf8')).emulatorDocker || ''; } catch { return ''; }
 }
-const EMU_DOCKER = process.env.E2E_ANDROID === '0' ? '' : remoteEmulatorHost();
+const EMU_DOCKER = process.env.E2E_ANDROID === '0' || HERE ? '' : remoteEmulatorHost();
 // Console port N, adb N+1. Remote: 5584 (adb only scans 5555-5585; 5580 was taken on the NAS and adb
 // then reports "offline"). Local: 5580, clear of other sessions' emulators.
 // A TURN server both the emulator (on the Docker host) and the guest can reach: WebRTC media is UDP and the
@@ -55,7 +65,7 @@ function turnEnv() {
   const c = mintTurnCredentials(secret, { ttlSecs: 24 * 3600 });
   return { E2E_TURN_URL: url, E2E_TURN_USER: c.user, E2E_TURN_PASS: c.pass };
 }
-const EMU_PORT = Number(process.env.E2E_EMU_PORT) || (EMU_DOCKER ? 5584 : 5580);
+const EMU_PORT = Number(process.env.E2E_EMU_PORT) || (EMU_DOCKER || HERE ? 5584 : 5580);
 const EMU_SCRIPT = join(SHARED, 'hank/docker/android-emulator/emulator.sh');
 const SERIAL = `emulator-${EMU_PORT}`;
 const ANDROID_HOME = process.env.ANDROID_HOME || '/opt/homebrew/share/android-commandlinetools';
@@ -70,7 +80,7 @@ const RELAY = join(ROOT, 'core/target/debug/haven-relay');
 // drops "name 2.xml" copies into the intermediates, which fails resource parsing.
 const GRADLE_OUT = join(homedir(), 'Library/Caches/haven-e2e-vm/android');
 const APK = join(GRADLE_OUT, '_app/outputs/apk/debug/app-universal-debug.apk');
-const STAGE = join(tmpdir(), 'haven-e2e-vm-stage');
+const STAGE = process.env.E2E_STAGE || STAGE_ONLY || join(tmpdir(), 'haven-e2e-vm-stage');
 // Its own run history: guest timings are not comparable with host timings.
 const HISTORY = join(ROOT, 'build/e2e-history-vm.jsonl');
 
@@ -123,10 +133,13 @@ function buildRun(cmd, args, opts = {}) {
 }
 
 function build() {
+  if (process.env.E2E_STAGE) { log(`using the fleet staged at ${STAGE}`); return; }
   if (process.env.E2E_VM_SKIP_BUILD === '1') { log('E2E_VM_SKIP_BUILD=1 — reusing the last builds'); return; }
   // Gitignored, and nothing downstream rebuilds it: a stale one puts yesterday's core (and in-app
   // relay) in the stub and the iOS app while every other leg runs today's.
-  log('building the Apple core'); buildRun('bash', [join(ROOT, 'apple/build-rust-xcframework.sh')]);
+  // E2E_SKIP_RUST=1: the core, desktop and relay binaries are already in place (CI restores them when their sources are unchanged).
+  const rust = process.env.E2E_SKIP_RUST !== '1';
+  if (rust) log('building the Apple core'), buildRun('bash', [join(ROOT, 'apple/build-rust-xcframework.sh')]);
   log('building the stub'); buildRun('bash', [join(ROOT, 'Scripts/qa-e2e-build-stub.sh')]);
   log('building the iOS simulator app');
   // Paths travel as environment values, never inside the script text.
@@ -136,10 +149,10 @@ function build() {
   run('xcodegen', ['generate'], { cwd: join(ROOT, 'apple'), stdio: 'ignore' });
   buildRun('xcodebuild', ['-quiet', '-project', 'Haven.xcodeproj', '-scheme', 'Haven', '-configuration', 'Debug',
     '-destination', 'generic/platform=iOS Simulator', '-derivedDataPath', IOS_DD,
-    'ARCHS=arm64', 'DEVELOPMENT_TEAM=8ZVSPZYSVF', 'build'], { cwd: join(ROOT, 'apple') });
-  log('building the desktop app'); buildRun('cargo', ['build', '-q', '--profile', 'qa', '--bin', 'haven-desktop'], { cwd: join(ROOT, 'desktop/src-tauri') });
-  log('building the relay'); buildRun('cargo', ['build', '-q', '-p', 'haven-relay'], { cwd: join(ROOT, 'core') });
-  if (ANDROID) {
+    'ARCHS=arm64', ...(ADHOC ? ['CODE_SIGN_IDENTITY=-', 'CODE_SIGNING_REQUIRED=NO', 'CODE_SIGNING_ALLOWED=YES'] : ['DEVELOPMENT_TEAM=8ZVSPZYSVF']), 'build'], { cwd: join(ROOT, 'apple') });
+  if (rust) log('building the desktop app'), buildRun('cargo', ['build', '-q', '--profile', 'qa', '--bin', 'haven-desktop'], { cwd: join(ROOT, 'desktop/src-tauri') });
+  if (rust) log('building the relay'), buildRun('cargo', ['build', '-q', '-p', 'haven-relay'], { cwd: join(ROOT, 'core') });
+  if (ANDROID && !STAGE_ONLY) {
     // The native libraries and Kotlin bindings are gitignored build products: stale ones start an app that
     // dies on the first missing symbol. This also sweeps iCloud's "name 2.ext" copies out of both.
     log('building the Android core and bindings'); buildRun('bash', [join(ROOT, 'android/build-rust.sh')]);
@@ -162,7 +175,9 @@ const PROFILE_ONLY = ['com.apple.application-identifier', 'com.apple.developer.t
 
 function adhocSign(app) {
   const plist = join(STAGE, '..', 'haven-e2e-stub.entitlements');
-  const ents = quiet('codesign', ['-d', '--entitlements', '-', '--xml', app]).stdout;
+  // An unsigned build (SOREN_ADHOC_SIGN) carries none yet: take them from the source, whose only variables sit in PROFILE_ONLY keys.
+  const ents = ADHOC ? readFileSync(join(ROOT, 'apple/HavenApp/Haven.macOS.stub.entitlements'), 'utf8')
+    : quiet('codesign', ['-d', '--entitlements', '-', '--xml', app]).stdout;
   if (!ents?.includes('<plist')) throw new Error(`could not read the entitlements of ${app}`);
   writeFileSync(plist, ents);
   for (const key of PROFILE_ONLY) quiet('/usr/libexec/PlistBuddy', ['-c', `Delete :${key}`, plist]);
@@ -179,6 +194,7 @@ function adhocSign(app) {
 }
 
 function stage() {
+  if (process.env.E2E_STAGE) return;
   const items = [
     [join(ROOT, 'Scripts'), 'repo/Scripts'],
     [join(ROOT, 'android/app/src/main/AndroidManifest.xml'), 'repo/android/app/src/main/AndroidManifest.xml'],
@@ -188,7 +204,7 @@ function stage() {
     [IOS_APP, 'ios/Haven.app'],
     [STUB_APP, 'stub/Build/Products/Debug/HavenStub.app'],
   ];
-  if (ANDROID) items.push([APK, 'repo/android/app/build/outputs/apk/debug/app-universal-debug.apk']);
+  if (ANDROID && !STAGE_ONLY) items.push([APK, 'repo/android/app/build/outputs/apk/debug/app-universal-debug.apk']);
   if (existsSync(HISTORY)) items.push([HISTORY, 'repo/build/e2e-history.jsonl']);
   rmSync(STAGE, { recursive: true, force: true });
   for (const [from, to] of items) {
@@ -229,6 +245,13 @@ pkill -x SecurityAgent 2>/dev/null || true
 rm -rf $HOME/haven-e2e && mkdir -p $HOME/haven-e2e
 `;
 
+// The same preparation on a throwaway machine that is the guest: its tools are its own.
+const HERE_SETUP = `
+set -euo pipefail
+for t in node adb ffmpeg xcrun; do command -v $t >/dev/null || { echo "this machine is missing $t (docs/QA.md, e2e on GitHub)"; exit 75; }; done
+rm -rf $HOME/haven-e2e && mkdir -p $HOME/haven-e2e
+`;
+
 const shq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
 // macOS charges a permission to the app that started the process. Started over SSH that is sshd, which
@@ -250,7 +273,7 @@ exit "$(cat run.rc)"`;
 // guest's adb server holds the tunnel open, so it is stopped at the end or ssh would never return.
 function guestRunner(env) {
   return `#!/bin/bash
-export PATH="$HOME/e2e-tools/bin:$HOME/e2e-tools/platform-tools:/opt/homebrew/opt/ffmpeg/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+${HERE ? '' : 'export PATH="$HOME/e2e-tools/bin:$HOME/e2e-tools/platform-tools:/opt/homebrew/opt/ffmpeg/bin:/usr/bin:/bin:/usr/sbin:/sbin"'}
 ${Object.entries(env).map(([k, v]) => `export ${k}=${v.startsWith('$HOME') ? `"${v}"` : shq(v)}`).join('\n')}
 cd "$HOME/haven-e2e/repo" || exit 70
 # The first play after a guest boot can outlast the harness's 5s audio preflight; give it one slow go.
@@ -378,6 +401,41 @@ function takeHostLock() {
   return () => rmSync(lock, { force: true });
 }
 
+function fleetEnv() {
+  return {
+    ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('E2E_') && !k.startsWith('E2E_VM_') && !['E2E_STAGE', 'E2E_WHERE'].includes(k))),
+    // The Android launch budget (8 s) was calibrated on a hardware-accelerated emulator on this Mac. The
+    // headless x86_64 container on the Docker host draws every frame in software and measures 10.6-17.6 s
+    // across runs, so that topology gets its own bound (~1.25x the worst measurement). A value given
+    // in E2E_BUDGET_LAUNCH_ANDROID still wins, and a native emulator keeps the 8 s. The emulator beside a
+    // GitHub Mac is drawn in software too.
+    ...((EMU_DOCKER || HERE) && !process.env.E2E_BUDGET_LAUNCH_ANDROID ? { E2E_BUDGET_LAUNCH_ANDROID: '22000' } : {}),
+    ...(EMU_DOCKER ? turnEnv() : {}),
+    E2E_PREBUILT: '1',
+    E2E_ANDROID_HOST_ALIAS: '0',
+    E2E_EMU_MAX_UPTIME_S: '0',        // the guest cannot reboot the host's emulator; it is cold-booted here
+    E2E_KILL: '1',
+    QA_OUT: '$HOME/haven-e2e/out',
+    HAVEN_IOS_APP: '$HOME/haven-e2e/ios/Haven.app',
+    MATRIX_DD: '$HOME/haven-e2e/stub',
+    HAVEN_STUB_APP: '$HOME/haven-e2e/stub/Build/Products/Debug/HavenStub.app',
+    ...(ANDROID ? { ANDROID_SERIAL: SERIAL } : {}),
+  };
+}
+
+// This machine is the guest: the same setup, files and runner script, without the copying and the SSH.
+function runHere(outDir) {
+  const home = join(homedir(), 'haven-e2e');
+  run('bash', ['-s'], { input: HERE_SETUP, stdio: ['pipe', 'inherit', 'inherit'] });
+  run('ditto', [STAGE, home]);
+  writeFileSync(join(home, 'run.sh'), guestRunner(fleetEnv()), { mode: 0o755 });
+  log('running the harness on this machine');
+  const r = spawnSync(join(home, 'run.sh'), [], { stdio: ['ignore', 'inherit', 'inherit'] });
+  if (existsSync(join(home, 'out'))) cpSync(join(home, 'out'), outDir, { recursive: true });
+  log(`results: ${outDir}`);
+  process.exit(r.status ?? 1);
+}
+
 async function main() {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   const outDir = process.env.QA_OUT || join(ROOT, 'build', `e2e-vm-${stamp}`);
@@ -386,9 +444,11 @@ async function main() {
   process.on('exit', cleanup);
   for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => process.exit(130));
 
+  if (STAGE_ONLY) { build(); stage(); log(`staged in ${STAGE}`); return; }
   cleanups.push(takeHostLock());
   build();
   stage();
+  if (HERE) return runHere(outDir);
   const vmCfg = resolveVmConfig(true);
   if (vmCfg.provider !== 'tart') throw new Error('this needs the Tart guest (~/.soren/vm.json: {"provider":"tart",…})');
   const vmLock = await acquireLock('haven e2e', { timeoutMs: vmCfg.lockTimeoutMs, log });
@@ -409,24 +469,7 @@ async function main() {
   );
   if (copyIn.status !== 0) throw new Error(`copying the fleet into the guest failed (${copyIn.status})`);
 
-  const env = {
-    ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('E2E_') && !k.startsWith('E2E_VM_'))),
-    // The Android launch budget (8 s) was calibrated on a hardware-accelerated emulator on this Mac. The
-    // headless x86_64 container on the Docker host draws every frame in software and measures 10.6-17.6 s
-    // across runs, so that topology gets its own bound (~1.25x the worst measurement). A value given
-    // in E2E_BUDGET_LAUNCH_ANDROID still wins, and a native emulator keeps the 8 s.
-    ...(EMU_DOCKER && !process.env.E2E_BUDGET_LAUNCH_ANDROID ? { E2E_BUDGET_LAUNCH_ANDROID: '22000' } : {}),
-    ...(EMU_DOCKER ? turnEnv() : {}),
-    E2E_PREBUILT: '1',
-    E2E_ANDROID_HOST_ALIAS: '0',
-    E2E_EMU_MAX_UPTIME_S: '0',        // the guest cannot reboot the host's emulator; it is cold-booted here
-    E2E_KILL: '1',
-    QA_OUT: '$HOME/haven-e2e/out',
-    HAVEN_IOS_APP: '$HOME/haven-e2e/ios/Haven.app',
-    MATRIX_DD: '$HOME/haven-e2e/stub',
-    HAVEN_STUB_APP: '$HOME/haven-e2e/stub/Build/Products/Debug/HavenStub.app',
-    ...(ANDROID ? { ANDROID_SERIAL: SERIAL } : {}),
-  };
+  const env = fleetEnv();
   guest('cat > haven-e2e/run.sh && chmod +x haven-e2e/run.sh', { input: guestRunner(env), stdio: ['pipe', 'inherit', 'inherit'] });
 
   const forwards = [];

@@ -37,6 +37,7 @@ pub mod identity;
 pub mod keypackage;
 pub mod link;
 pub mod mediaref;
+pub mod mediastream;
 pub mod mediavariants;
 pub mod notifguard;
 pub mod pair;

@@ -17,6 +17,9 @@ ml-kem = "0.2"
 sha2 = "0.11"
 hkdf = "0.13"
 aes-gcm = "0.11"
+# The two parts of aes-gcm 0.11 itself, for reading a video from the front (mediastream.rs).
+aes = "0.9"
+ctr = "0.10"
 blake3 = "1"
 
 # Encoding / RNG / errors

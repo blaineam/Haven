@@ -111,7 +111,7 @@ enum DemoSeeder {
             ContactsStore.shared.add(name: p.name, idHex: p.hex)
             ContactsStore.shared.setCard(idHex: p.hex, name: p.name, bio: p.bio, link: "",
                                          avatar: DemoArt.avatarBase64(p.avatar), emoji: p.emoji)
-            feed.recordHeard(p.hex)   // shows a live green "Connected" dot
+            feed.recordHeard(p.hex)   // shows a live green "Online" dot
         }
         callParticipants = Array(cast.prefix(3).map(\.hex))
 

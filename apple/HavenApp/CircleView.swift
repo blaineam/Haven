@@ -377,7 +377,7 @@ struct CircleView: View {
                     .accessibilityIdentifier("circleMemberName")
                 HStack(spacing: 5) {
                     Circle().fill(connected ? Color.green : Color.secondary).frame(width: 7, height: 7)
-                    Text(connected ? "Connected" : "Waiting to connect")
+                    Text(connected ? "Online" : "Offline")
                         .font(.caption2).foregroundStyle(connected ? .green : .secondary)
                 }
             }

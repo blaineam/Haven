@@ -15,6 +15,7 @@ final class CircleAndStoryUITests: HavenUITestCase {
                 .matching(NSPredicate(format: "label CONTAINS[c] %@", name)).firstMatch
             XCTAssertTrue(row.waitForExistence(timeout: 15), "the circle sheet should list \(name)")
         }
+        XCTAssertTrue(app.staticTexts["Online"].firstMatch.exists, "people just heard from read Online")
         XCTAssertTrue(app.buttons["Start group call"].firstMatch.isEnabled, "a circle with people can start a call")
 
         let settings = app.buttons["Circle settings"].firstMatch

@@ -19,6 +19,10 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   Windows and Linux had no way to buy it and accepted no licence at all, and the Android download took only a code. The licence is checked on the
   device; nothing about it reaches a relay or another person.
 
+### Changed
+- **Your circle says Online or Offline beside each person** (iPhone, iPad, Mac), the words a conversation already uses, in place of "Connected"
+  and "Waiting to connect".
+
 ### Fixed
 - **A post with several videos uploads without standing still** (iPhone, iPad, Mac). A post could sit at "Uploading" for an hour on the relay's own
   Wi-Fi. A file now counts as uploaded once one relay friends can reach has it, and the other relays get their copies afterwards; before, every

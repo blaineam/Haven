@@ -299,6 +299,8 @@ final class RecoverDetailsTests: XCTestCase {
         ledger.replaced = [small: huge]
         ledger.settled = [small: .recovered, huge: .recovered]
         try JSONEncoder().encode(ledger).write(to: file)
+        // On its way to a second relay too.
+        MediaBackupQueue.shared.enqueue(huge, circleId: "second", engine: try XCTUnwrap(store.engineForUploads), mine: true)
         let r = RecoverDetails(file: file), library = Library()
         r.library = library
         r.checkSizes(asked: true)

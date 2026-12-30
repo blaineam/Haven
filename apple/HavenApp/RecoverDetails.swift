@@ -737,6 +737,8 @@ final class RecoverDetails: ObservableObject {
         if let from = made.from { ReplacedMedia.note([from: made.ref]) }
         let larger = ReplacedMedia.all().filter { $0.value == old }.map(\.key)
         ReplacedMedia.note(Dictionary(larger.map { ($0, made.ref) }, uniquingKeysWith: { a, _ in a }))
+        // One that came out far too large isn't copied to further relays either.
+        if ledger.replaced.values.contains(old) { MediaBackupQueue.shared.dropSpares(of: old) }
         // The original is found at once if this is ever done again.
         Self.remember([made.ref], from: made.asset ?? Self.source(of: old))
         store.refresh()

@@ -1,0 +1,11 @@
+name: tmp-relay-refusal
+on: { push: { branches: [tmp/relay-refusal-ci] } }
+permissions: { contents: read }
+jobs:
+  x:
+    runs-on: macos-26
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - run: "(python3 s.py > s.log 2>&1 &) ; sleep 2; swiftc main.swift -o t; ./t; sleep 1; cat s.log"

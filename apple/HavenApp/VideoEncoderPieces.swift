@@ -243,7 +243,10 @@ extension VideoEncoder {
                 out.alwaysCopiesSampleData = false
                 guard reader.canAdd(out) else { return nil }
                 reader.add(out)
-                all.append((reader, out, CMTime(seconds: p.start, preferredTimescale: 600)))
+                // Compressed frames come with the file's own times, and those begin a little after zero (frames are stored
+                // out of order). Left in, the whole video ran behind its sound, after a black frame.
+                let lead = (try? await track.load(.segments))?.first { !$0.isEmpty }?.timeMapping.source.start ?? .zero
+                all.append((reader, out, CMTime(seconds: p.start, preferredTimescale: 600) - lead))
             }
             guard let format, !all.isEmpty else { return nil }
             self.format = format; readers = all

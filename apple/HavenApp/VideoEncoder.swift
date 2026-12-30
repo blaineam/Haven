@@ -162,10 +162,7 @@ enum VideoEncoder {
         if let stretch {
             from = CMTime(seconds: stretch.start, preferredTimescale: 600)
             until = CMTime(seconds: stretch.start + stretch.length, preferredTimescale: 600)
-            // A little more on both sides, cut to the frame below (`keep`): at the end of a range the composition can
-            // leave its last frame out, and it was missing where two pieces met.
-            let spare = CMTime(value: 1, timescale: 5)
-            reader.timeRange = CMTimeRange(start: CMTimeMaximum(.zero, from - spare), end: until + spare)
+            reader.timeRange = CMTimeRange(start: from, end: until)
         }
 
         func settings(quality: Double?) -> [String: Any] {

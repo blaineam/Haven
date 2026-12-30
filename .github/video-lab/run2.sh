@@ -17,13 +17,13 @@ $F -hide_banner -loglevel error -y -stream_loop 3 -i lights.mov -c copy long.mov
 $F -hide_banner -loglevel error -y -ss 0 -t 4 -i street.mov -vf scale=1280:-2 -c:v libx264 -b:v 1000k lean.mp4
 for s in lights crowd street fast long calm60 lean; do [ $s = lean ] && x=mp4 || x=mov; echo "== $s"; ./lab about $s.$x; ./lab ref $s.$x ref_$s.mov | grep FAILED
   for v in old next n60; do echo "$v"; ./lab_$v $s.$x ${s}_$v.mp4 2>&1 | grep -v IOService; done; echo new; ./lab app $s.$x ${s}_new.mp4 | grep -v IOService; done
-for q in 0.45 0.50 0.55 0.60; do for s in lights crowd street; do ./lab w $s.mov ${s}_q$q.mp4 q=$q > /dev/null; ./lab w $s.mov ${s}_q${q}m.mp4 q=$q dim=1600 > /dev/null; done; done
-for s in lights crowd street; do ./lab w $s.mov ${s}_m8000.mp4 br=8000 lim=1.5 win=1 dim=1600 > /dev/null;  ./lab w $s.mov ${s}_b8000.mp4 br=8000 lim=1.5 win=1 > /dev/null; done
+for s in lights crowd street; do for d in 1920 1600 1280; do ./lab w $s.mov ${s}_b5d$d.mp4 br=4870 lim=1.5 win=1 dim=$d > /dev/null; done; done
 for s in lights crowd street; do echo "=== $s"; $PY $B/measure.py $F ref_$s.mov $(ls ${s}_*.mp4) 2>&1 | grep "^M\|Error"; done
 for s in fast; do ./lab score ref_$s.mov $(ls ${s}_*.mp4); done
 for f in long_*.mp4 calm60_*.mp4 lean_*.mp4 lean.mp4; do $F -hide_banner -i $f 2>&1 | grep -E "Duration|Video:" | cut -c1-160 | tr '\n' ' '; echo $f; done
 ./lab sheet pics/a.jpg ref_fast.mov 1.6 400 "Haven now" fast_old.mp4 "next build" fast_next.mp4 "new" fast_new.mp4 "new, 60 frames" fast_n60.mp4
 ./lab sheet pics/b.jpg ref_street.mov 3 400 "Haven now" street_old.mp4 "next build" street_next.mp4 "new" street_new.mp4
-./lab sheet pics/c.jpg ref_crowd.mov 2 400 "Haven now" crowd_old.mp4 "next build" crowd_next.mp4 "new" crowd_new.mp4 "8 Mbps, full size" crowd_b8000.mp4
+./lab sheet pics/c.jpg ref_crowd.mov 2 400 "Haven now" crowd_old.mp4 "next build" crowd_next.mp4 "new" crowd_new.mp4 "5 Mbps, 1920" crowd_b5d1920.mp4 "5 Mbps, 1600" crowd_b5d1600.mp4
 ./lab sheet pics/d.jpg ref_fast.mov 1.6 0 "Haven now" fast_old.mp4 "next build" fast_next.mp4 "new" fast_new.mp4
-for n in a b c d; do base64 -i pics/$n.jpg | fold -w 50000 | sed "s/^/PIC $n /"; done
+./lab sheet pics/e.jpg ref_lights.mov 3 400 "next build" lights_next.mp4 "5 Mbps, 1920" lights_b5d1920.mp4 "5 Mbps, 1600" lights_b5d1600.mp4 "5 Mbps, 1280" lights_b5d1280.mp4
+for n in a b c d e; do base64 -i pics/$n.jpg | fold -w 50000 | sed "s/^/PIC $n /"; done

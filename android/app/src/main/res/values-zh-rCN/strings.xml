@@ -673,6 +673,7 @@
     <string name="connect_words_dont_match_cancel">安全词不一致——取消</string>
     <string name="connect_invite_sent">邀请已发送</string>
     <string name="connect_show_up_online">等你们都在线时，对方就会出现。</string>
+    <string name="connect_request_waiting">对方下次打开 Haven 时，就会看到你的请求。</string>
     <string name="connect_share_invite_text">在 Haven 上加我：%1$s</string>
     <string name="connect_share_chooser_title">邀请加入 Haven</string>
     <string name="root_tab_circle">圈子</string>

@@ -674,6 +674,7 @@
     <string name="connect_words_dont_match_cancel">단어가 일치하지 않아요 — 취소</string>
     <string name="connect_invite_sent">초대를 보냈어요</string>
     <string name="connect_show_up_online">둘 다 온라인이 되면 나타나요.</string>
+    <string name="connect_request_waiting">상대방이 다음에 Haven을 열면 요청이 기다리고 있을 거예요.</string>
     <string name="connect_share_invite_text">Haven에서 나를 추가해 줘: %1$s</string>
     <string name="connect_share_chooser_title">Haven에 초대하기</string>
     <string name="root_tab_circle">서클</string>

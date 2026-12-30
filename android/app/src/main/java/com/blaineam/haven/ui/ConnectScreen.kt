@@ -165,7 +165,7 @@ fun ConnectScreen(initialLink: String? = null, onDone: () -> Unit) {
             } else {
                 val info = found
                 when {
-                    added -> AddedCard()
+                    added -> AddedCard(waits = HavenNet.linkCanWait(foundLink))
                     info != null -> FoundCard(
                         info = info,
                         onAdd = {
@@ -316,7 +316,7 @@ private fun FoundCard(info: LinkInfo, onAdd: () -> Unit, onCancel: () -> Unit) {
 }
 
 @Composable
-private fun AddedCard() {
+private fun AddedCard(waits: Boolean) {
     Column(
         Modifier.fillMaxWidth().havenCard().padding(18.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -325,7 +325,8 @@ private fun AddedCard() {
         Spacer(Modifier.height(12.dp))
         Text(stringResource(R.string.connect_invite_sent), color = HavenTheme.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(6.dp))
-        Text(stringResource(R.string.connect_show_up_online),
+        // A link with a ticket waits on the inviter's relay; one without needs both online once.
+        Text(stringResource(if (waits) R.string.connect_request_waiting else R.string.connect_show_up_online),
             color = HavenTheme.textSecondary, fontSize = 13.sp, textAlign = TextAlign.Center)
     }
 }

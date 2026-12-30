@@ -24,12 +24,12 @@ final class RecoverDetailsTests: XCTestCase {
         func access(asking: Bool) async -> RecoverAccess { allowed }
         func candidate(_ id: String) -> RecoverMatch.Candidate? { items[id].map { .init(id: id, facts: $0.facts, created: $0.created) } }
         func candidates(like posted: RecoverMatch.Facts, postedAt: Date) async -> [RecoverMatch.Candidate] { items.keys.sorted().compactMap(candidate) }
-        func thumbnail(_ id: String) async -> CGImage? { nil }
+        func thumbnail(_ id: String) async -> CGImage? { items[id].flatMap { $0.facts.video ? nil : RecoverFrames.photo($0.url, longest: 360) } }
         func wasEdited(_ id: String) -> Bool { false }
         func file(_ id: String, edited: Bool, mayDownload: Bool, progress: @escaping @MainActor (Double) -> Void) async -> RecoverFlow.File {
             guard let i = items[id] else { return .gone }
             opened.append(id)
-            let to = RecoverFrames.scratch("mp4")
+            let to = RecoverFrames.scratch(i.url.pathExtension)
             try? FileManager.default.copyItem(at: i.url, to: to)
             return .here(to)
         }
@@ -131,7 +131,7 @@ final class RecoverDetailsTests: XCTestCase {
         XCTAssertEqual(after.createdAt, before.createdAt, "same date, same place in the feed")
         XCTAssertEqual(MediaVariants.displayRefs(after.media).count, 1)
         XCTAssertTrue(MediaStore.shared.hasLocalFile(ref), "the copy friends have stays for now")
-        await ViewBench.renderDrawn(RecoverDetailsView(post: [ref]), height: 500)
+        await ViewBench.renderDrawn(RecoverDetailsView(post: [ref]).frame(width: 480, height: 500), height: 500)
 
         // Asked for once more: it is done.
         let new = try XCTUnwrap(MediaVariants.displayRefs(after.media).first)
@@ -164,9 +164,47 @@ final class RecoverDetailsTests: XCTestCase {
         XCTAssertEqual(closed, .noAccess)
         XCTAssertEqual(store.feedItems.first { $0.id == id }?.media.contains(ref), true)
         XCTAssertTrue(MediaStore.shared.hasLocalFile(ref))
-        await ViewBench.renderDrawn(RecoverDetailsView(post: [ref]), height: 500)
+        await ViewBench.renderDrawn(RecoverDetailsView(post: [ref]).frame(width: 480, height: 500), height: 500)
         XCTAssertTrue((try? FileManager.default.contentsOfDirectory(atPath: FileManager.default.temporaryDirectory.path))?
             .contains { $0.hasPrefix(RecoverFlow.scratch) } == false, "nothing fetched is left behind")
+    }
+
+    private func photo(scene: Int, width: Int, quality: CGFloat) throws -> URL {
+        var pb: CVPixelBuffer?
+        CVPixelBufferCreate(kCFAllocatorDefault, 640, 360, kCVPixelFormatType_32BGRA, nil, &pb)
+        let buf = try XCTUnwrap(pb)
+        Self.paint(buf, scene: scene, t: 1)
+        let ci = CIImage(cvPixelBuffer: buf), k = CGFloat(width) / 640
+        let cg = try XCTUnwrap(CIContext().createCGImage(ci.transformed(by: .init(scaleX: k, y: k)), from: CGRect(x: 0, y: 0, width: width, height: width * 9 / 16)))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("recover-test-\(UUID().uuidString).jpg")
+        scratch.append(url)
+        try XCTUnwrap(MediaStore.encodeJPEG(cg, quality: quality)).write(to: url)
+        return url
+    }
+
+    func testAPhotoIsMadeAgainFromTheLargerOne() async throws {
+        let store = await Harness.feed()
+        store.setActiveCircle("default")
+        let ref = MediaStore.shared.adopt(try XCTUnwrap(MediaStore.prepareImage(fileURL: try photo(scene: 1, width: 320, quality: 0.2), optimize: true)))
+        refs.append(ref)
+        let posted = await store.postNow("a small photo", media: [ref])
+        let id = try XCTUnwrap(posted)
+        await Harness.until(store, "the post is in my feed") { store.feedItems.contains { $0.id == id } }
+        let (r, library) = recover()
+        let old = Date().addingTimeInterval(-3600)
+        library.items = ["other": .init(url: try photo(scene: 5, width: 2560, quality: 0.95), facts: .init(video: false, width: 2560, height: 1440), created: old),
+                         "camera": .init(url: try photo(scene: 1, width: 2560, quality: 0.95), facts: .init(video: false, width: 2560, height: 1440), created: old)]
+        let result = await finish(r, store, ref)
+        guard case .better = result else { return XCTFail("\(String(describing: result))") }
+        await Harness.until(store, "the post shows the new copy") { store.feedItems.first { $0.id == id }?.media.contains(ref) == false }
+        let media = try XCTUnwrap(store.feedItems.first { $0.id == id }).media
+        let new = try XCTUnwrap(MediaVariants.displayRefs(media).first)
+        refs.append(new)
+        XCTAssertEqual(MediaVariants.displayRefs(media).count, 1)
+        XCTAssertFalse(media.contains { $0.contains(ref) }, "nothing is left that names the old one")
+        let made = await RecoverFrames.measure(try XCTUnwrap(MediaStore.shared.storagePath(for: new)), video: false)
+        XCTAssertEqual(try XCTUnwrap(made).facts.longest, Int(MediaOptimizationTarget.imageMaxDimension))
+        XCTAssertEqual(library.opened, ["camera"], "the other one isn't even opened")
     }
 
     /// The larger file that re-optimizing replaced is still here: no photo library needed.

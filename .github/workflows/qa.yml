@@ -415,6 +415,8 @@ jobs:
           # Without entitlements there is no data-protection keychain, so the test host uses this throwaway machine's login keychain.
           sed -i '' -e 's/kSecUseDataProtectionKeychain as String: true/kSecUseDataProtectionKeychain as String: false/' \
             -e 's/kSecUseDataProtectionKeychain as String\] = true/kSecUseDataProtectionKeychain as String] = false/' Haven/apple/HavenApp/*.swift
+      - name: A screen large enough for the Mac app's window
+        run: swift qa/.github/qa/display.swift
       - name: Soren
         working-directory: Haven
         run: node ../_shared/soren/soren.mjs ci Haven ui-mac macos

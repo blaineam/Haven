@@ -247,6 +247,7 @@ private struct WatchMediaCarousel: View {
         ZStack {
             if let ui = UIImage(data: m.thumbnail) {
                 Image(uiImage: ui).resizable().scaledToFill()
+                    .accessibilityLabel(m.isVideo ? Text("Video") : Text("Photo"))   // the row says there is a picture
             } else {
                 Color.white.opacity(0.06)
             }

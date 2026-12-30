@@ -68,8 +68,9 @@ final class HavenWatchUITests: XCTestCase {
         let media = message(app, containing: "Made it to the top")
         XCTAssertTrue(media.waitForExistence(timeout: 10), "the thread opens on its newest message")
         XCTAssertTrue(media.label.hasPrefix("Ari"), "a message from someone else names them, got \(media.label)")
-        XCTAssertTrue(app.images.firstMatch.waitForExistence(timeout: 10),
-                      "a photo post shows its thumbnails\n\(app.debugDescription)")
+        // The row reads as one element, and watchOS 27 no longer lists the pictures inside it: a thumbnail that opened
+        // adds "Photo" to what the row says, one that didn't adds nothing.
+        XCTAssertTrue(media.label.contains("Photo"), "a photo post shows its thumbnails, got \(media.label)\n\(app.debugDescription)")
 
         media.press(forDuration: 1.0)
         let reply = app.buttons["Reply"].firstMatch

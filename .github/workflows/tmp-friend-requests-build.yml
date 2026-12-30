@@ -1,0 +1,47 @@
+name: tmp-friend-requests-build
+on: { push: { branches: [tmp/friend-requests-build] } }
+permissions: { contents: read }
+concurrency: { group: tmp-friend-requests-build, cancel-in-progress: true }
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - run: best="$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"; sudo xcode-select -s "$best/Contents/Developer"; brew install xcodegen
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with: { toolchain: 1.100.1 }
+      - name: Swift bindings, with an empty library behind them (this job compiles, it runs nothing)
+        shell: bash
+        run: |
+          set -eo pipefail
+          cd core; cargo build -q -p haven_ffi --lib; mkdir -p ../apple/Generated "$RUNNER_TEMP/h"
+          cargo run -q -p haven_ffi --bin uniffi-bindgen -- generate --library "$(ls target/debug/libhaven_ffi.dylib)" --language swift --out-dir ../apple/Generated
+          cd ../apple; cp Generated/haven_ffiFFI.h "$RUNNER_TEMP/h/"; cp Generated/haven_ffiFFI.modulemap "$RUNNER_TEMP/h/module.modulemap"
+          echo 'int haven_empty_stub;' > "$RUNNER_TEMP/e.c"; A=()
+          for t in iphoneos:arm64-apple-ios17.0 iphonesimulator:arm64-apple-ios17.0-simulator macosx:arm64-apple-macos14.0; do
+            d="$RUNNER_TEMP/${t%%:*}"; mkdir -p "$d"; xcrun --sdk "${t%%:*}" clang -target "${t#*:}" -c "$RUNNER_TEMP/e.c" -o "$d/e.o"; ar rcs "$d/libhaven_ffi.a" "$d/e.o"; A+=(-library "$d/libhaven_ffi.a" -headers "$RUNNER_TEMP/h"); done
+          rm -rf HavenFFI.xcframework; xcodebuild -create-xcframework "${A[@]}" -output HavenFFI.xcframework
+          xcodegen generate
+          # The hosted Xcode has no iOS 27 SDK: leave out the one call that needs it.
+          python3 - <<'P'
+          p='HavenApp/MyGifs.swift'; t=open(p).read()
+          i=t.index('            if #available(iOS 27.0, macOS 13.0, *) {'); j=t.index('            } else {', i); k=t.index('            }\n', j+5)
+          t=t[:i]+'            content\n'+t[k+len('            }\n'):]
+          open(p,'w').write(t)
+          P
+      - name: Compile iPhone app and its UI tests
+        working-directory: apple
+        shell: bash
+        run: |
+          xcodebuild build-for-testing -scheme Haven -destination 'generic/platform=iOS Simulator' ARCHS=arm64 COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO OTHER_LDFLAGS='$(inherited) -Wl,-undefined,dynamic_lookup' > "$RUNNER_TEMP/i.txt" 2>&1 || F=1
+          grep -E "error:|(FriendInvites|FriendInviteLedger|Connections|ConnectView|FriendInviteStoreTests).swift.*warning|BUILD " "$RUNNER_TEMP/i.txt" | cut -c1-500 | sort -u | head -40; [ -z "$F" ]
+      - name: Compile Mac app and its tests
+        if: always()
+        working-directory: apple
+        shell: bash
+        run: |
+          for s in HavenMacUnitTests HavenLogicTests; do
+          xcodebuild build-for-testing -scheme $s -destination 'generic/platform=macOS' ARCHS=arm64 COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO OTHER_LDFLAGS='$(inherited) -Wl,-undefined,dynamic_lookup' > "$RUNNER_TEMP/m.txt" 2>&1 || F=1
+          echo "== $s"; grep -E "error:|(FriendInvites|FriendInviteLedger|Connections|ConnectView|FriendInviteStoreTests).swift.*warning|BUILD " "$RUNNER_TEMP/m.txt" | cut -c1-500 | sort -u | head -40; done; [ -z "$F" ]

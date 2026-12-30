@@ -338,7 +338,7 @@ final class MediaBackupQueue {
                 priorityPending.removeAll { $0.ref == job.ref && $0.cid == job.cid }
                 inFlightHi = [job]
                 reindexPending()
-                let result = await SharedStore.backupFresh(ref: job.ref, circleId: job.cid, engine: engine)
+                let result = await tryFresh(job, engine: engine)
                 inFlightHi = []
                 let takenBack = givenUp.remove("\(job.ref)|\(job.cid)") != nil
                 switch result {
@@ -380,6 +380,15 @@ final class MediaBackupQueue {
             freshDraining = false
             armFreshAlarm(engine: engine)
             drainBackfill(engine: engine)   // it stood back for this one
+        }
+    }
+
+    /// One try at a file, let go of when nothing about it has moved for a long time. A request that never comes back
+    /// must not hold this slot: every file behind it would wait until the app is quit.
+    private func tryFresh(_ job: Job, engine: Engine) async -> FreshCopy {
+        let work = Task { @MainActor in await SharedStore.backupFresh(ref: job.ref, circleId: job.cid, engine: engine) }
+        return await UploadPatience.unlessSilent(for: UploadPatience.silenceMs, work: work, silent: .unreachable) {
+            MediaUploadProgress.shared.state(job.ref)?.done ?? 0
         }
     }
 

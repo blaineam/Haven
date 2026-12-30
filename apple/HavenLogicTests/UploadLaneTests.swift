@@ -57,6 +57,25 @@ final class UploadLaneTests: XCTestCase {
         XCTAssertEqual(UploadTrouble.worst([.fileMissing, .deviceFull]), .deviceFull)
     }
 
+    // MARK: a try that never comes back
+
+    @MainActor func testATryThatNeverComesBackLetsGoOfTheSlot() async {
+        let hung = Task { () -> String in while !Task.isCancelled { try? await Task.sleep(nanoseconds: 5_000_000) }; return "late" }
+        let r = await UploadPatience.unlessSilent(for: 60, every: 10, work: hung, silent: "let go") { 0 }
+        XCTAssertEqual(r, "let go")
+        XCTAssertTrue(hung.isCancelled)
+    }
+
+    @MainActor func testASlowTryThatMovesIsLeftAlone() async {
+        var parts = 0
+        let slow = Task { @MainActor () -> String in
+            for _ in 0..<15 { try? await Task.sleep(nanoseconds: 20_000_000); parts += 1 }
+            return "there"
+        }
+        let r = await UploadPatience.unlessSilent(for: 150, every: 10, work: slow, silent: "let go") { parts }
+        XCTAssertEqual(r, "there", "300 ms of work, never 150 ms without a part")
+    }
+
     // MARK: while no relay answers
 
     func testAnOutageWaitsBrieflyAndNeverLongerThanHalfAMinute() {

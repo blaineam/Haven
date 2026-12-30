@@ -236,6 +236,23 @@ final class SharedStoreRelayTests: XCTestCase {
         XCTAssertFalse(BackgroundUploader.shared.progress.retryingCircles.contains("default"))
     }
 
+    /// Haven opens and the relay does not answer in the first seconds. That used to be the only try there was for
+    /// minutes, and it counted against every file: quitting and opening again just repeated it. Nobody has to do
+    /// anything now.
+    func testARelayThatAnswersLateAfterOpeningGetsEverythingWithNobodyTouchingAnything() async throws {
+        let (media, _, _) = severalVideos()
+        defer { for r in media { MediaStore.shared.delete(r) } }
+        RelayMailboxStore.shared.eraseNow(relayB); RelayMailboxStore.shared.dropErased(relayB)
+        wire.unreachable = true
+        let id = try await post(media)
+        await until("the first tries failed") { BackgroundUploader.shared.progress.retryingCircles.contains("default") }
+        try? await Task.sleep(nanoseconds: 9_000_000_000)   // two or three more fail as well
+        for r in media { XCTAssertFalse(MediaBackupBackoff.isStalled(r)) }
+        wire.unreachable = false
+        await until("all of it is there within one more wait", timeout: 40) { self.holds(media) }
+        await until("friends are told") { !HeldPostStore.shared.isHeld(id) }
+    }
+
     /// Two files failed earlier, over and over, and wait an hour. As soon as another one lands they go too: before,
     /// they stayed behind until the app was quit and opened again.
     func testFilesThatFailedEarlierGoAsSoonAsAnotherLands() async throws {

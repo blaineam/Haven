@@ -132,6 +132,34 @@ enum UploadPatience {
         guard let e = error as? URLError else { return false }
         return [.networkConnectionLost, .badServerResponse, .cannotParseResponse, .secureConnectionFailed].contains(e.code)
     }
+    /// No part of a file across for this long: the try is given up. Long, because one part over a bad connection is
+    /// minutes of honest work.
+    static let silenceMs: UInt64 = 600_000
+
+    /// `work`'s answer, or `silent` once `progress` has not changed for `ms`.
+    @MainActor
+    static func unlessSilent<T: Sendable>(for ms: UInt64, every tickMs: UInt64 = 5_000, work: Task<T, Never>, silent: T,
+                                          progress: @escaping @MainActor () -> Int) async -> T {
+        let once = Once<T>()
+        return await withCheckedContinuation { c in
+            once.waiting = c
+            Task { @MainActor in once.answer(await work.value) }
+            Task { @MainActor in
+                var seen = progress(), still: UInt64 = 0
+                while once.waiting != nil {
+                    try? await Task.sleep(nanoseconds: tickMs * 1_000_000)
+                    let now = progress()
+                    if now != seen { seen = now; still = 0 } else { still += tickMs }
+                    if still >= ms { work.cancel(); once.answer(silent) }
+                }
+            }
+        }
+    }
+    @MainActor private final class Once<T: Sendable> {
+        var waiting: CheckedContinuation<T, Never>?
+        func answer(_ v: T) { waiting?.resume(returning: v); waiting = nil }
+    }
+
     /// The longest a just-posted file waits after a failure of its own.
     static let freshWaitMs: UInt64 = 60_000
     /// Between two just-posted files: next to nothing, unless uploading has to make room

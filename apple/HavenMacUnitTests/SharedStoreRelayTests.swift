@@ -176,7 +176,9 @@ final class SharedStoreRelayTests: XCTestCase {
                 let waiting = MediaBackupQueue.shared.freshPending(media, circleId: "default")
                 let page = BackupDetailView.have(media, waiting: waiting) { MediaBackupLedger.destinations(for: $0).contains(self.relayA) }
                 let notice = HeldPostNotice.progress(media, waiting: waiting, uploading: nil, part: 0)
-                if page != pill.done || notice.done != pill.done || notice.total != pill.total {
+                // The page counts the file in hand the moment the relay has it, the pill right after.
+                let inHand = MediaBackupQueue.shared.freshUploading.map { MediaBackupLedger.destinations(for: $0).contains(self.relayA) } ?? false
+                if page != pill.done + (inHand ? 1 : 0) || notice.done != pill.done || notice.total != pill.total {
                     disagreed.append("pill \(pill) page \(page) notice \(notice)")
                 }
             }

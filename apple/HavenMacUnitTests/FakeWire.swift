@@ -31,7 +31,8 @@ final class FakeWire: @unchecked Sendable {
     /// Answer this many uploads of a file's PARTS with an error, then work again: Wi-Fi with a hiccup.
     var stumble: Int { get { lock.withLock { _stumble } } set { lock.withLock { _stumble = newValue } } }
     private var _full = false
-    /// Answer every upload over 64 KB with 507, as a relay does that is nearly out of disk space.
+    /// Answer every upload of a video with 507, as a relay does that is nearly out of disk space. By name, not size:
+    /// a sealed photo grows with the number of friends in its circle.
     var full: Bool { get { lock.withLock { _full } } set { lock.withLock { _full = newValue } } }
     /// Fail only media reads (the account lane still answers): a blob nobody could be asked for.
     var dropMedia: Bool { get { lock.withLock { _dropMedia } } set { lock.withLock { _dropMedia = newValue } } }
@@ -110,7 +111,7 @@ final class FakeWire: @unchecked Sendable {
                         _stumble -= 1
                         return ans(500)
                     }
-                    if method == "PUT", _full, (body?.count ?? 0) > 65_536 { return ans(507) }
+                    if method == "PUT", _full, key.hasPrefix("haven/media/vid_"), !key.contains(".c/") { return ans(507) }
                     switch method {
                     case "PUT": if second { relay2[key] = body ?? Data() } else { relay[key] = body ?? Data() }; return ans(200)
                     case "GET":

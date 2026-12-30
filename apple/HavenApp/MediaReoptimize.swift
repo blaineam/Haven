@@ -237,6 +237,10 @@ final class MediaReoptimizer: ObservableObject {
 
     // MARK: - Videos that went out at full size (Dec 30, 2026)
 
+    /// OFF for now: what the encoder makes of a dark, busy scene looks blocky (Dec 30, 2026), and this would put that in
+    /// place of good copies without anyone asking. Turn it on once the quality is right.
+    static let tidiesByItself = false
+
     /// What is left to look after, found once per start. nil = not looked yet.
     private var tidyList: [Candidate]?
     /// Stopped by hand: not again until the next start.
@@ -278,7 +282,7 @@ final class MediaReoptimizer: ObservableObject {
     /// From the heartbeat: make the next one small, if this is a good moment. Not in the first minutes: opening Haven
     /// has enough to do, and another device of mine may just have done it.
     func tidyNext() async {
-        guard ProcessInfo.processInfo.systemUptime - since > 120, !tidying, !tidyStopped, !running, !scanning, tidyList?.isEmpty != true, Self.mayTidy else { return }
+        guard Self.tidiesByItself, ProcessInfo.processInfo.systemUptime - since > 120, !tidying, !tidyStopped, !running, !scanning, tidyList?.isEmpty != true, Self.mayTidy else { return }
         tidying = true
         defer { tidying = false }
         if tidyList == nil {
@@ -468,6 +472,7 @@ final class MediaReoptimizer: ObservableObject {
                 guard needsSwap || !postPosters.isEmpty else { continue }
                 let media = MediaVariants.rewriteMedia(target.media, swap: swap, posters: postPosters)
                 if media != target.media, await FeedStore.shared.applyReoptimized(target, media: media) {
+                    ReplacedMedia.note(swap.filter { target.media.contains($0.key) })
                     reshared += 1
                 }
             }

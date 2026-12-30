@@ -78,6 +78,19 @@ final class VideoShrinkTests: XCTestCase {
         XCTAssertFalse(VideoShrink.mayTidyNow(.init(heat: .fair, onWiFi: true), open: true, uploading: false, dataSaver: false))
     }
 
+    /// The weekly clean-up deleted the good copy two days after a smaller one had taken its place.
+    func testTheReplacedCopyIsRememberedUntilThePersonCleansUp() throws {
+        let name = "replaced-\(UUID().uuidString)", d = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { d.removePersistentDomain(forName: name) }
+        ReplacedMedia.note(["vid_big": "vid_small"], d)
+        ReplacedMedia.seedOnce(d) { ["vid_big", "vid_earlier"] }
+        XCTAssertEqual(ReplacedMedia.all(d), ["vid_big": "vid_small", "vid_earlier": ""])
+        ReplacedMedia.seedOnce(d) { ["vid_later"] }
+        XCTAssertNil(ReplacedMedia.all(d)["vid_later"], "looked for once")
+        ReplacedMedia.forget(d)
+        XCTAssertTrue(ReplacedMedia.all(d).isEmpty)
+    }
+
     // MARK: downloads
 
     func testWhatIsOnScreenComesFirstThenTheNewestAndPhotosBeforeVideos() {

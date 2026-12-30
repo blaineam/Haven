@@ -1550,6 +1550,7 @@ private fun transcodeVideoToTarget(context: Context, uri: Uri, maxBytes: Int, se
     val ceiling = MediaTargets.videoCeiling(seconds, look)
     val steady = encoderTakesQpLimit()
     var ask = if (steady) MediaTargets.steadyBitrate(seconds, look) else MediaTargets.plainBitrate(seconds, look)
+    android.util.Log.i("LocalMedia", "video transcode: $look, ${if (steady) "steady look, quantizer at most ${MediaTargets.steadyQp(look)}" else "at a rate"}")
     var best: ByteArray? = null
     for (attempt in 1..MediaTargets.VIDEO_ENCODE_ATTEMPTS) {
         // The last attempt also shrinks the frame — see [MediaTargets.VIDEO_LAST_RESORT_LONG_EDGE].

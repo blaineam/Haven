@@ -4,6 +4,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.blaineam.haven.core.MediaOptimizationTarget
 import com.blaineam.haven.core.MediaTargets
+import com.blaineam.haven.core.VideoLook
 import com.blaineam.haven.core.readVideoBytes
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -224,6 +225,23 @@ class VideoTranscodeTargetTest {
         assertTrue("and the clip must survive intact",
             kotlin.math.abs(before.ms - after.ms) < 500 && after.w > 0)
         src.delete(); dst.delete()
+    }
+
+    /** The finer look a paid sender chooses gets more than standard, and both keep to what a clip of this length may weigh. */
+    @Test
+    fun highQualityIsFinerAndBothKeepToTheirSize() {
+        val src = File(ctx.cacheDir, "look-src.mp4")
+        makeSourceVideo(src, 1920, 1080, frames = 120, srcBitrate = 20_000_000, rotation = 0)
+        val made = VideoLook.entries.associateWith { look ->
+            val dst = File(ctx.cacheDir, "look-$look.mp4").apply { writeBytes(readVideoBytes(ctx, android.net.Uri.fromFile(src), look = look)!!) }
+            shapeOf(dst).also { log("LOOK $look  $it"); dst.delete() }
+        }
+        for ((look, s) in made) {
+            assertEquals("video/avc", s.mime)
+            assertTrue("$look ${s.bitrate}", s.bitrate <= MediaTargets.videoCeiling(s.ms / 1000.0, look) * 1.25)
+        }
+        assertTrue("$made", made.getValue(VideoLook.HIGH).bytes >= made.getValue(VideoLook.STANDARD).bytes)
+        src.delete()
     }
 
     /**

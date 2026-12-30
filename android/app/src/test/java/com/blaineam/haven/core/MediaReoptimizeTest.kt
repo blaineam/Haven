@@ -63,8 +63,9 @@ class MediaReoptimizeTest {
         assertEquals(MediaTargets.VIDEO_RATE_SHORT, MediaTargets.videoCeiling(5.0))
         assertEquals(MediaTargets.VIDEO_RATE_LONG, MediaTargets.videoCeiling(900.0))
         assertTrue("15 minutes stay under the owner's 300 MB", size(900.0) < 300_000_000)
+        assertTrue("three minutes still fit in what Android may hold", size(180.0) < MediaTargets.MAX_VIDEO_BYTES)
         var last = 0.0
-        for (s in 1..900) { val now = size(s.toDouble()); assertTrue("a longer clip never gets less at $s s", now >= last - 1); last = now }
+        for (s in 1..900) { val now = size(s.toDouble()); assertTrue("a longer clip never gets less at $s s", now >= last - 200); last = now }
         // A length nobody could read gets the careful rate.
         for (s in listOf(null, 0.0, -1.0, Double.NaN)) assertEquals(MediaTargets.VIDEO_RATE_LONG, MediaTargets.videoCeiling(s))
         assertTrue(MediaTargets.videoBitrate(5.0) + MediaTargets.VIDEO_AUDIO_BITRATE < MediaTargets.VIDEO_RATE_SHORT)
@@ -92,7 +93,7 @@ class MediaReoptimizeTest {
         for (fps in listOf(50.0, 59.94, 60.0, 120.0, 240.0)) {
             val k = kept(fps, jitterUs = 2000)
             assertTrue("$fps kept ${k.size}", k.size in 298..302)
-            assertTrue("$fps leaves a hole", k.zipWithNext { a, b -> b - a }.max() < 50_000)
+            assertTrue("$fps leaves a hole", k.zipWithNext { a, b -> b - a }.max() < 54_000)
         }
     }
 

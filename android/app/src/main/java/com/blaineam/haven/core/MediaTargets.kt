@@ -51,29 +51,24 @@ object MediaTargets {
      *
      * [VIDEO_RATE_SHORT] while the clip stays under [VIDEO_SHARE_BYTES], then as much as keeps it there, but never less
      * than [VIDEO_RATE_LONG]: at that rate the longest clip allowed (15 minutes) is 298 MB, under the 300 MB the owner
-     * set. Same figures as Apple's `VideoEncoderTargets`.
+     * set. The rates are Apple's (`VideoEncoderTargets`). The share is smaller, because Android holds the finished video
+     * in memory and refuses one over [MAX_VIDEO_BYTES]: a clip of two or three minutes must stay under that, as before.
      */
     fun videoCeiling(seconds: Double?): Int {
         if (seconds == null || !seconds.isFinite() || seconds <= 0.0) return VIDEO_RATE_LONG
         return (VIDEO_SHARE_BYTES * 8.0 / seconds).coerceIn(VIDEO_RATE_LONG.toDouble(), VIDEO_RATE_SHORT.toDouble()).toInt()
     }
-    const val VIDEO_RATE_SHORT = 8_000_000
+    const val VIDEO_RATE_SHORT = 5_200_000
     const val VIDEO_RATE_LONG = 2_650_000
-    const val VIDEO_SHARE_BYTES = 45_000_000
+    const val VIDEO_SHARE_BYTES = 57_000_000
 
     /**
      * What the encoder is ASKED for: an EXPLICIT rate, with room under the ceiling for the sound and for an encoder that
      * runs over. `MediaCodec` averages towards it and some encoders land well over (measured: 3.96 Mbps out of a 2.4 Mbps
      * ask on the emulator's encoder), so the transcode measures what it produced and encodes again, asking for less,
      * until the result is under the ceiling.
-     *
-     * At most [VIDEO_BITRATE_MOST], where Apple goes up to the ceiling: Apple's encoder is told how good the picture should
-     * look and spends less on a calm clip. Android phones have no such setting that can be relied on, and spend what they
-     * are given.
      */
-    fun videoBitrate(seconds: Double?): Int =
-        ((videoCeiling(seconds) - VIDEO_AUDIO_BITRATE) / 1.05).toInt().coerceAtMost(VIDEO_BITRATE_MOST)
-    const val VIDEO_BITRATE_MOST = 5_000_000
+    fun videoBitrate(seconds: Double?): Int = ((videoCeiling(seconds) - VIDEO_AUDIO_BITRATE) / 1.05).toInt()
 
     /** Encodes one clip may take to get under [videoCeiling]: the first and two retries. */
     const val VIDEO_ENCODE_ATTEMPTS = 3

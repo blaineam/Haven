@@ -117,6 +117,7 @@ final class PreparationProgressTests: XCTestCase {
         XCTAssertEqual(T.ceiling(seconds: 5), T.shortRate)
         XCTAssertEqual(T.ceiling(seconds: 900), T.longRate)
         XCTAssertLessThan(Double(T.ceiling(seconds: 900)) * 900 / 8, 300_000_000, "15 minutes stay under the owner's 300 MB")
+        XCTAssertLessThan(Double(T.ceiling(seconds: 300)) * 300 / 8, 200_000_000, "and 5 minutes under 200 MB")
         var last = 0.0
         for s in 1...900 {
             let size = Double(T.ceiling(seconds: Double(s))) * Double(s) / 8
@@ -135,11 +136,11 @@ final class PreparationProgressTests: XCTestCase {
 
     func testABusyClipGetsWhatFitsAndASmallerPictureOnlyWhenFarOver() {
         typealias Aim = VideoEncoderTargets.Aim
-        let c = 8_000_000, room = VideoEncoderTargets.videoRoom(c)
+        let c = 5_200_000, room = VideoEncoderTargets.videoRoom(c)
         XCTAssertLessThan(room + VideoEncoderTargets.audioBitrate, c)
         XCTAssertEqual(Aim.within(c, needs: 3_000_000, maxDimension: 1920), Aim(bitrate: nil, maxDimension: 1920), "a calm clip stays at our quality")
-        XCTAssertEqual(Aim.within(c, needs: 9_000_000, maxDimension: 1920), Aim(bitrate: room, maxDimension: 1920))
-        XCTAssertEqual(Aim.within(c, needs: 16_000_000, maxDimension: 1920), Aim(bitrate: room, maxDimension: 1600))
+        XCTAssertEqual(Aim.within(c, needs: 5_500_000, maxDimension: 1920), Aim(bitrate: room, maxDimension: 1920))
+        XCTAssertEqual(Aim.within(c, needs: 9_000_000, maxDimension: 1920), Aim(bitrate: room, maxDimension: 1600))
         XCTAssertEqual(Aim.within(c, needs: 40_000_000, maxDimension: 1920), Aim(bitrate: room, maxDimension: 1280))
         XCTAssertEqual(Aim.within(c, needs: 40_000_000, maxDimension: 640).maxDimension, 640, "never larger")
     }

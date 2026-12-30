@@ -9,15 +9,16 @@ enum VideoEncoderTargets {
     /// the LENGTH: what matters is what a clip weighs. One rate for all (2.4 Mbps) gave ten seconds of a thousand
     /// little lights as few bits as fifteen minutes of someone talking, which is where the blocks came from.
     ///
-    /// `shortRate` while the clip stays under `share`, then as much as keeps it there, but never less than `longRate`:
-    /// 2.65 Mbps is 298 MB for the longest clip allowed (15 minutes), under the 300 MB the owner set.
+    /// Up to five minutes at `shortRate`: 195 MB for five minutes, under the 200 MB the owner set for them (Dec 30, 2026),
+    /// and below what an ordinary connection carries, so a video can play while it loads. A longer clip gets what keeps
+    /// it at `share`, but never less than `longRate`: 298 MB for the longest allowed (15 minutes), under the 300 MB set for that.
     static func ceiling(seconds: Double) -> Int {
         guard seconds.isFinite, seconds > 0 else { return longRate }
         return Int(min(Double(shortRate), max(Double(longRate), Double(share) * 8 / seconds)))
     }
-    static let shortRate = 8_000_000
+    static let shortRate = 5_200_000
     static let longRate = 2_650_000
-    static let share = 45_000_000
+    static let share = 195_000_000
 
     /// The same for one file: a clip that is lean already (a screen recording, something sent before) is not blown up.
     static func ceiling(seconds: Double, sourceBytes: Int) -> Int {
@@ -73,7 +74,7 @@ enum VideoEncoderTargets {
             let room = VideoEncoderTargets.videoRoom(ceiling)
             guard needs > room else { return Aim(bitrate: nil, maxDimension: maxDimension) }
             let over = Double(needs) / Double(room)
-            return Aim(bitrate: room, maxDimension: over > 3 ? min(maxDimension, 1280) : over > 1.7 ? min(maxDimension, 1600) : maxDimension)
+            return Aim(bitrate: room, maxDimension: over > 2.5 ? min(maxDimension, 1280) : over > 1.25 ? min(maxDimension, 1600) : maxDimension)
         }
 
         /// It came out at `got` overall and that is over `ceiling`.

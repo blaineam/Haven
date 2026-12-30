@@ -94,6 +94,17 @@ final class FakeWire: @unchecked Sendable {
     /// Answer this many uploads of a file's PARTS with an error, then work again: Wi-Fi with a hiccup.
     var stumble: Int { get { lock.withLock { _stumble } } set { lock.withLock { _stumble = newValue } } }
     private var _full = false
+    private var spent = Set<String>()
+    private var _sentTwice = 0
+    /// So many questions about files (GET, HEAD) reach the relay a second time with the signature it has already seen: what
+    /// URLSession does by itself when the connection drops before the answer. (Seen on macOS 26. It does not repeat a PUT.)
+    var sentTwice: Int { get { lock.withLock { _sentTwice } } set { lock.withLock { _sentTwice = newValue } } }
+    private var _busy = 0
+    /// Answer so many requests 503: this device has asked for too much lately.
+    var busy: Int { get { lock.withLock { _busy } } set { lock.withLock { _busy = newValue } } }
+    private var _forgotten = false
+    /// The relay knows no device of this account any more, until the account's list of devices reaches it again.
+    var forgotten: Bool { get { lock.withLock { _forgotten } } set { lock.withLock { _forgotten = newValue } } }
     /// Answer every upload of a video with 507, as a relay does that is nearly out of disk space. By name, not size:
     /// a sealed photo grows with the number of friends in its circle.
     var full: Bool { get { lock.withLock { _full } } set { lock.withLock { _full = newValue } } }
@@ -125,7 +136,7 @@ final class FakeWire: @unchecked Sendable {
         reset()
     }
     func reset() {
-        lock.withLock { relay = [:]; relay2 = [:]; bucketKV = [:]; log = []; _refuse = false; _unreachable = false; down2 = false; refusing2 = false; _ranged = []; _dropMedia = false; _stumble = 0; _full = false }
+        lock.withLock { relay = [:]; relay2 = [:]; bucketKV = [:]; log = []; _refuse = false; _unreachable = false; down2 = false; refusing2 = false; _ranged = []; _dropMedia = false; _stumble = 0; _full = false; spent = []; _sentTwice = 0; _busy = 0; _forgotten = false }
     }
 
     // MARK: Inspecting and seeding the stores
@@ -170,6 +181,14 @@ final class FakeWire: @unchecked Sendable {
                 let second = host == Self.relay2Host
                 if second ? down2 : _unreachable { return nil }
                 if second ? refusing2 : _refuse { return ans(403) }
+                let auth = req.value(forHTTPHeaderField: "Authorization") ?? ""
+                if method != "PUT", _sentTwice > 0, path.hasPrefix("/k/haven/media/") { _sentTwice -= 1; spent.insert(auth) }
+                if !auth.isEmpty, !spent.insert(auth).inserted { return ans(401) }   // a signature is good for one use
+                if _busy > 0, !second { _busy -= 1; return ans(503) }
+                if _forgotten, !second {
+                    guard method == "PUT", path.hasPrefix("/k/haven/devroster/") else { return ans(403) }
+                    _forgotten = false
+                }
                 if path.hasPrefix("/k/") {
                     let key = String(path.dropFirst(3))
                     if method == "PUT", _stumble > 0, key.hasPrefix("haven/media/"), key.contains(".p/") {

@@ -1,0 +1,14 @@
+== night
+  original: 1920x1080, 60 fps, 4.0 s, 232.4 MB, 464736 kbps
+done true
+done 3.9s
+done 5.6s
+M night-old.mp4                      1920x1080   2608 kbps  vmaf   3.5 low   0.0  dark: block  0.00 worst  0.25 colour 3.02 detail 0.68 psnr 13.6
+M night-free.mp4                     1600x900   5003 kbps  vmaf  62.7 low  46.8  dark: block -0.12 worst -0.08 colour 1.85 detail 0.72 psnr 23.2
+60 M night-high.mp4                     1280x720   6703 kbps  vmaf  57.4 low  50.5  dark: block -0.12 worst -0.07 colour 1.90 detail 0.70 psnr 22.9
+60 M night-free.mp4                     1600x900   5003 kbps  vmaf   4.5 low   1.2  dark: block -0.12 worst -0.08 colour 2.79 detail 0.73 psnr 13.7
+IOServiceMatchingfailed for: AppleM2ScalerParavirtDriver
+  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(tv, bt709, progressive), 1920x1080, 104033 kb/s, 60 fps, 60 tbr, 15360 tbn (default)
+  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(tv, bt709, progressive), 1920x1080, 2599 kb/s, 60 fps, 60 tbr, 600 tbn (default)
+  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(tv, bt709, progressive), 1600x900, 4998 kb/s, 30 fps, 30 tbr, 600 tbn (default)
+  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(tv, bt709, progressive), 1280x720, 6695 kb/s, 60 fps, 60 tbr, 600 tbn (default)

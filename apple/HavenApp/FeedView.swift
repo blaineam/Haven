@@ -264,6 +264,7 @@ struct SyncDetailView: View {
                     .flatMap { uploads.state($0)?.fraction } ?? 0)).progressViewStyle(.linear)
                 Label("\(media.done) of \(media.total) photos and videos", systemImage: "arrow.up.circle")
                     .accessibilityIdentifier("syncDetail.media")
+                if let why = uploader.progress.troubles[circle] { UploadTroubleText(trouble: why) }
             }
             Divider()
             if m.nbMediaOut > 0 { Label("\(m.nbMediaOut) media sent", systemImage: "arrow.up.circle") }
@@ -280,7 +281,7 @@ struct SyncDetailView: View {
         .padding(16)
         .frame(minWidth: 240, alignment: .leading)
         // On iPhone a popover adapts to a sheet — pin it to a small detent so it's a compact card, not full-screen.
-        .presentationDetents([.height(330)])
+        .presentationDetents([.height(uploader.progress.troubles[circle] == nil ? 330 : 400)])
         .presentationDragIndicator(.visible)
     }
 }

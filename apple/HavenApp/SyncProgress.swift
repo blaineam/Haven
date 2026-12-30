@@ -40,6 +40,8 @@ struct UploadProgress: Equatable, Sendable {
     var mediaPendingByCircle: [String: Int] = [:]
     /// …out of how many, since the uploads under way began (`UploadBatch`). 0 = not known.
     var mediaTotalByCircle: [String: Int] = [:]
+    /// Why some of them do not get on, when the last try said.
+    var troubles: [String: UploadTrouble] = [:]
 
     /// Authored EVENTS still waiting for a mailbox.
     func pending(_ circleId: String) -> Int { pendingByCircle[circleId] ?? 0 }

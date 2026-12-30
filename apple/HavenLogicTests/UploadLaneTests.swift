@@ -42,6 +42,21 @@ final class UploadLaneTests: XCTestCase {
         XCTAssertNil(refused.at); XCTAssertTrue(refused.answered)
     }
 
+    // MARK: why a file does not get across
+
+    func testARelayWithNoRoomIsNotAnOutage() {
+        XCTAssertEqual(UploadTrouble.answer(status: 507), .relayFull)
+        XCTAssertEqual(UploadTrouble.answer(status: 413), .fileTrouble)
+        for status in [0, 400, 500, 502, 503] { XCTAssertNil(UploadTrouble.answer(status: status)) }
+        XCTAssertFalse(UploadPatience.worthAnotherTry(UploadRefused(trouble: .relayFull)), "it said no: sending it again at once changes nothing")
+    }
+
+    func testTheReasonSomeoneCanDoSomethingAboutIsTheOneShown() {
+        XCTAssertNil(UploadTrouble.worst([]))
+        XCTAssertEqual(UploadTrouble.worst([.fileTrouble, .relayFull, .refused]), .relayFull)
+        XCTAssertEqual(UploadTrouble.worst([.fileMissing, .deviceFull]), .deviceFull)
+    }
+
     // MARK: while no relay answers
 
     func testAnOutageWaitsBrieflyAndNeverLongerThanHalfAMinute() {

@@ -54554,6 +54554,266 @@
           }
         }
       }
+    },
+    "There isn't enough free space on this device to upload. Free some up and uploading goes on by itself." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auf diesem Gerät ist nicht genug Speicherplatz zum Hochladen frei. Gib etwas frei, dann geht das Hochladen von selbst weiter."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No hay suficiente espacio libre en este dispositivo para subir archivos. Libera espacio y la subida continuará sola."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il n’y a pas assez d’espace libre sur cet appareil pour l’envoi. Libérez de l’espace et l’envoi reprendra tout seul."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Su questo dispositivo non c’è abbastanza spazio libero per il caricamento. Libera spazio e il caricamento riprenderà da solo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このデバイスの空き容量が足りないため、アップロードできません。空き容量を増やすと、自動的に再開します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 기기의 여유 공간이 부족해 업로드할 수 없습니다. 공간을 확보하면 업로드가 자동으로 계속됩니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não há espaço livre suficiente neste dispositivo para enviar. Libere espaço e o envio continua sozinho."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此设备的可用空间不足，无法上传。释放一些空间后，上传会自动继续。"
+          }
+        }
+      }
+    },
+    "The relay is almost out of space and takes no more files. Free some up there and uploading goes on by itself." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Relay hat fast keinen Speicherplatz mehr und nimmt keine Dateien an. Gib dort etwas frei, dann geht das Hochladen von selbst weiter."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El relay casi no tiene espacio y no acepta más archivos. Libera espacio allí y la subida continuará sola."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le relais n’a presque plus d’espace et n’accepte plus de fichiers. Libérez de l’espace dessus et l’envoi reprendra tout seul."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il relay ha quasi esaurito lo spazio e non accetta altri file. Libera spazio lì e il caricamento riprenderà da solo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リレーの空き容量がほとんどなく、これ以上ファイルを受け付けられません。リレー側の空き容量を増やすと、自動的に再開します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "릴레이의 저장 공간이 거의 없어 더 이상 파일을 받지 않습니다. 릴레이의 공간을 확보하면 업로드가 자동으로 계속됩니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O relay está quase sem espaço e não aceita mais arquivos. Libere espaço nele e o envio continua sozinho."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "中继的空间几乎用完，不再接收文件。在中继上释放一些空间后，上传会自动继续。"
+          }
+        }
+      }
+    },
+    "A file is no longer on this device, and no relay has it, so it can't be uploaded." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eine Datei ist nicht mehr auf diesem Gerät und auf keinem Relay, deshalb kann sie nicht hochgeladen werden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un archivo ya no está en este dispositivo ni en ningún relay, así que no se puede subir."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un fichier n’est plus sur cet appareil ni sur aucun relais, il ne peut donc pas être envoyé."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un file non è più su questo dispositivo e nessun relay ce l’ha, quindi non può essere caricato."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイルがこのデバイスにもリレーにも残っていないため、アップロードできません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일이 이 기기에도, 어떤 릴레이에도 없어 업로드할 수 없습니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Um arquivo não está mais neste dispositivo e nenhum relay o tem, por isso não pode ser enviado."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有一个文件已不在此设备上，任何中继上也没有，因此无法上传。"
+          }
+        }
+      }
+    },
+    "The relay isn't accepting files from this device. Haven keeps trying." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Relay nimmt keine Dateien von diesem Gerät an. Haven versucht es weiter."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El relay no acepta archivos de este dispositivo. Haven sigue intentándolo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le relais n’accepte pas les fichiers de cet appareil. Haven continue d’essayer."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il relay non accetta file da questo dispositivo. Haven continua a riprovare."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リレーがこのデバイスからのファイルを受け付けていません。Havenは引き続き試します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "릴레이가 이 기기의 파일을 받지 않습니다. Haven이 계속 시도합니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O relay não está aceitando arquivos deste dispositivo. O Haven continua tentando."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "中继不接受来自此设备的文件。Haven 会继续尝试。"
+          }
+        }
+      }
+    },
+    "A file couldn't be uploaded. Haven keeps trying." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eine Datei konnte nicht hochgeladen werden. Haven versucht es weiter."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo subir un archivo. Haven sigue intentándolo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un fichier n’a pas pu être envoyé. Haven continue d’essayer."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non è stato possibile caricare un file. Haven continua a riprovare."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ファイルをアップロードできませんでした。Havenは引き続き試します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일을 업로드하지 못했습니다. Haven이 계속 시도합니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível enviar um arquivo. O Haven continua tentando."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有一个文件无法上传。Haven 会继续尝试。"
+          }
+        }
+      }
     }
   },
   "version" : "1.1"

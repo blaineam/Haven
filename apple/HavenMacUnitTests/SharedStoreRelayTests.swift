@@ -250,6 +250,75 @@ final class SharedStoreRelayTests: XCTestCase {
         XCTAssertFalse(MediaBackupBackoff.shouldSkip(ref))
     }
 
+    /// The relay's disk is nearly full: it takes the photos and turns the videos down. The author is told so, the
+    /// address stays open for everything else, and the videos go once there is room.
+    func testARelayWithNoRoomSaysSoAndTheRestStillGoes() async throws {
+        let (media, videos, photos) = severalVideos()
+        defer { for r in media { MediaStore.shared.delete(r) } }
+        wire.unreachable2 = true
+        wire.full = true
+        let id = try await post(media)
+        await until("the photos are there") { self.holds(photos) }
+        await until("the author is told why") { BackgroundUploader.shared.progress.troubles["default"] == .relayFull }
+        XCTAssertEqual(MediaBackupQueue.shared.trouble(media, circleId: "default"), .relayFull)
+        XCTAssertFalse(SharedStore.httpUrlBad(FakeWire.relayBase), "a full disk is not an outage")
+        XCTAssertFalse(BackgroundUploader.shared.progress.retryingCircles.contains("default"))
+        XCTAssertTrue(HeldPostStore.shared.isHeld(id))
+        XCTAssertTrue(MediaBackupQueue.shared.onlyHereStems.isSuperset(of: videos), "no storage limit may delete these")
+        XCTAssertTrue(MediaBackupQueue.shared.onlyHereStems.isDisjoint(with: photos), "…while the photos are safe elsewhere")
+        wire.full = false
+        MediaBackupQueue.shared.tryAgainNow(engine: try XCTUnwrap(FeedStore.shared.engineForUploads))
+        await until("all of it is there") { self.holds(media) }
+        await until("friends are told") { !HeldPostStore.shared.isHeld(id) }
+        XCTAssertNil(BackgroundUploader.shared.progress.troubles["default"])
+        for r in media { XCTAssertNil(MediaBackupBackoff.trouble(r)) }
+    }
+
+    /// One video's file is gone from this device and no relay has it. That used to hold the post, and the pill, for good.
+    func testAVideoThatIsNowhereDoesNotHoldBackThePost() async throws {
+        let (media, videos, _) = severalVideos()
+        defer { for r in media { MediaStore.shared.delete(r) } }
+        RelayMailboxStore.shared.eraseNow(relayB); RelayMailboxStore.shared.dropErased(relayB)
+        wire.unreachable = true
+        let id = try await post(media)
+        MediaStore.shared.delete(videos[1])
+        wire.unreachable = false
+        let engine = try XCTUnwrap(FeedStore.shared.engineForUploads)
+        for _ in 0..<UploadTrouble.triesBeforeLost + 1 {
+            MediaBackupQueue.shared.tryAgainNow(engine: engine)
+            await until("everything that exists is there") { self.holds([videos[0], videos[2]]) }
+            await until("this try is over") { MediaBackupQueue.shared.freshUploading == nil }
+        }
+        await until("the post goes without it", timeout: 90) { !HeldPostStore.shared.isHeld(id) }
+        XCTAssertTrue(MediaBackupBackoff.isLost(videos[1]))
+        XCTAssertNil(BackgroundUploader.shared.progress.mediaUploaded("default"), "nothing left to wait for")
+        MediaBackupBackoff.recordLanded(videos[1])
+    }
+
+    /// Its file is gone from this device, but the circle's only relay has had it all along: done, not failed.
+    func testTheOnlyRelayIsAskedBeforeAFileCountsAsLost() async throws {
+        let (ref, data) = jpeg("had it")
+        await strand(ref, data)
+        let r = RelayMailboxStore.shared
+        r.eraseNow(relayB); r.dropErased(relayB)
+        let ok = await SharedStore.backup(ref: ref, circleId: "default", engine: try XCTUnwrap(FeedStore.shared.engineForUploads))
+        XCTAssertTrue(ok)
+        XCTAssertTrue(MediaBackupLedger.has(relayA, ref))
+        XCTAssertNil(MediaBackupBackoff.trouble(ref))
+    }
+
+    /// A relay that is away says nothing about whether it has the file.
+    func testAFileIsNotCalledLostWhileARelayIsAway() async throws {
+        let (ref, data) = jpeg("away")
+        await strand(ref, data)
+        wire.unreachable = true
+        MediaBackupLedger.forget(ref)
+        let ok = await SharedStore.backup(ref: ref, circleId: "default", engine: try XCTUnwrap(FeedStore.shared.engineForUploads))
+        XCTAssertFalse(ok)
+        XCTAssertNil(MediaBackupBackoff.trouble(ref))
+        MediaBackupBackoff.recordLanded(ref)
+    }
+
     func testAChunkedBlobIsReassembledFromTheRelayBitForBit() async throws {
         var big = Data(count: 17 * 1024 * 1024)
         big.withUnsafeMutableBytes { _ = SecRandomCopyBytes(kSecRandomDefault, $0.count, $0.baseAddress!) }

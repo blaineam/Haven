@@ -30,6 +30,9 @@ final class FakeWire: @unchecked Sendable {
     private var _stumble = 0
     /// Answer this many uploads of a file's PARTS with an error, then work again: Wi-Fi with a hiccup.
     var stumble: Int { get { lock.withLock { _stumble } } set { lock.withLock { _stumble = newValue } } }
+    private var _full = false
+    /// Answer every upload over 64 KB with 507, as a relay does that is nearly out of disk space.
+    var full: Bool { get { lock.withLock { _full } } set { lock.withLock { _full = newValue } } }
     /// Fail only media reads (the account lane still answers): a blob nobody could be asked for.
     var dropMedia: Bool { get { lock.withLock { _dropMedia } } set { lock.withLock { _dropMedia = newValue } } }
     private var _ranged: [(path: String, bytes: Int)] = []
@@ -56,7 +59,7 @@ final class FakeWire: @unchecked Sendable {
         reset()
     }
     func reset() {
-        lock.withLock { relay = [:]; relay2 = [:]; bucketKV = [:]; log = []; _refuse = false; _unreachable = false; down2 = false; refusing2 = false; _ranged = []; _dropMedia = false; _stumble = 0 }
+        lock.withLock { relay = [:]; relay2 = [:]; bucketKV = [:]; log = []; _refuse = false; _unreachable = false; down2 = false; refusing2 = false; _ranged = []; _dropMedia = false; _stumble = 0; _full = false }
     }
 
     // MARK: Inspecting and seeding the stores
@@ -107,6 +110,7 @@ final class FakeWire: @unchecked Sendable {
                         _stumble -= 1
                         return ans(500)
                     }
+                    if method == "PUT", _full, (body?.count ?? 0) > 65_536 { return ans(507) }
                     switch method {
                     case "PUT": if second { relay2[key] = body ?? Data() } else { relay[key] = body ?? Data() }; return ans(200)
                     case "GET":

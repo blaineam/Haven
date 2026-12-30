@@ -49,6 +49,39 @@ enum FreshCopy: Equatable, Sendable {
     case unreachable
 }
 
+/// Why the last try at a file did not get it across. A post that only ever said "Uploading" gave its author
+/// nothing to act on, and nothing to report. Most useful first: that one is shown when files differ.
+enum UploadTrouble: Int, CaseIterable, Sendable {
+    /// No room here for the encrypted copy that is uploaded.
+    case deviceFull
+    /// The relay is below the free space its owner's disk must keep.
+    case relayFull
+    /// Not on this device any more, and on no relay that answered.
+    case fileMissing
+    /// The relay does not take files from this device (yet).
+    case refused
+    /// It could not be encrypted, or the relay turned this one file down.
+    case fileTrouble
+
+    static func worst(_ all: [UploadTrouble]) -> UploadTrouble? { all.min { $0.rawValue < $1.rawValue } }
+
+    /// What an answer to an upload says about the FILE. nil = nothing: the connection's or the relay's trouble.
+    static func answer(status: Int) -> UploadTrouble? {
+        switch status {
+        case 507: return .relayFull
+        case 413: return .fileTrouble
+        default: return nil
+        }
+    }
+
+    /// Tries before a file that is nowhere stops holding back the post it belongs to.
+    static let triesBeforeLost = 3
+}
+
+/// The relay answered, and will not store this file now. Not an outage: its address stays open for the files
+/// behind this one, and asking the same relay another way changes nothing.
+struct UploadRefused: Error { let trouble: UploadTrouble }
+
 /// Where the first copy of a just-posted file goes.
 enum UploadDestinations {
     struct Relay: Equatable, Sendable {

@@ -2847,7 +2847,8 @@ final class FeedStore: ObservableObject {
         guard force || nowSecs - lastLimitSweepAt > 600 else { return }   // at most every 10 min otherwise
         lastLimitSweepAt = nowSecs
         limitSweepInFlight = true
-        let pinnedStems = PinnedMediaStore.shared.inUseStems()
+        // What still has to be uploaded exists nowhere else: deleting it here would lose it, not free it.
+        let pinnedStems = PinnedMediaStore.shared.inUseStems().union(MediaBackupQueue.shared.onlyHereStems)
         let historyMissing = MediaSweepGuard.isHeld()
         Task { @MainActor [weak self] in
             let inUse = await engine.run { Self.mediaInUseStems($0) }
@@ -7042,7 +7043,10 @@ final class FeedStore: ObservableObject {
     /// Announce whatever has become watchable. Run when an upload lands, on the heartbeat and at launch.
     func announceWatchablePosts() {
         guard engine != nil else { return }
-        for post in HeldPostStore.shared.items where friendsCanWatch(Self.videoRefs(post.media), circleId: post.circleId) {
+        for post in HeldPostStore.shared.items {
+            // A video that is neither on this device nor on any relay will not arrive: the rest of the post goes.
+            let videos = Self.videoRefs(post.media).filter { !MediaBackupBackoff.isLost($0) }
+            guard friendsCanWatch(videos, circleId: post.circleId) else { continue }
             announceHeldPost(post.eventId)
         }
         // Still waiting: someone who walks up can have it directly.

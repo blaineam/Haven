@@ -60,6 +60,7 @@ final class BackgroundUploader: ObservableObject {
         p.retryingCircles = lastPassFailed.intersection(p.pendingByCircle.keys).union(authoredMediaRetrying)
         p.mediaPendingByCircle = authoredMediaPending
         p.mediaTotalByCircle = authoredMediaTotal
+        p.troubles = authoredMediaTroubles
         if p != progress { progress = p }
     }
     /// Fresh-post media still headed for a relay, per circle — reported by `MediaBackupQueue`, which
@@ -68,8 +69,12 @@ final class BackgroundUploader: ObservableObject {
     private var authoredMediaTotal: [String: Int] = [:]
     /// Circles whose fresh media waits because no relay answers.
     private var authoredMediaRetrying: Set<String> = []
-    func setAuthoredMediaPending(_ byCircle: [String: Int], totals: [String: Int] = [:], retrying: Set<String> = []) {
-        guard byCircle != authoredMediaPending || totals != authoredMediaTotal || retrying != authoredMediaRetrying else { return }
+    private var authoredMediaTroubles: [String: UploadTrouble] = [:]
+    func setAuthoredMediaPending(_ byCircle: [String: Int], totals: [String: Int] = [:], retrying: Set<String> = [],
+                                 troubles: [String: UploadTrouble] = [:]) {
+        guard byCircle != authoredMediaPending || totals != authoredMediaTotal || retrying != authoredMediaRetrying
+            || troubles != authoredMediaTroubles else { return }
+        authoredMediaTroubles = troubles
         authoredMediaPending = byCircle
         authoredMediaTotal = totals
         authoredMediaRetrying = retrying

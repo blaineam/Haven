@@ -40,6 +40,12 @@ struct BackupDetailView: View {
         }
     }
 
+    /// Why something of it is on no relay, when the last try said.
+    private var trouble: UploadTrouble? {
+        UploadTrouble.worst(UploadTally.blobs(in: refs).filter { !MediaBackupLedger.hasAny($0) }
+            .compactMap { MediaBackupBackoff.trouble($0) })
+    }
+
     /// Photos and videos of the post: the number the sync pill and the post itself show.
     private var total: Int { UploadTally.items(in: refs).count }
 
@@ -72,7 +78,9 @@ struct BackupDetailView: View {
                 } header: {
                     Text(total == 1 ? "1 attachment" : "\(total) attachments")
                 } footer: {
-                    if strandedOnOwnRelay {
+                    if let why = trouble {
+                        UploadTroubleText(trouble: why)
+                    } else if strandedOnOwnRelay {
                         Text("Only this device's own relay has a copy, so nobody else can fetch it yet.")
                             .foregroundStyle(.orange)
                     }

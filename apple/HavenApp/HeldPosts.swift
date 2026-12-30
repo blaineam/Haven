@@ -116,11 +116,34 @@ struct HeldPostNotice: View {
                     }
                 }
                 .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                if let why = queue.trouble(post.media, circleId: post.circleId) { UploadTroubleText(trouble: why) }
                 Text("Uploading. Friends see this once they can play it. Friends nearby get it directly.")
                     .font(.caption2).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.top, 6)
         }
+    }
+}
+
+/// Why an upload does not get on, in words its author can act on.
+struct UploadTroubleText: View {
+    let trouble: UploadTrouble
+
+    static func text(_ t: UploadTrouble) -> LocalizedStringKey {
+        switch t {
+        case .deviceFull: "There isn't enough free space on this device to upload. Free some up and uploading goes on by itself."
+        case .relayFull: "The relay is almost out of space and takes no more files. Free some up there and uploading goes on by itself."
+        case .fileMissing: "A file is no longer on this device, and no relay has it, so it can't be uploaded."
+        case .refused: "The relay isn't accepting files from this device. Haven keeps trying."
+        case .fileTrouble: "A file couldn't be uploaded. Haven keeps trying."
+        }
+    }
+
+    var body: some View {
+        Label(Self.text(trouble), systemImage: "exclamationmark.triangle")
+            .font(.caption).foregroundStyle(.orange)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("upload.trouble")
     }
 }

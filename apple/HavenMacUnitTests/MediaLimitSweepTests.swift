@@ -57,6 +57,21 @@ final class MediaLimitSweepTests: XCTestCase {
         XCTAssertEqual(off.files, 0, "no limits set: nothing happens")
     }
 
+    /// A file still waiting for its first relay exists nowhere else: the limit would not free it, it would lose it.
+    func testAFileStillWaitingToBeUploadedIsNeverDeletedByALimit() async throws {
+        let store = await Harness.feed()
+        let engine = try XCTUnwrap(store.engineForUploads)
+        let waiting = stem(), other = stem()
+        let waitingURL = try plant(waiting, daysOld: 30), otherURL = try plant(other, daysOld: 30)
+        MediaBackupQueue.shared.enqueue(waiting, circleId: "default", engine: engine, priority: true, media: [waiting])
+        XCTAssertTrue(MediaBackupQueue.shared.onlyHereStems.contains(waiting))
+        SettingsStore.shared.localMediaMaxDays = 7
+        store.enforceLocalLimits(force: true)
+        await Harness.until(store, timeout: 60, "the sweep ran") { !self.exists(otherURL) }
+        XCTAssertTrue(exists(waitingURL))
+        MediaBackupQueue.shared.giveUpAuthored(before: .max) { ref, _ in ref == waiting }
+    }
+
     func testTheSizeLimitEvictsOldestFirstUntilItFits() throws {
         // Two sparse files with a 0.6 GB apparent size each: over the 1 GB cap together, under it alone.
         let older = stem(), newer = stem()

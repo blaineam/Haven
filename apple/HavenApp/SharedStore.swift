@@ -135,8 +135,30 @@ final class MediaBackupQueue {
         var waiting: [String: Set<String>] = [:]
         for j in inFlightHi + priorityPending where j.at != nil { waiting[j.cid, default: []].insert(j.item ?? j.ref) }
         batch.update(waiting: waiting)
+        var troubles: [String: UploadTrouble] = [:]
+        for j in inFlightHi + priorityPending where j.at != nil {
+            guard let t = MediaBackupBackoff.trouble(j.ref) else { continue }
+            troubles[j.cid] = UploadTrouble.worst([t, troubles[j.cid]].compactMap { $0 })
+        }
         BackgroundUploader.shared.setAuthoredMediaPending(waiting.mapValues(\.count), totals: batch.totals,
-                                                          retrying: Set(waiting.keys).intersection(outages.keys))
+                                                          retrying: Set(waiting.keys).intersection(outages.keys),
+                                                          troubles: troubles)
+    }
+
+    /// Why files of `media` are still waiting, when the last try at one of them said.
+    func trouble(_ media: [String], circleId: String) -> UploadTrouble? {
+        UploadTrouble.worst(freshPending(media, circleId: circleId).compactMap { MediaBackupBackoff.trouble($0) })
+    }
+
+    /// On-disk names of files that exist nowhere but here as far as this device knows: waiting to be uploaded,
+    /// and not confirmed on anyone else's disk. No storage limit may delete one of these.
+    var onlyHereStems: Set<String> {
+        let own = RelayHost.shared.serving ? RelayHost.shared.nodeId : ""
+        var stems = Set<String>()
+        for ref in pendingRefs where !MediaBackupLedger.hasAnyRemote(ref, ownRelayHex: own) {
+            stems.formUnion(MediaStore.storedStems(for: ref))
+        }
+        return stems
     }
 
     /// Files of `media` still on their way to their first relay (a further copy being made later doesn't count).
@@ -335,7 +357,17 @@ final class MediaBackupQueue {
                     }
                 case .failed:
                     outages[job.cid] = nil   // a relay answered; `backupFresh` gave this one file its wait
-                    if !takenBack { requeueFresh(job) }
+                    if !takenBack, MediaBackupBackoff.isLost(job.ref) {
+                        // Neither here nor on any relay: the post stops waiting for it, and the pill with it. Still
+                        // looked for now and then, in case a relay that has it comes back.
+                        HavenLog.sync("media-backup: ref=\(job.ref.prefix(16)) is nowhere to be found, its post goes on without it")
+                        if !pending.contains(where: { $0.ref == job.ref && $0.cid == job.cid }) {
+                            pending.append(Job(ref: job.ref, cid: job.cid, at: nil, mine: job.mine))
+                        }
+                        save()
+                        MediaLedgerChanges.shared.note(job.ref)
+                        FeedStore.shared.announceWatchablePosts()
+                    } else if !takenBack { requeueFresh(job) }
                     HavenLog.sync("media-backup RETRY ref=\(job.ref.prefix(16)) circle=\(job.cid.prefix(12)) lane=fresh")
                 case .unreachable:
                     let gap = outages[job.cid, default: UploadOutage()].noAnswer(nowMs: Self.nowMs())
@@ -823,7 +855,21 @@ enum MediaBackupBackoff {
     static func recordLanded(_ ref: String) {
         nextTry[ref] = nil
         fails[ref] = nil
+        troubles[ref] = nil
         refusedPendingEnrollment.remove(ref)
+    }
+
+    /// What the last try at `ref` ran into, when it was more than a relay not answering. Kept until the file lands.
+    private static var troubles: [String: UploadTrouble] = [:]
+    /// Noted during the try under way. The last reason stays readable while a new try runs, and goes only if that
+    /// one ends without it.
+    private static var notedNow: Set<String> = []
+    static func note(_ trouble: UploadTrouble, _ ref: String) { troubles[ref] = trouble; notedNow.insert(ref) }
+    static func beginTry(_ ref: String) { notedNow.remove(ref) }
+    static func trouble(_ ref: String) -> UploadTrouble? { troubles[ref] }
+    /// Neither this device nor any relay that answers has it, try after try: nothing is left to wait for.
+    static func isLost(_ ref: String) -> Bool {
+        troubles[ref] == .fileMissing && (fails[ref] ?? 0) >= UploadTrouble.triesBeforeLost
     }
 
     /// Refs whose last failure included a 403 from a relay still PENDING ENROLLMENT (a friend-invite
@@ -844,7 +890,8 @@ enum MediaBackupBackoff {
 
     /// The network changed or the app was opened: failures from before say nothing about now.
     static func forgive(_ refs: [String]) {
-        for r in refs { nextTry[r] = nil; fails[r] = nil }
+        // A file that is gone stays gone whatever the network does: its count goes on, only its wait ends.
+        for r in refs { nextTry[r] = nil; if troubles[r] != .fileMissing { fails[r] = nil } }
     }
 
     /// Two short gaps before the long ones, so a BLIP (a relay mid-restart, a moment of no route)
@@ -862,6 +909,7 @@ enum MediaBackupBackoff {
             awaitingEnrollment.insert(ref)
             return
         }
+        if notedNow.remove(ref) == nil { troubles[ref] = nil }
         let n = (fails[ref] ?? 0) + 1
         fails[ref] = n
         let gap: UInt64
@@ -873,7 +921,7 @@ enum MediaBackupBackoff {
         }
         nextTry[ref] = nowMs() + gap
         if nextTry.count > 20_000 {                          // bound memory on huge feeds
-            nextTry.removeAll(); fails.removeAll()
+            nextTry.removeAll(); fails.removeAll(); troubles.removeAll()
         }
     }
 }
@@ -922,7 +970,7 @@ enum SharedStore {
         scopeRefusedUntil["\(node)|\(circleId)"] = Date().addingTimeInterval(1800)
         HavenLog.sync("relay \(node.prefix(8)) doesn't serve \(circleId.prefix(12)) — not a media destination for it")
     }
-    private enum ScopeResult { case scoped, refused, unreachable }
+    private enum ScopeResult { case scoped, refused, full, unreachable }
     /// Scope `ref` to `circleId` on a relay's HTTP interface; the first base that answers decides.
     private static func scopeOverHttp(_ ref: String, _ circleId: String,
                                       urls: [String], token: String) async -> ScopeResult {
@@ -930,6 +978,7 @@ enum SharedStore {
             switch await httpPut(base, token, scopeKey(ref, circleId), scopeBody) {
             case .success: return .scoped
             case .failure(is RelayForbidden): return .refused
+            case .failure(is UploadRefused): return .full
             case .failure: markHttpUrlBad(base)
             }
         }
@@ -1163,9 +1212,10 @@ enum SharedStore {
     /// A false return has recorded the stall (`MediaBackupBackoff`), once: this is the one place that does.
     static func backup(ref: String, circleId: String, engine: Engine, force: Bool = false,
                        reseal: Bool = false, deferMirrorWhenWarm: Bool = false) async -> Bool {
+        MediaBackupBackoff.beginTry(ref)
         let ok = await backupTries(ref: ref, circleId: circleId, engine: engine, force: force, reseal: reseal,
                                    deferMirrorWhenWarm: deferMirrorWhenWarm)
-        if !ok { MediaBackupBackoff.recordStalled(ref) }
+        if ok { MediaBackupBackoff.recordLanded(ref) } else { MediaBackupBackoff.recordStalled(ref) }
         return ok
     }
 
@@ -1180,6 +1230,7 @@ enum SharedStore {
             MediaBackupBackoff.recordStalled(ref)
             return .failed
         }
+        MediaBackupBackoff.beginTry(ref)
         // My own hosted relay is this disk. It never stands in for one that others can reach.
         let own = RelayHost.shared.serving ? RelayHost.shared.nodeId : ""
         let all = mediaDests(circleId)
@@ -1271,7 +1322,9 @@ enum SharedStore {
     /// point of the chunk format. A single-blob media is by definition <= one window.
     private static func mirrorSealedAcrossRelays(ref: String, circleId: String) async -> Bool {
         let dests = mediaDests(circleId)
-        guard dests.count >= 2 else { return false }   // nothing to mirror between
+        // One relay is worth asking too: it may hold the file already, and then this upload is done. Without the
+        // question it failed for ever, silently, and the post waited with it.
+        guard !dests.isEmpty else { return false }
 
         typealias Endpoint = (node: String, base: String, token: String)
         var holders: [Endpoint] = []
@@ -1290,14 +1343,16 @@ enum SharedStore {
                 ownRelayNeeds = true
             }
         }
+        var asked = 0, answered = 0
         for node in dests where node.lowercased() != ownNode && RelayEnrollment.mayAttempt(node) {
+            asked += 1
             guard let http = RelayMailboxStore.shared.httpInterface(node) else { continue }
             // Scope first: a relay that doesn't serve this circle gets none of its media, and one
             // that already holds the blob (a reshare) learns it belongs to this circle too.
             switch await scopeOverHttp(ref, circleId, urls: http.urls, token: http.token) {
             case .scoped: break
             case .refused: noteScopeRefused(node, circleId, ref: ref); continue
-            case .unreachable: continue
+            case .full, .unreachable: continue
             }
             guard let base = http.urls.first(where: { !httpUrlBad($0) }) else { continue }
             // HEAD first (see `probeHttpHold`): a holder's bytes are only needed if some relay is
@@ -1308,7 +1363,7 @@ enum SharedStore {
                 MediaBackupLedger.mark(node, ref)
                 holders.append((node, base, http.token))
             case .absent, .incomplete:
-                missing.append((node, base, http.token))
+                missing.append((node, base, http.token)); answered += 1
             case .refused:
                 noteRefused(node, "mirror probe", ref: ref)
             case .unreachable:
@@ -1316,6 +1371,8 @@ enum SharedStore {
             }
         }
         guard !holders.isEmpty else {
+            // "Nobody has it" takes an answer. A relay that is away may well hold it.
+            if !missing.isEmpty, answered == asked, ownNode.isEmpty || ownRelayNeeds { MediaBackupBackoff.note(.fileMissing, ref) }
             // Nobody reachable holds it and we cannot re-seal it — genuinely stalled: `backup` takes the
             // backoff, rather than re-probing every relay on every 2-minute pass forever.
             HavenLog.sync("media mirror NO-SOURCE ref=\(ref) — no reachable relay holds it")
@@ -1471,7 +1528,11 @@ enum SharedStore {
                 // means the relay doesn't serve this circle: it gets none of the circle's media.
                 switch await scopeOverHttp(ref, circleId, urls: nearFirst(http.urls), token: http.token) {
                 case .scoped: scoped = true; reach?.answered = true
-                case .refused: noteScopeRefused(node, circleId, ref: ref); reach?.answered = true; continue
+                case .refused:
+                    noteScopeRefused(node, circleId, ref: ref); reach?.answered = true
+                    MediaBackupBackoff.note(.refused, ref)
+                    continue
+                case .full: MediaBackupBackoff.note(.relayFull, ref); reach?.answered = true; continue
                 case .unreachable: break   // no HTTP door answered — the dial below scopes + probes
                 }
             }
@@ -1643,8 +1704,21 @@ enum SharedStore {
             // lock → seal), and un-gated it was a holder the hold log could not name — gated bodies
             // were seen waiting 2.2s for the mutex with no gated holder to blame.
             sealedOK = await engine.run {
-                $0.sealCircleMediaFileMulti(circleIds: sealSet, inPath: url.path, outPath: sealedURL.path)
+                if $0.sealCircleMediaFileMulti(circleIds: sealSet, inPath: url.path, outPath: sealedURL.path) { return true }
+                // Shared to several circles, one of which I have left since: no seal can name that one any more, and
+                // the file could never be uploaded for the others either.
+                let known = Set($0.circles().map(\.id))
+                let left = sealSet.filter(known.contains)
+                guard left.contains(circleId), left.count < sealSet.count else { return false }
+                return $0.sealCircleMediaFileMulti(circleIds: left, inPath: url.path, outPath: sealedURL.path)
             }
+        }
+        if !sealedOK {
+            // Both copies are on this disk until the upload is done, so a full device fails here and only for
+            // what is large: the photos of a post go up and its videos never start.
+            let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            let room = await hasRoom(forOpening: bytes, beside: url)
+            MediaBackupBackoff.note(room ? .fileTrouble : .deviceFull, ref)
         }
         guard sealedOK,
               let sealedSize = (try? FileManager.default.attributesOfItem(atPath: sealedURL.path)[.size] as? Int) ?? nil
@@ -1717,7 +1791,13 @@ enum SharedStore {
                     RelayEnrollment.confirm(node)
                     HavenLog.sync("backup http-put OK ref=\(ref) relay=\(node.prefix(8))")
                     MediaBackupLedger.mark(node, ref); landed = true
+                } catch let e as UploadRefused {
+                    // It answered: its address stays open for the files behind this one, and a dial reaches the
+                    // same full disk.
+                    MediaBackupBackoff.note(e.trouble, ref)
+                    HavenLog.sync("backup http-put NOT STORED ref=\(ref) relay=\(node.prefix(8)) size=\(sealedSize): \(e.trouble)")
                 } catch is RelayForbidden {
+                    MediaBackupBackoff.note(.refused, ref)
                     // Reachable and healthy — it just doesn't know this device yet. Neither remedy below
                     // applies: backing the URL off strands the blob on a relay that would store it, and
                     // the blob dial goes through the SAME membership gate, so it only repeats the
@@ -2778,7 +2858,10 @@ enum SharedStore {
                 qaCount(base, "putRefused")
                 if (resp as? HTTPURLResponse)?.statusCode == 401 { noteUnverified(base) }
                 return .failure(RelayForbidden())
-            default: qaCount(base, "putFail"); return .failure(URLError(.badServerResponse))
+            case let code:
+                qaCount(base, "putFail")
+                if let t = UploadTrouble.answer(status: code) { return .failure(UploadRefused(trouble: t)) }
+                return .failure(URLError(.badServerResponse))
             }
         } catch { qaCount(base, "putFail"); return .failure(error) }
     }

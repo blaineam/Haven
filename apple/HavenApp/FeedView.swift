@@ -683,7 +683,7 @@ struct FeedView: View {
                 Task { @MainActor in
                     let kept = zip(batches, places).map { MediaImport.keep($0, for: $1) }
                     for (batch, token) in zip(kept, places) {
-                        let refs = await MediaImport.importURLs(batch, work: PostingFiles.work(token))
+                        let refs = await MediaImport.importURLs(batch, work: PostingFiles.work(token), stop: PostingFiles.stop(token))
                         DraftLanding.settle(token, with: refs, in: draft)
                     }
                 }
@@ -969,7 +969,7 @@ struct FeedView: View {
                     Task { @MainActor in
                         // Empty mediaRefs when the clip was REFUSED (over the 15-minute limit): its place just goes.
                         var refs: [String] = []
-                        if let kept { refs = await MediaStore.shared.prepareVideo(url: kept, highQuality: finer, work: PostingFiles.work(token)).mediaRefs }
+                        if let kept { refs = await MediaStore.shared.prepareVideo(url: kept, highQuality: finer, work: PostingFiles.work(token), stop: PostingFiles.stop(token)).mediaRefs }
                         DraftLanding.settle(token, with: refs, in: draft)
                     }
                 }

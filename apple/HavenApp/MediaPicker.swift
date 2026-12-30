@@ -132,7 +132,7 @@ struct MediaPicker: UIViewControllerRepresentable {
                         completion([]); return
                     }
                     Task { @MainActor in
-                        let bundle = await MediaStore.shared.prepareVideo(url: dest, highQuality: highQuality, work: PostingFiles.work(token))
+                        let bundle = await MediaStore.shared.prepareVideo(url: dest, highQuality: highQuality, work: PostingFiles.work(token), stop: PostingFiles.stop(token))
                         completion(bundle.isEmpty ? [] : bundle.mediaRefs)
                     }
                 }
@@ -236,7 +236,8 @@ struct MediaPicker: NSViewControllerRepresentable {
                 }
                 self?.parent.dismiss()
                 for clip in clips {
-                    let bundle = await MediaStore.shared.prepareVideo(url: clip.file, highQuality: highQuality, work: PostingFiles.work(clip.token))
+                    let bundle = await MediaStore.shared.prepareVideo(url: clip.file, highQuality: highQuality, work: PostingFiles.work(clip.token),
+                                                                            stop: PostingFiles.stop(clip.token))
                     RecoverDetails.remember(bundle.mediaRefs, from: clip.asset)
                     DraftLanding.settle(clip.token, with: bundle.mediaRefs, in: draft)
                 }
@@ -299,7 +300,7 @@ enum MediaImport {
         return PostingFiles.place(url, for: token).map { [$0] } ?? batch
     }
 
-    static func importURLs(_ urls: [URL], work: URL? = nil) async -> [String] {
+    static func importURLs(_ urls: [URL], work: URL? = nil, stop: StopFlag? = nil) async -> [String] {
         var refs: [String] = []
         // Non-media files/folders are batched into ONE zip so attaching a folder + a PDF doesn't
         // produce two separate posts' worth of blobs when the user meant "these things".
@@ -315,7 +316,7 @@ enum MediaImport {
             }
             let type = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType
             if let type, type.conforms(to: .movie) {
-                let bundle = await MediaStore.shared.prepareVideo(url: url, work: work)
+                let bundle = await MediaStore.shared.prepareVideo(url: url, work: work, stop: stop)
                 if !bundle.isEmpty { refs.append(contentsOf: bundle.mediaRefs) }
             } else if let type, type.conforms(to: .image), let img = Self.loadImage(url) {
                 refs.append(MediaStore.shared.addImage(img))

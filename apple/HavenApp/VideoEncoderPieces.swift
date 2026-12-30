@@ -123,11 +123,15 @@ extension VideoEncoder {
     /// the same folder goes on from there. nil: not finished (yet).
     ///
     /// `route` is asked before every piece, because Haven can leave the screen or come back in the middle of a video.
+    ///
+    /// Parts are only good together when one encoder made them alike. Two routes in one video can differ in their headers
+    /// (then they can't be joined) and in color (then one sees the seam), so what is posted uses `.direct` for all of them.
     static func encodeInPieces(_ src: URL, to dst: URL, work: URL, look: VideoEncoderTargets.Look = .standard, maxDimension: CGFloat = 1920,
+                               stop: StopFlag? = nil,
                                route: @escaping @Sendable () async -> EncodingRoute?,
                                progress: @escaping @Sendable (Double, Int) -> Void = { _, _ in }) async -> Encoded? {
         let fm = FileManager.default
-        guard let seconds = try? await AVURLAsset(url: src).load(.duration).seconds, seconds.isFinite, seconds > 0,
+        guard stop?.isSet != true, let seconds = try? await AVURLAsset(url: src).load(.duration).seconds, seconds.isFinite, seconds > 0,
               let bytes = (try? fm.attributesOfItem(atPath: src.path)[.size]) as? Int else { return nil }
         try? fm.createDirectory(at: work, withIntermediateDirectories: true)
         let note = work.appendingPathComponent("pieces.json")
@@ -150,28 +154,51 @@ extension VideoEncoder {
         } else {
             guard let r = await route(),
                   let aim = await tryOut(src, near: dst, look: look, seconds: seconds, ceiling: ceiling,
-                                         maxDimension: Double(maxDimension), route: r) else { return nil }
+                                         maxDimension: Double(maxDimension), route: r, stop: stop) else { return nil }
             plan = start(aim, pass: 1)
         }
 
+        var mended = 0
         while true {
             let pass = plan.pass
             while let i = plan.next {
-                guard let r = await route() else { return nil }
                 let cut = plan.cuts[i], sofar = plan
                 let raw = work.appendingPathComponent("making-\(UUID().uuidString).mp4")
                 defer { try? fm.removeItem(at: raw) }
-                guard let made = await encodeOnce(src, to: raw, aim: plan.aim, look: look, seconds: seconds, only: cut, still: i == 0, route: r,
-                                                  progress: { progress(sofar.progress($0) * 0.98, pass) }) else { return nil }
+                // A part that stood still or was cut short is worth a second try right away: the rest of them are done.
+                var part: Encoded?
+                for _ in 0..<2 where part == nil {
+                    guard stop?.isSet != true, let r = await route() else { return nil }
+                    part = await encodeOnce(src, to: raw, aim: plan.aim, look: look, seconds: seconds, only: cut, still: i == 0, route: r, stop: stop,
+                                            progress: { progress(sofar.progress($0) * partsShare, pass) })
+                }
+                guard let made = part, stop?.isSet != true else { return nil }
                 try? fm.removeItem(at: piece(i))
                 guard (try? fm.moveItem(at: raw, to: piece(i))) != nil else { return nil }
                 if i == 0, let still = made.poster { saveStill(still, to: work) }
                 plan.finished.insert(i)
                 save(plan)
             }
-            guard await join(plan.cuts.indices.map { (piece($0), plan.cuts[$0].start) }, sound: src, to: dst) else {
-                // Pieces that don't go together are not worth keeping. Next time from the start.
-                if fm.fileExists(atPath: piece(0).path), !stopDirect.isSet { _ = start(plan.aim, pass: plan.pass) }
+            // Made on two versions of Haven, or by two encoders: the few that differ are made again, not all of them.
+            let odd = await oddOnes(plan.cuts.indices.map(piece))
+            if !odd.isEmpty, mended < 2 {
+                mended += 1
+                for i in odd { try? fm.removeItem(at: piece(i)) }
+                plan.finished.subtract(odd)
+                save(plan)
+                continue
+            }
+            var joined = false
+            for _ in 0..<2 where !joined && stop?.isSet != true {
+                joined = await join(plan.cuts.indices.map { (piece($0), plan.cuts[$0].start) }, sound: src, to: dst, stop: stop,
+                                    progress: { progress(partsShare + $0 * (0.99 - partsShare), pass) })
+            }
+            guard joined else {
+                // The parts are kept: off screen iOS may only have withheld what joining needs. Parts that never go
+                // together are no use.
+                guard stop?.isSet != true else { return nil }
+                plan.joinsFailed = (plan.joinsFailed ?? 0) + 1
+                if plan.joinsFailed ?? 0 >= 3 { _ = start(plan.aim, pass: plan.pass) } else { save(plan) }
                 return nil
             }
             let got = overall(dst, seconds: seconds)
@@ -180,6 +207,28 @@ extension VideoEncoder {
         }
         progress(1, VideoEncoderTargets.maxPasses)
         return Encoded(poster: savedStill(in: work))
+    }
+
+    /// How much of the bar the parts take; the rest is putting them together.
+    static let partsShare = 0.94
+
+    /// The parts whose headers differ from what most of them have.
+    static func oddOnes(_ files: [URL]) async -> Set<Int> {
+        var kinds: [Data: [Int]] = [:]
+        for (i, f) in files.enumerated() {
+            guard let track = try? await AVURLAsset(url: f).loadTracks(withMediaType: .video).first,
+                  let d = try? await track.load(.formatDescriptions).first, let h = header(d) else { return Set(files.indices) }
+            kinds[h, default: []].append(i)
+        }
+        guard kinds.count > 1, let most = kinds.values.max(by: { ($0.count, -$0[0]) < ($1.count, -$1[0]) }) else { return [] }
+        return Set(files.indices).subtracting(most)
+    }
+    /// Picture size and H.264 headers, as one value to compare.
+    fileprivate static func header(_ f: CMFormatDescription) -> Data? {
+        let atoms = CMFormatDescriptionGetExtension(f, extensionKey: kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms) as? NSDictionary
+        guard let avcC = atoms?["avcC"] as? Data else { return nil }
+        let size = CMVideoFormatDescriptionGetDimensions(f)
+        return Data("\(size.width)x\(size.height)".utf8) + avcC
     }
 
     private static func saveStill(_ image: CGImage, to work: URL) {
@@ -195,7 +244,8 @@ extension VideoEncoder {
 
     /// Put finished pieces one behind the other, untouched, and add the sound of the original. Seconds of work for the
     /// longest clip, and nothing in it needs the graphics chip.
-    static func join(_ pieces: [(file: URL, start: Double)], sound src: URL, to dst: URL) async -> Bool {
+    static func join(_ pieces: [(file: URL, start: Double)], sound src: URL, to dst: URL, stop: StopFlag? = nil,
+                     progress: @escaping @Sendable (Double) -> Void = { _ in }) async -> Bool {
         try? FileManager.default.removeItem(at: dst)
         guard let feed = await PieceFeed(pieces), let writer = try? AVAssetWriter(outputURL: dst, fileType: .mp4) else { return false }
         let into = AVAssetWriterInput(mediaType: .video, outputSettings: nil, sourceFormatHint: feed.format)
@@ -211,15 +261,26 @@ extension VideoEncoder {
         if let audio { guard audio.reader.startReading() else { return false } }
         guard writer.startWriting() else { return false }
         writer.startSession(atSourceTime: .zero)
-        async let picture: Void = feed.pour(into)
+        let watch = EncodeWatch("putting the parts together", stop: stop)
+        #if DEBUG
+        if let hangs = testJoinHangs, hangs() { feed.hang = true }
+        #endif
+        let watching = watch.start(reader: audio?.reader, writer: writer)
+        defer { watching.cancel() }
+        async let picture: Void = feed.pour(into, watch: watch, progress: progress)
         if let audio {
-            async let voice: Void = pump(audio.into, audio.out, reader: audio.reader, label: "join.audio")
+            async let voice: Void = pump(audio.into, audio.out, reader: audio.reader, label: "join.audio", watch: watch)
             _ = await (picture, voice)
         } else { await picture }
+        guard await !gaveUp(watch, writer) else { return false }
         guard feed.whole, audio.map({ $0.reader.status == .completed }) ?? true else { writer.cancelWriting(); return false }
-        await writer.finishWriting()
+        await finish(writer, watch)
         return writer.status == .completed
     }
+    #if DEBUG
+    /// Hosted tests: the join stands still, as on a phone that took the encoder away from under it.
+    nonisolated(unsafe) static var testJoinHangs: (@Sendable () -> Bool)?
+    #endif
 
     /// The compressed frames of all pieces in a row, each moved to its place in the whole.
     private final class PieceFeed: @unchecked Sendable {
@@ -227,6 +288,8 @@ extension VideoEncoder {
         private var readers: [(reader: AVAssetReader, out: AVAssetReaderTrackOutput, offset: CMTime)]
         private var i = 0
         private var failed = false
+        /// Tests: gives nothing and says nothing.
+        var hang = false
         var whole: Bool { !failed && i >= readers.count }
 
         init?(_ pieces: [(file: URL, start: Double)]) async {
@@ -237,7 +300,7 @@ extension VideoEncoder {
                       let f = try? await track.load(.formatDescriptions).first,
                       let reader = try? AVAssetReader(asset: asset) else { return nil }
                 // One description for the whole file: a phone that meets a second one halfway may stop there.
-                if let format, !Self.same(format, f) { return nil }
+                if let format, header(format) == nil || header(format) != header(f) { return nil }
                 format = format ?? f
                 let out = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
                 out.alwaysCopiesSampleData = false
@@ -250,16 +313,6 @@ extension VideoEncoder {
             }
             guard let format, !all.isEmpty else { return nil }
             self.format = format; readers = all
-        }
-
-        /// Same picture size and the same H.264 headers.
-        private static func same(_ a: CMFormatDescription, _ b: CMFormatDescription) -> Bool {
-            func atoms(_ f: CMFormatDescription) -> NSDictionary? {
-                CMFormatDescriptionGetExtension(f, extensionKey: kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms) as? NSDictionary
-            }
-            let x = CMVideoFormatDescriptionGetDimensions(a), y = CMVideoFormatDescriptionGetDimensions(b)
-            return CMFormatDescriptionGetMediaSubType(a) == CMFormatDescriptionGetMediaSubType(b)
-                && x.width == y.width && x.height == y.height && (atoms(a)?["avcC"] as? Data) == (atoms(b)?["avcC"] as? Data)
         }
 
         private func next() -> CMSampleBuffer? {
@@ -293,20 +346,23 @@ extension VideoEncoder {
             return out
         }
 
-        func pour(_ input: AVAssetWriterInput) async {
+        func pour(_ input: AVAssetWriterInput, watch: EncodeWatch, progress: @escaping @Sendable (Double) -> Void) async {
             nonisolated(unsafe) let into = input
-            let once = StopFlag()
+            let latch = ResumeOnce()
             await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+                watch.onEnd { latch.fire { c.resume() } }
                 into.requestMediaDataWhenReady(on: DispatchQueue(label: "haven.join.video")) {
-                    guard !once.isSet else { return }
-                    while into.isReadyForMoreMediaData {
+                    while !latch.done, !self.hang, into.isReadyForMoreMediaData {
+                        let part = self.i
                         let went = autoreleasepool { () -> Bool in
                             guard let b = self.next() else { return false }
+                            watch.beat()
                             if into.append(b) { return true }
                             self.failed = true
                             return false
                         }
-                        if !went { once.set(true); into.markAsFinished(); c.resume(); return }
+                        if self.i != part { progress(Double(self.i) / Double(self.readers.count)) }
+                        if !went { into.markAsFinished(); latch.fire { c.resume() }; return }
                     }
                 }
             }

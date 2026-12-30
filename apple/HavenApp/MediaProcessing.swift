@@ -38,6 +38,10 @@ final class MediaProcessing: ObservableObject {
         if v != videos { videos = v }
     }
 
+    func startedOver(_ id: UUID) {
+        if id == current { videos.startOver() }
+    }
+
     /// The picker knows how many videos are coming before the first has been read, so the count is right from
     /// the start instead of climbing as each one arrives.
     func announce(videos n: Int) { videos.announce(n) }

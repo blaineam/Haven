@@ -18,9 +18,25 @@ enum PostingFiles {
         guard PendingAttachment.isPending(token), UUID(uuidString: name) != nil else { return nil }
         return root.appendingPathComponent(name, isDirectory: true)
     }
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var stops: [String: StopFlag] = [:]
+    /// Set when the item's author takes it back, for whoever is making it ready, now or later.
+    static func stop(_ token: String) -> StopFlag {
+        lock.lock(); defer { lock.unlock() }
+        if let s = stops[token] { return s }
+        let s = StopFlag()
+        stops[token] = s
+        return s
+    }
+    /// Taken back: whatever is being made of it ends, and its files go.
+    static func cancel(_ token: String) {
+        stop(token).set(true)
+        drop(token)
+    }
+
     /// Copy `url` to where the item behind `token` is made ready.
     static func place(_ url: URL, for token: String) -> URL? {
-        guard let dir = dir(token) else { return nil }
+        guard let dir = dir(token), !stop(token).isSet else { return nil }
         let ext = url.pathExtension.isEmpty ? "bin" : url.pathExtension
         let dest = dir.appendingPathComponent("source.\(ext)")
         do {
@@ -157,7 +173,9 @@ final class PostOutbox: ObservableObject {
         var refs: [String] = []
         if let url = PostingFiles.source(token) {
             if UTType(filenameExtension: url.pathExtension)?.conforms(to: .movie) == true {
-                refs = await MediaStore.shared.prepareVideo(url: url, work: PostingFiles.work(token)).mediaRefs
+                // As it was picked: made at another quality, the parts that are done already would be no use.
+                refs = await MediaStore.shared.prepareVideo(url: url, highQuality: highQuality, work: PostingFiles.work(token),
+                                                            stop: PostingFiles.stop(token)).mediaRefs
             } else {
                 let optimize = CircleSettingsStore.shared.autoOptimize(circleId)
                 if let made = await Task.detached(operation: { MediaStore.prepareImage(fileURL: url, optimize: optimize, highQuality: highQuality) }).value {
@@ -206,7 +224,11 @@ final class PostOutbox: ObservableObject {
             case .circleGone: break
             }
             p.targets[i].done = true
-            guard update(p) else { return }
+            guard update(p) else {
+                // Taken back in the moment it went out.
+                if let e = p.targets[i].eventId { store.takeBack(e, circleId: t.circleId) }
+                return
+            }
         }
         for t in p.targets where t.eventId != nil { for ref in p.flagged { store.flagSensitive(circleId: t.circleId, ref: ref) } }
         let members = p.targets.compactMap { t in t.eventId.map { PostGroups.Member(circleId: t.circleId, eventId: $0) } }
@@ -237,7 +259,14 @@ final class PostOutbox: ObservableObject {
         BackgroundPosting.shared.posted(posts[i].media)
         resume()
     }
-    func discard(_ id: String) { remove(id) }
+    /// Gone, wherever it was: nothing goes on being made, sent or asked about, and circles it has reached lose it again.
+    func discard(_ id: String) {
+        guard let p = posts.first(where: { $0.id == id }) else { return }
+        for t in p.tokens { PostingFiles.cancel(t) }
+        remove(id)
+        for t in p.targets { if let e = t.eventId { FeedStore.shared.takeBack(e, circleId: t.circleId) } }
+        BackgroundPosting.shared.tookBack()
+    }
 
     private func tellAuthor(_ p: OutgoingPost) {
         NotificationManager.shared.notify(title: String(localized: "Your post is waiting for you"),
@@ -248,18 +277,20 @@ final class PostOutbox: ObservableObject {
 
     private func showStill(_ token: String) {
         guard stills[token] == nil, let url = PostingFiles.source(token) else { return }
+        // Sharp across the whole card; a big set is shown as small tiles.
+        let side = (posts.first { $0.media.contains(token) }?.media.count ?? 1) > 10 ? 480 : 1200
         Task {
             let image: CGImage? = await Task.detached(priority: .userInitiated) {
                 if UTType(filenameExtension: url.pathExtension)?.conforms(to: .movie) == true {
                     let g = AVAssetImageGenerator(asset: AVURLAsset(url: url))
                     g.appliesPreferredTrackTransform = true
-                    g.maximumSize = CGSize(width: 480, height: 480)
+                    g.maximumSize = CGSize(width: side, height: side)
                     return try? await g.image(at: .zero).image
                 }
                 guard let s = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
                 return CGImageSourceCreateThumbnailAtIndex(s, 0, [
                     kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
-                    kCGImageSourceThumbnailMaxPixelSize: 480] as CFDictionary)
+                    kCGImageSourceThumbnailMaxPixelSize: side] as CFDictionary)
             }.value
             if let image, posts.contains(where: { $0.media.contains(token) }) { stills[token] = PlatformImage(cgImage: image) }
         }
@@ -315,7 +346,7 @@ struct OutgoingPostCard: View {
     @State private var askDiscard = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 HavenAvatar(image: profile.avatar, emoji: profile.emoji, size: 40)
                 VStack(alignment: .leading, spacing: 2) {
@@ -329,16 +360,12 @@ struct OutgoingPostCard: View {
                     .accessibilityLabel(Text("Don't send this post"))
             }
             if !post.body.isEmpty { Text(post.body).fixedSize(horizontal: false, vertical: true) }
-            tiles
+            OutgoingMedia(media: post.media, stills: box.stills, progress: progress)
             if post.hold == nil {
-                let v = processing.videos
-                if post.waiting > 0, v.busy, v.measured {
-                    ProgressView(value: v.fraction).progressViewStyle(.linear).tint(HavenTheme.pink)
-                }
                 Text(leaving).font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else { question }
         }
-        .havenCard(padding: 14)
+        .havenCard()
         .accessibilityIdentifier("outgoing.post")
         .confirmationDialog("Don't send this post?", isPresented: $askDiscard, titleVisibility: .visible) {
             Button("Discard post", role: .destructive) { withAnimation(HavenTheme.smooth) { box.discard(post.id) } }
@@ -365,24 +392,13 @@ struct OutgoingPostCard: View {
         #endif
     }
 
-    private var tiles: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(MediaVariants.displayRefs(post.media), id: \.self) { ref in
-                    if PendingAttachment.isPending(ref) {
-                        if let still = box.stills[ref] {
-                            Image(platformImage: still).resizable().scaledToFill().frame(width: 120, height: 120)
-                                .overlay { Color.black.opacity(0.25) }
-                                .overlay { ProgressView().tint(.white) }
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                .accessibilityLabel(Text("Preparing attachment"))
-                        } else { ComposerPendingTile(size: 120, cornerRadius: 12) }
-                    } else if SharedLocation.parse(ref) == nil {
-                        ComposerAttachmentTile(ref: ref, media: post.media, size: 120)
-                    }
-                }
-            }
-        }
+    /// What the strip on the picture says while something is still being made ready.
+    private var progress: (line: String, fraction: Double?)? {
+        guard post.hold == nil else { return nil }
+        let v = processing.videos
+        guard post.waiting > 0 else { return (String(localized: "Uploading"), nil) }
+        guard v.busy, v.measured else { return (String(localized: "Preparing attachment"), nil) }
+        return (v.total > 1 ? String(localized: "Making video \(v.position) of \(v.total) smaller") : String(localized: "Making your video smaller"), v.fraction)
     }
 
     @ViewBuilder private var question: some View {

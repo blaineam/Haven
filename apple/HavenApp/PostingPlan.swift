@@ -87,7 +87,8 @@ enum EncodingRoute: String, Sendable {
 /// The bar iOS shows while Haven is away. It ends a job whose bar stands still, so this one moves with every bit of
 /// news and in between creeps towards the next piece it is waiting for, never past it.
 struct PostingMeter: Equatable, Sendable {
-    static let units: Int64 = 1000
+    /// Many, so that creeping always shows: iOS ends a job whose count stood still for about half a minute.
+    static let units: Int64 = 1_000_000
     private(set) var shown = 0.0
 
     /// `preparing`: 0…1 through what is being compressed, nil when nothing is (any more). `hadVideos`: something was, so
@@ -103,7 +104,8 @@ struct PostingMeter: Equatable, Sendable {
         if known > shown { shown = known }
         // A twentieth of the way that is left, every second.
         if goal > shown { shown += (goal - shown) * min(1, max(0, seconds) * 0.05) }
-        shown = min(shown, 0.99)
+        // ...and never quite still. Whether the work itself stands still is watched where it is done (`EncodeWatch`).
+        shown = min(shown + min(1, max(0, seconds)) * 0.000_01, 0.99)
     }
     /// Something more was posted meanwhile: the bar goes on from where it is.
     var completed: Int64 { Int64((shown * Double(Self.units)).rounded(.down)) }
@@ -127,12 +129,14 @@ enum PostingEnd: Equatable, Sendable {
         var preparing = 0, held = 0
         /// Photos and videos, and posts, still to upload.
         var files = 0, events = 0
+        /// What is being prepared can't go on before its author opens Haven.
+        var stuck = false
         /// Seconds since anything was sent or prepared, while there is something to send and nobody answers.
         var silentFor = 0.0
     }
     static func now(_ l: Left, open: Bool) -> PostingEnd {
-        if l.preparing == 0, l.files == 0, l.events == 0 { return l.held > 0 ? .needsAuthor : .done }
-        if l.preparing == 0, !open, l.silentFor >= patienceSeconds { return .nobodyThere }
+        if l.preparing == 0 || l.stuck, l.files == 0, l.events == 0 { return l.held > 0 || l.stuck ? .needsAuthor : .done }
+        if l.preparing == 0 || l.stuck, !open, l.silentFor >= patienceSeconds { return .nobodyThere }
         return .goOn
     }
 }
@@ -141,8 +145,6 @@ enum PostingEnd: Equatable, Sendable {
 /// that had to begin again each time never got finished by someone who does not sit and wait.
 struct VideoPieces: Codable, Equatable, Sendable {
     static let pieceSeconds = 10.0
-    /// Shorter clips are done before it matters.
-    static let fromSeconds = 14.0
 
     var sourceBytes: Int
     var seconds: Double
@@ -153,6 +155,8 @@ struct VideoPieces: Codable, Equatable, Sendable {
     var high: Bool
     var pass: Int
     var finished: Set<Int> = []
+    /// Times putting them together did not work.
+    var joinsFailed: Int?
 
     init(sourceBytes: Int, seconds: Double, aim: VideoEncoderTargets.Aim, high: Bool = false, pass: Int = 1) {
         self.sourceBytes = sourceBytes; self.seconds = seconds

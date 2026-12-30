@@ -76,14 +76,27 @@ final class PostingPlanTests: XCTestCase {
         // A second post joins in: the bar does not go back.
         let before = m.shown
         m.update(preparing: 0, hadVideos: true, sent: 0, next: 0, seconds: 1)
-        XCTAssertEqual(m.shown, before)
+        XCTAssertEqual(m.shown, before, accuracy: 0.001)
+    }
+    /// iOS ended the job of Dec 30, 2026 because its count stood still while the parts of a video were put together.
+    func testTheCountMovesEverySecondEvenWhenNothingCanBeMeasured() {
+        var m = PostingMeter()
+        for f in [0.0, 0.88, 0.94] {
+            m.update(preparing: f, hadVideos: true, sent: 0, next: 0, seconds: 1)
+            for _ in 0..<300 {
+                let last = m.completed
+                m.update(preparing: f, hadVideos: true, sent: 0, next: 0, seconds: 1)
+                XCTAssertGreaterThan(m.completed, last)
+            }
+            XCTAssertLessThan(m.shown, f / 2 + 0.01, "without claiming anything")
+        }
     }
     func testWithoutVideosTheWholeBarIsSending() {
         var m = PostingMeter()
         m.update(preparing: nil, hadVideos: false, sent: 0.5, next: 0.5, seconds: 1)
-        XCTAssertEqual(m.shown, 0.5)
+        XCTAssertEqual(m.shown, 0.5, accuracy: 0.001)
         m.update(preparing: .nan, hadVideos: false, sent: .infinity, next: 0, seconds: -3)
-        XCTAssertEqual(m.shown, 0.5)
+        XCTAssertEqual(m.shown, 0.5, accuracy: 0.001)
     }
 
     // MARK: when it is over
@@ -97,6 +110,8 @@ final class PostingPlanTests: XCTestCase {
         XCTAssertEqual(end(.init(files: 2, silentFor: 90)), .nobodyThere, "no relay: it goes out when there is one")
         XCTAssertEqual(end(.init(files: 2, silentFor: 90), open: true), .goOn)
         XCTAssertEqual(end(.init(events: 1)), .goOn)
+        XCTAssertEqual(end(.init(preparing: 1, stuck: true)), .needsAuthor, "it says that it waits for Haven to be opened")
+        XCTAssertEqual(end(.init(preparing: 1, files: 1, stuck: true)), .goOn, "another post is still uploading")
     }
 
     // MARK: pieces of a long video

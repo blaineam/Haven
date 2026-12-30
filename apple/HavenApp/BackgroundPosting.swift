@@ -20,13 +20,14 @@ final class BackgroundPosting: ObservableObject {
 
     /// iOS is keeping the job going whether or not Haven is on screen.
     @Published private(set) var continued = false
-    private var graphics = false
     private var extraTime = false
     private var windows = 0
     private var refused = false
     /// Times compressing off screen was turned down or cut short. Only grows; like leaving the app, it says nothing about
     /// the video.
     private(set) var turnedDown = 0
+    /// Something was taken back since the last tap on Post: a job that ends now has not sent anything.
+    private var takenBack = false
     private var strikes = 0
     private var could = true
 
@@ -41,7 +42,7 @@ final class BackgroundPosting: ObservableObject {
         #endif
         #if os(iOS)
         return PostingRights(open: UIApplication.shared.applicationState != .background, continued: continued,
-                             graphics: graphics, extraTime: extraTime || windows > 0, refused: refused)
+                             extraTime: extraTime || windows > 0, refused: refused)
         #else
         return PostingRights()
         #endif
@@ -96,12 +97,47 @@ final class BackgroundPosting: ObservableObject {
         nc.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { BackgroundPosting.shared.opened() }
         }
+        // iOS takes a request only from an app on screen, so it is asked again while there still is one: when Haven is
+        // opened with something unfinished, also after a relaunch, and once more on the way out.
+        for name in [UIApplication.didBecomeActiveNotification, UIApplication.willResignActiveNotification] {
+            nc.addObserver(forName: name, object: nil, queue: .main) { _ in MainActor.assumeIsolated { BackgroundPosting.shared.askAgain() } }
+        }
         #endif
     }
-    private func opened() {
+    func opened() {
         refused = false; strikes = 0
+        // What stopped while Haven was away is given up within two seconds and taken up again from the last finished part.
+        EncodeWatch.opened()
         changed()
         PostOutbox.shared.resume()
+        MediaBackupQueue.shared.finishFresh()
+    }
+
+    /// Something the person posted is unfinished, and iOS is not keeping it going (any more): the job it ended, or that
+    /// ended with the app, is not the end of their post. It goes on with what they asked for, never with anything else.
+    var wantsMoreTime: Bool {
+        let l = left()
+        return l.preparing > 0 || l.files > 0
+    }
+    func askAgain() {
+        guard !continued, rights.open, wantsMoreTime else { return }
+        #if DEBUG
+        testAsked += 1
+        #endif
+        #if os(iOS)
+        if #available(iOS 26.0, *) { ask() }
+        #endif
+    }
+    #if DEBUG
+    private(set) var testAsked = 0
+    #endif
+
+    /// Its author took something back. A job with nothing left to do ends now, and doesn't say that it sent something.
+    func tookBack() {
+        let l = left()
+        guard l.preparing == 0, l.files == 0 else { return }   // another post is still on its way
+        takenBack = true
+        quiet = max(quiet, 2)
     }
 
     /// A window iOS opened by itself (background refresh or processing): work until `body` returns.
@@ -162,6 +198,7 @@ final class BackgroundPosting: ObservableObject {
     /// something that is not ready yet, is worth iOS's own progress display.
     func posted(_ media: [String]) {
         #if os(iOS)
+        takenBack = false
         guard media.contains(where: { PendingAttachment.isPending($0) || MediaKind(ref: $0) == .video }) else { return }
         if #available(iOS 26.0, *) { ask() }
         #endif
@@ -177,7 +214,9 @@ final class BackgroundPosting: ObservableObject {
         // Anything that moved counts as news; so does a try that has not failed yet.
         let seen = [files, events, preparing, Int(MediaProcessing.shared.videos.fraction * 1000), Int(sending.sent * 1000)]
         if seen != lastSeen || !p.backingOff { lastSeen = seen; lastNews = now }
-        return .init(preparing: preparing, held: box.count - preparing, files: files, events: events,
+        // Off screen, and iOS keeps the encoder from us: nothing gets smaller until Haven is opened.
+        let stuck = preparing > 0 && rights.encoding == nil && !box.contains { $0.hold == nil && $0.waiting == 0 }
+        return .init(preparing: preparing, held: box.count - preparing, files: files, events: events, stuck: stuck,
                      silentFor: now.timeIntervalSince(lastNews))
     }
 
@@ -225,33 +264,23 @@ final class BackgroundPosting: ObservableObject {
             }
         }
         let request = BGContinuedProcessingTaskRequest(identifier: id, title: Self.title, subtitle: subtitle(.goOn))
-        // The graphics chip off screen: some iPads, and only with the entitlement. Never required, or an iPhone would
-        // refuse the whole job.
-        graphicsAsked = BGTaskScheduler.supportedResources.contains(.gpu)
-        if graphicsAsked { request.requiredResources = .gpu }
+        // The graphics chip is not asked for: no iPhone gives it to an app off screen, and nothing here needs it.
         // Busy with other apps' jobs: ours waits its turn rather than being dropped.
         request.strategy = .queue
         do {
             guard registered else { throw CocoaError(.featureUnsupported) }
-            do { try BGTaskScheduler.shared.submit(request) } catch where graphicsAsked {
-                // A build without the entitlement.
-                graphicsAsked = false
-                request.requiredResources = []
-                try BGTaskScheduler.shared.submit(request)
-            }
+            try BGTaskScheduler.shared.submit(request)
         } catch {
             asked = false
             HavenLog.sync("posting: iOS declined to keep it going off screen (\(error.localizedDescription))")
         }
     }
-    private var graphicsAsked = false
     private var askedId = "", askedAt = Date.distantPast
 
     @available(iOS 26.0, *)
     private func run(_ job: BGContinuedProcessingTask) {
         guard !continued else { job.setTaskCompleted(success: true); return }   // one job sees everything through
         continued = true
-        graphics = graphicsAsked
         meter = PostingMeter(); hadVideos = false; lastTick = Date(); lastNews = lastTick; quiet = 0
         job.progress.totalUnitCount = PostingMeter.units
         nonisolated(unsafe) let task = job
@@ -283,7 +312,7 @@ final class BackgroundPosting: ObservableObject {
     @available(iOS 26.0, *)
     private func finish(_ job: BGContinuedProcessingTask, success: Bool, _ why: String) {
         guard continued else { return }
-        continued = false; graphics = false; asked = false
+        continued = false; asked = false
         changed()
         HavenLog.sync("posting: off-screen job over (\(why))")
         job.setTaskCompleted(success: success)
@@ -293,7 +322,7 @@ final class BackgroundPosting: ObservableObject {
     private static var title: String { String(localized: "Sending your post") }
     private func subtitle(_ end: PostingEnd) -> String {
         switch end {
-        case .done: return String(localized: "Sent")
+        case .done: return takenBack ? String(localized: "Post discarded") : String(localized: "Sent")
         case .needsAuthor: return String(localized: "Open Haven to finish it")
         case .nobodyThere: return String(localized: "No relay answers right now. It goes out as soon as one does.")
         case .goOn:

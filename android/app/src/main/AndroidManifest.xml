@@ -340,6 +340,12 @@
             android:name=".core.ConnectionService"
             android:exported="false"
             android:foregroundServiceType="dataSync|remoteMessaging|mediaProjection|microphone" />
+        <!-- From the tap on Post until it is sent: makes videos smaller and uploads them, with a progress notification and
+             a Pause button. A type of its own service so its end never touches "Stay connected" or a call. -->
+        <service
+            android:name=".core.PostingService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
         <!-- Answer / Decline from the incoming-call notification. Not exported: only Haven's own
              notification actions may drive a call. -->
         <receiver

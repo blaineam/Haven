@@ -120,6 +120,7 @@ import com.blaineam.haven.core.DEFAULT_CIRCLE
 import com.blaineam.haven.core.HavenNet
 import com.blaineam.haven.core.LocalMedia
 import com.blaineam.haven.core.ProfileStore
+import com.blaineam.haven.core.PendingAttachment
 import com.blaineam.haven.core.PendingRequest
 import com.blaineam.haven.core.SyncMetrics
 import com.blaineam.haven.core.SyncBadgeState
@@ -133,10 +134,6 @@ import uniffi.haven_ffi.FeedItemFfi
 @Composable
 fun CircleScreen(onAddFriend: () -> Unit) {
     val context = LocalContext.current
-    // Media encoding must NOT run on the thread this composable's picker callbacks arrive on — see
-    // MediaProcessing. ActivityResult callbacks are delivered on the main looper, and readVideoBytes
-    // is a full MediaCodec transcode.
-    val mediaScope = androidx.compose.runtime.rememberCoroutineScope()
     var draft by remember { mutableStateOf("") }
     // Staged media for the next post — photos/videos AND a `geo:` location ref (multi-attach, iOS parity).
     val pendingMedia = remember { androidx.compose.runtime.mutableStateListOf<String>() }
@@ -214,7 +211,17 @@ fun CircleScreen(onAddFriend: () -> Unit) {
     var showSchedule by remember { mutableStateOf(false) }   // "send later" dialog
     // Composer audience (see ComposerAudience): the placeholder and Post pill name who a post here reaches.
     val audienceName = remember(active, circlesVersion) { HavenNet.circleName(active) }
+    /** Something picked is still being made ready: the post waits for it by itself, the person doesn't. */
+    fun sendLater(ids: List<String>): Boolean {
+        if (pendingMedia.isNotEmpty()) com.blaineam.haven.core.PostingService.start(context)
+        if (pendingMedia.none(PendingAttachment::isPending)) return false
+        com.blaineam.haven.core.PostOutbox.send(draft.trim(), pendingMedia.toList(), pendingMusic, disappearSecs?.toLong(), highQuality, ids)
+        com.blaineam.haven.core.MultiCircleHint.notePost()
+        draft = ""; pendingMedia.clear(); pendingMusic = null; disappearSecs = null; highQuality = false
+        return true
+    }
     fun postNow() {
+        if (sendLater(listOf(active))) return
         // The publish itself runs off main (HavenNet's author lane); the rating ask follows only a
         // post the engine actually accepted, back on main.
         HavenNet.post(active, draft.trim(), pendingMedia.toList(), pendingMusic, retentionSecs = disappearSecs,
@@ -230,6 +237,7 @@ fun CircleScreen(onAddFriend: () -> Unit) {
         MultiCircle.targets(HavenNet.feedCircles().map { PostTarget(it.id, HavenNet.circleName(it.id)) })
     }
     fun postToCircles(ids: List<String>) {
+        if (sendLater(ids)) { com.blaineam.haven.core.MultiCircleHint.markShown(); return }
         val body = draft.trim(); val media = pendingMedia.toList(); val music = pendingMusic; val secs = disappearSecs
         HavenNet.postToCircles(ids, body, media, music, retentionSecs = secs,
             onPublished = { com.blaineam.haven.support.RatingManager.maybeAskAfterPublish(context) })
@@ -255,27 +263,16 @@ fun CircleScreen(onAddFriend: () -> Unit) {
         val slots = com.blaineam.haven.core.Entitlement.mediaSlotsLeft(
             com.blaineam.haven.core.MediaVariants.displayRefs(pendingMedia.toList()).size, 0)
         if (uris.size > slots) limitHit = com.blaineam.haven.core.Limit.POST_MEDIA
-        mediaScope.launch {
-            uris.take(slots).forEach { uri ->
-                val refs = com.blaineam.haven.core.MediaProcessing.processing {
-                    if (com.blaineam.haven.core.isVideoUri(context, uri)) {
-                        // Full poster + optional original companions (iOS prepareVideo parity).
-                        LocalMedia.prepareVideo(context, uri, cid,
-                            maxSeconds = com.blaineam.haven.core.PlusPolicy.videoLimitSeconds(com.blaineam.haven.core.Entitlement.tier),
-                            look = if (highQuality && com.blaineam.haven.core.Entitlement.canUseHighQuality())
-                                com.blaineam.haven.core.VideoLook.HIGH else com.blaineam.haven.core.VideoLook.STANDARD,
-                            onProgress = com.blaineam.haven.core.MediaProcessing::report).mediaRefs
-                    } else {
-                        (if (highQuality && com.blaineam.haven.core.Entitlement.canUseHighQuality())
-                            loadAndDownscale(context, uri, maxDim = com.blaineam.haven.core.PlusPolicy.HQ_STILL_LONG_EDGE,
-                                quality = com.blaineam.haven.core.PlusPolicy.HQ_STILL_JPEG_QUALITY)
-                        else loadAndDownscale(context, uri))?.let { listOf(LocalMedia.store(cid, it)) }
-                            ?: emptyList()
-                    }
-                }
-                pendingMedia.addAll(refs)
-            }
-        }
+        // Each pick gets its place at once and is made ready by the outbox, which outlives this screen: Post works right
+        // away, and leaving the tab or the app no longer throws the work away.
+        val app = context.applicationContext
+        pendingMedia.addAll(com.blaineam.haven.core.PostOutbox.pick(uris.take(slots),
+            isVideo = { com.blaineam.haven.core.isVideoUri(app, it) }, open = { app.contentResolver.openInputStream(it) },
+            highQuality = highQuality, circleId = cid,
+        ) { token, refs ->
+            val at = pendingMedia.indexOf(token)
+            if (at >= 0) { pendingMedia.removeAt(at); pendingMedia.addAll(at, refs) }
+        })
     }
     // Location: best-effort current location → a geo: ref appended to the post (iOS parity).
     val locPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
@@ -367,6 +364,12 @@ fun CircleScreen(onAddFriend: () -> Unit) {
                     item { CircleUpgradeBanner(active) }
                     // Renders nothing until the circle outgrows a pair and still has no relay of its own.
                     item { RelayNudgeBanner(active) }
+                    // Mine, from the moment Post was tapped, while its videos are still being made smaller.
+                    val going = com.blaineam.haven.core.PostOutbox.posts.value
+                        .filter { p -> p.targets.any { it.circleId == active && !it.done } }.asReversed()
+                    if (going.isNotEmpty()) item {
+                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) { going.forEach { key(it.id) { OutgoingPostCard(it) } } }
+                    }
                     if (posts.isEmpty()) item {
                         Column(Modifier.fillMaxWidth().height(260.dp).padding(24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
@@ -399,7 +402,9 @@ fun CircleScreen(onAddFriend: () -> Unit) {
             Column(Modifier.widthIn(max = com.blaineam.haven.core.FeedColumn.MAX_DP.dp).fillMaxWidth().align(Alignment.CenterHorizontally)) {
             // Sits ABOVE the staged previews: while it is showing, the thumbnails for those items
             // don't exist yet, so this is the only thing telling you the attach is alive.
-            MediaProcessingCard(Modifier.padding(horizontal = 16.dp))
+            // Once the post is sent it says so itself, in the feed.
+            if (pendingMedia.any(PendingAttachment::isPending) || !com.blaineam.haven.core.PostOutbox.hasWork)
+                MediaProcessingCard(Modifier.padding(horizontal = 16.dp))
             // Staged media preview (multiple photos/videos + a location pin), each removable.
             if (pendingMedia.isNotEmpty()) {
                 androidx.compose.foundation.lazy.LazyRow(
@@ -411,7 +416,9 @@ fun CircleScreen(onAddFriend: () -> Unit) {
                     val staged = com.blaineam.haven.core.MediaVariants.displayRefs(pendingMedia)
                     items(staged.size) { i ->
                         val ref = staged[i]
-                        if (com.blaineam.haven.core.LocationShare.isLocation(ref)) {
+                        if (PendingAttachment.isPending(ref)) {
+                            PendingTile(ref, 64.dp) { pendingMedia.remove(ref); com.blaineam.haven.core.PostOutbox.forget(ref) }
+                        } else if (com.blaineam.haven.core.LocationShare.isLocation(ref)) {
                             Box {
                                 Box(Modifier.size(64.dp).clip(RoundedCornerShape(12.dp)).background(HavenTheme.card),
                                     contentAlignment = Alignment.Center) {
@@ -471,7 +478,7 @@ fun CircleScreen(onAddFriend: () -> Unit) {
                 Box(Modifier.size(slot).clip(CircleShape).clickable { attachLocation() },
                     contentAlignment = Alignment.Center) { Icon(Icons.Filled.Place, stringResource(R.string.circle_share_location_cd), tint = HavenTheme.pink) }
                 Box(Modifier.size(slot).clip(CircleShape).clickable {
-                    if (draft.isNotBlank() || pendingMedia.isNotEmpty()) showSchedule = true
+                    if ((draft.isNotBlank() || pendingMedia.isNotEmpty()) && pendingMedia.none(PendingAttachment::isPending)) showSchedule = true
                 }, contentAlignment = Alignment.Center) { Icon(Icons.Filled.Schedule, stringResource(R.string.circle_schedule_send_cd), tint = HavenTheme.pink) }
                 Spacer(Modifier.weight(1f))
                 SyncStatusBadge(active)

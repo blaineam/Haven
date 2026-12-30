@@ -195,6 +195,54 @@ class VideoTranscodeTargetTest {
         src.delete(); dst.delete()
     }
 
+    /** When each frame is shown, in microseconds, by decoding order of the file. */
+    private fun frames(f: File): List<Long> {
+        val ex = android.media.MediaExtractor().apply { setDataSource(f.absolutePath) }
+        try {
+            for (i in 0 until ex.trackCount)
+                if (ex.getTrackFormat(i).getString(android.media.MediaFormat.KEY_MIME)?.startsWith("video/") == true) ex.selectTrack(i)
+            val out = ArrayList<Long>()
+            while (ex.sampleTime >= 0) { out += ex.sampleTime; if (!ex.advance()) break }
+            return out.sorted()
+        } finally { ex.release() }
+    }
+
+    /**
+     * A long video is made smaller in pieces that are kept, so that ending Haven costs one piece and not the whole
+     * video. Nobody may be able to tell from the result, and nothing is done twice.
+     */
+    @Test
+    fun aVideoStoppedHalfwayGoesOnWhereItWasAndComesOutWhole() {
+        val src = File(ctx.cacheDir, "pc-src.mp4")
+        makeSourceVideo(src, 640, 360, frames = 34 * 30, srcBitrate = 6_000_000, rotation = 90)
+        val work = File(ctx.cacheDir, "pc-work").apply { deleteRecursively() }
+        class Ended : RuntimeException()
+        val uri = android.net.Uri.fromFile(src)
+        // Ended in the middle of the third piece.
+        try {
+            readVideoBytes(ctx, uri, work = work, refuseFullSize = { throw Ended() }) { p -> if (p != null && p.percent >= 70) throw Error("ended") }
+            org.junit.Assert.fail("it was not interrupted")
+        } catch (_: Ended) {}
+        val kept = listOf(0, 1).map { File(work, "piece-$it.mp4") }
+        assertTrue("what was finished is kept", kept.all { it.isFile })
+        val before = kept.map { it.lastModified() }
+        var first = -1
+        val out = readVideoBytes(ctx, uri, work = work) { p -> if (p != null && first < 0 && p.percent > 0) first = p.percent }
+        val dst = File(ctx.cacheDir, "pc-out.mp4").apply { writeBytes(out!!) }
+        assertEquals("nothing was done twice", before, kept.map { it.lastModified() })
+        assertTrue("the bar goes on from there, was $first", first >= 55)
+        val shape = shapeOf(dst)
+        log("PIECES $shape")
+        assertEquals("video/avc", shape.mime)
+        assertEquals(90, shape.rotation)
+        val times = frames(dst)
+        assertTrue("${times.size} frames", kotlin.math.abs(times.size - 34 * 30) <= 2)
+        val gaps = times.zipWithNext { x, y -> y - x }
+        assertTrue("no frame is missing or doubled where two pieces meet: ${gaps.min()} to ${gaps.max()}", gaps.max() < 50_000 && gaps.min() > 20_000)
+        assertTrue(isFaststart(dst))
+        src.delete(); dst.delete(); work.deleteRecursively()
+    }
+
     /**
      * "Optimize" must never make a file bigger.
      *

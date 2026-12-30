@@ -83,7 +83,11 @@ class FakeSocial : HavenSocial(NoHandle) {
     /** Runs as each authored event is recorded — lets a test observe what had happened BEFORE it. */
     var onAuthor: (() -> Unit)? = null
     private fun refuse(a: Authored): ByteArray { authored += a; onAuthor?.invoke(); return authorOk ?: throw IllegalStateException("engine refused ${a.verb}") }
-    override fun `lastAuthoredEventId`(`circleId`: String, `createdAt`: ULong): String? = authoredId ?: super.`lastAuthoredEventId`(circleId, createdAt)
+    override fun `lastAuthoredEventId`(`circleId`: String, `createdAt`: ULong): String? =
+        authoredId ?: (if (remembersAuthored) authored.firstOrNull { it.circleId == circleId && it.createdAt == createdAt }?.let { "e-$circleId-$createdAt" }
+            else super.`lastAuthoredEventId`(circleId, createdAt))
+    /** Answer [lastAuthoredEventId] from what was authored, as the real engine does. */
+    var remembersAuthored = false
 
     override fun `post`(`circleId`: String, `body`: String, `media`: List<String>, `music`: TrackRefFfi?, `retentionSecs`: ULong?,
                         `story`: Boolean, `muteVideo`: Boolean, `createdAt`: ULong): ByteArray =

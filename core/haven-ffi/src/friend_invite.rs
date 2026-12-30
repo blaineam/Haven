@@ -3,11 +3,12 @@
 //! functions; single-use tracking, TTL choice, and the relay I/O are caller policy.
 
 use haven_p2p::friend_invite::{
-    blob_expires, invite_drop_wire, invite_grant_wire, new_slot, open_answer, open_invite_blob, slot_drop_wire,
+    blob_expires, invite_drop_wire, invite_grant_wire, new_slot, open_answer, open_invite_blob, owner_drop_wire,
     FriendTicket, DEFAULT_TTL_SECS, MAX_INVITE_PAYLOAD,
 };
 use haven_p2p::identity::HavenId;
 
+use crate::HavenSocial;
 use crate::HavenError;
 
 fn arr32(v: &[u8], what: &str) -> Result<[u8; 32], HavenError> {
@@ -186,7 +187,8 @@ pub fn friend_invite_slot_ticket(ticket: FriendTicketFfi, slot: Vec<u8>) -> Resu
     Ok(FriendTicketFfi::from_core(&ticket.to_core()?.for_slot(&arr32(&slot, "slot")?)))
 }
 
-/// ACCEPTOR: seal the acceptance for its own slot. `ticket` is the link's ticket, not the slot's.
+/// ACCEPTOR: seal the acceptance for its own slot, for the link's owner alone. `ticket` is the link's
+/// ticket, not the slot's.
 #[uniffi::export]
 pub fn friend_invite_build_slot_drop(
     ticket: FriendTicketFfi,
@@ -194,13 +196,14 @@ pub fn friend_invite_build_slot_drop(
     expires: u64,
     payload: Vec<u8>,
 ) -> Result<Vec<u8>, HavenError> {
-    Ok(slot_drop_wire(&ticket.to_core()?, &arr32(&slot, "slot")?, expires, &payload))
+    owner_drop_wire(&ticket.to_core()?, &arr32(&slot, "slot")?, expires, &payload)
+        .map_err(|e| HavenError::Invalid { msg: format!("bad friend ticket: {e}") })
 }
 
 /// One request found under my invite prefix, matched to the link it answers.
 #[derive(uniffi::Record)]
 pub struct FriendInviteAnswerFfi {
-    /// Index into the tickets given to [`friend_invite_open_answer`].
+    /// Index into the tickets given to `HavenSocial.friendInviteOpenAnswer`.
     pub ticket_index: u32,
     /// The friend's 32-byte slot; empty = the key a link's older-version friends share.
     pub slot: Vec<u8>,
@@ -208,27 +211,33 @@ pub struct FriendInviteAnswerFfi {
     pub payload: Vec<u8>,
 }
 
-/// INVITER: which of my links (`haven-friend:` ticket texts) does the blob stored at `key` answer?
-/// `None` for one that answers none of them, or is expired or altered. A ticket text that does not
-/// parse matches nothing.
 #[uniffi::export]
-pub fn friend_invite_open_answer(
-    tickets: Vec<String>,
-    key: String,
-    blob: Vec<u8>,
-    now: u64,
-) -> Option<FriendInviteAnswerFfi> {
-    let (idx, links): (Vec<u32>, Vec<FriendTicket>) = tickets
-        .iter()
-        .enumerate()
-        .filter_map(|(i, t)| Some((i as u32, FriendTicket::parse_text(t).ok()?)))
-        .unzip();
-    let a = open_answer(&links, &key, &blob, now)?;
-    Some(FriendInviteAnswerFfi {
-        ticket_index: idx[a.link],
-        slot: a.slot.map(|s| s.to_vec()).unwrap_or_default(),
-        payload: a.payload,
-    })
+impl HavenSocial {
+    /// INVITER: which of my links (`haven-friend:` ticket texts) does the blob stored at `key` answer?
+    /// Opened with this device's key and, where it holds it, the account's. `None` for one that
+    /// answers none of them, is not addressed to me, or is expired or altered. A ticket text that
+    /// does not parse matches nothing.
+    pub fn friend_invite_open_answer(
+        &self,
+        tickets: Vec<String>,
+        key: String,
+        blob: Vec<u8>,
+        now: u64,
+    ) -> Option<FriendInviteAnswerFfi> {
+        let mine = crate::commit_openers(&self.state.lock().unwrap());
+        let mine: Vec<&haven_p2p::identity::Identity> = mine.iter().map(|i| &**i).collect();
+        let (idx, links): (Vec<u32>, Vec<FriendTicket>) = tickets
+            .iter()
+            .enumerate()
+            .filter_map(|(i, t)| Some((i as u32, FriendTicket::parse_text(t).ok()?)))
+            .unzip();
+        let a = open_answer(&links, &mine, &key, &blob, now)?;
+        Some(FriendInviteAnswerFfi {
+            ticket_index: idx[a.link],
+            slot: a.slot.map(|s| s.to_vec()).unwrap_or_default(),
+            payload: a.payload,
+        })
+    }
 }
 
 /// INVITER: seal the approval grant (full bundle + relay announces + circle grant) into the blob
@@ -264,13 +273,12 @@ pub fn bundle_node_hex(bundle_bytes: Vec<u8>) -> Result<String, HavenError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use haven_p2p::identity::Identity;
 
     /// The whole exchange through the surface the apps call.
     #[test]
     fn the_app_surface_carries_a_request_and_its_answer_through_a_slot() {
-        let me = Identity::from_seed(&[5u8; 32]);
-        let mint = || friend_invite_issue(me.public().to_bytes(), 1_000, vec!["ab".repeat(32)], vec![]).unwrap();
+        let me = crate::HavenSocial::new([5u8; 32].to_vec()).unwrap();
+        let mint = || friend_invite_issue(me.my_bundle(), 1_000, vec!["ab".repeat(32)], vec![]).unwrap();
         let link = friend_ticket_encode(mint()).unwrap();
         let other = friend_ticket_encode(mint()).unwrap();
         let ticket = || friend_ticket_parse(link.clone()).unwrap();
@@ -282,9 +290,9 @@ mod tests {
         let drop = friend_invite_build_slot_drop(ticket(), slot.clone(), exp, b"hello".to_vec()).unwrap();
         // A ticket text that no longer parses keeps the other indexes right.
         let links = vec!["junk".to_string(), other, link.clone()];
-        let a = friend_invite_open_answer(links.clone(), key.clone(), drop.clone(), 2_000).unwrap();
+        let a = me.friend_invite_open_answer(links.clone(), key.clone(), drop.clone(), 2_000).unwrap();
         assert_eq!((a.ticket_index, a.slot, a.payload), (2, slot.clone(), b"hello".to_vec()));
-        assert!(friend_invite_open_answer(links[..2].to_vec(), key.clone(), drop, 2_000).is_none());
+        assert!(me.friend_invite_open_answer(links[..2].to_vec(), key.clone(), drop, 2_000).is_none());
         let grant = friend_invite_build_grant(mine(), exp, b"yes".to_vec()).unwrap();
         assert_eq!(friend_invite_open_grant(mine(), grant.clone(), 2_000).unwrap(), b"yes");
         assert!(friend_invite_open_grant(ticket(), grant, 2_000).is_err());

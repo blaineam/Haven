@@ -1027,7 +1027,7 @@ object HavenNet : InboundListener {
     private data class IssuedInvite(val ticket: String, val issuedAt: Long, var consumedAt: Long,
                                     val guests: MutableList<InviteSlots.Guest> = java.util.concurrent.CopyOnWriteArrayList())
     private data class AcceptedInvite(val ticket: String, val acceptedAt: Long, var dropLanded: Boolean, var granted: Boolean,
-                                      var slot: String = "", var landedAt: Long = 0, var shared: Boolean = false)
+                                      var slot: String = "", var landedAt: Long = 0, var shared: Boolean = false, var sealed: Boolean = false)
     private val issuedInvites = mutableListOf<IssuedInvite>()
     private val acceptedInvites = mutableListOf<AcceptedInvite>()
     private var invitesLoaded = false
@@ -1057,7 +1057,7 @@ object HavenNet : InboundListener {
                 for (i in 0 until arr.length()) {
                     val o = arr.getJSONObject(i)
                     acceptedInvites.add(AcceptedInvite(o.getString("t"), o.getLong("aa"), o.optBoolean("dl", false), o.optBoolean("g", false),
-                        o.optString("s", ""), o.optLong("la", 0), o.optBoolean("sh", false)))
+                        o.optString("s", ""), o.optLong("la", 0), o.optBoolean("sh", false), o.optBoolean("se", false)))
                 }
             }
         }
@@ -1069,7 +1069,7 @@ object HavenNet : InboundListener {
             .put("gs", org.json.JSONArray().also { g -> i.guests.forEach { x -> g.put(x.toJson()) } }))
         val acc = org.json.JSONArray()
         for (a in acceptedInvites) acc.put(org.json.JSONObject().put("t", a.ticket).put("aa", a.acceptedAt).put("dl", a.dropLanded).put("g", a.granted)
-            .put("s", a.slot).put("la", a.landedAt).put("sh", a.shared))
+            .put("s", a.slot).put("la", a.landedAt).put("sh", a.shared).put("se", a.sealed))
         prefs.edit().putString("friendInvites.issued", iss.toString()).putString("friendInvites.accepted", acc.toString()).apply()
     }
 
@@ -1246,7 +1246,7 @@ object HavenNet : InboundListener {
 
     /** Park my request in my own slot on the inviter's relays, and again every week until they answer. */
     private suspend fun friendInviteWriteDrops() {
-        for (a in acceptedInvites.filter { InviteSlots.dueToSend(it.granted, it.dropLanded, it.landedAt, inviteNow()) }) {
+        for (a in acceptedInvites.filter { InviteSlots.dueToSend(it.granted, it.dropLanded, it.landedAt, it.sealed, inviteNow()) }) {
             val t = runCatching { uniffi.haven_ffi.friendTicketParse(a.ticket) }.getOrNull() ?: continue
             val inviter = bytesToHex(t.accountId)
             // I have since removed or blocked them: take the request back instead of repeating it.
@@ -1256,8 +1256,8 @@ object HavenNet : InboundListener {
                 continue
             }
             val hello = inviteHello() ?: continue
-            // A request sent before slots existed gets one now: its shared key may have been
-            // overwritten by somebody else's since. Saved before it leaves — a re-send must reuse it.
+            // A request sent before slots existed gets one now. Saved before it leaves — a re-send
+            // must reuse it.
             if (a.slot.isEmpty()) {
                 a.shared = a.shared || a.dropLanded
                 a.slot = bytesToHex(uniffi.haven_ffi.friendInviteNewSlot())
@@ -1267,25 +1267,42 @@ object HavenNet : InboundListener {
             val slot = slotBytes(a.slot)
             val key = runCatching { uniffi.haven_ffi.friendInviteDropKey(uniffi.haven_ffi.friendInviteSlotTicket(t, slot)) }.getOrNull() ?: continue
             val blob = runCatching { uniffi.haven_ffi.friendInviteBuildSlotDrop(t, slot, expires, hello) }.getOrNull() ?: continue
-            val sharedKey = runCatching { uniffi.haven_ffi.friendInviteDropKey(t) }.getOrNull() ?: continue
-            val sharedBlob = runCatching { uniffi.haven_ffi.friendInviteBuildDrop(t, expires, hello) }.getOrNull() ?: continue
-            val wasShared = a.shared
+            val tidyShared = a.shared
             val results = boundedFanOut(t.relays) { relay ->
-                if (!invitePut(relay, key, blob)) return@boundedFanOut (false to false)
+                if (!invitePut(relay, key, blob)) return@boundedFanOut false
                 Log.i(TAG, "friend-invite: drop landed on ${relay.take(8)}")
-                // An inviter on an older Haven looks only at the link's shared key. Use it when it is
-                // free (or already mine), never over somebody else's request.
-                val shared = (wasShared || inviteGet(listOf(relay), sharedKey).isEmpty()) && invitePut(relay, sharedKey, sharedBlob)
-                true to shared
+                // What an earlier version of this app left at the shared key goes, now that this is here.
+                if (tidyShared) friendInviteEmptyShared(t, listOf(relay), nodeIdHex)
+                true
             }
-            if (results.any { it.first }) {
-                a.dropLanded = true; a.landedAt = inviteNow(); a.shared = wasShared || results.any { it.second }
+            if (results.any { it }) {
+                a.dropLanded = true; a.landedAt = inviteNow(); a.sealed = true
                 saveInvites()
                 // Wake the inviter (silent): their next poll opens the drop and shows the prompt now.
                 pushWake(inviter, null, null, silent = true)
             }
         }
     }
+
+    /** Empty the link's shared key where it still holds [sender]'s request — never somebody else's. */
+    private suspend fun friendInviteEmptyShared(t: uniffi.haven_ffi.FriendTicketFfi, relays: List<String>, sender: String) {
+        runCatching {
+            val now = inviteNow().toULong()
+            val key = uniffi.haven_ffi.friendInviteDropKey(t)
+            val empty = uniffi.haven_ffi.friendInviteBuildDrop(t, now + 3600uL, ByteArray(0))
+            val theirs = { blob: ByteArray ->
+                runCatching { uniffi.haven_ffi.friendInviteOpenDrop(t, blob, now) }.getOrNull()
+                    ?.let { helloSenderHex(it) }?.equals(sender, ignoreCase = true) == true
+            }
+            relayHost?.let { h -> if (h.localGet(key)?.let(theirs) == true) h.localPut(key, empty) }
+            boundedFanOut(relays) { relay -> if (inviteGet(listOf(relay), key).any(theirs)) invitePut(relay, key, empty) }
+        }
+    }
+
+    /** Nothing is lost when this person's request leaves the relay: it is kept here, or needs no answer. */
+    private fun requestSettledHere(hex: String): Boolean =
+        pending.any { it.idHex.equals(hex, ignoreCase = true) } || contacts.any { it.idHex.equals(hex, ignoreCase = true) } ||
+            blocked.any { it.equals(hex, ignoreCase = true) } || requestIgnored(hex)
 
     /** Empty my slot on their relays (request answered or taken back): nothing about me stays there,
      *  and the relay's hourly sweep frees the room. Best effort — both blobs expire anyway. */
@@ -1393,7 +1410,7 @@ object HavenNet : InboundListener {
             }
             val blob = runCatching { relayHost?.localGet(key) }.getOrNull()?.takeIf { it.isNotEmpty() }
                 ?: inviteGet(relays, key).firstOrNull() ?: continue
-            val a = runCatching { uniffi.haven_ffi.friendInviteOpenAnswer(tickets, key, blob, inviteNow().toULong()) }.getOrNull()
+            val a = runCatching { social.friendInviteOpenAnswer(tickets, key, blob, inviteNow().toULong()) }.getOrNull()
             if (a == null) {
                 if (sharedOf == null && known == null && foreignInviteKeys.size < 4096) foreignInviteKeys.add(key)
                 continue
@@ -1401,7 +1418,13 @@ object HavenNet : InboundListener {
             // An emptied slot (answered and collected, or taken back) carries no hello.
             val acceptor = helloSenderHex(a.payload)?.lowercase() ?: continue
             if (acceptor == myAcct) continue
-            friendInviteAnswered(links[a.ticketIndex.toInt()], bytesToHex(a.slot), acceptor, a.payload)
+            val link = links[a.ticketIndex.toInt()]
+            friendInviteAnswered(link, bytesToHex(a.slot), acceptor, a.payload)
+            // A friend on an older Haven left this at the link's shared key. It has been read, and is
+            // kept here if it needs an answer: free the place, for the next one too.
+            if (sharedOf != null && requestSettledHere(acceptor)) {
+                runCatching { uniffi.haven_ffi.friendTicketParse(link.ticket) }.getOrNull()?.let { friendInviteEmptyShared(it, relays, acceptor) }
+            }
         }
     }
 
@@ -1411,7 +1434,11 @@ object HavenNet : InboundListener {
         if (blocked.any { it.equals(acceptor, ignoreCase = true) }) return
         var guest = link.guests.firstOrNull { it.slot == slot && it.acceptorHex == acceptor }
         if (guest == null) {
-            if (link.guests.size >= InviteSlots.MAX_GUESTS) return
+            if (link.guests.size >= InviteSlots.MAX_GUESTS) {
+                val old = InviteSlots.roomFrom(link.guests, inviteNow())
+                if (old < 0) return
+                link.guests.removeAt(old)
+            }
             guest = InviteSlots.Guest(slot, acceptor, inviteNow(), 0).also { link.guests.add(it) }
             saveInvites()
         }

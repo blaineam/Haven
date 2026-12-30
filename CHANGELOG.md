@@ -72,6 +72,8 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   else holding the link can read, replace or answer. Requests you haven't answered are kept when Haven closes. One answered long after the
   link was made is no longer refused by the relay, one a relay lost is sent again, and a large profile photo can't stop a request: it follows
   once you're friends. Someone whose invite comes from a person with no relay still has to be online at the same time as them, once.
+- **A friend link set to never expire keeps working.** It takes requests however old it is and however many people have used it. "Open in the
+  Haven app" on the website now hands over the whole link, so a request sent from there can wait too.
 - **Ignoring a friend request keeps it away.** On iPhone, iPad and Mac there was only Accept and Block; elsewhere an ignored request came
   back within minutes. It now stays away for 30 days, or until that person answers a newer link of yours. They aren't told.
 - **Videos no longer go out at full camera size without a word** (iPhone, iPad, Mac). When compressing was cut short, for example by leaving

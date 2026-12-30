@@ -136,6 +136,13 @@ final class FriendInviteLedgerTests: XCTestCase {
         var iss = [issued("link", at: now)]
         for i in 0..<R.maxGuests { XCTAssertNotNil(R.noteGuest(&iss, ticket: "link", slot: "\(i)", acceptorHex: "a", now: now)) }
         XCTAssertNil(R.noteGuest(&iss, ticket: "link", slot: "one more", acceptorHex: "a", now: now))
+        // A link that never lapses is not full for good: an answered one makes room, or a month's silence.
+        R.noteGranted(&iss, ticket: "link", slot: "7", acceptorHex: "a", now: now)
+        XCTAssertNotNil(R.noteGuest(&iss, ticket: "link", slot: "one more", acceptorHex: "a", now: now))
+        XCTAssertNil(R.noteGuest(&iss, ticket: "link", slot: "and another", acceptorHex: "a", now: now))
+        XCTAssertNotNil(R.noteGuest(&iss, ticket: "link", slot: "and another", acceptorHex: "a", now: now + 30 * day))
+        XCTAssertEqual(iss[0].guests?.count, R.maxGuests)
+        XCTAssertFalse(iss[0].guests!.contains { $0.slot == "7" || $0.slot == "0" })
     }
 
     func testAnOlderVersionsWaitingRequestIsCarriedOver() throws {
@@ -162,7 +169,9 @@ final class FriendInviteLedgerTests: XCTestCase {
     func testARequestIsSentUntilItLandsThenWeeklyUntilAnswered() {
         var a = FriendInviteAccepted(ticket: "t", acceptedAt: now, dropLanded: false, granted: false)
         XCTAssertTrue(R.dueToSend(a, now: now))
-        a.dropLanded = true; a.landedAt = now - 6 * day
+        a.dropLanded = true; a.landedAt = now
+        XCTAssertTrue(R.dueToSend(a, now: now), "sent by an earlier version: again now, not next week")
+        a.sealed = true; a.landedAt = now - 6 * day
         XCTAssertFalse(R.dueToSend(a, now: now))
         a.landedAt = now - 7 * day
         XCTAssertTrue(R.dueToSend(a, now: now))

@@ -17,7 +17,7 @@ object InviteSlots {
     const val RESEND_SECS = 7 * DAY
     /** How long I keep asking somebody who never answers. */
     const val ASK_SECS = 90 * DAY
-    /** Requests one link accepts (a relay holds at most 64 blobs for one inviter). */
+    /** Requests one link has open at a time (a relay holds at most 64 blobs for one inviter). */
     const val MAX_GUESTS = 64
 
     /** One friend's answer to one of my links. [slot] is empty for the key older versions share. */
@@ -36,8 +36,14 @@ object InviteSlots {
     fun keepLink(issuedAt: Long, guests: List<Guest>, now: Long): Boolean =
         readable(issuedAt, now) || guests.any { it.grantedAt == 0L && now - it.seenAt < IGNORE_SECS }
 
-    fun dueToSend(granted: Boolean, landed: Boolean, landedAt: Long, now: Long): Boolean =
-        !granted && (!landed || now - landedAt >= RESEND_SECS)
+    /** [sealed]: what is parked can be opened by the link's owner only (false = an earlier version sent it). */
+    fun dueToSend(granted: Boolean, landed: Boolean, landedAt: Long, sealed: Boolean, now: Long): Boolean =
+        !granted && (!landed || !sealed || now - landedAt >= RESEND_SECS)
+
+    /** Whose place a new answer may take on a full link; -1 = nobody's, [MAX_GUESTS] are waiting. A link
+     *  can live for years: whoever was answered, or left unanswered for a month, makes room. */
+    fun roomFrom(guests: List<Guest>, now: Long): Int =
+        guests.indexOfFirst { it.grantedAt != 0L || now - it.seenAt >= IGNORE_SECS }
 
     /**
      * May the blob at a key be downloaded now? -1 = no, its request is on screen; 0 = yes; otherwise

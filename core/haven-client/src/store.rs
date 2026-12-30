@@ -346,9 +346,12 @@ pub struct AcceptedFriendInvite {
     /// When the request last reached one of their relays (0 = never, or before this was kept).
     #[serde(default)]
     pub landed_at: u64,
-    /// The link's shared key also holds my request, for an inviter whose Haven predates slots.
+    /// An earlier version also left my request at the link's shared key: an answer may come there.
     #[serde(default)]
     pub shared: bool,
+    /// What is parked can be opened by the link's owner only (false = sent by an earlier version).
+    #[serde(default)]
+    pub sealed: bool,
 }
 
 /// Most relays one circle's pool may hold, as far as announces from members can grow it.

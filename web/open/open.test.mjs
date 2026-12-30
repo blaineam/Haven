@@ -11,9 +11,9 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 
-const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'index.html'), 'utf8');
+const page = (p) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), p), 'utf8');
 
-function liftDetectLink() {
+function liftDetectLink(html) {
   const start = html.indexOf('function detectLink()');
   assert.ok(start >= 0, 'detectLink not found in web/open/index.html');
   let depth = 0;
@@ -23,17 +23,30 @@ function liftDetectLink() {
     else if (html[i] === '}' && --depth === 0) { end = i + 1; break; }
   }
   const src = html.slice(start, end);
-  return (hash) => {
-    const ctx = vm.createContext({ location: { hash } });
+  return (hash, search = '') => {
+    const ctx = vm.createContext({ location: { hash, search } });
     vm.runInContext(`${src}\nglobalThis.r = detectLink();`, ctx);
     return ctx.r == null ? null : JSON.parse(JSON.stringify(ctx.r));
   };
 }
 
-const detect = liftDetectLink();
+const detect = liftDetectLink(page('index.html'));
+const detectHome = liftDetectLink(page('../index.html'));   // the site's home page handles the same links
 
 test('an invite fragment becomes the haven://invite link', () => {
   assert.deepEqual(detect('#abc123.VERIFYxyz'), { kind: 'invite', appUrl: 'haven://invite#abc123.VERIFYxyz' });
+});
+
+test('an invite keeps the device hints and the ticket, and nothing else from the query', () => {
+  const d = 'd=' + 'ab'.repeat(32) + ',' + 'CD'.repeat(32), t = 't=Af_8-xyz';
+  for (const f of [detect, detectHome]) {
+    assert.equal(f('#abc.V', `?${d}&${t}`).appUrl, `haven://invite?${d}&${t}#abc.V`);
+    assert.equal(f('#abc.V', `?utm_source=x&${t}&fbclid=1`).appUrl, `haven://invite?${t}#abc.V`);
+    for (const junk of ['?', '?t=', '?t=a%23b.c', '?d=javascript:1', '?t=<b>', '?x=1', '?t']) {
+      assert.equal(f('#abc.V', junk).appUrl, 'haven://invite#abc.V', junk);
+    }
+    assert.equal(f('#p/c.p', `?${t}`).appUrl, 'haven://p/c/p', 'a post link has no use for them');
+  }
 });
 
 test('a post fragment becomes haven://p/<circle>/<post>, not an invite', () => {

@@ -155,6 +155,14 @@ impl HavenId {
     }
 }
 
+/// The sender's side of [`Identity::node_agreement`]: agree with the holder of `node_id` using the
+/// ephemeral secret. `None` when `node_id` is not a usable Ed25519 public key.
+pub(crate) fn node_agree(node_id: &[u8; 32], ephemeral: &XStaticSecret) -> Option<[u8; 32]> {
+    let vk = VerifyingKey::from_bytes(node_id).ok().filter(|k| !k.is_weak())?;
+    let ss = ephemeral.diffie_hellman(&XPublicKey::from(vk.to_montgomery().to_bytes()));
+    ss.was_contributory().then(|| ss.to_bytes())
+}
+
 /// A full identity including the private keys. Lives in the Secure Enclave /
 /// Keychain on Apple platforms; never leaves the device.
 ///
@@ -219,6 +227,15 @@ impl Identity {
     /// — letting a contact dial you by the id in your reach-me link. Secret; never share.
     pub fn node_secret_bytes(&self) -> [u8; 32] {
         self.signing.to_bytes()
+    }
+
+    /// X25519 agreement between my NODE ID and an ephemeral public key ([`node_agree`] is the other
+    /// side). A friend link names people only by their 32-byte node id, so this is what a sealed
+    /// friend request can be addressed to before the full bundle is known. `None` for a
+    /// low-order point, which would make the result predictable.
+    pub(crate) fn node_agreement(&self, ephemeral: &[u8; 32]) -> Option<[u8; 32]> {
+        let ss = XStaticSecret::from(self.signing.to_scalar_bytes()).diffie_hellman(&XPublicKey::from(*ephemeral));
+        ss.was_contributory().then(|| ss.to_bytes())
     }
 
     /// A 32-byte **symmetric** key for self-encrypting the account-state self-sync blob

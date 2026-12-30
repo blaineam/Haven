@@ -23,12 +23,22 @@ class InviteSlotsTest {
     }
 
     @Test fun a_request_is_sent_until_it_lands_then_weekly_until_it_is_answered() {
-        assertTrue(InviteSlots.dueToSend(granted = false, landed = false, landedAt = 0, now = now))
-        assertFalse(InviteSlots.dueToSend(granted = false, landed = true, landedAt = now - 6 * day, now = now))
-        assertTrue(InviteSlots.dueToSend(granted = false, landed = true, landedAt = now - 7 * day, now = now))
+        assertTrue(InviteSlots.dueToSend(granted = false, landed = false, landedAt = 0, sealed = true, now = now))
+        assertFalse(InviteSlots.dueToSend(granted = false, landed = true, landedAt = now - 6 * day, sealed = true, now = now))
+        assertTrue(InviteSlots.dueToSend(granted = false, landed = true, landedAt = now - 7 * day, sealed = true, now = now))
         // Landed before the time was kept: goes out once more, in a slot of its own.
-        assertTrue(InviteSlots.dueToSend(granted = false, landed = true, landedAt = 0, now = now))
-        assertFalse(InviteSlots.dueToSend(granted = true, landed = true, landedAt = 0, now = now))
+        assertTrue(InviteSlots.dueToSend(granted = false, landed = true, landedAt = 0, sealed = true, now = now))
+        assertFalse(InviteSlots.dueToSend(granted = true, landed = true, landedAt = 0, sealed = true, now = now))
+        // Sent by an earlier version: again now, not next week.
+        assertTrue(InviteSlots.dueToSend(granted = false, landed = true, landedAt = now, sealed = false, now = now))
+        assertFalse(InviteSlots.dueToSend(granted = true, landed = true, landedAt = now, sealed = false, now = now))
+    }
+
+    @Test fun a_full_link_makes_room_for_whoever_needs_no_answer_any_more() {
+        val waiting = List(InviteSlots.MAX_GUESTS) { guest(slot = "$it") }
+        assertEquals(-1, InviteSlots.roomFrom(waiting, now))
+        assertEquals(2, InviteSlots.roomFrom(waiting.take(2) + guest(granted = now) + waiting.drop(3), now))
+        assertEquals(1, InviteSlots.roomFrom(waiting.take(1) + guest(seen = now - 30 * day) + waiting.drop(2), now))
     }
 
     @Test fun only_what_can_have_changed_is_downloaded() {

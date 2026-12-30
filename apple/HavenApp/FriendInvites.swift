@@ -17,8 +17,8 @@ import Foundation
 /// relay entries) flows through the standard mailbox machinery from there.
 ///
 /// The live handshake lanes are untouched and still win when both sides are online — everything
-/// here is the durable fallback, all blobs sealed + MAC'd from the ticket secret (the relay
-/// stays blind; the link itself was always the capability).
+/// here is the durable fallback. A request is sealed to the link's owner, not to the link, because a
+/// link may be published; the relay stays blind either way.
 @MainActor
 final class FriendInviteStore: ObservableObject {
     static let shared = FriendInviteStore()
@@ -307,8 +307,8 @@ final class FriendInviteStore: ObservableObject {
             }
             guard let hello = FeedStore.shared.inviteHelloBody() else { continue }
             var wasShared = a.shared ?? false
-            // A request sent before slots existed gets one now: its shared key may have been
-            // overwritten by somebody else's since. Saved before it leaves — a re-send must reuse it.
+            // A request sent before slots existed gets one now. Saved before it leaves — a re-send
+            // must reuse it.
             let slotHex: String
             if let s = a.slot, !s.isEmpty { slotHex = s } else {
                 slotHex = Self.hexString(friendInviteNewSlot())
@@ -318,29 +318,26 @@ final class FriendInviteStore: ObservableObject {
             let expires = friendInviteBlobExpires(now: Self.now())
             guard let slot = Self.hexData(slotHex), let mine = Self.slotTicket(t, slotHex),
                   let key = try? friendInviteDropKey(ticket: mine),
-                  let blob = try? friendInviteBuildSlotDrop(ticket: t, slot: slot, expires: expires, payload: hello),
-                  let sharedKey = try? friendInviteDropKey(ticket: t),
-                  let sharedBlob = try? friendInviteBuildDrop(ticket: t, expires: expires, payload: hello) else { continue }
-            let mayShare = wasShared
+                  let blob = try? friendInviteBuildSlotDrop(ticket: t, slot: slot, expires: expires, payload: hello) else { continue }
+            let tidyShared = wasShared
+            let me = AccountStore.currentNodeHex()
             // Every relay at once: one dead relay's timeout no longer delays the drop on the others.
-            // 0 = refused or unreachable, 1 = landed, 2 = landed at the shared key too.
-            let results = await SharedStore.fanOut(t.relays, limit: Self.relayFanOut) { relay -> Int in
+            let results = await SharedStore.fanOut(t.relays, limit: Self.relayFanOut) { relay -> Bool in
                 guard await Self.put(relay, key, blob) else {
                     RelayHealth.shared.recordFailure(relay)
-                    return 0
+                    return false
                 }
                 RelayHealth.shared.recordSuccess(relay)
                 HavenLog.net("friend-invite: drop landed on \(relay.prefix(8))")
-                // An inviter on an older Haven looks only at the link's shared key. Use it when it is
-                // free (or already mine), never over somebody else's request.
-                if !mayShare, await Self.get(relay, sharedKey) != nil { return 1 }
-                return await Self.put(relay, sharedKey, sharedBlob) ? 2 : 1
+                // What an earlier version of this app left at the shared key goes, now that this is here.
+                if tidyShared { await Self.emptyShared(t, on: relay, from: me) }
+                return true
             }
-            if results.contains(where: { $0 > 0 }) {
+            if results.contains(true) {
                 updateAccepted(a.ticket) {
                     $0.dropLanded = true
                     $0.landedAt = Self.now()
-                    $0.shared = mayShare || results.contains(2)
+                    $0.sealed = true
                 }
                 // Wake the inviter (silent, no banner): their next poll opens the drop and shows the
                 // approval prompt now, not whenever their phone next happens to poll.
@@ -353,6 +350,22 @@ final class FriendInviteStore: ObservableObject {
         guard let i = accepted.firstIndex(where: { $0.ticket == ticket }) else { return }
         change(&accepted[i])
         save()
+    }
+
+    /// Empty the link's shared key on one relay if it still holds `sender`'s request — never somebody
+    /// else's. Reads the hosted relay directly, like every op of this lane.
+    private static func emptyShared(_ t: FriendTicketFfi, on relay: String, from sender: String) async {
+        guard let key = try? friendInviteDropKey(ticket: t), let blob = await get(relay, key),
+              let hello = try? friendInviteOpenDrop(ticket: t, blob: blob, now: now()),
+              FeedStore.shared.helloSenderHex(hello)?.lowercased() == sender.lowercased(),
+              let empty = try? friendInviteBuildDrop(ticket: t, expires: now() + 3600, payload: Data()) else { return }
+        _ = await put(relay, key, empty)
+    }
+
+    /// Nothing is lost when this person's request leaves the relay: it is kept here, or needs no answer.
+    private static func isSettledHere(_ hex: String) -> Bool {
+        let c = ConnectionsStore.shared
+        return c.isPending(hex) || c.isIgnored(hex) || c.isBlocked(hex) || FeedStore.shared.isContact(hex)
     }
 
     /// Empty my slot on their relays (request answered or taken back): nothing about me stays there,
@@ -487,14 +500,23 @@ final class FriendInviteStore: ObservableObject {
                 blob = got.lazy.compactMap { $0 }.first
             }
             guard let blob else { continue }
-            guard let a = friendInviteOpenAnswer(tickets: tickets, key: key, blob: blob, now: Self.now()) else {
+            guard let a = await FeedStore.shared.openInviteAnswer(tickets: tickets, key: key, blob: blob, now: Self.now()) else {
+                // No engine to open it with (starting, or switching accounts) says nothing about the blob.
+                guard FeedStore.shared.myPublicBundle() != nil else { return }
                 if sharedKeys[key] == nil, knownKeys[key] == nil, foreignKeys.count < 4096 { foreignKeys.insert(key) }
                 continue
             }
             // An emptied slot (answered and collected, or taken back) carries no hello.
             guard links.indices.contains(Int(a.ticketIndex)),
                   let acceptor = FeedStore.shared.helloSenderHex(a.payload)?.lowercased(), acceptor != myAcct else { continue }
-            await answered(links[Int(a.ticketIndex)], slot: Self.hexString(a.slot), acceptor: acceptor, hello: a.payload)
+            let link = links[Int(a.ticketIndex)]
+            await answered(link, slot: Self.hexString(a.slot), acceptor: acceptor, hello: a.payload)
+            // A friend on an older Haven left this at the link's shared key. It has been read, and is
+            // kept here if it needs an answer: free the place, for the next one too.
+            if sharedKeys[key] != nil, Self.isSettledHere(acceptor), let t = Self.ticket(link.ticket) {
+                let hosted = RelayHost.shared.serving ? [RelayHost.shared.nodeId] : []
+                for relay in Set(relays + hosted) { await Self.emptyShared(t, on: relay, from: acceptor) }
+            }
         }
     }
 

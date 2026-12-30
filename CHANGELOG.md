@@ -32,6 +32,9 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   15-minute clips, 30 photos a post, higher-quality photos, all palettes and larger calls. Someone who already used custom emoji or GIFs in a
   browser keeps them, and a palette already chosen stays. Seeing what others send is not limited. Haven Plus can't be bought or used in a
   browser, and its sheet there says so.
+- **Tapping someone in your circle opens their profile** (iPhone, iPad, Mac), with their posts and Message on it. The row was not tappable before.
+- **Your circle says Online or Offline beside each person** (iPhone, iPad, Mac), the words a conversation already uses, in place of "Connected"
+  and "Waiting to connect". The note under the list now explains those words, in every language.
 
 ### Fixed
 - **A Miller Suite purchase now reaches Haven from the other apps, and Haven's reaches them** (iPhone, iPad, Mac). Haven looked in one shared

@@ -118,7 +118,7 @@ final class FeedStore: ObservableObject {
     /// does not need waking the instant a send fails.
     private(set) var lastSendError: String?
     /// Per-contact time we last received a valid frame from them — the basis for a
-    /// truthful "Connected" (a live two-way link), not just "we hold their keys".
+    /// truthful "Online" (a live two-way link), not just "we hold their keys".
     ///
     /// NOT @Published: a fresh stamp for a peer who is already "online" changes nothing anyone can
     /// see, and every packet re-stamped it. `recordHeard` publishes only when a peer goes from not

@@ -1940,6 +1940,7 @@ enum SharedStore {
                         // write that authorizes all the others, and sealing it for two minutes is how a
                         // device stays unauthorized (and unable to upload) far longer than it needs to.
                         HavenLog.sync("devroster http-put REFUSED relay=\(node.prefix(8)) — signature rejected, trying dial")
+                    case .failure(is UploadRefused): break   // it answered: no room is not an outage
                     case .failure(let error):
                         // Say why: this is the write that authorizes every other one, and a silent
                         // back-off here left a device locked out with nothing in the log to show for it.
@@ -3053,6 +3054,7 @@ enum SharedStore {
                 noteRefused(node, "selfsync put")
                 RelayHealth.shared.recordSuccess(node)
                 return false
+            case .failure(is UploadRefused): break   // it answered: no room is not an outage
             case .failure:
                 markHttpUrlBad(base)
             }
@@ -3749,6 +3751,7 @@ enum SharedStore {
                             landed = true
                         case .failure(is RelayForbidden):
                             noteRefused(node, "live-call put")
+                        case .failure(is UploadRefused): break   // it answered: no room is not an outage
                         case .failure:
                             markHttpUrlBad(base)
                         }
@@ -3836,6 +3839,7 @@ enum SharedStore {
                     case .failure(is RelayForbidden):
                         noteRefused(node, "relay announce put")
                         RelayHealth.shared.recordSuccess(node)
+                    case .failure(is UploadRefused): break   // it answered: no room is not an outage
                     case .failure:
                         markHttpUrlBad(base)
                     }
@@ -3924,6 +3928,7 @@ enum SharedStore {
                             noteRefused(node, "mailbox put")
                             RelayHealth.shared.recordSuccess(node)
                             refused = true
+                        case .failure(is UploadRefused): break   // it answered: no room is not an outage
                         case .failure:
                             markHttpUrlBad(base)
                         }
@@ -4104,6 +4109,7 @@ enum SharedStore {
                 case .failure(is RelayForbidden):
                     noteRefused(node, "hello put")
                     done = true   // its other URLs serve the same store behind the same gate
+                case .failure(is UploadRefused): break   // it answered: no room is not an outage
                 case .failure:
                     markHttpUrlBad(base)
                 }

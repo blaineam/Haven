@@ -11,15 +11,22 @@ final class SharedStoreRelayTests: XCTestCase {
     private let wire = FakeWire.shared
     private let relayA = String(repeating: "e1", count: 32)
     private let relayB = String(repeating: "e2", count: 32)
+    /// Its own circle, with nobody else in it: a file is sealed to every member, so in the shared circle the classes
+    /// before this one fill, a small photo grows past what the nearly-full relay here still takes.
+    private var circle = ""
 
     override func setUp() async throws {
         _ = await Harness.feed()
         wire.install()
         SharedStore.clearAllHttpUrlBad()
         RelayHealth.shared.resetBackoffs()
+        let made = await FeedStore.shared.createCircleNow(name: "Relay tests")
+        circle = try XCTUnwrap(made)
+        // Earlier classes leave uploads queued; these tests count the queue.
+        MediaBackupQueue.shared.giveUpAuthored(before: .max) { _, _ in true }
         let r = RelayMailboxStore.shared
         for (hex, base) in [(relayA, FakeWire.relayBase), (relayB, FakeWire.relay2Base)] {
-            r.add(circleId: "default", nodeHex: hex)
+            r.add(circleId: self.circle, nodeHex: hex)
             r.setHttpInterface(hex, urls: [base], token: "tok-\(hex.prefix(2))")
             RelayEnrollment.confirm(hex)
         }
@@ -50,7 +57,7 @@ final class SharedStoreRelayTests: XCTestCase {
     /// Post a blob so BOTH relays hold it, then drop the plaintext and relay B's copy.
     private func strand(_ ref: String, _ data: Data) async {
         let store = FeedStore.shared
-        store.setActiveCircle("default")
+        store.setActiveCircle(self.circle)
         XCTAssertTrue(MediaStore.shared.store(ref, data))
         _ = await store.postNow("two relays \(ref.prefix(6))", media: [ref])
         await until("both relays hold the blob") { self.hold(ref, host: FakeWire.relayHost) && self.hold(ref, host: FakeWire.relay2Host) }
@@ -67,7 +74,7 @@ final class SharedStoreRelayTests: XCTestCase {
         XCTAssertFalse(MediaStore.shared.hasLocalFile(ref), "the plaintext is gone: nothing can be re-sealed")
         XCTAssertFalse(hold(ref, host: FakeWire.relay2Host))
 
-        let ok = await SharedStore.backup(ref: ref, circleId: "default", engine: try anyEngine())
+        let ok = await SharedStore.backup(ref: ref, circleId: self.circle, engine: try anyEngine())
         XCTAssertTrue(ok)
         XCTAssertEqual(wire.relayData("haven/media/\(ref)", host: FakeWire.relay2Host), wire.relayData("haven/media/\(ref)"),
                        "the very same sealed bytes were copied across")
@@ -76,7 +83,7 @@ final class SharedStoreRelayTests: XCTestCase {
 
         // Everyone holds it now: a second pass is a no-op that asks nobody.
         let before = wire.requests().count
-        let again = await SharedStore.backup(ref: ref, circleId: "default", engine: try anyEngine())
+        let again = await SharedStore.backup(ref: ref, circleId: self.circle, engine: try anyEngine())
         XCTAssertTrue(again)
         XCTAssertEqual(wire.requests().count, before, "a fully-confirmed blob costs no traffic")
     }
@@ -86,7 +93,7 @@ final class SharedStoreRelayTests: XCTestCase {
         await strand(ref, data)
         wire.removeRelay(prefix: "haven/media/\(ref)", host: FakeWire.relayHost)   // now NOBODY holds it
         MediaBackupLedger.forget(ref)
-        let ok = await SharedStore.backup(ref: ref, circleId: "default", engine: try anyEngine())
+        let ok = await SharedStore.backup(ref: ref, circleId: self.circle, engine: try anyEngine())
         XCTAssertFalse(ok, "no relay holds it and it can't be re-sealed")
         XCTAssertTrue(MediaBackupBackoff.shouldSkip(ref), "…so the sweep backs off instead of re-probing every pass")
         MediaBackupBackoff.recordLanded(ref)
@@ -97,7 +104,7 @@ final class SharedStoreRelayTests: XCTestCase {
         await strand(ref, data)
         // B is down: A already holds it, so the pass succeeds and B is marked bad for a while.
         wire.unreachable2 = true
-        let ok = await SharedStore.backup(ref: ref, circleId: "default", engine: try anyEngine())
+        let ok = await SharedStore.backup(ref: ref, circleId: self.circle, engine: try anyEngine())
         XCTAssertTrue(ok)
         XCTAssertTrue(SharedStore.httpUrlBad(FakeWire.relay2Base), "a dead relay is skipped for a while")
         XCTAssertFalse(SharedStore.httpUrlBad(FakeWire.relayBase))
@@ -107,7 +114,7 @@ final class SharedStoreRelayTests: XCTestCase {
         wire.unreachable2 = false
         SharedStore.clearAllHttpUrlBad()
         wire.refuse2 = true
-        let refused = await SharedStore.backup(ref: ref, circleId: "default", engine: try anyEngine())
+        let refused = await SharedStore.backup(ref: ref, circleId: self.circle, engine: try anyEngine())
         XCTAssertTrue(refused, "the blob is safe on A either way")
         XCTAssertFalse(SharedStore.httpUrlBad(FakeWire.relay2Base), "a refusal is not an outage")
         XCTAssertFalse(hold(ref, host: FakeWire.relay2Host))
@@ -117,7 +124,7 @@ final class SharedStoreRelayTests: XCTestCase {
         RelayHealth.shared.resetBackoffs()
         SharedStore.clearAllHttpUrlBad()
         MediaBackupLedger.forget(ref)
-        let healed = await SharedStore.backup(ref: ref, circleId: "default", engine: try anyEngine())
+        let healed = await SharedStore.backup(ref: ref, circleId: self.circle, engine: try anyEngine())
         XCTAssertTrue(healed)
         await until("relay B receives the mirror") { self.hold(ref, host: FakeWire.relay2Host) }
         MediaBackupBackoff.recordLanded(ref)
@@ -132,7 +139,7 @@ final class SharedStoreRelayTests: XCTestCase {
         XCTAssertFalse(wire.relayKeys(prefix: "haven/media/\(ref).p/").isEmpty, "the original upload was chunked")
         XCTAssertTrue(wire.relayKeys(prefix: "haven/media/\(ref)", host: FakeWire.relay2Host).isEmpty)
 
-        let ok = await SharedStore.backup(ref: ref, circleId: "default", engine: try anyEngine())
+        let ok = await SharedStore.backup(ref: ref, circleId: self.circle, engine: try anyEngine())
         XCTAssertTrue(ok)
         let windows = wire.relayKeys(prefix: "haven/media/\(ref).p/")
         XCTAssertEqual(wire.relayKeys(prefix: "haven/media/\(ref).p/", host: FakeWire.relay2Host), windows, "every window was copied")
@@ -157,7 +164,7 @@ final class SharedStoreRelayTests: XCTestCase {
     }
     private func holds(_ refs: [String], _ host: String = FakeWire.relayHost) -> Bool { refs.allSatisfy { hold($0, host: host) } }
     private func post(_ media: [String]) async throws -> String {
-        FeedStore.shared.setActiveCircle("default")
+        FeedStore.shared.setActiveCircle(self.circle)
         let id = await FeedStore.shared.postNow("several videos \(UUID().uuidString.prefix(6))", media: media)
         return try XCTUnwrap(id)
     }
@@ -171,9 +178,9 @@ final class SharedStoreRelayTests: XCTestCase {
         var seen: [Int] = [], disagreed: [String] = []
         let watch = BackgroundUploader.shared.$progress.sink { p in
             MainActor.assumeIsolated {
-                guard let pill = p.mediaUploaded("default"), pill.total == media.count else { return }
+                guard let pill = p.mediaUploaded(self.circle), pill.total == media.count else { return }
                 seen.append(pill.done)
-                let waiting = MediaBackupQueue.shared.freshPending(media, circleId: "default")
+                let waiting = MediaBackupQueue.shared.freshPending(media, circleId: self.circle)
                 let page = BackupDetailView.have(media, waiting: waiting) { MediaBackupLedger.destinations(for: $0).contains(self.relayA) }
                 let notice = HeldPostNotice.progress(media, waiting: waiting, uploading: nil, part: 0)
                 if page != pill.done || notice.done != pill.done || notice.total != pill.total {
@@ -183,9 +190,9 @@ final class SharedStoreRelayTests: XCTestCase {
         }
         defer { watch.cancel() }
         let id = try await post(media)
-        await until("one relay has all of it") { self.holds(media) && MediaBackupQueue.shared.freshPending(media, circleId: "default").isEmpty }
+        await until("one relay has all of it") { self.holds(media) && MediaBackupQueue.shared.freshPending(media, circleId: self.circle).isEmpty }
         await until("friends are told") { !HeldPostStore.shared.isHeld(id) }
-        XCTAssertNil(BackgroundUploader.shared.progress.mediaUploaded("default"), "nothing of it is waiting any more")
+        XCTAssertNil(BackgroundUploader.shared.progress.mediaUploaded(self.circle), "nothing of it is waiting any more")
         XCTAssertEqual(disagreed, [])
         XCTAssertGreaterThanOrEqual(seen.count, 2)
         XCTAssertEqual(seen, seen.sorted(), "the count only goes up")
@@ -199,7 +206,7 @@ final class SharedStoreRelayTests: XCTestCase {
         wire.unreachable2 = false
         SharedStore.clearAllHttpUrlBad(); RelayHealth.shared.resetBackoffs()
         for r in media {
-            _ = await SharedStore.backup(ref: r, circleId: "default", engine: try XCTUnwrap(FeedStore.shared.engineForUploads))
+            _ = await SharedStore.backup(ref: r, circleId: self.circle, engine: try XCTUnwrap(FeedStore.shared.engineForUploads))
         }
         XCTAssertTrue(holds(media, FakeWire.relay2Host))
     }
@@ -225,15 +232,15 @@ final class SharedStoreRelayTests: XCTestCase {
         defer { for r in media { MediaStore.shared.delete(r) } }
         wire.unreachable = true; wire.unreachable2 = true
         let id = try await post(media)
-        await until("the pill says it is trying again") { BackgroundUploader.shared.progress.retryingCircles.contains("default") }
-        XCTAssertEqual(MediaBackupQueue.shared.freshPending(media, circleId: "default").count, media.count)
+        await until("the pill says it is trying again") { BackgroundUploader.shared.progress.retryingCircles.contains(self.circle) }
+        XCTAssertEqual(MediaBackupQueue.shared.freshPending(media, circleId: self.circle).count, media.count)
         for r in media { XCTAssertFalse(MediaBackupBackoff.shouldSkip(r), "a relay that is away is not this file's fault") }
         XCTAssertTrue(HeldPostStore.shared.isHeld(id), "friends are not told about a video they can't play")
         wire.unreachable = false
         MediaBackupQueue.shared.tryAgainNow(engine: try XCTUnwrap(FeedStore.shared.engineForUploads))
         await until("all of it is there", timeout: 20) { self.holds(media) }
         await until("friends are told") { !HeldPostStore.shared.isHeld(id) }
-        XCTAssertFalse(BackgroundUploader.shared.progress.retryingCircles.contains("default"))
+        XCTAssertFalse(BackgroundUploader.shared.progress.retryingCircles.contains(self.circle))
     }
 
     /// Haven opens and the relay does not answer in the first seconds. That used to be the only try there was for
@@ -245,7 +252,7 @@ final class SharedStoreRelayTests: XCTestCase {
         RelayMailboxStore.shared.eraseNow(relayB); RelayMailboxStore.shared.dropErased(relayB)
         wire.unreachable = true
         let id = try await post(media)
-        await until("the first tries failed") { BackgroundUploader.shared.progress.retryingCircles.contains("default") }
+        await until("the first tries failed") { BackgroundUploader.shared.progress.retryingCircles.contains(self.circle) }
         try? await Task.sleep(nanoseconds: 9_000_000_000)   // two or three more fail as well
         for r in media { XCTAssertFalse(MediaBackupBackoff.isStalled(r)) }
         wire.unreachable = false
@@ -265,7 +272,7 @@ final class SharedStoreRelayTests: XCTestCase {
         let id = try await post(media)
         await until("all of it is there, with nobody touching anything", timeout: 40) { self.holds(media) }
         await until("friends are told") { !HeldPostStore.shared.isHeld(id) }
-        XCTAssertTrue(MediaBackupQueue.shared.freshPending(media, circleId: "default").isEmpty)
+        XCTAssertTrue(MediaBackupQueue.shared.freshPending(media, circleId: self.circle).isEmpty)
     }
 
     /// What was just posted never sits out a long wait, however often it failed.
@@ -285,7 +292,7 @@ final class SharedStoreRelayTests: XCTestCase {
         XCTAssertTrue(MediaStore.shared.store(ref, data))
         defer { MediaStore.shared.delete(ref); MediaBackupBackoff.recordLanded(ref) }
         wire.unreachable = true; wire.unreachable2 = true
-        let ok = await SharedStore.backup(ref: ref, circleId: "default", engine: try XCTUnwrap(FeedStore.shared.engineForUploads))
+        let ok = await SharedStore.backup(ref: ref, circleId: self.circle, engine: try XCTUnwrap(FeedStore.shared.engineForUploads))
         XCTAssertFalse(ok)
         let due = try XCTUnwrap(MediaBackupBackoff.earliestDue([ref]))
         XCTAssertLessThanOrEqual(due, UInt64(Date().timeIntervalSince1970 * 1000) + 5_000)
@@ -302,10 +309,10 @@ final class SharedStoreRelayTests: XCTestCase {
         wire.full = true
         let id = try await post(media)
         await until("the photos are there") { self.holds(photos) }
-        await until("the author is told why") { BackgroundUploader.shared.progress.troubles["default"] == .relayFull }
-        XCTAssertEqual(MediaBackupQueue.shared.trouble(media, circleId: "default"), .relayFull)
+        await until("the author is told why") { BackgroundUploader.shared.progress.troubles[self.circle] == .relayFull }
+        XCTAssertEqual(MediaBackupQueue.shared.trouble(media, circleId: self.circle), .relayFull)
         XCTAssertFalse(SharedStore.httpUrlBad(FakeWire.relayBase), "a full disk is not an outage")
-        XCTAssertFalse(BackgroundUploader.shared.progress.retryingCircles.contains("default"))
+        XCTAssertFalse(BackgroundUploader.shared.progress.retryingCircles.contains(self.circle))
         XCTAssertTrue(HeldPostStore.shared.isHeld(id))
         XCTAssertTrue(MediaBackupQueue.shared.onlyHereStems.isSuperset(of: videos), "no storage limit may delete these")
         XCTAssertTrue(MediaBackupQueue.shared.onlyHereStems.isDisjoint(with: photos), "…while the photos are safe elsewhere")
@@ -313,7 +320,7 @@ final class SharedStoreRelayTests: XCTestCase {
         MediaBackupQueue.shared.tryAgainNow(engine: try XCTUnwrap(FeedStore.shared.engineForUploads))
         await until("all of it is there") { self.holds(media) }
         await until("friends are told") { !HeldPostStore.shared.isHeld(id) }
-        XCTAssertNil(BackgroundUploader.shared.progress.troubles["default"])
+        XCTAssertNil(BackgroundUploader.shared.progress.troubles[self.circle])
         for r in media { XCTAssertNil(MediaBackupBackoff.trouble(r)) }
     }
 
@@ -334,7 +341,7 @@ final class SharedStoreRelayTests: XCTestCase {
         }
         await until("the post goes without it", timeout: 90) { !HeldPostStore.shared.isHeld(id) }
         XCTAssertTrue(MediaBackupBackoff.isLost(videos[1]))
-        XCTAssertNil(BackgroundUploader.shared.progress.mediaUploaded("default"), "nothing left to wait for")
+        XCTAssertNil(BackgroundUploader.shared.progress.mediaUploaded(self.circle), "nothing left to wait for")
         MediaBackupBackoff.recordLanded(videos[1])
     }
 
@@ -344,7 +351,7 @@ final class SharedStoreRelayTests: XCTestCase {
         await strand(ref, data)
         let r = RelayMailboxStore.shared
         r.eraseNow(relayB); r.dropErased(relayB)
-        let ok = await SharedStore.backup(ref: ref, circleId: "default", engine: try XCTUnwrap(FeedStore.shared.engineForUploads))
+        let ok = await SharedStore.backup(ref: ref, circleId: self.circle, engine: try XCTUnwrap(FeedStore.shared.engineForUploads))
         XCTAssertTrue(ok)
         XCTAssertTrue(MediaBackupLedger.has(relayA, ref))
         XCTAssertNil(MediaBackupBackoff.trouble(ref))
@@ -356,7 +363,7 @@ final class SharedStoreRelayTests: XCTestCase {
         await strand(ref, data)
         wire.unreachable = true
         MediaBackupLedger.forget(ref)
-        let ok = await SharedStore.backup(ref: ref, circleId: "default", engine: try XCTUnwrap(FeedStore.shared.engineForUploads))
+        let ok = await SharedStore.backup(ref: ref, circleId: self.circle, engine: try XCTUnwrap(FeedStore.shared.engineForUploads))
         XCTAssertFalse(ok)
         XCTAssertNil(MediaBackupBackoff.trouble(ref))
         MediaBackupBackoff.recordLanded(ref)
@@ -369,7 +376,7 @@ final class SharedStoreRelayTests: XCTestCase {
         await strand(ref, big)
         defer { MediaStore.shared.delete(ref) }
         XCTAssertFalse(MediaStore.shared.hasLocalFile(ref))
-        FeedStore.shared.requestMedia(ref, circleId: "default")
+        FeedStore.shared.requestMedia(ref, circleId: self.circle)
         await until("the chunked blob is restored", timeout: 180) { MediaStore.shared.hasLocalFile(ref) }
         XCTAssertEqual(MediaStore.shared.rawBytes(ref), big, "…every window, in order")
         let windowGets = wire.requests(method: "GET", host: FakeWire.relayHost).filter { $0.path.contains(".p/") }.count

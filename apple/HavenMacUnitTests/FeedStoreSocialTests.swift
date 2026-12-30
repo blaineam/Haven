@@ -54,7 +54,8 @@ final class FeedStoreSocialTests: XCTestCase {
         let store = await Harness.feed()
         let contacts = ContactsStore.shared
         let photo = jpeg("first").data.base64EncodedString()
-        let peers = [Peer(byte: 0x77, name: "Ann"), Peer(byte: 0x78, name: "Bea"), Peer(byte: 0x79, name: "Cal")]
+        // Not 0x70 and up: the call tests befriend those, as many as their random account id needs.
+        let peers = [Peer(byte: 0x45, name: "Ann"), Peer(byte: 0x46, name: "Bea"), Peer(byte: 0x47, name: "Cal")]
         for (i, p) in peers.enumerated() {
             contacts.add(name: p.name, idHex: p.hex)
             // Only the first one's profile has a picture so far.

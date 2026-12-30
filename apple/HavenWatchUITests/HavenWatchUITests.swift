@@ -68,7 +68,8 @@ final class HavenWatchUITests: XCTestCase {
         let media = message(app, containing: "Made it to the top")
         XCTAssertTrue(media.waitForExistence(timeout: 10), "the thread opens on its newest message")
         XCTAssertTrue(media.label.hasPrefix("Ari"), "a message from someone else names them, got \(media.label)")
-        XCTAssertTrue(media.images.count > 0 || app.images.count > 0, "a photo post shows its thumbnails")
+        XCTAssertTrue(app.images.firstMatch.waitForExistence(timeout: 10),
+                      "a photo post shows its thumbnails\n\(app.debugDescription)")
 
         media.press(forDuration: 1.0)
         let reply = app.buttons["Reply"].firstMatch

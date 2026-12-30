@@ -35,10 +35,10 @@ jobs:
       - name: Compare
         shell: bash
         run: |
-          cd /tmp
+          set +e; mkdir -p /tmp/pics; cd /tmp
           for f in hlg60.mov hlg4k.mov portrait.mov sdr30.mp4; do
             echo "=== $f"; b=${f%.*}
-            /tmp/o/old $f old_$b.mp4; /tmp/n/new $f new_$b.mp4
+            /tmp/o/old $f old_$b.mp4; /tmp/n/new $f new_$b.mp4; /tmp/n/new $f again_$b.mp4; /tmp/o/old $f again_old_$b.mp4
             for v in old new; do
               ffprobe -v error -select_streams v -show_entries stream=width,height,avg_frame_rate,nb_frames,duration,bit_rate,color_transfer,color_primaries,color_space:stream_side_data=rotation -of compact ${v}_$b.mp4
               ffprobe -v error -show_entries format=duration,bit_rate,size -of compact ${v}_$b.mp4
@@ -50,6 +50,6 @@ jobs:
             ffmpeg -hide_banner -i old_$b.png -vf signalstats,metadata=print:key=lavfi.signalstats.YAVG -f null - 2>&1 | grep YAVG
             ffmpeg -hide_banner -i last_new_$b.png -vf signalstats,metadata=print:key=lavfi.signalstats.YAVG -f null - 2>&1 | grep YAVG
           done
-          mkdir pics; for b in hlg60 hlg4k portrait sdr30; do for v in old new; do sips -Z 480 ${v}_$b.png --out pics/${v}_$b.png >/dev/null; done; done
+          for b in hlg60 hlg4k portrait sdr30; do for v in old new; do sips -Z 960 ${v}_$b.png --out pics/${v}_$b.png >/dev/null; done; done; exit 0
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with: { name: pics, path: /tmp/pics }

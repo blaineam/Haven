@@ -5,8 +5,10 @@ import XCTest
 /// every client has a test that fails when its constants drift from it.
 final class PlusTierTests: XCTestCase {
     private func spec() throws -> [String: Any] {
-        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent("docs/paid-tier.json")
+        // From the test bundle (the QA VM has no checkout), else from the repo next to this file.
+        let url = Bundle(for: Self.self).url(forResource: "paid-tier", withExtension: "json")
+            ?? URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+                .deletingLastPathComponent().appendingPathComponent("docs/paid-tier.json")
         return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
     }
 

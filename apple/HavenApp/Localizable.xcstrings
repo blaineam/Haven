@@ -36534,6 +36534,58 @@
         }
       }
     },
+    "Tap someone to open their profile. Swipe left to remove or block them." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tippe auf eine Person, um ihr Profil zu öffnen. Wische nach links, um sie zu entfernen oder zu blockieren."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toca a alguien para abrir su perfil. Desliza a la izquierda para quitar o bloquear a esa persona."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Touchez une personne pour ouvrir son profil. Balayez vers la gauche pour la retirer ou la bloquer."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tocca una persona per aprire il suo profilo. Scorri a sinistra per rimuoverla o bloccarla."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メンバーをタップするとプロフィールが開きます。左にスワイプすると、外すかブロックできます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사람을 탭하면 프로필이 열려요. 왼쪽으로 밀면 제거하거나 차단할 수 있어요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toque em alguém para abrir o perfil. Deslize para a esquerda para remover ou bloquear a pessoa."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "轻点某人可打开其个人资料。向左轻扫可移除或屏蔽对方。"
+          }
+        }
+      }
+    },
     "Tap to reveal" : {
       "localizations" : {
         "de" : {
@@ -53515,6 +53567,58 @@
         }
       }
     },
+    "Click someone to open their profile. Right-click to set a nickname, remove them, or block them." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Klicke auf eine Person, um ihr Profil zu öffnen. Mit einem Rechtsklick kannst du einen Spitznamen festlegen, sie entfernen oder blockieren."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Haz clic en alguien para abrir su perfil. Haz clic derecho para ponerle un apodo, quitar o bloquear a esa persona."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cliquez sur une personne pour ouvrir son profil. Faites un clic droit pour définir un surnom, la retirer ou la bloquer."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fai clic su una persona per aprire il suo profilo. Fai clic con il tasto destro per impostare un soprannome, rimuoverla o bloccarla."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メンバーをクリックするとプロフィールが開きます。右クリックすると、ニックネームの設定、サークルから外す、ブロックができます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사람을 클릭하면 프로필이 열려요. 오른쪽 클릭하면 별명을 설정하거나 제거하거나 차단할 수 있어요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clique em alguém para abrir o perfil. Clique com o botão direito para definir um apelido, remover ou bloquear a pessoa."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "点按某人可打开其个人资料。右键点按可设置昵称、移除或屏蔽对方。"
+          }
+        }
+      }
+    },
     "Higher quality photos: on" : {
       "localizations" : {
         "de" : {
@@ -54399,6 +54503,58 @@
         }
       }
     },
+    "Opens their profile" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Öffnet das Profil"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abre su perfil"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ouvre son profil"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apre il profilo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プロフィールを開きます"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "프로필을 엽니다"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abre o perfil"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开对方的个人资料"
+          }
+        }
+      }
+    },
     "Unlock for good" : {
       "localizations" : {
         "de" : {
@@ -54759,6 +54915,58 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "有一个文件无法上传。Haven 会继续尝试。"
+          }
+        }
+      }
+    },
+    "“Online” means Haven heard from them directly in the last two minutes. Someone new stays “Offline” until you're connected: just one of you needs to scan the other's invite, and the other gets a request to approve." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„Online“ heißt, dass Haven in den letzten zwei Minuten direkt von der Person gehört hat. Neue Personen bleiben „Offline“, bis ihr verbunden seid: Nur eine Person muss die Einladung der anderen scannen, die andere bekommt eine Anfrage zum Bestätigen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«En línea» significa que Haven supo de esa persona directamente en los últimos dos minutos. Alguien nuevo sigue «Sin conexión» hasta que se conecten: basta con que uno escanee la invitación del otro, y el otro recibe una solicitud para aprobar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "« En ligne » signifie que Haven a eu un contact direct avec cette personne au cours des deux dernières minutes. Une nouvelle personne reste « Hors ligne » tant que vous n'êtes pas connectés : il suffit que l'un de vous scanne l'invitation de l'autre, qui reçoit alors une demande à approuver."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“Online” significa che Haven ha avuto un contatto diretto con la persona negli ultimi due minuti. Chi è nuovo resta “Offline” finché non siete connessi: basta che uno di voi scansioni l'invito dell'altro, che riceve una richiesta da approvare."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「オンライン」は、直近2分以内にHavenがその人から直接通信を受け取ったことを示します。新しく追加した人は、つながるまで「オフライン」のままです。どちらか一人が相手の招待をスキャンすれば、もう一人に承認リクエストが届きます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘온라인’은 최근 2분 안에 Haven이 그 사람에게서 직접 신호를 받았다는 뜻이에요. 새로 추가한 사람은 연결될 때까지 ‘오프라인’으로 표시돼요. 둘 중 한 명만 상대방의 초대를 스캔하면 되고, 상대방은 승인 요청을 받아요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“Online” significa que o Haven teve contato direto com a pessoa nos últimos dois minutos. Quem é novo continua “Offline” até vocês se conectarem: basta um de vocês escanear o convite do outro, e o outro recebe uma solicitação para aprovar."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“在线”表示 Haven 在过去两分钟内直接收到过对方的消息。新添加的人在你们连接之前会一直显示“离线”：只需其中一人扫描另一人的邀请，另一人就会收到待批准的请求。"
           }
         }
       }

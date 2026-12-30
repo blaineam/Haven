@@ -20,8 +20,9 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   device; nothing about it reaches a relay or another person.
 
 ### Changed
+- **Tapping someone in your circle opens their profile** (iPhone, iPad, Mac), with their posts and Message on it. The row was not tappable before.
 - **Your circle says Online or Offline beside each person** (iPhone, iPad, Mac), the words a conversation already uses, in place of "Connected"
-  and "Waiting to connect".
+  and "Waiting to connect". The note under the list now explains those words, in every language.
 
 ### Fixed
 - **A post with several videos uploads without standing still** (iPhone, iPad, Mac). A post could sit at "Uploading" for an hour on the relay's own

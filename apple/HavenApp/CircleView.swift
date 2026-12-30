@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// Manage who's in your circle: see each person's real (signed) name + whether the
-/// secure handshake has completed, remove people, or invite someone new. "Waiting"
-/// means you don't yet hold their keys — usually because you haven't both added each
+/// Manage who's in your circle: see each person's real (signed) name + whether they are online,
+/// open their profile, remove people, or invite someone new. "Offline" is also what someone reads
+/// as before the secure handshake has completed — usually because you haven't both added each
 /// other, you're on different app versions, or one of you started a new identity.
 struct CircleView: View {
     let account: Account
@@ -12,6 +12,7 @@ struct CircleView: View {
     @State private var showSettings = false   // macOS only — the gear is a NavigationLink on iOS
     @State private var nicknameTarget: Contact?
     @State private var nicknameDraft = ""
+    @State private var profileTarget: Contact?   // tapped a person → their profile
     @Environment(\.dismiss) private var dismiss
 
     private var isDefault: Bool { store.activeCircleId == "default" }
@@ -39,6 +40,18 @@ struct CircleView: View {
             // A locked circle's members, invites, calls and settings stay behind its lock.
             if CircleLockPolicy.managementVisible(isLocked: gate.isLocked(store.activeCircleId)) {
                 platformBody
+                    // Attached in here, not beside the invite sheet: locking the circle takes an open
+                    // profile, with the circle's posts on it, away too.
+                    .sheet(item: $profileTarget) { c in
+                        NavigationStack { UserProfileView(authorHex: c.idHex, name: c.displayName) }.macSheetClose()
+                    }
+                    // "Message" on that profile switches to the Messages tab — close this screen too,
+                    // or the conversation opens hidden underneath it (same as the story viewer).
+                    .onReceive(DeepLinkRouter.shared.$requestedTab) { tab in
+                        guard tab == "messages", profileTarget != nil else { return }
+                        profileTarget = nil
+                        dismiss()
+                    }
             } else {
                 CircleLockView(circleName: store.activeCircleName, circleId: store.activeCircleId)
             }
@@ -107,7 +120,7 @@ struct CircleView: View {
                         if isDefault { members.forEach(contacts.remove) }            // My Circle also drops the contact
                     }
                     // The explanatory note as a ROW, not the Section's footer slot — macOS truncates
-                    // List footers to one line regardless of fixedSize, which cut off the "Waiting" text.
+                    // List footers to one line regardless of fixedSize, which cut off the end of it.
                     Text(membersNote)
                         .font(.footnote).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -210,8 +223,6 @@ struct CircleView: View {
                 }
                 ForEach(membersInCircle) { c in
                     row(c)
-                        .padding(.horizontal, 14).padding(.vertical, 8)
-                        .havenGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                         .contextMenu { rowMenu(c) }
                 }
                 Text(membersNote)
@@ -309,18 +320,23 @@ struct CircleView: View {
     private var nonContactNote: String {
         "People sharing this circle who aren't in your My Circle yet. Add anyone to connect with them directly."
     }
-    /// The row-actions hint names the gesture each platform actually has: swipes on iOS, right-click
-    /// on macOS (the mac column is a plain VStack, so there are no swipes to promise).
+    /// What the two statuses mean, then the gestures each platform actually has: swipes on iOS,
+    /// right-click on macOS (the mac column is a plain VStack, so there are no swipes to promise).
     private var membersNote: String {
+        guard isDefault else {
+            #if os(macOS)
+            return "Right-click to remove someone from just this circle (they stay in your other circles), or to block them everywhere."
+            #else
+            return "Swipe to remove someone from just this circle (they stay in your other circles). Swipe left to block them everywhere."
+            #endif
+        }
+        let status = String(localized: "“Online” means Haven heard from them directly in the last two minutes. Someone new stays “Offline” until you're connected: just one of you needs to scan the other's invite, and the other gets a request to approve.")
         #if os(macOS)
-        return isDefault
-            ? "“Waiting” means the secure handshake hasn't completed yet. Now just one of you needs to scan the other's invite — the other gets a request to approve. Right-click anyone to set a nickname, remove them, or block them."
-            : "Right-click to remove someone from just this circle (they stay in your other circles), or to block them everywhere."
+        let actions = String(localized: "Click someone to open their profile. Right-click to set a nickname, remove them, or block them.")
         #else
-        return isDefault
-            ? "“Waiting” means the secure handshake hasn't completed yet. Now just one of you needs to scan the other's invite — the other gets a request to approve. Swipe to remove, or swipe left to block."
-            : "Swipe to remove someone from just this circle (they stay in your other circles). Swipe left to block them everywhere."
+        let actions = String(localized: "Tap someone to open their profile. Swipe left to remove or block them.")
         #endif
+        return status + "\n\n" + actions
     }
 
     /// Per-person actions — the context menu on both platforms (and the only row actions macOS has).
@@ -368,22 +384,37 @@ struct CircleView: View {
         if isDefault { contacts.remove(c) }     // My Circle also drops them from contacts
     }
 
+    /// One person. The whole row is a button (so it is also reachable from the keyboard and announced
+    /// as one element) that opens their profile; the menu and the swipes sit on top of it unchanged.
     private func row(_ c: Contact) -> some View {
         let connected = store.isConnected(c.idHex)
-        return HStack(spacing: 12) {
-            PeerAvatar(nodeHex: c.idHex, name: c.displayName, size: 38)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(c.displayName).font(.subheadline.weight(.medium))
-                    .accessibilityIdentifier("circleMemberName")
-                HStack(spacing: 5) {
-                    Circle().fill(connected ? Color.green : Color.secondary).frame(width: 7, height: 7)
-                    Text(connected ? "Online" : "Offline")
-                        .font(.caption2).foregroundStyle(connected ? .green : .secondary)
+        let status: LocalizedStringKey = connected ? "Online" : "Offline"
+        return Button { profileTarget = c } label: {
+            HStack(spacing: 12) {
+                PeerAvatar(nodeHex: c.idHex, name: c.displayName, size: 38)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(c.displayName).font(.subheadline.weight(.medium))
+                    HStack(spacing: 5) {
+                        Circle().fill(connected ? Color.green : Color.secondary).frame(width: 7, height: 7)
+                        Text(status)
+                            .font(.caption2).foregroundStyle(connected ? .green : .secondary)
+                    }
                 }
+                Spacer()
+                Text(String(c.idHex.prefix(6))).font(.caption2.monospaced()).foregroundStyle(.tertiary)
             }
-            Spacer()
-            Text(String(c.idHex.prefix(6))).font(.caption2.monospaced()).foregroundStyle(.tertiary)
+            .padding(.vertical, 2)
+            #if os(macOS)
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .havenGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            #endif
+            .contentShape(Rectangle())   // .plain adds no hit shape — the gap before the id must work too
         }
-        .padding(.vertical, 2)
+        .buttonStyle(.plain)
+        .disabled(c.idHex == store.myNodeHex)   // your own page is the You tab
+        .accessibilityLabel(c.displayName)
+        .accessibilityValue(Text(status))
+        .accessibilityHint("Opens their profile")
+        .accessibilityIdentifier("circleMemberName")
     }
 }

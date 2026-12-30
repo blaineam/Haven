@@ -175,4 +175,17 @@ final class HavenMacUITests: XCTestCase {
             XCTAssertTrue(row.waitForExistence(timeout: 15), "the circle sheet should list \(name)")
         }
     }
+
+    /// Clicking someone in the circle opens their profile over the sheet, with their posts on it.
+    func testClickingAMemberOpensTheirProfile() {
+        let app = launch()
+        waitForFeed(app)
+        element(app, "circleMembers").click()
+        let nina = app.descendants(matching: .any).matching(identifier: "circleMemberName")
+            .matching(NSPredicate(format: "label CONTAINS[c] %@ OR value CONTAINS[c] %@", "Nina", "Nina")).firstMatch
+        XCTAssertTrue(nina.waitForExistence(timeout: 15), "the circle sheet should list Nina")
+        nina.click()
+        XCTAssertTrue(element(app, "profileMessage").waitForExistence(timeout: 15), "her profile should open")
+        XCTAssertFalse(text(app, containing: "No posts yet").exists, "her posts are on it")
+    }
 }

@@ -2713,11 +2713,13 @@ struct UserProfileView: View {
         DeepLinkRouter.shared.requestedTab = "messages"
     }
 
+    /// `authorHex` is an item's short author id (from a post or a story) or a person's full id (from the
+    /// circle's member list or a profile link). Items only carry the short one.
     private var posts: [FeedItemFfi] {
-        store.items.filter { $0.authorShort == authorHex && !$0.story && !$0.unsent }
+        store.items.filter { NodePrefix.matches(authorHex, $0.authorShort) && !$0.story && !$0.unsent }
     }
     private var userStories: [FeedItemFfi] {
-        store.items.filter { $0.authorShort == authorHex && $0.story && !$0.unsent && !$0.media.isEmpty }
+        store.items.filter { NodePrefix.matches(authorHex, $0.authorShort) && $0.story && !$0.unsent && !$0.media.isEmpty }
             .sorted { $0.createdAt < $1.createdAt }
     }
 

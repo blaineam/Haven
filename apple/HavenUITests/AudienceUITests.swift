@@ -161,7 +161,7 @@ final class AudienceUITests: XCTestCase {
         XCTAssertTrue(members.waitForExistence(timeout: 20))
         members.tap()
 
-        let maya = app.staticTexts.matching(identifier: "circleMemberName")
+        let maya = app.buttons.matching(identifier: "circleMemberName")
             .matching(NSPredicate(format: "label CONTAINS[c] %@", "Maya")).firstMatch
         XCTAssertTrue(maya.waitForExistence(timeout: 15), "the circle sheet should list Maya")
         maya.press(forDuration: 1.2)

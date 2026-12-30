@@ -11,11 +11,13 @@ final class CircleAndStoryUITests: HavenUITestCase {
 
         element(app, "circleMembers").tap()
         for name in ["Maya", "Theo", "Nina", "Sam"] {
-            let row = app.staticTexts.matching(identifier: "circleMemberName")
+            let row = app.buttons.matching(identifier: "circleMemberName")
                 .matching(NSPredicate(format: "label CONTAINS[c] %@", name)).firstMatch
             XCTAssertTrue(row.waitForExistence(timeout: 15), "the circle sheet should list \(name)")
         }
-        XCTAssertTrue(app.staticTexts["Online"].firstMatch.exists, "people just heard from read Online")
+        let maya = app.buttons.matching(identifier: "circleMemberName")
+            .matching(NSPredicate(format: "label CONTAINS[c] %@", "Maya")).firstMatch
+        XCTAssertEqual(maya.value as? String, "Online", "someone just heard from reads Online")
         XCTAssertTrue(app.buttons["Start group call"].firstMatch.isEnabled, "a circle with people can start a call")
 
         let settings = app.buttons["Circle settings"].firstMatch
@@ -36,6 +38,34 @@ final class CircleAndStoryUITests: HavenUITestCase {
         let send = app.buttons["composeSend"]
         XCTAssertTrue(wait(send, until: "label == %@", "Post to everyone in Pottery pals", timeout: 20),
                       "the composer should name the renamed circle, got \(send.label)")
+    }
+
+    /// Tapping someone in the circle opens their profile with their posts on it, closing it returns
+    /// to the list, and Message on it closes both and shows the thread.
+    func testTappingAMemberOpensTheirProfile() {
+        let app = launch()
+        waitForFeed(app)
+        element(app, "circleMembers").tap()
+
+        let nina = app.buttons.matching(identifier: "circleMemberName")
+            .matching(NSPredicate(format: "label CONTAINS[c] %@", "Nina")).firstMatch
+        XCTAssertTrue(nina.waitForExistence(timeout: 15), "the circle sheet should list Nina")
+        nina.tap()
+
+        XCTAssertTrue(app.navigationBars["Nina Brooks"].waitForExistence(timeout: 15), "her profile opens under her name")
+        let message = element(app, "profileMessage")
+        XCTAssertTrue(message.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["No posts yet"].exists, "her posts are on it, though the list knows her by her full id")
+
+        app.navigationBars["Nina Brooks"].swipeDown(velocity: .fast)
+        XCTAssertTrue(message.waitForNonExistence(timeout: 10), "closing the profile")
+        XCTAssertTrue(nina.waitForExistence(timeout: 5), "returns to the circle")
+
+        nina.tap()
+        XCTAssertTrue(message.waitForExistence(timeout: 15))
+        message.tap()
+        XCTAssertTrue(app.textFields["dmComposeField"].waitForExistence(timeout: 20), "Message opens the thread")
+        XCTAssertTrue(nina.waitForNonExistence(timeout: 10), "the circle sheet is closed, not left over the thread")
     }
 
     /// Tapping a story ring opens that person's story full-screen with their name, a reply field

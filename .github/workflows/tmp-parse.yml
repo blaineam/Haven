@@ -13,7 +13,7 @@ jobs:
           swift --version
           cd apple
           for f in HavenApp/{FeedStore,SharedStore,Media,MediaReoptimize,FullSizeQuestion,HeldPosts,PostCardMedia,FeedView,VideoShrink,HeavyWorkMonitor,ReachPolicy,MailboxIngest}.swift Shared/HavenHTTP.swift HavenMacUnitTests/{FakeWire,FakeWireTests,FriendOpensHavenTests,MediaVideoTests,SharedStoreRelayTests}.swift HavenLogicTests/{VideoShrinkTests,MediaVariantsTests}.swift; do swiftc -frontend -parse "$f" 2>&1 | grep error: && echo "BAD $f" || true; done
-          mkdir -p /tmp/p/Sources/HavenLogicTests /tmp/p/Tests/T && cp HavenApp/{VideoShrink,HeavyWorkPolicy,VideoEncoderTargets,MediaFetchSafety,MailboxIngest,ReachPolicy,MediaVariants}.swift /tmp/p/Sources/HavenLogicTests/ && cp HavenLogicTests/{VideoShrinkTests,MediaVariantsTests}.swift /tmp/p/Tests/T/
+          mkdir -p /tmp/p/Sources/HavenLogicTests /tmp/p/Tests/T && cp HavenApp/{VideoShrink,HeavyWorkPolicy,VideoEncoderTargets,MediaFetchSafety,MailboxIngest,MediaVariants}.swift /tmp/p/Sources/HavenLogicTests/ && cp HavenLogicTests/{VideoShrinkTests,MediaVariantsTests}.swift /tmp/p/Tests/T/
           cat > /tmp/p/Package.swift <<'P'
           // swift-tools-version:5.9
           import PackageDescription

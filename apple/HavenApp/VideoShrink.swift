@@ -35,7 +35,7 @@ enum VideoShrink {
     static func fineAsItIs(bytes: Int, seconds: Double) -> Bool {
         if bytes <= 8 * 1_048_576 { return true }
         guard seconds.isFinite, seconds > 0 else { return false }
-        return Double(bytes) * 8 / seconds <= Double(VideoEncoderTargets.overallCeiling) * 1.3
+        return Double(bytes) * 8 / seconds <= Double(VideoEncoderTargets.ceiling(seconds: seconds)) * 1.3
     }
 
     // MARK: videos that already went out at full size

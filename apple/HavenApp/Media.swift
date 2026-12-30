@@ -1120,7 +1120,7 @@ final class MediaStore: ObservableObject {
         // the encoder entirely and ship the camera file as the only ref — recipients on data saver
         // then had no small copy, and "show original" had nothing to distinguish. Now the small copy
         // is the playable ref; the camera file rides as an optional companion.
-        // Bitrate-controlled H.264 first — the only path that actually targets a SIZE. The preset
+        // Our own H.264 first — the only path that keeps to a SIZE. The preset
         // exports below cap dimensions and choose their own (much higher) bitrate, so they stay as
         // fallbacks for anything AVAssetWriter can't handle rather than the normal route.
         //
@@ -1240,7 +1240,7 @@ final class MediaStore: ObservableObject {
         }
         if let done {
             keep(done)
-            HavenLog.sync("video add: encoded 1080p SDR H.264 @ \(VideoEncoder.videoBitrate / 1000) kbps")
+            HavenLog.sync("video add: encoded, SDR H.264")
             return true
         }
         HavenLog.sync("video add: bitrate encode FAILED — falling back to the preset export")

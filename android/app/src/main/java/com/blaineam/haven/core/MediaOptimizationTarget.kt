@@ -40,22 +40,19 @@ import java.io.File
  *   files that cannot exist would be inventing work.
  * - **The video bitrate ceiling still budgets [MediaTargets.VIDEO_AUDIO_BITRATE]** even though the
  *   Android transcode COPIES the source audio track through rather than re-encoding it (see the
- *   divergence note in [MediaTargets]). Passthrough camera AAC is ordinarily 128–256 kbps, which sits
- *   inside the 0.75 Mbps of headroom the 1.30 factor leaves above the 2.4 Mbps video
- *   target. Keeping the arithmetic identical to Apple's matters more than shaving it.
+ *   divergence note in [MediaTargets]). Passthrough camera AAC is ordinarily 128–256 kbps, well
+ *   inside the 25% of headroom. Keeping the arithmetic identical to Apple's matters more than
+ *   shaving it.
  */
 object MediaOptimizationTarget {
 
     // ---- Tolerances ---------------------------------------------------------------------------
 
     /**
-     * Overall bits/second above which a video is worth rewriting. 30% of headroom over the nominal
-     * video+audio target, for the reason in the class doc: our own output must land UNDER this or
-     * the scan never converges. Measured on Apple at the earlier 4.5 Mbps target: 4.5–5.0 Mbps out
-     * against a 6.0 Mbps trigger; the same 30% is kept at 2.4 Mbps (a 3.3 Mbps trigger).
+     * Overall bits/second above which a video of this length is worth rewriting: 25% over what the encoder may produce
+     * ([MediaTargets.videoCeiling]), so our own output never reads as too large and the scan ends.
      */
-    val videoBitrateCeiling: Int =
-        ((MediaTargets.VIDEO_BITRATE + MediaTargets.VIDEO_AUDIO_BITRATE) * 1.30).toInt()
+    fun videoBitrateCeiling(seconds: Double): Int = (MediaTargets.videoCeiling(seconds) * 1.25).toInt()
 
     /** JPEG q62 at 1600px measures well under this. A denser still came in at a higher quality. */
     const val IMAGE_BYTES_PER_PIXEL_CEILING: Double = 0.40
@@ -126,8 +123,8 @@ object MediaOptimizationTarget {
             !trackMime.equals("video/avc", ignoreCase = true) -> "$trackMime, not H.264"
             maxDim > MediaTargets.VIDEO_LONG_EDGE * DIMENSION_SLACK ->
                 "${maxDim}px, target ${MediaTargets.VIDEO_LONG_EDGE}px"
-            bitrate > videoBitrateCeiling ->
-                "${bitrate / 1000} kbps, target ≤ ${videoBitrateCeiling / 1000} kbps"
+            bitrate > videoBitrateCeiling(seconds) ->
+                "${bitrate / 1000} kbps, target ≤ ${videoBitrateCeiling(seconds) / 1000} kbps"
             else -> null
         }
         return Shape(bytes, maxDim, trackMime, bitrate, seconds, reason)
@@ -166,7 +163,7 @@ object MediaOptimizationTarget {
 
     /**
      * Whether a fresh encode is worth adopting. Applied to the REAL output size against the REAL
-     * source size, never to a declared rate: [MediaTargets.VIDEO_BITRATE] is a target, not a ceiling
+     * source size, never to a declared rate: [MediaTargets.videoBitrate] is a target, not a ceiling
      * on the source, so an already-lean clip is re-encoded UP and grows. Android hit exactly this on
      * a 720p fixture (0.48 MB in, 0.59 MB out) — caught by measurement, not by review.
      */

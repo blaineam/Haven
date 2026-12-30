@@ -112,15 +112,50 @@ final class PreparationProgressTests: XCTestCase {
         }
     }
 
-    func testTheAimDropsByTheMissAndABusyClipGetsASmallerPicture() {
-        let a = VideoEncoderTargets.Aim(bitrate: 2_400_000, maxDimension: 1920)
-        let near = a.lowered(got: 3_000_000)
-        XCTAssertEqual(near.bitrate, 1_728_000); XCTAssertEqual(near.maxDimension, 1920)
-        let far = a.lowered(got: 9_900_000)
-        XCTAssertEqual(far.maxDimension, 1280, "four times over: a smaller picture at once, not after two more encodes")
-        XCTAssertGreaterThanOrEqual(far.bitrate, 300_000)
-        XCTAssertEqual(near.lowered(got: 2_700_000).lowered(got: 2_700_000).maxDimension, 1280)
-        XCTAssertEqual(a.lowered(got: 0), a)
-        XCTAssertLessThan(VideoEncoderTargets.sampleCeiling, VideoEncoderTargets.overallCeiling)
+    func testAShortClipMayUseMoreBitsAndALongOneStaysSmall() {
+        typealias T = VideoEncoderTargets
+        XCTAssertEqual(T.ceiling(seconds: 5), T.shortRate)
+        XCTAssertEqual(T.ceiling(seconds: 900), T.longRate)
+        XCTAssertLessThan(Double(T.ceiling(seconds: 900)) * 900 / 8, 300_000_000, "15 minutes stay under the owner's 300 MB")
+        var last = 0.0
+        for s in 1...900 {
+            let size = Double(T.ceiling(seconds: Double(s))) * Double(s) / 8
+            XCTAssertGreaterThanOrEqual(size, last - 200, "a longer clip never gets less (\(s) s)"); last = size
+        }
+        for s in [0, -1, Double.nan, .infinity] { XCTAssertEqual(T.ceiling(seconds: s), T.longRate) }
+    }
+
+    func testALeanClipIsNotBlownUp() {
+        typealias T = VideoEncoderTargets
+        XCTAssertEqual(T.ceiling(seconds: 10, sourceBytes: 100_000_000), T.shortRate, "a camera file")
+        XCTAssertEqual(T.ceiling(seconds: 10, sourceBytes: 1_250_000), 1_250_000, "1 Mbps already")
+        XCTAssertEqual(T.ceiling(seconds: 10, sourceBytes: 1000), 600_000)
+        XCTAssertEqual(T.ceiling(seconds: 10, sourceBytes: 0), T.shortRate, "a size nobody could read says nothing")
+    }
+
+    func testABusyClipGetsWhatFitsAndASmallerPictureOnlyWhenFarOver() {
+        typealias Aim = VideoEncoderTargets.Aim
+        let c = 8_000_000, room = VideoEncoderTargets.videoRoom(c)
+        XCTAssertLessThan(room + VideoEncoderTargets.audioBitrate, c)
+        XCTAssertEqual(Aim.within(c, needs: 3_000_000, maxDimension: 1920), Aim(bitrate: nil, maxDimension: 1920), "a calm clip stays at our quality")
+        XCTAssertEqual(Aim.within(c, needs: 9_000_000, maxDimension: 1920), Aim(bitrate: room, maxDimension: 1920))
+        XCTAssertEqual(Aim.within(c, needs: 16_000_000, maxDimension: 1920), Aim(bitrate: room, maxDimension: 1600))
+        XCTAssertEqual(Aim.within(c, needs: 40_000_000, maxDimension: 1920), Aim(bitrate: room, maxDimension: 1280))
+        XCTAssertEqual(Aim.within(c, needs: 40_000_000, maxDimension: 640).maxDimension, 640, "never larger")
+    }
+
+    func testAnEncodeThatCameOutTooLargeAlwaysLeadsToASmallerAim() {
+        typealias Aim = VideoEncoderTargets.Aim
+        let c = 8_000_000
+        let atQuality = Aim(bitrate: nil, maxDimension: 1920)
+        for got in [8_000_001, 9_000_000, 30_000_000] { XCTAssertNotNil(atQuality.lowered(got: got, ceiling: c).bitrate, "a rate now, not the same again") }
+        let atRate = Aim(bitrate: 7_500_000, maxDimension: 1920), next = atRate.lowered(got: 10_000_000, ceiling: c)
+        XCTAssertLessThan(next.bitrate!, 7_500_000); XCTAssertEqual(next.maxDimension, 1600)
+        XCTAssertEqual(next.lowered(got: 9_000_000, ceiling: c).maxDimension, 1280)
+        XCTAssertGreaterThanOrEqual(atRate.lowered(got: 900_000_000, ceiling: c).bitrate!, 300_000)
+    }
+
+    func testTheRateLimitLeavesRoomForABurst() {
+        XCTAssertEqual(VideoEncoderTargets.dataRateLimits(for: 8_000_000), [1_500_000, 1])
     }
 }

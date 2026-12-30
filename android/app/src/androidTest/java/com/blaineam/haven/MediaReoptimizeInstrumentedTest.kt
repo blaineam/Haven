@@ -71,7 +71,7 @@ class MediaReoptimizeInstrumentedTest {
         assertNotNull(after)
         log("CONVERGE before=${before.bitrate / 1000} kbps/${before.maxDimension}px " +
             "after=${after!!.bitrate / 1000} kbps/${after.maxDimension}px " +
-            "ceiling=${MediaOptimizationTarget.videoBitrateCeiling / 1000} kbps " +
+            "ceiling=${MediaOptimizationTarget.videoBitrateCeiling(after.seconds) / 1000} kbps " +
             "reason=${after.aboveTargetReason}")
         assertNull("re-encoded output must probe AT TARGET or the scan never converges — " +
             "reason was: ${after.aboveTargetReason}", after.aboveTargetReason)

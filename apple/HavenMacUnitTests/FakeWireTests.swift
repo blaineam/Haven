@@ -115,6 +115,7 @@ final class FakeWireTests: XCTestCase {
         for env in bea.engine.syncEnvelopes(circleId: "default") {
             wire.putRelay(SharedStore.mailboxKeyHint(circleId: "default", env: env), env)
         }
+        SharedStore.clearAllHttpUrlBad()   // a poll begun in an earlier test's outage may have closed the address since
         let first = await store.pullMailbox(circleIds: ["default"])
         XCTAssertGreaterThan(first, 0)
         await until("bea's post is in the feed") { store.items.contains { !$0.isMe && $0.body == body } }

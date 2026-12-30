@@ -1,0 +1,12 @@
+name: tmp-recover-lab
+on: { push: { branches: [tmp/recover-lab] } }
+permissions: { contents: read }
+concurrency: { group: tmp-recover-lab, cancel-in-progress: true }
+jobs:
+  lab:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - run: bash .github/video-lab/run5.sh

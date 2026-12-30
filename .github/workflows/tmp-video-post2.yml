@@ -24,14 +24,14 @@ jobs:
           [ -f apple/Generated/haven_ffi.swift ] && [ -f apple/HavenFFI.xcframework/Info.plist ] && echo CACHED || bash apple/build-rust-xcframework.sh 2>&1 | tail -20
           cd apple && xcodegen generate
       - name: Logic tests
-        if: false
+        if: always()
         working-directory: apple
         shell: bash
         run: |
           xcodebuild test -scheme HavenLogicTests -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/l.txt" 2>&1 || F=1
           grep -E "error:|Test Case.*failed|Executed|TEST " "$RUNNER_TEMP/l.txt" | sort -u | cut -c1-600 | head -60; [ -z "$F" ]
       - name: iPhone app compiles
-        if: false
+        if: always()
         working-directory: apple
         shell: bash
         run: |

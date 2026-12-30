@@ -71,6 +71,28 @@ class MediaReoptimizeTest {
         assertTrue(MediaTargets.videoBitrate(5.0) + MediaTargets.VIDEO_AUDIO_BITRATE < MediaTargets.VIDEO_RATE_SHORT)
     }
 
+    @Test fun highQualityIsFinerNeverWorseAndNeverTooLargeToHold() {
+        val high = VideoLook.HIGH; val standard = VideoLook.STANDARD
+        for (s in 1..900) {
+            val t = s.toDouble()
+            assertTrue(MediaTargets.videoCeiling(t, high) >= MediaTargets.videoCeiling(t, standard))
+            assertTrue(MediaTargets.steadyBitrate(t, high) >= MediaTargets.steadyBitrate(t, standard))
+            assertTrue(MediaTargets.plainBitrate(t, high) >= MediaTargets.plainBitrate(t, standard))
+            assertTrue("60 frames only with bits for them", MediaTargets.videoFps(t, high) == 30 || MediaTargets.videoCeiling(t, high) >= MediaTargets.VIDEO_RATE_SHORT)
+            assertEquals(30, MediaTargets.videoFps(t, standard))
+            if (s <= 170) assertTrue("$s s", MediaTargets.videoCeiling(t, high) * t / 8 < MediaTargets.MAX_VIDEO_BYTES)
+            // A finer video is not offered for shrinking, or paying for it would last until the next clean-up.
+            val bytes = (MediaTargets.videoCeiling(t, high) * t / 8).toLong()
+            assertNull(MediaOptimizationTarget.judgeVideo(bytes, 1920, 1080, "video/avc", t)!!.aboveTargetReason)
+        }
+        assertEquals(60, MediaTargets.videoFps(20.0, high))
+        assertEquals(30, MediaTargets.videoFps(null, high))
+        assertTrue("a lower quantizer is finer", MediaTargets.steadyQp(high) < MediaTargets.steadyQp(standard))
+        assertTrue(MediaTargets.videoCeiling(10.0, high) < 8_000_000)
+        val gate = FrameGate(60)
+        assertEquals("120 becomes 60", 600, (0 until 1200).count { gate.takes(it * 1_000_000L / 120) }.let { if (it in 598..602) 600 else it })
+    }
+
     @Test fun anOvershootingEncodeIsAskedForProportionallyLess() {
         // Measured on the emulator's encoder: asked 2.4 Mbps, produced 3.956 Mbps overall.
         val ceiling = MediaTargets.VIDEO_RATE_LONG

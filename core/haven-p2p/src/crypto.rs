@@ -156,6 +156,34 @@ pub fn seal(key: &[u8; 32], plaintext: &[u8]) -> Vec<u8> {
     out
 }
 
+/// A plaintext that can be sealed where it lies: [`seal`] holds the plaintext, the ciphertext and a copy of it at once,
+/// which for a video of hundreds of MB is more than a phone gives an app.
+pub struct SealBuffer(Vec<u8>);
+
+impl SealBuffer {
+    /// Everything `from` holds; `len` is only how much room to take at once.
+    pub fn read(from: &mut impl std::io::Read, len: usize) -> std::io::Result<Self> {
+        let mut buf = Vec::with_capacity(12 + len + 16);
+        buf.resize(12, 0); // where the nonce goes
+        from.read_to_end(&mut buf)?;
+        Ok(Self(buf))
+    }
+
+    /// Byte for byte the layout of [`seal`]: nonce(12) ‖ ciphertext ‖ tag(16), under a random nonce.
+    pub fn seal(self, key: &[u8; 32]) -> Vec<u8> {
+        let mut buf = self.0;
+        let cipher = Aes256Gcm::new(&Key::<Aes256Gcm>::from(*key));
+        let mut nonce = [0u8; 12];
+        OsRng.fill_bytes(&mut nonce);
+        let tag = cipher
+            .encrypt_inout_detached(&Nonce::from(nonce), &[], (&mut buf[12..]).into())
+            .expect("AES-GCM encryption is infallible for valid keys");
+        buf[..12].copy_from_slice(&nonce);
+        buf.extend_from_slice(&tag);
+        buf
+    }
+}
+
 /// AES-256-GCM seal with the nonce DERIVED from the key instead of random, so sealing the same
 /// plaintext under the same key is byte-for-byte reproducible. Output layout is identical to
 /// [`seal`] (nonce(12) ‖ ciphertext ‖ tag(16)), so [`open`] reads both interchangeably.

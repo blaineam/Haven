@@ -37,6 +37,9 @@ package com.blaineam.haven.core
  *   a second decode/encode pair plus a class of interleaving bug for a few hundred KB. Named here
  *   so it is a decision, not an oversight.
  */
+/** What a video is made for: what everyone sends, or the finer look a paid sender chooses for a post. */
+enum class VideoLook { STANDARD, HIGH }
+
 object MediaTargets {
 
     // ---- Video ------------------------------------------------------------------------------
@@ -54,11 +57,14 @@ object MediaTargets {
      * set. The rates are Apple's (`VideoEncoderTargets`). The share is smaller, because Android holds the finished video
      * in memory and refuses one over [MAX_VIDEO_BYTES]: a clip of two or three minutes must stay under that, as before.
      */
-    fun videoCeiling(seconds: Double?): Int {
+    fun videoCeiling(seconds: Double?, look: VideoLook = VideoLook.STANDARD): Int {
         if (seconds == null || !seconds.isFinite() || seconds <= 0.0) return VIDEO_RATE_LONG
-        return (VIDEO_SHARE_BYTES * 8.0 / seconds).coerceIn(VIDEO_RATE_LONG.toDouble(), VIDEO_RATE_SHORT.toDouble()).toInt()
+        val short = if (look == VideoLook.HIGH) VIDEO_RATE_SHORT_HIGH else VIDEO_RATE_SHORT
+        return (VIDEO_SHARE_BYTES * 8.0 / seconds).coerceIn(VIDEO_RATE_LONG.toDouble(), short.toDouble()).toInt()
     }
     const val VIDEO_RATE_SHORT = 5_200_000
+    /** The finer look. Under 8 Mbps, so it plays on an ordinary connection. Past a minute the 60 MB limit decides. */
+    const val VIDEO_RATE_SHORT_HIGH = 7_000_000
     const val VIDEO_RATE_LONG = 2_650_000
     const val VIDEO_SHARE_BYTES = 57_000_000
 
@@ -68,7 +74,26 @@ object MediaTargets {
      * ask on the emulator's encoder), so the transcode measures what it produced and encodes again, asking for less,
      * until the result is under the ceiling.
      */
-    fun videoBitrate(seconds: Double?): Int = ((videoCeiling(seconds) - VIDEO_AUDIO_BITRATE) / 1.05).toInt()
+    fun videoBitrate(seconds: Double?, look: VideoLook = VideoLook.STANDARD): Int =
+        ((videoCeiling(seconds, look) - VIDEO_AUDIO_BITRATE) / 1.05).toInt()
+
+    /**
+     * A steady look, as on Apple: the encoder is asked for few bits ([steadyBitrate]) but may not go coarser than this
+     * (H.264's quantizer, 0 to 51, higher is coarser). A calm clip stays small, a busy one goes over the ask by as much
+     * as it needs, and only one that ends up over [videoCeiling] is encoded at a rate instead. Android 12 and an encoder
+     * that takes the limit; on others [plainBitrate].
+     */
+    fun steadyQp(look: VideoLook): Int = if (look == VideoLook.HIGH) 30 else 33
+    fun steadyBitrate(seconds: Double?, look: VideoLook): Int =
+        minOf(videoBitrate(seconds, look), if (look == VideoLook.HIGH) 3_300_000 else 1_650_000)
+
+    /** Without a limit on coarseness: one rate for everything, in between. */
+    fun plainBitrate(seconds: Double?, look: VideoLook): Int =
+        minOf(videoBitrate(seconds, look), if (look == VideoLook.HIGH) Int.MAX_VALUE else 2_500_000)
+
+    /** 60 frames a second only for the finer look, and only while the clip may have the bits for them. */
+    fun videoFps(seconds: Double?, look: VideoLook): Int =
+        if (look == VideoLook.HIGH && videoCeiling(seconds, look) >= VIDEO_RATE_SHORT) 60 else VIDEO_FPS_MAX
 
     /** Encodes one clip may take to get under [videoCeiling]: the first and two retries. */
     const val VIDEO_ENCODE_ATTEMPTS = 3

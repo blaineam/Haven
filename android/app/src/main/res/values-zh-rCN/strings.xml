@@ -1002,5 +1002,5 @@
     <string name="klipy_settings_toggle">Klipy GIF</string>
     <string name="klipy_settings_footer">在 Klipy 搜索 GIF，并加载以 Klipy 链接发送的 GIF。Klipy 能看到你的 IP 地址以及你搜索和查看的内容，Haven 看不到。你选择的 GIF 会以 GIF 本身发送。播放 GIF 设为“自动”时，链接会在出现在屏幕上时加载，否则在你轻点时加载。</string>
     <string name="klipy_settings_where">要发送 GIF，请在帖子、回复或消息中打开附件菜单，然后选择“搜索 GIF（Klipy）”。</string>
-    <string name="circle_high_quality_cd">此帖使用更高画质照片</string>
+    <string name="circle_high_quality_cd">此帖使用更高画质的照片和视频</string>
 </resources>

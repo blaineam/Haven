@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 #if canImport(UIKit)
 import UIKit
 #else
@@ -58,8 +59,9 @@ import AppKit
 ///
 ///
 /// BOUNDING. This encodes video, which means it is the exact shape of task that has cost this
-/// codebase a machine before. So: it never starts on its own (no timer, no launch hook, no
-/// background scheduling — the only caller is a button), it re-shares after every `batchLimit` items
+/// codebase a machine before. So: the full run starts only from a button. What starts on its own (`tidyNext`) is
+/// one video at a time, only of those that went out at full size by mistake, only while Haven is open on Wi-Fi with
+/// nothing else going on, and the next one waits until the last is on a relay. The full run re-shares after every `batchLimit` items
 /// so stopping keeps what is done, it is cancellable between items, it waits while the device is hot,
 /// it stops without disk headroom, and it holds one encode in flight at a time.
 @MainActor
@@ -231,7 +233,82 @@ final class MediaReoptimizer: ObservableObject {
 
     // MARK: - Run
 
-    func cancel() { cancelRequested = true }
+    func cancel() { cancelRequested = true; tidyStopped = true }
+
+    // MARK: - Videos that went out at full size (Dec 30, 2026)
+
+    /// OFF for now: what the encoder makes of a dark, busy scene looks blocky (Dec 30, 2026), and this would put that in
+    /// place of good copies without anyone asking. Turn it on once the quality is right.
+    static let tidiesByItself = false
+
+    /// What is left to look after, found once per start. nil = not looked yet.
+    private var tidyList: [Candidate]?
+    /// Stopped by hand: not again until the next start.
+    private var tidyStopped = false
+    private var tidying = false
+
+    /// My videos that should have been made small when they were posted and were not. Friends load the camera file for
+    /// each of them, and nobody should have to find a button in Settings to change that.
+    func fullSizeByMistake() async -> [Candidate] {
+        let targets = await FeedStore.shared.reoptimizeTargets()
+        var since: [String: UInt64] = [:], originals = Set<String>(), unoptimized = Set<String>()
+        for t in targets {
+            originals.formUnion(MediaVariants.allOriginals(in: t.media))
+            let on = CircleSettingsStore.shared.autoOptimize(t.circleId)
+            for ref in t.media where !MediaStore.isSynthetic(ref) && MediaKind(ref: ref) == .video {
+                since[ref] = max(since[ref] ?? 0, t.createdAtMs)
+                if !on { unoptimized.insert(ref) }
+            }
+        }
+        let skip = skipped, kept = VideoShrink.keptFullSize, asOriginals = originals, notOptimized = unoptimized
+        let here = since.compactMap { ref, ms -> (String, URL, UInt64)? in
+            guard !skip.contains(ref), let url = MediaStore.shared.storagePath(for: ref),
+                  FileManager.default.fileExists(atPath: url.path) else { return nil }
+            return (ref, url, ms)
+        }
+        return await Task.detached(priority: .utility) {
+            var out: [Candidate] = []
+            for (ref, url, ms) in here {
+                guard let shape = await MediaOptimizationTarget.probe(url), shape.aboveTarget,
+                      VideoShrink.slippedThrough(ref: ref, bytes: Int(shape.bytes), seconds: shape.seconds, originals: asOriginals,
+                                                 kept: kept, optimizes: !notOptimized.contains(ref)) else { continue }
+                out.append(Candidate(ref: ref, kind: .video, work: .reencode, shape: shape, firstSharedMs: ms, legacyByAge: false))
+            }
+            return out.sorted { $0.firstSharedMs > $1.firstSharedMs }   // what friends look at now comes first
+        }.value
+    }
+
+    private let since = ProcessInfo.processInfo.systemUptime
+    /// From the heartbeat: make the next one small, if this is a good moment. Not in the first minutes: opening Haven
+    /// has enough to do, and another device of mine may just have done it.
+    func tidyNext() async {
+        guard Self.tidiesByItself, ProcessInfo.processInfo.systemUptime - since > 120, !tidying, !tidyStopped, !running, !scanning, tidyList?.isEmpty != true, Self.mayTidy else { return }
+        tidying = true
+        defer { tidying = false }
+        if tidyList == nil {
+            let found = await fullSizeByMistake()
+            tidyList = found
+            if !found.isEmpty { HavenLog.sync("reoptimize: \(found.count) video(s) went out at full size, making them smaller") }
+        }
+        guard Self.mayTidy, !running, !scanning, let next = tidyList?.first else { return }
+        tidyList?.removeFirst()
+        guard await FeedStore.shared.reoptimizeTargets().contains(where: { $0.media.contains(next.ref) }) else { return }
+        await run(only: [next])
+    }
+    private static var mayTidy: Bool {
+        VideoShrink.mayTidyNow(HeavyWorkMonitor.current, open: FeedStore.shared.appIsForeground,
+                               uploading: !MediaBackupQueue.shared.authoredCircles.isEmpty || MediaProcessing.shared.isBusy,
+                               dataSaver: SettingsStore.shared.dataSaverActive)
+    }
+
+    /// Is `new` the whole of `old`?
+    private static func isWhole(_ new: URL, of old: URL) async -> Bool {
+        let a = AVURLAsset(url: old), b = AVURLAsset(url: new)
+        guard let x = try? await a.load(.duration).seconds, let y = try? await b.load(.duration).seconds,
+              let sx = try? await a.loadTracks(withMediaType: .audio), let sy = try? await b.loadTracks(withMediaType: .audio),
+              let v = try? await b.loadTracks(withMediaType: .video), !v.isEmpty else { return false }
+        return VideoShrink.isWhole(oldSeconds: x, newSeconds: y, oldHasSound: !sx.isEmpty, newHasSound: !sy.isEmpty)
+    }
 
     /// A long run must not end because the screen locked. Returns what the setting was.
     private static func keepScreenAwake(_ on: Bool) -> Bool {
@@ -254,8 +331,10 @@ final class MediaReoptimizer: ObservableObject {
     }
 
     /// Re-encode / poster-fill every candidate and re-share what named them.
-    func run() async {
-        guard !running, !candidates.isEmpty else { return }
+    /// `only`: these, without the screen's summary and without being asked (`tidyNext`).
+    func run(only: [Candidate]? = nil) async {
+        let list = only ?? candidates, asked = only == nil
+        guard !running, !list.isEmpty else { return }
         running = true
         cancelRequested = false
         lastWarning = nil
@@ -264,17 +343,17 @@ final class MediaReoptimizer: ObservableObject {
 
         // One tap works through everything, `batchLimit` at a time. Each batch is re-shared before the
         // next begins, so stopping (or the app going away) keeps what is already done.
-        batchCount = candidates.count
+        batchCount = list.count
         var before: Int64 = 0, after: Int64 = 0
         var shrunk = 0, postersAdded = 0, reshared = 0
         var attempted = Set<String>()
         var outOfSpace = false
-        let awake = Self.keepScreenAwake(true)
-        defer { _ = Self.keepScreenAwake(awake) }
+        let awake = asked ? Self.keepScreenAwake(true) : false
+        defer { if asked { _ = Self.keepScreenAwake(awake) } }
         let away = BackgroundCounter()
 
         while !outOfSpace, !cancelRequested, !Task.isCancelled {
-        let batch = Array(candidates.filter { !attempted.contains($0.id) }.prefix(Self.batchLimit))
+        let batch = Array(list.filter { !attempted.contains($0.id) }.prefix(Self.batchLimit))
         if batch.isEmpty { break }
         // old ref -> new ref (re-encoded stills/videos).
         var swap: [String: String] = [:]
@@ -313,7 +392,7 @@ final class MediaReoptimizer: ObservableObject {
                 currentLabel = candidate.kind == .video ? "video" : (candidate.kind == .audio ? "audio" : "photo")
 
                 let awayBefore = away.count
-                let encoded = await encode(candidate)
+                let encoded = await encode(candidate, quiet: !asked)
                 guard let newRef = encoded.ref, !newRef.isEmpty, newRef != candidate.ref,
                       let newURL = MediaStore.shared.storagePath(for: newRef),
                       let newBytes = (try? newURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
@@ -345,6 +424,15 @@ final class MediaReoptimizer: ObservableObject {
                         posters[candidate.ref] = pRef
                         postersAdded += 1
                     }
+                    skip(candidate.ref)
+                    doneCount += 1
+                    continue
+                }
+                // Nothing is replaced by less than the whole of it.
+                if candidate.kind == .video, let oldURL = MediaStore.shared.storagePath(for: candidate.ref),
+                   await !Self.isWhole(newURL, of: oldURL) {
+                    HavenLog.sync("reoptimize: \(candidate.ref.prefix(12)) came back incomplete — keeping the original")
+                    MediaStore.shared.delete(newRef)
                     skip(candidate.ref)
                     doneCount += 1
                     continue
@@ -384,6 +472,7 @@ final class MediaReoptimizer: ObservableObject {
                 guard needsSwap || !postPosters.isEmpty else { continue }
                 let media = MediaVariants.rewriteMedia(target.media, swap: swap, posters: postPosters)
                 if media != target.media, await FeedStore.shared.applyReoptimized(target, media: media) {
+                    ReplacedMedia.note(swap.filter { target.media.contains($0.key) })
                     reshared += 1
                 }
             }
@@ -393,6 +482,10 @@ final class MediaReoptimizer: ObservableObject {
         shrunk += swap.count
         }
 
+        guard asked else {
+            HavenLog.sync("reoptimize: by itself, \(shrunk) smaller, \(fmt(before)) → \(fmt(after))")
+            return
+        }
         let shrinkN = shrunk
         if shrinkN == 0 && postersAdded == 0 {
             lastSummary = "Nothing could be improved"
@@ -418,11 +511,11 @@ final class MediaReoptimizer: ObservableObject {
 
     /// Re-encode one blob through the SAME entry points a brand-new attachment uses.
     /// Videos use `prepareVideo` so a poster still is produced and returned for the media rewrite.
-    private func encode(_ candidate: Candidate) async -> (ref: String?, posterRef: String?) {
+    private func encode(_ candidate: Candidate, quiet: Bool = false) async -> (ref: String?, posterRef: String?) {
         guard let src = MediaStore.shared.storagePath(for: candidate.ref) else { return (nil, nil) }
         switch candidate.kind {
         case .video:
-            let prepared = await MediaStore.shared.prepareVideo(url: src, forceOptimize: true)
+            let prepared = await MediaStore.shared.prepareVideo(url: src, forceOptimize: true, quiet: quiet)
             if prepared.isEmpty { return (nil, nil) }
             return (prepared.videoRef, prepared.posterRef)
         case .audio:

@@ -1082,8 +1082,9 @@ final class MediaStore: ObservableObject {
 
     /// Encode + poster + optional original for a freshly attached video. See `addVideo` for the
     /// encoder ladder; this is the compose-time entry point that returns everything the post needs.
+    /// `quiet`: nobody asked for this one just now, so no composer says that it is preparing a video.
     func prepareVideo(url src: URL, forceOptimize: Bool = false,
-                      alsoOriginal: Bool? = nil) async -> PreparedVideo {
+                      alsoOriginal: Bool? = nil, quiet: Bool = false) async -> PreparedVideo {
         let empty = PreparedVideo(videoRef: "", posterRef: nil, originalRef: nil, mediaRefs: [])
         // Transcode into scratch first: the ref is the digest of the FINAL bytes, so it can only be
         // known once the export has produced them.
@@ -1093,8 +1094,8 @@ final class MediaStore: ObservableObject {
         // Tell the UI something is happening. Attaching a video takes tens of seconds; without this
         // the composer sits blank and "working on it" is indistinguishable from "it didn't take".
         let turn = UUID()
-        MediaProcessing.shared.begin("video")
-        defer { MediaProcessing.shared.end("video", turn) }
+        if !quiet { MediaProcessing.shared.begin("video") }
+        defer { if !quiet { MediaProcessing.shared.end("video", turn) } }
         // HARD LIMIT first: no amount of encoding makes a feature film reasonable to hand a circle,
         // and every member pays to store and move whatever this produces.
         //
@@ -1124,32 +1125,29 @@ final class MediaStore: ObservableObject {
         // fallbacks for anything AVAssetWriter can't handle rather than the normal route.
         //
         // One video at a time: see `PreparationTurn`. The user's own pick goes before a clean-up of old posts.
-        await PreparationTurn.video.take(first: !forceOptimize)
-        MediaProcessing.shared.started(turn)
-        let encoded = await VideoEncoder.encode(src, to: scratch) { done, pass in
-            Task { @MainActor in MediaProcessing.shared.report(done, pass: pass, of: turn) }
-        }
-        ok = encoded != nil
-        if ok {
-            HavenLog.sync("video add: encoded 1080p SDR H.264 @ \(VideoEncoder.videoBitrate / 1000) kbps")
-        } else {
-            try? FileManager.default.removeItem(at: scratch)
-            HavenLog.sync("video add: bitrate encode FAILED — falling back to the preset export")
-        }
-        if !ok {
-            // Auto-optimize (default): re-encode to 1080p H.264 with a faststart moov atom — small and
-            // universally playable, including on Androids that can't decode the iPhone's native HEVC.
-            ok = await Self.optimizeVideo(src, to: scratch, turn: turn)
-            // A failed 1080p export used to fall straight through to the passthrough remux below —
-            // which keeps the ORIGINAL resolution and bitrate. So with auto-optimize ON and an export
-            // that failed for any ordinary reason (app backgrounded mid-export, low disk, a codec
-            // AVFoundation won't take), we silently shipped a 600 MB 4K clip while the user believed
-            // it was being shrunk. Try a smaller preset before giving up: 720p is still a perfectly
-            // good story/post, and it is enormously better than uploading the original.
-            if !ok {
-                try? FileManager.default.removeItem(at: scratch)
-                ok = await Self.optimizeVideo(src, to: scratch, preset: AVAssetExportPreset960x540, turn: turn)
-                HavenLog.sync("video optimize: 1080p export failed, 720p retry \(ok ? "succeeded" : "ALSO FAILED")")
+        //
+        // The whole ladder runs again when it was cut short or failed (`VideoShrink`); a camera file no longer goes
+        // out in its place without a word.
+        let inBytes = (try? src.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        let seconds = (try? await AVURLAsset(url: src).load(.duration).seconds) ?? 0
+        var encoded: VideoEncoder.Encoded?
+        var chosen = false
+        shrinking: while true {
+            await PreparationTurn.video.take(first: !forceOptimize)
+            if !quiet { MediaProcessing.shared.started(turn) }
+            ok = await VideoShrink.untilSmall(interruptions: { AppPresence.shared.timesLeft },
+                                              untilOpen: { await AppPresence.shared.untilOpen() }) {
+                encoded = nil
+                return await self.shrink(src, to: scratch, turn: turn, keep: { encoded = $0 })
+            }
+            await PreparationTurn.video.give()
+            // Re-optimizing and imports have a file that is already shared, or nobody watching: as before.
+            if ok || !wantOptimize || forceOptimize || VideoShrink.fineAsItIs(bytes: inBytes, seconds: seconds) { break }
+            HavenLog.sync("video add: could not be made smaller, asking (\(inBytes / 1_048_576)MB, \(Int(seconds))s)")
+            switch await Self.askAboutFullSize(inBytes) {
+            case .tryAgain: continue shrinking
+            case .fullSize: chosen = true; break shrinking
+            case .leaveOut: try? FileManager.default.removeItem(at: scratch); return empty
             }
         }
         // Encoder failed entirely: share in the ORIGINAL format + quality (no transcode). Still do a
@@ -1167,7 +1165,6 @@ final class MediaStore: ObservableObject {
             try? FileManager.default.removeItem(at: scratch)
             try? FileManager.default.copyItem(at: src, to: scratch)
         }
-        await PreparationTurn.video.give()
         guard let ref = adoptProduced(.video, from: scratch), let dst = fileURL(ref) else {
             // A ref minted from a UUID rather than the bytes names a file that does not exist. The post
             // that carries it can never upload (nothing to send), never render (no video), and pins its
@@ -1175,11 +1172,11 @@ final class MediaStore: ObservableObject {
             HavenLog.sync("video add: export produced NOTHING addressable — this post will have no playable video")
             return empty
         }
+        if chosen { VideoShrink.keepFullSize(ref) }
         // What actually shipped. Auto-optimize failing quietly and passing the original through is the
         // difference between a 20 MB upload and a 600 MB one, and until now nothing recorded which
         // happened — the only visible symptom was an upload that never finished.
         let outBytes = (try? dst.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-        let inBytes = (try? src.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         HavenLog.sync("video add: optimize=\(wantOptimize) \(inBytes / 1_048_576)MB → \(outBytes / 1_048_576)MB ref=\(ref.prefix(12))")
         // Prefer the frame the ENCODER already had. Re-decoding the file we just wrote is the step
         // that fails on device (see posterAsync): the app's video decode sessions are spoken for, so
@@ -1226,6 +1223,40 @@ final class MediaStore: ObservableObject {
         let mediaRefs = MediaVariants.composeVideoMedia(poster: posterRef, optimized: ref, original: originalRef)
         return PreparedVideo(videoRef: ref, posterRef: posterRef, originalRef: originalRef, mediaRefs: mediaRefs)
     }
+
+    #if DEBUG
+    /// Hosted tests: a phone whose encoder is taken away. Called before each step, false fails it.
+    static var testEncoder: (@MainActor () async -> Bool)?
+    #endif
+
+    /// One go at making `src` small: at our own bitrate, then the two system exports.
+    private func shrink(_ src: URL, to scratch: URL, turn: UUID, keep: (VideoEncoder.Encoded?) -> Void) async -> Bool {
+        #if DEBUG
+        if let gate = Self.testEncoder, await !gate() { return false }
+        #endif
+        try? FileManager.default.removeItem(at: scratch)
+        let done = await VideoEncoder.encode(src, to: scratch) { done, pass in
+            Task { @MainActor in MediaProcessing.shared.report(done, pass: pass, of: turn) }
+        }
+        if let done {
+            keep(done)
+            HavenLog.sync("video add: encoded 1080p SDR H.264 @ \(VideoEncoder.videoBitrate / 1000) kbps")
+            return true
+        }
+        HavenLog.sync("video add: bitrate encode FAILED — falling back to the preset export")
+        // 1080p H.264 with a faststart moov atom — small and universally playable, including on Androids that
+        // can't decode the iPhone's native HEVC. Then a smaller preset: 720p is still a perfectly good
+        // story/post, and it is enormously better than uploading the original.
+        for preset in [AVAssetExportPreset1920x1080, AVAssetExportPreset960x540] {
+            try? FileManager.default.removeItem(at: scratch)
+            if await Self.optimizeVideo(src, to: scratch, preset: preset, turn: turn) { return true }
+        }
+        HavenLog.sync("video add: both exports FAILED too")
+        return false
+    }
+
+    /// The video could not be made smaller: the person decides. Replaced in tests.
+    static var askAboutFullSize: @MainActor (Int) async -> VideoShrink.Answer = { await FullSizeQuestion.ask(bytes: $0) }
 
     /// Zip one or more files/folders into a `file_` media ref for posts and DMs.
     @discardableResult
@@ -2679,12 +2710,10 @@ struct MissingMediaPlaceholder: View {
     /// ships the preview and queues everything else (`docs/PREVIEW-TIER-DESIGN.md` §4.2), so this is
     /// what the recipient looks at while the full copy is still on the sender's phone.
     private var thumbImage: PlatformImage? {
-        if let p = MediaVariants.preview(for: ref, in: mediaList),
-           let img = MediaStore.shared.thumbnail(p, maxDimension: 512) {
-            return img
+        for s in MediaVariants.stills(for: ref, in: mediaList) where MediaStore.shared.hasLocalFile(s) {
+            if let img = MediaStore.shared.thumbnail(s, maxDimension: 512) { return img }
         }
-        guard let t = MediaVariants.thumb(for: ref, in: mediaList) else { return nil }
-        return MediaStore.shared.thumbnail(t, maxDimension: 512)
+        return nil
     }
 
     var body: some View {
@@ -2728,6 +2757,33 @@ struct MissingMediaPlaceholder: View {
             }
             content
         }
+        .onAppear { if !bytesPresent { feed.setOnScreen(ref, true) } }
+        .onDisappear { feed.setOnScreen(ref, false) }
+        .onChange(of: ref) { old, new in   // the author made it smaller while it was on screen
+            feed.setOnScreen(old, false)
+            if !MediaStore.shared.hasLocalFile(new) { feed.setOnScreen(new, true) }
+        }
+    }
+
+    /// Over the still of a video that is not here yet. Without a word on it, a still looks like a photo; the button also
+    /// loads one that waits (a hot phone).
+    @ViewBuilder private var videoStatus: some View {
+        if transfer.downloading.contains(ref) {
+            VStack(spacing: 6) {
+                ProgressView().progressViewStyle(.circular).tint(.white)
+                if let p = transfer.restoreProgress[ref], p.total > 1 {
+                    Text(Double(p.done) / Double(p.total), format: .percent.precision(.fractionLength(0)))
+                        .font(.caption2.monospacedDigit()).foregroundStyle(.white)
+                }
+            }
+            .padding(14).background(RoundedRectangle(cornerRadius: 14).fill(Color.black.opacity(0.45)))
+        } else {
+            Button { feed.downloadEvicted(ref) } label: {
+                Image(systemName: "play.circle.fill").font(.system(size: 50))
+                    .foregroundStyle(.white.opacity(0.92)).shadow(radius: 6)
+            }
+            .buttonStyle(.plain).accessibilityLabel("Play")
+        }
     }
 
     /// White reads on a photo; secondary reads on the plain fill.
@@ -2745,6 +2801,8 @@ struct MissingMediaPlaceholder: View {
             // Present but the parent still had us on screen — show the preview WITHOUT any chrome;
             // the real view swaps in on the next refresh. No spinner over finished media.
             EmptyView()
+        } else if isVideo, thumbImage != nil, !transfer.unavailable.contains(ref), evicted.size(ref) == nil {
+            videoStatus
         } else if thumbImage != nil,
                   transfer.downloading.contains(ref) || transfer.waitingForSender.contains(ref) || transfer.findingRelay.contains(ref),
                   !transfer.unavailable.contains(ref) {

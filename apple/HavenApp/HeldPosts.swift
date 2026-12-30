@@ -13,8 +13,14 @@ struct HeldPost: Codable, Equatable, Identifiable {
     let env: Data
     let members: [String]
     let body: String
-    let media: [String]
+    var media: [String]
     let story: Bool
+    /// An edit that swaps files for smaller ones: the new files, all of which friends must be able to fetch first.
+    /// Until then their devices keep the post as it was, with files that are there. nil = a new post.
+    var needs: [String]? = nil
+    /// The post or comment such an edit is about.
+    var target: String? = nil
+    var isSwap: Bool { needs != nil }
 }
 
 @MainActor
@@ -37,8 +43,16 @@ final class HeldPostStore: ObservableObject {
     func isHeld(_ eventId: String) -> Bool { items.contains { $0.eventId == eventId } }
 
     func add(_ post: HeldPost) {
-        items.removeAll { $0.eventId == post.eventId }
+        // A newer swap of the same post replaces the one before: nobody uploads what that one waited for any more.
+        items.removeAll { $0.eventId == post.eventId || ($0.target != nil && $0.target == post.target) }
         items.append(post)
+        save()
+    }
+
+    /// A post still waiting whose files were made smaller meanwhile waits for the smaller ones.
+    func nowNeeds(_ eventId: String, media: [String]) {
+        guard let i = items.firstIndex(where: { $0.eventId == eventId }) else { return }
+        items[i].media = media
         save()
     }
 
@@ -49,6 +63,14 @@ final class HeldPostStore: ObservableObject {
         let post = items.remove(at: i)
         save()
         return post
+    }
+
+    /// The post was taken back: a swap of its files waits for nothing.
+    func dropSwaps(of target: String) -> Bool {
+        guard items.contains(where: { $0.target == target }) else { return false }
+        items.removeAll { $0.target == target }
+        save()
+        return true
     }
 
     func wipe() {

@@ -2653,18 +2653,29 @@ final class FeedStore: ObservableObject {
         guard let engine, !DemoEnv.isDemo else { return (0, 0) }
         let scheduledRefs = ScheduledStore.shared.items.flatMap(\.media)
         let pinnedStems = PinnedMediaStore.shared.inUseStems()   // device-pinned blobs are cleanup-exempt
-        let inUse: Set<String> = await engine.run { s in
+        var inUse: Set<String> = await engine.run { s in
             var inUse = Self.mediaInUseStems(s)
             for r in scheduledRefs { inUse.formUnion(MediaStore.storedStems(for: r)) }
             inUse.formUnion(pinnedStems)
             return inUse
         }
+        // Unasked, the better copies that re-optimizing replaced stay.
+        if unasked {
+            let named = inUse
+            ReplacedMedia.seedOnce {
+                MediaStore.storedBlobs().filter { $0.ref.hasPrefix("vid_") && $0.bytes > 8 * 1_048_576
+                    && MediaStore.storedStems(for: $0.ref).isDisjoint(with: named) }.map(\.ref)
+            }
+            for r in ReplacedMedia.all().keys { inUse.formUnion(MediaStore.storedStems(for: r)) }
+        }
+        let used = inUse
         // While an earlier history can still be brought back, its photos count as wanted too.
         let copyKept = await historyCopyKeptAt() != nil
         let result = await Task.detached(priority: .utility) { () -> (Int64, Int) in
-            MediaStore.performOrphanSweep(inUse: inUse, graceSeconds: grace, unasked: unasked,
+            MediaStore.performOrphanSweep(inUse: used, graceSeconds: grace, unasked: unasked,
                                           historyMissing: MediaSweepGuard.isHeld() || copyKept)
         }.value
+        if !unasked { ReplacedMedia.forget() }
         if !unasked, MediaSweepGuard.isHeld() { MediaSweepGuard.release() }
         if result.1 > 0 {
             MediaStore.shared.clearMemoryCache()   // deleted files may still be decoded in the caches
@@ -2825,11 +2836,17 @@ final class FeedStore: ObservableObject {
         if target.keptStory {
             // No event is left to edit: the saved snapshot is what changes, and self-sync carries it.
             guard KeptStoriesStore.shared.replaceMedia(id: target.eventId, media: media) else { return false }
-            for ref in media { MediaBackupQueue.shared.enqueue(ref, circleId: target.circleId, engine: engine, mine: true) }
+            enqueueAuthoredMedia(media, circleId: target.circleId, engine: engine)
             return true
         }
+        let media = withPreviewMarkers(withThumbMarkers(media))
+        let old = Set(authoredMediaRefs(target.media))
+        // The new files, and any earlier one that friends still can't fetch.
+        let new = authoredMediaRefs(media).filter {
+            !old.contains($0) || (!MediaStore.isSynthetic($0) && MediaStore.shared.has($0) && !friendsCanWatch([$0], circleId: target.circleId))
+        }
         let ts = now()
-        guard let a = await authorEvent(engine, circleId: target.circleId, createdAt: nil, { s in
+        guard let a = await authorEvent(engine, circleId: target.circleId, createdAt: ts, { s in
             try s.edit(circleId: target.circleId, target: target.eventId,
                        body: target.body, media: media, music: target.music,
                        muteVideo: target.muteVideo, createdAt: ts)
@@ -2837,8 +2854,25 @@ final class FeedStore: ObservableObject {
         // SILENT: this republish carries no news — it re-points an existing post at a smaller copy of
         // the same media. Notifying normally would fire one alert per rewritten post at every member
         // (25 per tap), for content nobody wrote. The event still delivers and still syncs.
-        broadcastEvent(target.circleId, a, silent: true)
-        for ref in media { MediaBackupQueue.shared.enqueue(ref, circleId: target.circleId, engine: engine, mine: true) }
+        //
+        // The smaller files first, the edit after them. Sent at once, it took a working video away from friends and
+        // named one that was not on any relay yet; and the upload waited in the lane for old copies, behind a warm
+        // phone or Low Power Mode, for an hour at a time and with no pill (Dec 30, 2026).
+        if let id = a.eventId, !DemoEnv.isDemo, !friendsCanWatch(new, circleId: target.circleId) {
+            HeldPostStore.shared.nowNeeds(target.eventId, media: media)
+            HeldPostStore.shared.add(HeldPost(eventId: id, circleId: target.circleId, env: a.env, members: a.members,
+                                              body: target.body, media: media, story: false, needs: new, target: target.eventId))
+            syncHeldEvents()
+            broadcastEvent(target.circleId, a, silent: true, reach: .mineOnly)
+        } else {
+            broadcastEvent(target.circleId, a, silent: true)
+        }
+        for ref in new {
+            MediaBackupQueue.shared.enqueue(ref, circleId: target.circleId, engine: engine, priority: true, media: media)
+        }
+        // The large files that still waited to go up are not needed any more.
+        let gone = old.subtracting(authoredMediaRefs(media))
+        if !gone.isEmpty { giveUpUnusedUploads { ref, cid in cid == target.circleId && gone.contains(ref) } }
         return true
     }
 
@@ -2860,6 +2894,7 @@ final class FeedStore: ObservableObject {
         limitSweepInFlight = true
         // What still has to be uploaded exists nowhere else: deleting it here would lose it, not free it.
         let pinnedStems = PinnedMediaStore.shared.inUseStems().union(MediaBackupQueue.shared.onlyHereStems)
+            .union(ReplacedMedia.all().keys.flatMap { MediaStore.storedStems(for: $0) })
         let historyMissing = MediaSweepGuard.isHeld()
         Task { @MainActor [weak self] in
             let inUse = await engine.run { Self.mediaInUseStems($0) }
@@ -3812,6 +3847,10 @@ final class FeedStore: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 if !HeldPostStore.shared.items.isEmpty { self.announceWatchablePosts() }
+                #if os(iOS)
+                // One device does this. Two would each replace the same video, and friends would load it twice.
+                Task { await MediaReoptimizer.shared.tidyNext() }
+                #endif
                 #if os(iOS)
                 // Pocketed → no hello fan-out, no media backfill sweep, no Multipeer. Those are
                 // foreground work; background delivery is push + slimBackgroundSync only.
@@ -5973,7 +6012,8 @@ final class FeedStore: ObservableObject {
 
     /// Something of mine was taken back: whatever still waited to announce or upload it stops waiting.
     private func tookBack(_ id: String, media: [String], circleId: String) {
-        if HeldPostStore.shared.take(id) != nil { syncHeldEvents() }
+        let held = HeldPostStore.shared.take(id) != nil, swap = HeldPostStore.shared.dropSwaps(of: id)
+        if held || swap { syncHeldEvents() }
         HeldAlertStore.shared.drop(eventId: id)
         let refs = Set(authoredMediaRefs(media))
         guard !refs.isEmpty else { return }
@@ -7046,7 +7086,7 @@ final class FeedStore: ObservableObject {
 
     private func sendNearby(_ post: HeldPost, to hex: String) async -> Bool {
         guard let engine else { return false }
-        for ref in authoredMediaRefs(post.media) {
+        for ref in post.needs ?? authoredMediaRefs(post.media) {
             guard let url = MediaStore.shared.storagePath(for: ref), FileManager.default.fileExists(atPath: url.path) else {
                 if Self.videoRefs(post.media).contains(ref) { return false }
                 continue
@@ -7073,6 +7113,10 @@ final class FeedStore: ObservableObject {
         syncHeldEvents()
         let name = circles.first(where: { $0.id == post.circleId })?.name ?? "your circle"
         let authored = Authored(env: post.env, eventId: post.eventId, members: post.members, epochHeads: [])
+        if post.isSwap {   // no news: the same post, smaller
+            broadcastEvent(post.circleId, authored, silent: true, reach: .everyoneElse)
+            return
+        }
         broadcastEvent(post.circleId, authored,
                        banner: .forPost(circleId: post.circleId, circleName: name, body: post.body, media: post.media,
                                         story: post.story, postId: post.eventId),
@@ -7084,7 +7128,7 @@ final class FeedStore: ObservableObject {
         guard engine != nil else { return }
         for post in HeldPostStore.shared.items {
             // A video that is neither on this device nor on any relay will not arrive: the rest of the post goes.
-            let videos = Self.videoRefs(post.media).filter { !MediaBackupBackoff.isLost($0) }
+            let videos = (post.needs ?? Self.videoRefs(post.media)).filter { !MediaBackupBackoff.isLost($0) }
             guard friendsCanWatch(videos, circleId: post.circleId) else { continue }
             announceHeldPost(post.eventId)
         }
@@ -7630,19 +7674,34 @@ final class FeedStore: ObservableObject {
         // the phases run back to back inside it, never overlapping.
         let passStart = Date()
         defer { QaLaunch.once("first_mailbox_pass", Int(Date().timeIntervalSince(passStart) * 1000)); QaLaunch.mark("first_mailbox_pass_done") }
-        let active = activeCircleId
-        let phases = LaunchOrder.mailboxPhases(ids, active: active)
-        var total = 0
-        for phase in phases {
-            let msgs = await SharedStore.pollMailbox(circleIds: phase)
-            guard self.engine === engine else { return total }
-            guard !msgs.isEmpty else { continue }
-            QaLaunch.ingested(circles: Set(msgs.filter { !$0.1.contains("/__") }.map(\.0)))
-            total += await ingestMailboxBatch(msgs, engine: engine)
-            guard self.engine === engine else { return total }
+        //
+        // Each relay's share is ingested as it arrives, one after another, and a relay that is away holds up neither
+        // the others' posts nor the other circles.
+        let line = SerialLine(), total = PullTotal()
+        if backlogPasses == 0 { syncSelfSent = [:] }
+        await SharedStore.pollMailbox(circleIds: LaunchOrder.mailboxPhases(ids, active: activeCircleId).flatMap { $0 }) { msgs in
+            await line.run {
+                guard self.engine === engine else { return }
+                QaLaunch.ingested(circles: Set(msgs.filter { !$0.1.contains("/__") }.map(\.0)))
+                total.n += await self.ingestMailboxBatch(msgs, engine: engine)
+            }
         }
-        return total
+        // More is waiting than one pass takes: go on at once while someone is looking. A friend who had been away for a
+        // few days, or a new one, got 200 files, waited 45 seconds, and got the next 200.
+        if MailboxIngest.goesOn(ingested: total.n, backlog: SharedStore.anyOutstandingBacklog(), open: appIsForeground,
+                                hosting: RelayHost.shared.serving, hot: ThermalPolicy.isSeriousOrWorse, passes: backlogPasses) {
+            backlogPasses += 1
+            pullMailboxQueued = true
+        } else {
+            backlogPasses = 0
+        }
+        return total.n
     }
+    @MainActor private final class PullTotal { var n = 0 }
+    /// Passes in a row that followed the one before without a pause.
+    private var backlogPasses = 0
+    /// Silent pushes to my other devices, per circle: counted over all shares of a pass and the passes that follow it.
+    private var syncSelfSent: [String: Int] = [:]
 
     /// The ingest half of one `pullMailbox` phase: route hellos / relay announces, receive() the
     /// content off-main, re-open circles a new key unlocked, paint, save, THEN mark seen.
@@ -7942,7 +8001,6 @@ final class FeedStore: ObservableObject {
         // to fire one APNs push PER envelope — the Mac storm pushed dozens a second at the iPhone
         // (heat + battery). The push's job is waking the device and painting the newest message;
         // the woken device drains the rest from the mailbox itself.
-        var syncSelfSent: [String: Int] = [:]
         for item in fanOut.reversed() where syncSelfSent[item.circleId, default: 0] < 3 {
             syncSelfSent[item.circleId, default: 0] += 1
             PushManager.shared.syncSelf(event: item.envelope.base64EncodedString())
@@ -7973,7 +8031,7 @@ final class FeedStore: ObservableObject {
             // preview on the relay and nothing requesting it (e2e `satellite preview blob [dm]`).
             let content = dataSaver
                 ? MediaVariants.dataSaverPrefetchRefs(item.media)
-                : item.media.filter { !MediaStore.isSynthetic($0) }
+                : MediaVariants.withoutOriginals(item.media).filter { !MediaStore.isSynthetic($0) }
             var candidates = MediaVariants.prefetchCompanions(in: item.media)
             for r in content where !candidates.contains(r) { candidates.append(r) }
             for ref in candidates where !MediaStore.shared.has(ref) {
@@ -9573,10 +9631,12 @@ final class FeedStore: ObservableObject {
         // → social.feed`); only the enqueue decisions hop back.
         Task { @MainActor [weak self] in
             // `mine`: the carrying post/comment is my account's (see `MediaHolding.isBackgroundMirror`).
-            let refsByCircle: [(cid: String, refs: [(ref: String, mine: Bool)])] = await engine.run { s in
+            let refsByCircle: [(cid: String, refs: [(ref: String, mine: Bool)], recent: [[String]])] = await engine.run { s in
                 cids.map { cid in
                     let feed = s.feed(circleId: cid, nowMs: nowMs, viewerRetentionSecs: retention[cid] ?? nil)
                     var refs: [(ref: String, mine: Bool)] = []
+                    // What I posted this week and nobody else can fetch yet is waited for: not a spare copy.
+                    let recent = feed.filter { $0.isMe && !$0.unsent && nowMs &- min(nowMs, $0.createdAt) < 7 * 86_400_000 }.map(\.media)
                     var seen = Set<String>()
                     // Newest posts first (feed is reverse-chronological).
                     for item in feed {
@@ -9585,14 +9645,22 @@ final class FeedStore: ObservableObject {
                             for r in c.media where seen.insert(r).inserted { refs.append((r, c.isMe)) }
                         }
                     }
-                    return (cid, refs)
+                    return (cid, refs, recent)
                 }
             }
             guard let self, self.engine === engine else { return }
+            for c in refsByCircle {
+                for media in c.recent {
+                    for ref in self.authoredMediaRefs(media) where !MediaStore.isSynthetic(ref) && MediaStore.shared.has(ref)
+                        && !self.friendsCanWatch([ref], circleId: c.cid) {
+                        MediaBackupQueue.shared.enqueue(ref, circleId: c.cid, engine: engine, priority: true, media: media)
+                    }
+                }
+            }
             // What the record says is stored is looked at again, a few items a pass.
             let ownPosted = refsByCircle.flatMap { c in c.refs.filter { $0.mine }.map { (ref: $0.ref, circleId: c.cid) } }
             Task { @MainActor in await SharedStore.auditStoredMedia(mine: ownPosted, engine: engine) }
-            for (cid, refs) in refsByCircle {
+            for (cid, refs, _) in refsByCircle {
                 var ownEnqueued = 0
                 var mirrorEnqueued = 0
                 let ownCap = MediaHolding.perCircleCap(hostingRelay: hosting, phone: phone, mirror: false)
@@ -10350,7 +10418,8 @@ final class FeedStore: ObservableObject {
     func announceMediaLanded(ref: String, circleId: String) {
         guard engine != nil else { return }
         let post = messages(in: circleId).first(where: { item in
-            item.isMe && (item.media.contains(ref)
+            // An original is there for whoever asks for it; announcing it made every device load it.
+            item.isMe && !MediaVariants.allOriginals(in: item.media).contains(ref) && (item.media.contains(ref)
                           || MediaVariants.allThumbs(in: item.media).contains(ref)
                           || MediaVariants.allPosters(in: item.media).contains(ref))
         })
@@ -10885,7 +10954,7 @@ final class FeedStore: ObservableObject {
         // Skip session-unopenable refs: the bytes ARE on a relay and can't be decrypted — re-pulling
         // the same bad blob every sweep repaired nothing and cost a full download each time.
         let dataSaver = SettingsStore.shared.dataSaverActive
-        var missing: [String: (circleId: String, fresh: Bool)] = [:]
+        var missing: [String: (circleId: String, fresh: Bool, at: UInt64)] = [:]
         var thumbs: [String: String] = [:]   // thumb image ref → circle (prefetched unconditionally)
         func scan(_ item: FeedItemFfi, circleId: String) {
             let fresh = nowMs >= item.createdAt && nowMs &- item.createdAt < Self.freshEventMs
@@ -10906,7 +10975,7 @@ final class FeedStore: ObservableObject {
             // original companions. Videos download when the user taps play; originals via the menu.
             let candidates: [String] = backfill ? []
                 : dataSaver ? MediaVariants.dataSaverPrefetchRefs(item.media)
-                : item.media
+                : MediaVariants.withoutOriginals(item.media)
             // NOTE: `unopenableMedia` is deliberately NOT a gate here — it gates the RELAY half of
             // `fetch` instead. The flag means "the stored copy we downloaded could not be decrypted",
             // which is a statement about a relay blob and nothing else. Excluding the ref from the
@@ -10917,7 +10986,7 @@ final class FeedStore: ObservableObject {
             // peer transfer died at 823/1231 chunks the moment a relay copy failed to open.
             for ref in candidates where !MediaStore.isSynthetic(ref) && !MediaStore.shared.has(ref)
                 && !EvictedMediaStore.shared.contains(ref) {
-                if missing[ref] == nil || fresh { missing[ref] = (circleId, fresh) }
+                if missing[ref] == nil || fresh { missing[ref] = (circleId, fresh, item.createdAt) }
                 // Who to ask (author first) and how fresh it is (relay patience) — see askForMedia.
                 noteMediaOrigin([ref], authorShort: item.authorShort, isMe: item.isMe, createdAt: item.createdAt)
             }
@@ -10954,10 +11023,10 @@ final class FeedStore: ObservableObject {
             for c in item.comments {
                 // Same lazy rule as the post itself — a backfilled thread's attachments load on tap.
                 let cands: [String] = backfill ? []
-                    : dataSaver ? MediaVariants.dataSaverPrefetchRefs(c.media) : c.media
+                    : dataSaver ? MediaVariants.dataSaverPrefetchRefs(c.media) : MediaVariants.withoutOriginals(c.media)
                 for ref in cands where !MediaStore.isSynthetic(ref) && !MediaStore.shared.has(ref)
                     && !EvictedMediaStore.shared.contains(ref) && !unopenableMedia.contains(ref) {
-                    if missing[ref] == nil || fresh { missing[ref] = (circleId, fresh) }
+                    if missing[ref] == nil || fresh { missing[ref] = (circleId, fresh, c.createdAt) }
                     noteMediaOrigin([ref], authorShort: c.authorShort, isMe: c.isMe, createdAt: c.createdAt)
                 }
                 for t in MediaVariants.allThumbs(in: c.media) + MediaVariants.allPosters(in: c.media)
@@ -11001,6 +11070,7 @@ final class FeedStore: ObservableObject {
         // or the stored copy can't be fetched, fall back to asking an online author/peer directly.
         func fetch(_ ref: String, circleId: String) {
             mediaReqCircle[ref] = circleId
+            sweptCircle[ref] = circleId
             if !smallMediaRefs.contains(ref) { QaMediaStats.bump("missing_media_fetches") }
             var payload = Data(myHex.utf8)          // 64-byte requester id
             payload.append(Data(ref.utf8))
@@ -11027,6 +11097,11 @@ final class FeedStore: ObservableObject {
                         QaMediaStats.bump("received_via_relay")
                         MediaFetchBackoff.clear(ref); self.fastReq[ref] = nil
                         self.autoSaveReceived(ref)
+                    } else if SharedStore.takeStoppedRestore(ref) {
+                        // No post shows it any more (its author made it smaller): nothing to ask anyone for.
+                        self.transferWatch[ref] = nil
+                        self.downloadingMedia.remove(ref)
+                        return
                     // A relay REFUSED us rather than lacking the blob: publish our device roster to it
                     // and try once more. Without this the fetch degrades to a peer ask that only works
                     // while the author happens to be online — which is exactly how media a few days old
@@ -11062,16 +11137,29 @@ final class FeedStore: ObservableObject {
         // At most so many downloads at a time (`RestoreAdmission`), counting what earlier passes started.
         // What is held back is looked at again as soon as one of them ends (`sweepHeldBackMedia`).
         var running: [RestoreAdmission.Lane: Int] = [:]
-        for ref in relayRestoreInFlight { running[restoreLane(ref), default: 0] += 1 }
+        var onScreenRunning: [RestoreAdmission.Lane: Int] = [:]
+        // A download whose post no longer names it: its author has made the video smaller since. It would hold a
+        // place, and the connection, for the large copy nobody will see while the small one waits.
+        for ref in relayRestoreInFlight where sweptCircle[ref] == activeCircleId && !smallMediaRefs.contains(ref)
+            && missing[ref] == nil && !mediaOnScreen.contains(ref) && !isNamed(ref, in: activeCircleId) {
+            SharedStore.stopRestore(ref)
+        }
+        for ref in relayRestoreInFlight {
+            running[restoreLane(ref), default: 0] += 1
+            if mediaOnScreen.contains(ref) { onScreenRunning[restoreLane(ref), default: 0] += 1 }
+        }
         mediaHeldBack = false
         func admit(_ ref: String) -> Bool {
             if relayRestoreInFlight.contains(ref) { return false }   // still downloading: nothing to ask
             let lane = restoreLane(ref)
-            guard RestoreAdmission.admits(lane, running: running[lane, default: 0]) else {
+            let seen = mediaOnScreen.contains(ref)
+            guard seen ? RestoreAdmission.admitsOnScreen(lane, running: running[lane, default: 0], onScreen: onScreenRunning[lane, default: 0])
+                       : RestoreAdmission.admits(lane, running: running[lane, default: 0]) else {
                 mediaHeldBack = true
                 return false
             }
             running[lane, default: 0] += 1
+            if seen { onScreenRunning[lane, default: 0] += 1 }
             return true
         }
 
@@ -11080,8 +11168,20 @@ final class FeedStore: ObservableObject {
         // Full-size prefetch waits out a call / Low Power Mode / heat (thumbs above never do); the
         // gate lifting re-runs this pass (`heavyWorkLifted`), so nothing needs to stay armed.
         let prefetchSuspended = ThermalPolicy.suspendHeavyIO
+        // …except what someone is looking at: that is no prefetch.
+        let whilePaused = ThermalPolicy.isSeriousOrWorse ? 0 : DownloadOrder.onScreenWhilePaused(HeavyWorkMonitor.current)
+        func mayLoad(_ ref: String) -> Bool {
+            guard prefetchSuspended else { return true }
+            guard mediaOnScreen.contains(ref) else { return false }
+            if onScreenRunning[.video, default: 0] + onScreenRunning[.other, default: 0] < whilePaused { return true }
+            if whilePaused > 0 { mediaHeldBack = true }
+            return false
+        }
+        let ordered = DownloadOrder.sorted(missing.map { ref, info in
+            .init(ref: ref, onScreen: mediaOnScreen.contains(ref), video: restoreLane(ref) == .video, createdAt: info.at)
+        }).compactMap { w in missing[w.ref].map { (w.ref, $0) } }
         var fastBudget = ThermalPolicy.mediaBudget(8)
-        for (ref, info) in missing where info.fresh && !prefetchSuspended {
+        for (ref, info) in ordered where info.fresh && mayLoad(ref) {
             let st = fastReq[ref] ?? (n: 0, due: 0)
             // No "spent" park: a fresh ref keeps its slow cadence until it stops being fresh (it
             // then ages into the old lane). See `FreshMediaLane`.
@@ -11095,9 +11195,9 @@ final class FeedStore: ObservableObject {
         armFastMediaTimer(fastActive)
 
         // OLD lane: parked entirely at .serious+ (thermal), halved budget at .fair.
-        if !ThermalPolicy.parkMediaRetries {
+        if !ThermalPolicy.parkMediaRetries || whilePaused > 0 {
             var budget = ThermalPolicy.mediaBudget(12)
-            for (ref, info) in missing where !info.fresh {
+            for (ref, info) in ordered where !info.fresh && mayLoad(ref) {
                 guard budget > 0 else { break }
                 // AN ACTIVE PEER TRANSFER OUTRANKS THE RELAY BACKOFF.
                 //
@@ -11156,7 +11256,10 @@ final class FeedStore: ObservableObject {
                     fetch(ref, circleId: info.circleId)
                     continue
                 }
-                guard MediaFetchBackoff.due(ref), admit(ref) else { continue }
+                // On screen it is asked for again within a minute; the long waits are for what nobody is looking at.
+                let looking = mediaOnScreen.contains(ref) && nowMs &- (onScreenTryAt[ref] ?? 0) > 60_000
+                guard MediaFetchBackoff.due(ref) || looking, admit(ref) else { continue }
+                if mediaOnScreen.contains(ref) { onScreenTryAt[ref] = nowMs }
                 budget -= 1
                 MediaFetchBackoff.recordAttempt(ref)
                 fetch(ref, circleId: info.circleId)
@@ -11178,6 +11281,23 @@ final class FeedStore: ObservableObject {
     private func restoreLane(_ ref: String) -> RestoreAdmission.Lane {
         if smallMediaRefs.contains(ref) { return .companion }
         return MediaKind(ref: ref) == .video ? .video : .other
+    }
+    /// Missing photos and videos on screen now (`MissingMediaPlaceholder`): they load first.
+    private(set) var mediaOnScreen = Set<String>()
+    private var onScreenTryAt: [String: UInt64] = [:]
+    /// The circle each ref was last fetched for by the sweep.
+    private var sweptCircle: [String: String] = [:]
+    func setOnScreen(_ ref: String, _ on: Bool) {
+        guard on else { mediaOnScreen.remove(ref); return }
+        guard !MediaStore.isSynthetic(ref), mediaOnScreen.insert(ref).inserted else { return }
+        if onScreenTryAt.count > 500 { onScreenTryAt.removeAll() }
+        if sweptCircle.count > 5_000 { sweptCircle.removeAll() }
+        mediaHeldBack = true
+        sweepHeldBackMedia()
+    }
+    /// Any post, story or comment of the circle still lists `ref`, whatever this pass chose to load.
+    private func isNamed(_ ref: String, in circleId: String) -> Bool {
+        messages(in: circleId).contains { $0.media.contains(ref) || $0.comments.contains { $0.media.contains(ref) } }
     }
     /// The last sweep left something waiting for a download slot.
     private var mediaHeldBack = false

@@ -46,6 +46,20 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   once you're friends. Someone whose invite comes from a person with no relay still has to be online at the same time as them, once.
 - **Ignoring a friend request keeps it away.** On iPhone, iPad and Mac there was only Accept and Block; elsewhere an ignored request came
   back within minutes. It now stays away for 30 days, or until that person answers a newer link of yours. They aren't told.
+- **Videos no longer go out at full camera size without a word** (iPhone, iPad, Mac). When compressing was cut short, for example by leaving
+  Haven or locking the phone, the camera file was posted in its place, often twenty times as large. Haven now starts over when it is open again,
+  and if a video really can't be made smaller it says so and lets you try again, send it at full size or leave it out.
+  When a video is made smaller after posting, friends keep the old copy until the smaller one is on the relay, nothing is replaced by an
+  incomplete video, and the larger file stays on your device until you clean up unused media yourself; the weekly clean-up used to delete it.
+- **Friends' posts show and load sooner** (iPhone, iPad, Mac). A video on its way shows its still instead of a gray box. What is on screen loads first,
+  then the newest posts, and it also loads during a call or in Low Power Mode, when it used to wait without saying so. A full-size original loads
+  only when someone picks "Show original", and a large video its author has made smaller since is no longer downloaded to the end.
+- **Opening Haven shows friends' posts at once, also after days away and when a relay is off** (iPhone, iPad, Mac). Posts appear as each relay
+  answers; before, one relay that was away kept everything off the screen until its requests had timed out. A long absence is caught up in one
+  go; before, 200 files came at a time with 45 seconds in between.
+- **Photos and videos made smaller after posting no longer get stuck** (iPhone, iPad, Mac). They waited behind spare copies, which stand still during
+  calls, on a warm phone and in Low Power Mode, and the sync pill didn't count them. They now upload like a new post, and friends keep the old
+  copies until the smaller ones are on the relay. Anything posted in the last week that friends still can't fetch moves up as well.
 - **A post with several videos uploads without standing still** (iPhone, iPad, Mac). A post could sit at "Uploading" for an hour on the relay's own
   Wi-Fi. A file now counts as uploaded once one relay friends can reach has it, and the other relays get their copies afterwards; before, every
   file went to every relay in turn before the next could start. While no relay answers, Haven asks again every 3 to 30 seconds and holds it

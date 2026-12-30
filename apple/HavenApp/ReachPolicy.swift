@@ -36,6 +36,21 @@ enum BoundedFanOut {
     }
 }
 
+/// Runs what it is given one after another, in the order it was given.
+@MainActor
+final class SerialLine {
+    private var last: Task<Void, Never>?
+    func run(_ op: @escaping @MainActor () async -> Void) async {
+        let before = last
+        let mine = Task { @MainActor in
+            await before?.value
+            await op()
+        }
+        last = mine
+        await mine.value
+    }
+}
+
 /// One step of the per-relay exponential backoff (`RelayHealth`): 5s, 10s, 20s … capped at 5m.
 ///
 /// ONE OUTAGE, ONE STRIKE. A failure that lands while the relay is already parked in a window does

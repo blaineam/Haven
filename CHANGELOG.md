@@ -20,6 +20,22 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   device; nothing about it reaches a relay or another person.
 
 ### Fixed
+- **A post with several videos uploads without standing still** (iPhone, iPad, Mac). A post could sit at "Uploading" for an hour on the relay's own
+  Wi-Fi. A file now counts as uploaded once one relay friends can reach has it, and the other relays get their copies afterwards; before, every
+  file went to every relay in turn before the next could start. While no relay answers, Haven asks again every 3 to 30 seconds and holds it
+  against no file; before, each try counted twice, waits grew to an hour, and a file that had failed early stayed behind while others went past
+  it. Opening Haven, a change of network, or any file getting through ends the waits. A part of a video that fails is sent again instead of
+  failing everything behind it. Photos go before videos.
+- **New posts upload at full speed in Low Power Mode on Wi-Fi** (iPhone). During calls and on a hot phone uploads still make room, and older backups,
+  extra copies and serving friends still wait in Low Power Mode.
+- **An upload that can't go says why** (iPhone, iPad, Mac): no room on the device or on the relay, a relay that refuses, or a file that is gone. The
+  reason shows under the post, in the sync page and under "Where this is stored". A file that is on neither the device nor any relay no longer
+  keeps the rest of its post from friends, and the storage limits no longer delete a file that is still waiting to be uploaded.
+- **The sync pill, its page, the post and "Where this is stored" count the same things** (iPhone, iPad, Mac): photos and videos. The pill counted previews
+  too, and the page showed only what went to nearby devices, usually zeros.
+- **Videos are prepared faster, and the draft stays still** (iPhone, iPad, Mac). Videos are compressed one at a time at up to 30 frames a second, and the
+  right quality is found on a short sample; before, all were compressed at once at the camera's frame rate, up to four times each. Every photo and
+  video has its place in the draft from the start, photos show at once, and one steady bar covers all the videos.
 - **Unsending no longer alerts anyone** (iPhone, iPad, Mac). Taking back a post, comment or message sent everyone an "Unsent a post" alert. It now
   reaches friends' devices silently, as it already did from Android and desktop, and an alert for the item itself that had not gone out yet is
   dropped. The sender's app makes these alerts, so friends on older versions stop getting them for what you unsend; an older version's own

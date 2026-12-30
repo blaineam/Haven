@@ -16,7 +16,8 @@ pub fn parse_poster(ref_: &str) -> Option<(&str, &str)> {
     let colon = rest.rfind(':')?;
     let (v, p) = rest.split_at(colon);
     let p = &p[1..];
-    if v.is_empty() || p.is_empty() {
+    // With a comma it is what the post says about the video's pieces (`mediastream`), not a poster marker.
+    if v.is_empty() || p.is_empty() || v.contains(',') {
         None
     } else {
         Some((v, p))
@@ -61,7 +62,7 @@ pub fn display_refs(media: &[String]) -> Vec<String> {
     media
         .iter()
         .filter(|r| {
-            parse_poster(r).is_none()
+            !r.starts_with("poster:")
                 && parse_original(r).is_none()
                 && !originals.contains(r.as_str())
                 && !poster_images.contains(r.as_str())
@@ -191,6 +192,15 @@ mod tests {
         assert!(pref.iter().any(|x| x == "img_p"));
         assert!(!pref.iter().any(|x| x == "vid_v"));
         assert!(!pref.iter().any(|x| x == "vid_o"));
+    }
+
+    /// What a post says about a video's pieces is neither a poster marker nor a slide.
+    #[test]
+    fn the_entry_about_pieces_shows_nothing() {
+        let media: Vec<String> = ["img_p", "poster:vid_v:img_p", "vid_v", "poster:vid_v,9000000,524288,AAAA:img_p"].map(String::from).into();
+        assert_eq!(display_refs(&media), vec![String::from("vid_v")]);
+        assert_eq!(poster_for("vid_v", &media), Some("img_p"));
+        assert_eq!(parse_poster(&media[3]), None);
     }
 
     #[test]

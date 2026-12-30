@@ -26,6 +26,16 @@ class MediaVariantsRoleTest {
         assertEquals("original", MediaVariants.role("vid_orig", media))
     }
 
+    /** What a newer iPhone's post says about a video's pieces is neither a slide nor a poster, and names no blob to fetch. */
+    @Test fun the_entry_about_a_videos_pieces_shows_nothing() {
+        val entry = "poster:vid_opt,9000000,524288,AAAA:img_poster"
+        assertEquals(MediaVariants.displayRefs(media), MediaVariants.displayRefs(media + entry))
+        assertNull(MediaVariants.parsePoster(entry))
+        assertEquals("img_poster", MediaVariants.posterFor("vid_opt", listOf(entry) + media))
+        assertEquals(HistoryHandoffWire.blobRefs(media), HistoryHandoffWire.blobRefs(media + entry))
+        assertEquals(true, entry in MediaVariants.companionRefs("vid_opt", media + entry))
+    }
+
     @Test fun bare_content_and_strangers() {
         assertEquals("content", MediaVariants.role("vid_opt", media))
         assertEquals("content", MediaVariants.role("img_photo", media))

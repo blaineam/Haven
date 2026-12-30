@@ -604,6 +604,8 @@ targets:
       - path: HavenApp/UploadLane.swift
       - path: HavenApp/PreparationProgress.swift
       - path: HavenApp/VideoShrink.swift
+      # Playing a video while it loads: window arithmetic, where its index stands — pure.
+      - path: HavenApp/VideoFront.swift
       # Byte-identical device-roster re-deliveries (receive() reports a known roster as applied).
       - path: HavenApp/RosterEcho.swift
       # Own-relay poll plan + which received envelopes fan out / push (the /notify storm).

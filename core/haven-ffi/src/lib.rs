@@ -11691,6 +11691,7 @@ fn blob_refs_of(entry: &str) -> Vec<&str> {
     for marker in ["poster:", "thumb:", "preview:", "orig:"] {
         if let Some(rest) = entry.strip_prefix(marker) {
             return match rest.rsplit_once(':') {
+                Some((a, b)) if a.contains(',') => vec![b],   // about a video's pieces: names the poster, no new blob
                 Some((a, b)) if !a.is_empty() && !b.is_empty() => vec![a, b],
                 _ => Vec::new(),
             };

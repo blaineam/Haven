@@ -154,6 +154,7 @@ struct PostMediaView: View {
         /// means two live PostCards; the same id would mean the cache itself is failing.
         let id = UUID().uuidString.prefix(4)
         var players: [String: AVPlayer] = [:]
+        var early: [String: StreamedVideo] = [:]   // what a player that began before the file was here plays from
         var observers: [String: NSObjectProtocol] = [:]   // loop observers, removed on teardown
     }
 
@@ -436,9 +437,11 @@ struct PostMediaView: View {
         // post — a 3-video carousel paid three decodes per layout pass, which is the carousel/grid jitter.
         let dataSaver = SettingsStore.shared.dataSaverActive
         let hasVideo = MediaStore.shared.hasLocalFile(ref)
+        // Still loading, and enough of it is here to play (`VideoStreams`).
+        let early = !hasVideo && MediaKind(ref: ref) == .video && VideoStreams.shared.video(ref) != nil
         // Super data saver + video not yet downloaded: show the poster still (if we have one) with a
         // play affordance. Tapping play requests the video bytes and only then builds an AVPlayer.
-        if dataSaver, MediaKind(ref: ref) == .video, !hasVideo {
+        if dataSaver, MediaKind(ref: ref) == .video, !hasVideo, !early {
             let poster = MediaVariants.poster(for: ref, in: item.media)
             let waiting = dataSaverPendingPlay.contains(ref)
             ZStack {
@@ -464,10 +467,11 @@ struct PostMediaView: View {
             .onTapGesture {
                 // Explicit play → download the video (and only the video), then start once it lands.
                 dataSaverPendingPlay.insert(ref)
+                VideoStreams.shared.watch(ref, in: item.media)
                 feed.requestMedia(ref, circleId: feed.activeCircleId)
             }
             .background { pageBackdrop(poster ?? ref, containerAspect: containerAspect) }
-        } else if hasVideo {
+        } else if hasVideo || early {
             // NO AVPlayer FOR A CARD THAT IS NOT CENTERED.
             //
             // playVisibleVideo() already restricts PLAYBACK to the centered post, but creation was
@@ -497,10 +501,9 @@ struct PostMediaView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background { pageBackdrop(poster ?? ref, containerAspect: containerAspect) }
-            } else if MediaKind(ref: ref) == .video, let url = MediaStore.shared.storagePath(for: ref) {
+            } else if MediaKind(ref: ref) == .video, let player = playerFor(ref) {
                 // Data saver with local video: don't autoplay until the user asked (pending play
                 // from a poster tap, or a first tap on an already-local clip). Tap then toggles mute.
-                let player = playerFor(ref, url)
                 // Match the photo path: fit the media into the page, blur fills the rest.
                 //
                 // Photos use Image `.fit` so letterbox strips stay transparent and the blurred
@@ -518,7 +521,10 @@ struct PostMediaView: View {
                                    onScrubbing: onScrubbing)
                     .aspectRatio(videoAspect, contentMode: .fit)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background { pageBackdrop(poster ?? ref, containerAspect: containerAspect) }
+                    .background {
+                        pageBackdrop(poster ?? ref, containerAspect: containerAspect)
+                        if early { earlyBackground(ref, still: poster, aspect: videoAspect) }
+                    }
                     .onAppear {
                         if dataSaver, dataSaverPendingPlay.contains(ref) {
                             startDataSaverPlayback(ref, player)
@@ -601,9 +607,36 @@ struct PostMediaView: View {
         blurredBackdrop(ref)
     }
 
-    func playerFor(_ ref: String, _ url: URL) -> AVPlayer {
-        if let p = bag.players[ref] { return p }
-        let p = AVPlayer(url: url)
+    /// Under a video that plays while it loads: its still until the first frame is drawn, and its place at the front of
+    /// the line, which the placeholder held until now.
+    @ViewBuilder func earlyBackground(_ ref: String, still: String?, aspect: CGFloat) -> some View {
+        ZStack {
+            if let still { FeedImage(ref: still, maxDimension: 1200, contentMode: .fit) { Color.clear } }
+            ProgressView().tint(.white)
+        }
+        .aspectRatio(aspect, contentMode: .fit)
+        .task(id: ref) {
+            try? await Task.sleep(nanoseconds: 300_000_000)   // after the placeholder has let go of it
+            if !Task.isCancelled, !MediaStore.shared.hasLocalFile(ref) { feed.setOnScreen(ref, true) }
+        }
+        .onDisappear { feed.setOnScreen(ref, false) }
+    }
+
+    /// nil only when neither the file nor its beginning is here.
+    func playerFor(_ ref: String) -> AVPlayer? {
+        let whole = MediaStore.shared.hasLocalFile(ref)
+        if let p = bag.players[ref] {
+            // One that began early keeps playing when the file lands, unless the rest did not come to it.
+            guard whole, bag.early[ref]?.stopped == true else { return p }
+            if let token = bag.observers.removeValue(forKey: ref) { NotificationCenter.default.removeObserver(token) }
+            p.pause(); p.replaceCurrentItem(with: nil)
+            bag.players[ref] = nil
+        }
+        let early = whole ? nil : VideoStreams.shared.video(ref)
+        guard let url = MediaStore.shared.storagePath(for: ref), whole || early != nil else { return nil }
+        bag.early[ref] = early
+        let p = early.map { AVPlayer(playerItem: AVPlayerItem(asset: $0.asset(ref))) } ?? AVPlayer(url: url)
+        if early != nil { StreamedVideo.startSoon(p) }
         // VOLUME FROM THE SHARED STATE, not a hardcoded 0.
         //
         // This was `p.volume = 0`, which was survivable only while players were built early and
@@ -705,6 +738,7 @@ struct PostMediaView: View {
         for (_, p) in bag.players { p.pause(); p.replaceCurrentItem(with: nil) }
         bag.observers.removeAll()
         bag.players.removeAll()
+        bag.early.removeAll()
         AudioCoordinator.shared.registerVideo(nil, for: item.id)
     }
 

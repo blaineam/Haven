@@ -35,6 +35,10 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - **Tapping someone in your circle opens their profile** (iPhone, iPad, Mac), with their posts and Message on it. The row was not tappable before.
 - **Your circle says Online or Offline beside each person** (iPhone, iPad, Mac), the words a conversation already uses, in place of "Connected"
   and "Waiting to connect". The note under the list now explains those words, in every language.
+- **A long video plays while the rest of it loads** (iPhone, iPad, Mac). It starts after the first second or two of download instead of after the
+  last. A new post says, inside the part its author signs, how each piece of its video must look, and Haven plays only pieces that match; nothing
+  about how videos are encrypted, or for whom, has changed, and the finished file is still checked as a whole. Your posts of the last two weeks get
+  the same by themselves once your iPhone has updated. Android and desktop still wait for the whole video.
 
 ### Fixed
 - **A Miller Suite purchase now reaches Haven from the other apps, and Haven's reaches them** (iPhone, iPad, Mac). Haven looked in one shared

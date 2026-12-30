@@ -2757,11 +2757,11 @@ struct MissingMediaPlaceholder: View {
             }
             content
         }
-        .onAppear { if !bytesPresent { feed.setOnScreen(ref, true) } }
+        .onAppear { if !bytesPresent { feed.setOnScreen(ref, true); VideoStreams.shared.watch(ref, in: mediaList) } }
         .onDisappear { feed.setOnScreen(ref, false) }
         .onChange(of: ref) { old, new in   // the author made it smaller while it was on screen
             feed.setOnScreen(old, false)
-            if !MediaStore.shared.hasLocalFile(new) { feed.setOnScreen(new, true) }
+            if !MediaStore.shared.hasLocalFile(new) { feed.setOnScreen(new, true); VideoStreams.shared.watch(new, in: mediaList) }
         }
     }
 

@@ -283,6 +283,53 @@ pub fn media_ref_is_safe(reference: String) -> bool {
     haven_p2p::mediaref::is_safe(&reference)
 }
 
+/// What a post says about the pieces of one of its videos, so readers may play it while it is still on its way:
+/// one more entry for the post's `media` (`haven_p2p::mediastream`). `path` is the finished video. `None` when it
+/// can't be read or a ref is malformed: the post goes without, and the video plays once it is all there.
+#[uniffi::export]
+pub fn media_pieces_entry(video: String, poster: String, path: String) -> Option<String> {
+    let file = std::fs::File::open(path).ok()?;
+    let total = file.metadata().ok()?.len();
+    Some(haven_p2p::mediastream::Pieces::of(&video, &poster, file, total)?.entry())
+}
+
+/// The video an entry of a post's `media` lists the pieces of; `None` for every other entry.
+#[uniffi::export]
+pub fn media_pieces_video(entry: String) -> Option<String> {
+    haven_p2p::mediastream::Pieces::parse(&entry).map(|p| p.video)
+}
+
+/// A sealed video being read from the front ([`HavenSocial::open_media_stream`]). It gives out no byte that the
+/// signed post does not vouch for.
+#[derive(uniffi::Object)]
+pub struct MediaStreamFfi(haven_p2p::mediastream::MediaStream);
+
+#[uniffi::export]
+impl MediaStreamFfi {
+    /// The video's size in bytes.
+    pub fn total(&self) -> u64 {
+        self.0.pieces().total
+    }
+
+    pub fn piece_bytes(&self) -> u64 {
+        self.0.pieces().piece
+    }
+
+    pub fn count(&self) -> u32 {
+        self.0.pieces().count() as u32
+    }
+
+    /// Where piece `index` begins in the sealed file. Its length is `piece_bytes`, less for the last one.
+    pub fn sealed_start(&self, index: u32) -> Option<u64> {
+        self.0.sealed_range(index as usize).map(|r| r.start)
+    }
+
+    /// Decrypt piece `index` from exactly its sealed bytes. `None` unless it is what the author signed.
+    pub fn open_piece(&self, index: u32, sealed: Vec<u8>) -> Option<Vec<u8>> {
+        self.0.open_piece(index as usize, sealed)
+    }
+}
+
 fn state_key(key: &[u8]) -> Option<&[u8; 32]> {
     key.try_into().ok()
 }
@@ -9836,6 +9883,25 @@ have_seed={} have_device={} members={}",
         ok
     }
 
+    /// Begin reading a sealed video from the front. `entry` is what the SIGNED post says about its pieces
+    /// ([`media_pieces_entry`]), `head` the sealed file's first 128 bytes or more, `tail` its last 64 KB or so, where
+    /// the content key is wrapped. `None` when no key of ours is there: load the file whole, as ever.
+    pub fn open_media_stream(&self, entry: String, head: Vec<u8>, tail: Vec<u8>) -> Option<Arc<MediaStreamFfi>> {
+        let pieces = haven_p2p::mediastream::Pieces::parse(&entry)?;
+        let (item_key, epoch_keys, seeds) = {
+            let st = self.state.lock().unwrap();
+            let item_key = sealed_blob_id(&tail).and_then(|id| st.item_keys.get(&id).copied());
+            // Every circle's keys, as for whole media (`open_circle_media_file`).
+            let epoch_keys: Vec<[u8; 32]> = st.circles.iter().flat_map(|c| c.media_epoch_keys()).collect();
+            let seeds: Vec<[u8; 32]> =
+                [st.device.as_ref(), st.me_secret.as_ref()].into_iter().flatten().map(|i| i.secret_seed()).collect();
+            (item_key, epoch_keys, seeds)
+        };
+        let me: Vec<Identity> = seeds.iter().map(Identity::from_seed).collect();
+        let keys = haven_p2p::mediastream::StreamKeys { item_key, epoch_keys: &epoch_keys, me: &me };
+        haven_p2p::mediastream::MediaStream::open(pieces, &head, &tail, &keys).map(|s| Arc::new(MediaStreamFfi(s)))
+    }
+
     // ── Per-item content keys (DECISIONS D27) ───────────────────────────────────────────────
 
     /// SOURCE: this blob's own content key, from the last bytes of the sealed blob (or all of it),
@@ -12360,6 +12426,50 @@ mod net_tests {
         bad[1_000] ^= 1;
         assert!(open(&bob, &bad).is_none());
         assert!(open(&bob, &sealed[..1_000]).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A friend plays a video from the front with only the sealed file's beginning, end and the pieces so far;
+    /// what the post says about the pieces reaches the friend, and a stranger gets nothing.
+    #[test]
+    fn a_friend_reads_a_posted_video_piece_by_piece() {
+        let _clk = clock_guard();
+        let (alice, cid) = engine_with_history(2);
+        let bob = fresh_receiver(&alice, &cid);
+        let dir = std::env::temp_dir().join(format!("haven-pieces-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("video").display().to_string();
+        let data: Vec<u8> = (0..2_500_000u32).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&file, &data).unwrap();
+        let video = haven_p2p::mediaref::mint(haven_p2p::mediaref::MediaKind::Video, &data);
+        let poster = haven_p2p::mediaref::mint(haven_p2p::mediaref::MediaKind::Image, b"still");
+        let entry = media_pieces_entry(video.clone(), poster.clone(), file).expect("lists the pieces");
+        assert!(media_pieces_entry(video.clone(), poster.clone(), dir.join("none").display().to_string()).is_none());
+        assert_eq!(media_pieces_video(entry.clone()).as_deref(), Some(video.as_str()));
+        assert_eq!(media_pieces_video(format!("poster:{video}:{poster}")), None);
+        let media = vec![video.clone(), format!("poster:{video}:{poster}"), entry.clone()];
+        alice.post(cid.clone(), "the zoo".into(), media.clone(), None, None, false, false, 5_000).unwrap();
+        for e in mailbox_order(alice.sync_envelopes(cid.clone())) {
+            let _ = bob.receive(cid.clone(), e);
+        }
+        let got = bob.feed(cid.clone(), 6_000, None).into_iter().find(|i| i.body == "the zoo").expect("the post arrives");
+        assert_eq!(got.media, media);
+
+        let sealed = alice.seal_circle_media(cid, data.clone()).unwrap();
+        let (head, tail) = (sealed[..128].to_vec(), sealed[sealed.len() - 64 * 1024..].to_vec());
+        for who in [&alice, &bob] {
+            let s = who.open_media_stream(entry.clone(), head.clone(), tail.clone()).expect("a circle member");
+            assert_eq!((s.total(), s.count()), (data.len() as u64, 5));
+            let mut played = Vec::new();
+            for i in 0..s.count() {
+                let from = s.sealed_start(i).unwrap() as usize;
+                let to = from + (s.piece_bytes() as usize).min(data.len() - played.len());
+                played.extend(s.open_piece(i, sealed[from..to].to_vec()).expect("as signed"));
+            }
+            assert!(played == data);
+        }
+        let stranger = HavenSocial::new([97u8; 32].to_vec()).unwrap();
+        assert!(stranger.open_media_stream(entry, head, tail).is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

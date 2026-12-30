@@ -1,0 +1,9 @@
+#!/bin/bash
+cd "$(dirname "$0")"; B=$PWD; T=/tmp/vq; mkdir -p $T; PY=$T/venv/bin/python; APP=../../apple/HavenApp
+python3 -m venv $T/venv && $T/venv/bin/pip -q install numpy opencv-python-headless imageio-ffmpeg 2>&1 | tail -1; F=$($PY -c "import imageio_ffmpeg as i;print(i.get_ffmpeg_exe())")
+cp main.swift lab.swift measure.swift $APP/VideoEncoder.swift $APP/VideoEncoderPieces.swift $APP/VideoEncoderTargets.swift $T/; (echo "import Foundation"; sed -n '/^enum EncodingRoute/,/^}/p;/^struct VideoPieces/,/^}/p' $APP/PostingPlan.swift) > $T/plan.swift
+(cd $T && swiftc -swift-version 5 -O main.swift lab.swift measure.swift VideoEncoder*.swift plan.swift -o lab 2>&1 | grep error -A3) & swiftc -swift-version 5 -O preset.swift -o $T/preset 2>&1 | grep error -A3 &
+X="-c:v libx265 -preset ultrafast -crf 16 -x265-params log-level=error -tag:v hvc1 -pix_fmt yuv420p10le -colorspace bt709 -color_primaries bt709 -color_trc bt709"
+$PY ground.py 2 120 shaky | $F -hide_banner -loglevel error -y -f rawvideo -pix_fmt rgb24 -s 1080x1920 -r 120 -i - -vf "scale=out_color_matrix=bt709:out_range=tv" $X $T/hd120.mov; wait
+cd $T; for r in 60 30; do $F -hide_banner -loglevel error -y -i hd120.mov -vf "fps=$r" $X hd$r.mov & done; for r in 120 60 30; do $F -hide_banner -loglevel error -y -i hd120.mov -vf "fps=$r,scale=2160:3840" $X uhd$r.mov & done; wait
+for s in hd30 hd60 hd120 uhd30 uhd60 uhd120; do ./lab about $s.mov; ./preset $s.mov o.mp4 AVAssetExportPreset1920x1080; ./preset $s.mov o.mp4 AVAssetExportPreset1920x1080 app; ./preset $s.mov o.mp4 AVAssetExportPreset1920x1080 30; ./preset $s.mov o.mp4 AVAssetExportPreset960x540; ./preset $s.mov $s.top.mov AVAssetExportPresetHighestQuality; echo "app $s"; ./lab app $s.mov o.mp4 | grep -v IOS; ./lab about o.mp4; ./lab w $s.mov q.mp4 q=0.47; ./lab about q.mp4; done

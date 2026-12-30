@@ -41,7 +41,7 @@ enum VideoEncoder {
         for pass in 2...VideoEncoderTargets.maxPasses {
             let got = overall(dst, seconds: seconds)
             guard got > ceiling else { break }
-            aim = aim.lowered(got: got, ceiling: ceiling)
+            aim = aim.lowered(got: got, ceiling: ceiling, look: look)
             let retry = dst.deletingLastPathComponent().appendingPathComponent("retry-\(UUID().uuidString).mp4")
             defer { try? FileManager.default.removeItem(at: retry) }
             guard let again = await encodeOnce(src, to: retry, aim: aim, look: look, seconds: seconds, progress: { progress($0, pass) }),
@@ -76,7 +76,7 @@ enum VideoEncoder {
         }
         // A tenth more, for the stretches that were not looked at.
         let needs = Int(bits / (Double(starts.count) * VideoEncoderTargets.sampleLength) * 1.1)
-        return .within(ceiling, needs: needs, maxDimension: maxDimension, frameRate: first.frameRate)
+        return .within(ceiling, needs: needs, maxDimension: maxDimension, frameRate: first.frameRate, look: look)
     }
 
     /// One encode of the whole clip, or (`only`) of the two seconds from there, without sound.

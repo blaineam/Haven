@@ -43,7 +43,8 @@ enum VideoEncoderTargets {
 
     /// VideoToolbox's constant quality, 0…1. The encoder spends what the scene takes, so a calm clip is small and a busy
     /// one gets what it needs for the same look. A clip that would need more than its ceiling is encoded at a rate
-    /// instead (`Aim.within`).
+    /// instead (`Aim.within`). Measured (Dec 30, 2026): it is one quantizer for the whole clip, 34 for standard and 31 for
+    /// high. Standard takes 1.3 to 2.4 Mbps for ordinary scenes and 5 for a night walk through thousands of lights.
     static func quality(_ look: Look) -> Double { look == .high ? 0.55 : 0.47 }
 
     /// VideoToolbox `DataRateLimits` (`[bytes, seconds]`) for an encode aiming at `bitrate`: half as much again in any
@@ -85,18 +86,22 @@ enum VideoEncoderTargets {
         ///
         /// Sixty frames take more than thirty for the same look, so a LONG high quality clip, whose ceiling is low, keeps
         /// them only while the picture doesn't pay for it.
-        static func within(_ ceiling: Int, needs: Int, maxDimension: Double, frameRate: Int = 30) -> Aim {
+        ///
+        /// The high look asks for about half as much again as standard to begin with, so it may be that much further over
+        /// before a smaller picture looks better: a paid video must never be the softer one.
+        static func within(_ ceiling: Int, needs: Int, maxDimension: Double, frameRate: Int = 30, look: Look = .standard) -> Aim {
             let room = VideoEncoderTargets.videoRoom(ceiling)
             guard needs > room else { return Aim(bitrate: nil, maxDimension: maxDimension, frameRate: frameRate) }
             var over = Double(needs) / Double(room), rate = frameRate
             if frameRate > 30, over > 1.3, ceiling < VideoEncoderTargets.limits(.standard).short { rate = 30; over /= 1.6 }
+            if look == .high { over /= 1.45 }
             return Aim(bitrate: room, maxDimension: over > 4 ? min(maxDimension, 1280) : over > 1.8 ? min(maxDimension, 1600) : maxDimension,
                        frameRate: rate)
         }
 
         /// It came out at `got` overall and that is over `ceiling`.
-        func lowered(got: Int, ceiling: Int) -> Aim {
-            guard let bitrate, got > 0 else { return .within(ceiling, needs: max(got, ceiling), maxDimension: maxDimension, frameRate: frameRate) }
+        func lowered(got: Int, ceiling: Int, look: Look = .standard) -> Aim {
+            guard let bitrate, got > 0 else { return .within(ceiling, needs: max(got, ceiling), maxDimension: maxDimension, frameRate: frameRate, look: look) }
             // Asking an encoder for less is not always answered with less: give it a smaller picture as well.
             return Aim(bitrate: max(300_000, Int(Double(bitrate) * Double(ceiling) / Double(got) * 0.95)),
                        maxDimension: maxDimension > 1600 ? 1600 : min(maxDimension, 1280), frameRate: frameRate)

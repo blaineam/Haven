@@ -155,6 +155,8 @@ final class PreparationProgressTests: XCTestCase {
         typealias T = VideoEncoderTargets
         let short = T.ceiling(seconds: 20, look: .high), long = T.ceiling(seconds: 900, look: .high)
         XCTAssertEqual(T.Aim.within(short, needs: 30_000_000, maxDimension: 1920, frameRate: 60).frameRate, 60, "a short clip always")
+        XCTAssertEqual(T.Aim.within(short, needs: 13_000_000, maxDimension: 1920, frameRate: 60, look: .high).maxDimension, 1920, "a night walk stays sharp")
+        XCTAssertEqual(T.Aim.within(short, needs: 40_000_000, maxDimension: 1920, frameRate: 60, look: .high).maxDimension, 1280)
         XCTAssertEqual(T.Aim.within(long, needs: 3_000_000, maxDimension: 1920, frameRate: 60), T.Aim(bitrate: nil, maxDimension: 1920, frameRate: 60))
         XCTAssertEqual(T.Aim.within(long, needs: 9_000_000, maxDimension: 1920, frameRate: 60).frameRate, 30)
         XCTAssertEqual(T.Aim.within(long, needs: 9_000_000, maxDimension: 1920, frameRate: 60).lowered(got: 5_000_000, ceiling: long).frameRate, 30)

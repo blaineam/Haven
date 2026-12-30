@@ -83,7 +83,7 @@ object MediaTargets {
      * as it needs, and only one that ends up over [videoCeiling] is encoded at a rate instead. Android 12 and an encoder
      * that takes the limit; on others [plainBitrate].
      */
-    fun steadyQp(look: VideoLook): Int = if (look == VideoLook.HIGH) 30 else 33
+    fun steadyQp(look: VideoLook): Int = if (look == VideoLook.HIGH) 31 else 34
     fun steadyBitrate(seconds: Double?, look: VideoLook): Int =
         minOf(videoBitrate(seconds, look), if (look == VideoLook.HIGH) 3_300_000 else 1_650_000)
 

@@ -4389,7 +4389,7 @@ object HavenNet : InboundListener {
      *  the photo would take it past what a relay accepts in that lane (Apple `inviteHelloBody` parity). */
     private fun inviteHello(): ByteArray? {
         val full = helloPayload(DEFAULT_CIRCLE) ?: return null
-        return if (full.size <= friendInviteMaxPayload().toInt()) full else helloPayload(DEFAULT_CIRCLE, photo = false)
+        return if (full.size <= uniffi.haven_ffi.friendInviteMaxPayload().toInt()) full else helloPayload(DEFAULT_CIRCLE, photo = false)
     }
 
     private fun helloPayload(circleId: String, photo: Boolean = true): ByteArray? {

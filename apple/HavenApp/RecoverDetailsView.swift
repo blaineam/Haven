@@ -43,7 +43,10 @@ struct RecoverDetailsView: View {
         .background { HavenBackground() }
         .navigationTitle("Recover details")
         .havenInlineNavTitle()
-        .task { if post == nil { await recover.scan() } }
+        .task {
+            recover.checkSizes(asked: true)
+            if post == nil { await recover.scan() }
+        }
         .photosPicker(isPresented: $showPicker, selection: $picked,
                       matching: pickFor.flatMap { MediaKind(ref: $0) } == .image ? .images : .videos,
                       preferredItemEncoding: .current)
@@ -175,6 +178,12 @@ struct RecoverDetailsView: View {
                 Label("Details recovered", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                 if from > 0 { Text(verbatim: "\(size(from)) → \(size(to))").font(.caption).foregroundStyle(.secondary) }
             }
+        case .corrected(let from, let to):
+            VStack(alignment: .leading, spacing: 2) {
+                Label("Made the right size", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                if from > 0 { Text(verbatim: "\(size(from)) → \(size(to))").font(.caption).foregroundStyle(.secondary) }
+            }
+        case .tooLarge: note("The new copy came out too large, so the post stays as it is.")
         case .fine: Label("Already looks like the original", systemImage: "checkmark.circle").foregroundStyle(.secondary)
         case .noGain: Label("A new copy wouldn't look better", systemImage: "checkmark.circle").foregroundStyle(.secondary)
         case .gone: note("No original found. The post stays as it is.")

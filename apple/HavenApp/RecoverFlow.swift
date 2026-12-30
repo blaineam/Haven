@@ -24,6 +24,8 @@ struct RecoverLedger: Codable, Equatable, Sendable {
         var bytes: Int
         /// Haven's own file it was made from.
         var from: String?
+        /// The photo library item it was made from, so that the original is found at once the next time.
+        var asset: String? = nil
     }
     enum Settled: String, Codable, Sendable { case fine, noGain, recovered, left }
 
@@ -37,6 +39,10 @@ struct RecoverLedger: Codable, Equatable, Sendable {
     var asking: [String: RecoverSource] = [:]
     /// Smaller copy → what took its place. The smaller one stays until friends have the new one.
     var replaced: [String: String] = [:]
+
+    /// Copies that came out far too large and have been replaced: deleted once nobody waits for them. (Optional: older
+    /// ledgers don't have it.)
+    var spent: [String]? = nil
 
     /// The compression settings that "a new copy would look no better" was found with.
     var settings = ""
@@ -64,6 +70,15 @@ struct RecoverLedger: Codable, Equatable, Sendable {
         for (old, new) in replaced where waiting.contains(new) { out.insert(old) }
         return out
     }
+
+    /// `large` came out far too large and `right` has taken its place in the posts.
+    mutating func corrected(_ large: String, _ right: String) {
+        for (old, new) in replaced where new == large { replaced[old] = right }
+        replaced[large] = right
+        settled[large] = .recovered
+        settled[right] = .recovered
+        spent = (spent ?? []).filter { $0 != large } + [large]
+    }
 }
 
 /// One photo or video, from looking for its original to the post showing the better copy. The order of the steps is what
@@ -82,6 +97,10 @@ struct RecoverFlow {
     enum Encoded: Equatable, Sendable { case made(RecoverLedger.Made), failed, interrupted }
     enum Result: Equatable, Sendable {
         case better(from: Int, to: Int)
+        /// An earlier recovered copy was far too large: a right one took its place.
+        case corrected(from: Int, to: Int)
+        /// The new copy came out larger than a video of this length may be. It is thrown away.
+        case tooLarge
         /// It already looks like the original.
         case fine
         /// A new copy would not look better.
@@ -101,6 +120,8 @@ struct RecoverFlow {
         var name: String {
             switch self {
             case .better(let from, let to): "better (\(from) → \(to) bytes)"
+            case .corrected(let from, let to): "a right-sized copy for one that was too large (\(from) → \(to) bytes)"
+            case .tooLarge: "came out too large"
             case .fine: "fine as it is"
             case .noGain: "no better copy possible"
             case .gone: "no original"
@@ -136,10 +157,15 @@ struct RecoverFlow {
     func recover(_ ref: String, approved: RecoverSource? = nil) async -> Result {
         // Made before Haven was closed: only the last step is left.
         if let made = load().made[ref] {
-            if has(made.ref) { return await finish(ref, made, oldBytes: await posted(ref)?.bytes ?? 0) }
+            if has(made.ref), let new = await posted(made.ref), RecoverMatch.isWithinLimit(new.facts, bytes: new.bytes) {
+                let old = await posted(ref)
+                return await finish(ref, made, old: old, corrects: isTooLarge(ref, old))
+            }
+            if has(made.ref) { discard(made) }
             change { $0.made[ref] = nil }
         }
         guard let now = await posted(ref) else { return .notHere }
+        if isTooLarge(ref, now) { return await correct(ref, now) }
 
         let source: RecoverSource
         if let approved {
@@ -175,11 +201,21 @@ struct RecoverFlow {
         let before = await detail(ref, original)
         if RecoverMatch.isFine(before) { return settle(ref, .fine, .fine) }
 
-        let made: RecoverLedger.Made
+        var made: RecoverLedger.Made
         switch await encode(original, ref, source) {
         case .made(let m): made = m
         case .failed: return .failed
         case .interrupted: return .later(.interrupted)
+        }
+        // Whatever the encoder says: what everyone has to load is measured here, on the file itself.
+        if await !isRightSize(made) {
+            let smaller = await again(made, ref)
+            if made.ref != ref {
+                if smaller?.poster == made.poster { made.poster = nil }      // the same picture: it is used
+                discard(made)
+            }
+            guard let smaller else { return .tooLarge }
+            made = smaller
         }
         guard made.ref != ref else { return settle(ref, .noGain, .noGain) }
         let after = await detail(made.ref, original)
@@ -188,24 +224,82 @@ struct RecoverFlow {
             return settle(ref, .noGain, .noGain)
         }
         change { $0.made[ref] = made }          // before the post is touched: from here on nothing is made twice
-        return await finish(ref, made, oldBytes: now.bytes)
+        return await finish(ref, made, old: now, corrects: false)
+    }
+
+    /// One that came out too large, compressed once more: it is an ordinary file now, whatever was special about the
+    /// camera's. nil: that is no use either.
+    private func again(_ large: RecoverLedger.Made, _ ref: String) async -> RecoverLedger.Made? {
+        guard large.ref != ref, let size = await posted(large.ref) else { return nil }
+        let source = RecoverSource(place: .haven(large.ref), facts: size.facts, start: nil)
+        guard case .here(let url) = await open(source, size), case .made(var made) = await encode(url, ref, source),
+              made.ref != large.ref else { return nil }
+        guard await isRightSize(made) else {
+            if made.ref != ref { discard(made) }
+            return nil
+        }
+        made.from = large.from
+        made.asset = large.asset
+        return made
+    }
+
+    private func isRightSize(_ made: RecoverLedger.Made) async -> Bool {
+        guard let new = await posted(made.ref) else { return false }
+        return RecoverMatch.isWithinLimit(new.facts, bytes: new.bytes)
+    }
+
+    /// A copy this made earlier, over the limit for its length: an encoder that didn't keep to its size (Dec 30, 2026).
+    private func isTooLarge(_ ref: String, _ now: Posted?) -> Bool {
+        guard let now, load().replaced.values.contains(ref) else { return false }
+        return !RecoverMatch.isWithinLimit(now.facts, bytes: now.bytes)
+    }
+
+    /// Put a right-sized copy in its place. Made from the large one: at several times the bits it can't be told from the
+    /// original, it is on this device, and nothing has to be found or downloaded again.
+    private func correct(_ ref: String, _ now: Posted) async -> Result {
+        let source = RecoverSource(place: .haven(ref), facts: now.facts, start: nil)
+        let original: URL
+        switch await open(source, now) {
+        case .here(let url): original = url
+        case .gone: return .notHere
+        case .later(let why): return .later(why)
+        }
+        var made: RecoverLedger.Made
+        switch await encode(original, ref, source) {
+        case .made(let m): made = m
+        case .failed: return .failed
+        case .interrupted: return .later(.interrupted)
+        }
+        guard made.ref != ref else { return .tooLarge }
+        if await !isRightSize(made) {
+            let smaller = await again(made, ref)
+            if smaller?.poster == made.poster { made.poster = nil }
+            discard(made)
+            guard let smaller else { return .tooLarge }
+            made = smaller
+        }
+        made.from = nil          // the large one is not a file to keep
+        change { $0.made[ref] = made }
+        return await finish(ref, made, old: now, corrects: true)
     }
 
     nonisolated static let scratch = "recover_"
 
-    private func finish(_ ref: String, _ made: RecoverLedger.Made, oldBytes: Int) async -> Result {
+    private func finish(_ ref: String, _ made: RecoverLedger.Made, old: Posted?, corrects: Bool) async -> Result {
         guard let posts = await apply(ref, made) else { return .later(.interrupted) }
         change {
             $0.made[ref] = nil
             $0.asking[ref] = nil
-            if posts > 0 {
+            if posts > 0, corrects {
+                $0.corrected(ref, made.ref)
+            } else if posts > 0 {
                 $0.settled[ref] = .recovered
                 $0.settled[made.ref] = .recovered
                 $0.replaced[ref] = made.ref
             }
         }
         guard posts > 0 else { return .unused }   // taken back, or edited, meanwhile
-        return .better(from: oldBytes, to: made.bytes)
+        return corrects ? .corrected(from: old?.bytes ?? 0, to: made.bytes) : .better(from: old?.bytes ?? 0, to: made.bytes)
     }
 
     private func settle(_ ref: String, _ how: RecoverLedger.Settled, _ result: Result) -> Result {

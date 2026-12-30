@@ -1,0 +1,15 @@
+# Haven's store pictures (setup shared by every app: blaineam/ark, screenshots/ci).
+name: store pictures
+on:
+  push: { branches: [ci/store-pictures] }   # trial
+permissions: { contents: write, actions: read }
+jobs:
+  pictures:
+    uses: blaineam/ark/.github/workflows/store-pictures.yml@d2d8daeb8271681d6558acb94692870a846d5cf9
+    with:
+      app: Haven
+      ark-ref: d2d8daeb8271681d6558acb94692870a846d5cf9
+      version: 2.4.4
+      legs: '["iphone ipad"]'
+      embedded: true
+      reuse: false

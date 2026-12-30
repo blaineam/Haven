@@ -104,7 +104,8 @@ object MediaVariants {
         if (!ref.startsWith("poster:")) return null
         val rest = ref.removePrefix("poster:")
         val i = rest.lastIndexOf(':')
-        if (i <= 0 || i >= rest.length - 1) return null
+        // With a comma it is what the post says about the video's pieces (Apple plays it while it loads), not a poster.
+        if (i <= 0 || i >= rest.length - 1 || rest.indexOf(',') in 0 until i) return null
         return rest.substring(0, i) to rest.substring(i + 1)
     }
 
@@ -136,7 +137,7 @@ object MediaVariants {
         // satellite post would render the same picture twice once the full copy landed.
         val previewImages = allPreviews(media).toSet()
         return media.filter {
-            parsePoster(it) == null && parseOriginal(it) == null && parseThumb(it) == null &&
+            !it.startsWith("poster:") && parseOriginal(it) == null && parseThumb(it) == null &&
                 parsePreview(it) == null &&
                 it !in originals && it !in posterImages && it !in thumbImages &&
                 it !in previewImages
@@ -152,6 +153,7 @@ object MediaVariants {
     fun companionRefs(ref: String, media: List<String>): List<String> {
         val out = linkedSetOf(ref)
         for (r in media) {
+            if (r.startsWith("poster:$ref,")) out.add(r)
             parsePoster(r)?.let { (video, poster) ->
                 if (video == ref || poster == ref) { out.add(r); out.add(poster) }
             }

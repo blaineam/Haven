@@ -34,8 +34,8 @@ enum HavenHTTP {
     nonisolated(unsafe) static var testHandler: (@Sendable (URLRequest, Data?) -> (status: Int, headers: [String: String], body: Data)?)?
 
     /// How long an answer of so many bytes takes to arrive (a slow link, a host that never answers). nil = at once.
-    /// `whole` false: it timed out.
-    nonisolated(unsafe) static var testPace: (@Sendable (_ request: URLRequest, _ bytes: Int, _ arrived: @escaping @Sendable (_ whole: Bool) -> Void) -> Void)?
+    /// `arrived` may be told of parts on the way; `over` ends it, and with fewer than all bytes it timed out.
+    nonisolated(unsafe) static var testPace: (@Sendable (_ request: URLRequest, _ bytes: Int, _ arrived: @escaping @Sendable (_ soFar: Int, _ over: Bool) -> Void) -> Void)?
 
     final class TestTransport: URLProtocol, @unchecked Sendable {
         override class func canInit(with request: URLRequest) -> Bool { HavenHTTP.testHandler != nil }
@@ -56,19 +56,33 @@ enum HavenHTTP {
             }
             let answer = HavenHTTP.testHandler?(request, body)
             if let pace = HavenHTTP.testPace {
-                pace(request, (answer?.body.count ?? 0) + (body?.count ?? 0)) { [self] whole in finish(whole ? answer : nil, ranOut: !whole) }
+                let up = body?.count ?? 0, all = (answer?.body.count ?? 0) + up
+                pace(request, all) { [self] soFar, over in
+                    if over { finish(soFar >= all ? answer : nil, ranOut: soFar < all) } else { hand(answer, upTo: soFar - up) }
+                }
             } else {
                 finish(answer)
             }
         }
+        private var handed = -1
+        /// The first `end` bytes of the answer are here. The way a real one comes: its head, then the body bit by bit.
+        private func hand(_ answer: (status: Int, headers: [String: String], body: Data)?, upTo end: Int) {
+            guard let answer, let url = request.url, end >= 0 else { return }
+            if handed < 0 {
+                handed = 0
+                let resp = HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: "HTTP/1.1", headerFields: answer.headers)!
+                client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+            }
+            guard request.httpMethod != "HEAD", end > handed else { return }
+            client?.urlProtocol(self, didLoad: Data(answer.body.dropFirst(handed).prefix(end - handed)))
+            handed = end
+        }
         private func finish(_ answer: (status: Int, headers: [String: String], body: Data)?, ranOut: Bool = false) {
-            guard let answer, let url = request.url else {
+            guard let answer, request.url != nil else {
                 client?.urlProtocol(self, didFailWithError: URLError(ranOut ? .timedOut : .cannotConnectToHost))
                 return
             }
-            let resp = HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: "HTTP/1.1", headerFields: answer.headers)!
-            client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
-            if request.httpMethod != "HEAD" { client?.urlProtocol(self, didLoad: answer.body) }
+            hand(answer, upTo: answer.body.count)
             client?.urlProtocolDidFinishLoading(self)
         }
         override func stopLoading() {}

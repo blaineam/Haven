@@ -1399,7 +1399,7 @@ object HavenNet : InboundListener {
             // An emptied slot (answered and collected, or taken back) carries no hello.
             val acceptor = helloSenderHex(a.payload)?.lowercase() ?: continue
             if (acceptor == myAcct) continue
-            friendInviteAnswered(links[a.link.toInt()], bytesToHex(a.slot), acceptor, a.payload)
+            friendInviteAnswered(links[a.ticketIndex.toInt()], bytesToHex(a.slot), acceptor, a.payload)
         }
     }
 

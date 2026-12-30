@@ -188,7 +188,7 @@ final class BackgroundPostingTests: XCTestCase {
         XCTAssertGreaterThan(try XCTUnwrap(told.all.first), 0.5)
 
         let whole = try await look(dst)
-        XCTAssertEqual(whole.times.count, 34 * 30, accuracy: 1)
+        XCTAssertEqual(whole.times.count, 34 * 30, "every frame, and no black one before them")
         let gaps = zip(whole.times.dropFirst(), whole.times).map { $0 - $1 }
         var pieces: [String] = []
         for i in 0..<VideoPieces.cut(34).count {

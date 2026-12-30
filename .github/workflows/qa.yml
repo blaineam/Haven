@@ -46,6 +46,8 @@ jobs:
       sha: ${{ steps.ref.outputs.sha }}
       extra: ${{ steps.plan.outputs.extra }}
       extra_apple: ${{ steps.plan.outputs.extra_apple }}
+      ffi: ${{ steps.ffi.outputs.cache-hit }}
+      ffi_key: ${{ steps.key.outputs.key }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { path: qa, persist-credentials: false }
@@ -56,6 +58,12 @@ jobs:
         run: echo "sha=$(git -C Haven rev-parse HEAD)" | tee -a "$GITHUB_OUTPUT"
       - id: plan
         run: node qa/.github/qa/plan.mjs plan Haven
+      # The Rust core for Apple is the same as long as core/ and its build script are: then `ffi` needs no Mac.
+      - id: key
+        run: echo "key=apple-ffi-1-$(cat <(git -C Haven rev-parse HEAD:core HEAD:apple/build-rust-xcframework.sh) <(env | grep ^CARGO_PROFILE_ | sort) | sha256sum | cut -c1-40)" | tee -a "$GITHUB_OUTPUT"
+      - id: ffi
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with: { path: ffi.tgz, key: "${{ steps.key.outputs.key }}", lookup-only: true }
 
   # ── Linux ──────────────────────────────────────────────────────────────────────────────
 
@@ -293,12 +301,13 @@ jobs:
   ffi:
     needs: [plan]
     if: ${{ inputs.groups == '' || contains(inputs.groups, 'mac-') || contains(inputs.groups, 'phone') || contains(inputs.groups, 'ipad') }}
-    runs-on: xcode-27
+    runs-on: ${{ needs.plan.outputs.ffi == 'true' && 'ubuntu-latest' || 'xcode-27' }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { path: qa, persist-credentials: false }
-      - uses: ./qa/.github/actions/qa-setup
+      - if: needs.plan.outputs.ffi != 'true'
+        uses: ./qa/.github/actions/qa-setup
         with:
           sha: ${{ needs.plan.outputs.sha }}
           ark: ${{ env.ARK }}
@@ -306,6 +315,7 @@ jobs:
           rust-cache: core
           rust-targets: aarch64-apple-ios,aarch64-apple-ios-sim,aarch64-apple-ios-macabi,aarch64-apple-darwin
       - name: The Rust core as HavenFFI.xcframework, with its Swift bindings
+        if: needs.plan.outputs.ffi != 'true'
         working-directory: Haven
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/Haven/core/target
@@ -314,9 +324,15 @@ jobs:
           export RUSTUP="$(command -v rustup)" CARGO="$(rustup which cargo)" RUSTC="$(rustup which rustc)"
           rm -rf apple/Generated
           bash apple/build-rust-xcframework.sh
-          tar -C apple -czf "$RUNNER_TEMP/ffi.tgz" HavenFFI.xcframework Generated
+          tar -C apple -czf ../ffi.tgz HavenFFI.xcframework Generated
+      - if: needs.plan.outputs.ffi != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with: { path: ffi.tgz, key: "${{ needs.plan.outputs.ffi_key }}" }
+      - if: needs.plan.outputs.ffi == 'true'
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with: { path: ffi.tgz, key: "${{ needs.plan.outputs.ffi_key }}", fail-on-cache-miss: true }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: apple-ffi, path: "${{ runner.temp }}/ffi.tgz", if-no-files-found: error, retention-days: 3 }
+        with: { name: apple-ffi, path: ffi.tgz, if-no-files-found: error, retention-days: 3 }
 
   logic:
     needs: [plan]

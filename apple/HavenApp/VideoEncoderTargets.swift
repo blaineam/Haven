@@ -68,13 +68,13 @@ enum VideoEncoderTargets {
         var maxDimension: Double
 
         /// At our quality the picture takes `needs` bits a second. More than the clip may have: a rate that fits, and
-        /// when it is much more, a smaller picture too. Too few bits for the pixels is what makes blocks; a slightly
-        /// softer picture is what nobody notices on a phone.
+        /// when it is about twice that, a smaller picture too. Too few bits for the pixels is what makes blocks. Up to
+        /// there the full picture looks better at the same rate (measured), so it keeps its size.
         static func within(_ ceiling: Int, needs: Int, maxDimension: Double) -> Aim {
             let room = VideoEncoderTargets.videoRoom(ceiling)
             guard needs > room else { return Aim(bitrate: nil, maxDimension: maxDimension) }
             let over = Double(needs) / Double(room)
-            return Aim(bitrate: room, maxDimension: over > 2.5 ? min(maxDimension, 1280) : over > 1.25 ? min(maxDimension, 1600) : maxDimension)
+            return Aim(bitrate: room, maxDimension: over > 4 ? min(maxDimension, 1280) : over > 1.8 ? min(maxDimension, 1600) : maxDimension)
         }
 
         /// It came out at `got` overall and that is over `ceiling`.

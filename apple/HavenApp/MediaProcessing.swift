@@ -30,8 +30,13 @@ final class MediaProcessing: ObservableObject {
     private var current: UUID?
     func started(_ id: UUID) { current = id }
 
+    /// Work that is shown somewhere else than on the composer's card (Recover details).
+    private var followers: [UUID: @MainActor (Double, Int) -> Void] = [:]
+    func follow(_ id: UUID, _ tell: (@MainActor (Double, Int) -> Void)?) { followers[id] = tell }
+
     /// `pass`: a result still too large is encoded again; the bar goes on from where the first ended.
     func report(_ value: Double, pass: Int = 1, of id: UUID) {
+        if let tell = followers[id] { return tell(value, pass) }
         guard id == current else { return }
         var v = videos
         v.report(value, pass: pass)

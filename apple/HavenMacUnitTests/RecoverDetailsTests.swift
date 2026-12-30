@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 import SwiftUI
 import AVFoundation
@@ -136,6 +137,34 @@ final class RecoverDetailsTests: XCTestCase {
         // Asked for once more: it is done.
         let new = try XCTUnwrap(MediaVariants.displayRefs(after.media).first)
         XCTAssertTrue(r.isRecovered(new))
+    }
+
+    func testTheBarMovesWithTheEncoderAndBothCopiesCanBeLookedAt() async throws {
+        let (store, id, ref) = try await post(scene: 9, seconds: 8)
+        let (r, library) = recover()
+        let camera = try await clip(scene: 9, seconds: 8, bitrate: 25_000_000)
+        library.items = ["camera": .init(url: camera, facts: .init(video: true, seconds: 8, width: 640, height: 360), created: Date())]
+        var seen: [Double] = [], done: [Int] = []
+        let watch = r.$steps.sink { steps in
+            if case .compressing(let pace) = steps[ref], let f = pace.fraction, pace.pass == 1 { seen.append(f) }
+        }
+        let count = r.$running.dropFirst().sink { _ in done.append(r.tally.total) }
+        defer { watch.cancel(); count.cancel() }
+        let result = await finish(r, store, ref)
+        guard case .better(let from, let to) = result else { return XCTFail("\(String(describing: result))") }
+        XCTAssertGreaterThan(seen.count, 4, "\(seen)")
+        XCTAssertEqual(seen, seen.sorted(), "never backwards")
+        XCTAssertGreaterThan(seen.last ?? 0, 0.9)
+        XCTAssertEqual(r.tally.done, 1); XCTAssertEqual(r.tally.total, 1)
+        XCTAssertEqual(r.tally.before, from); XCTAssertEqual(r.tally.after, to)
+        await Harness.until(store, "the post shows the new copy") { store.feedItems.first { $0.id == id }?.media.contains(ref) == false }
+        refs += MediaVariants.displayRefs(try XCTUnwrap(store.feedItems.first { $0.id == id }).media)
+
+        // The same moment of all three was kept.
+        for name in ["old", "new", "original"] { XCTAssertNotNil(r.still(name, of: ref), name) }
+        let why = RecoverFlow.NoGain(old: .init(mean: 0.95, worst: 0.9), new: .init(mean: 0.955, worst: 0.91), oldBytes: from, newBytes: to,
+                                     source: .init(place: .photos(id: "camera", edited: true), facts: .init(video: true, width: 640, height: 360), start: nil))
+        await ViewBench.renderDrawn(RecoverCompare(ref: ref, why: why).frame(width: 480, height: 700), height: 700)
     }
 
     func testATrimmedPostIsMadeFromThatPartOfTheOriginal() async throws {

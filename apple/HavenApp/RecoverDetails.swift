@@ -15,7 +15,10 @@ final class RecoverDetails: ObservableObject {
     static let shared = RecoverDetails()
 
     enum Step: Equatable {
-        case waiting, looking, downloading(Double), comparing, compressing
+        case waiting, looking, downloading(Double)
+        /// How far through a long video, when it is one.
+        case comparing(Double?)
+        case compressing(RecoverPace)
         case finished(RecoverFlow.Result)
     }
     enum Pause: Equatable { case call, heat }
@@ -30,17 +33,23 @@ final class RecoverDetails: ObservableObject {
     /// My videos and photos that may lack detail, newest first. nil = not looked yet.
     @Published private(set) var offered: [String]?
     @Published private(set) var scanning = false
+    /// What they weigh, as far as looked at.
+    @Published private(set) var bytes: [String: Int] = [:]
+    /// Videos and photos asked for since the last time nothing was running, for "3 of 10".
+    private(set) var batch: [String] = []
     /// The person has to say whether these are the same.
     @Published private(set) var asking: [String: RecoverSource] = [:]
 
     var library: RecoverLibrary = PhotosRecoverLibrary()
     private(set) var ledger: RecoverLedger
     private let file: URL
-    private var stopping = false
+    @Published private(set) var stopping = false
     /// Files fetched while comparing, so that the one that matched isn't fetched twice.
     private var fetched: [String: URL] = [:]
-    private var originals: [String: (width: Int, height: Int, grey: [[UInt8]])] = [:]
+    private var originals: [String: Original] = [:]
     private var single = false
+    /// The one under way.
+    private var current: String?
     private var lastLook = 0.0
 
     init(file: URL? = nil) {
@@ -71,8 +80,10 @@ final class RecoverDetails: ObservableObject {
         stopping = true
         ledger = RecoverLedger()
         ledger.use(settings: Self.settings)
-        asking = [:]; steps = [:]; order = []; offered = nil; measured = []
+        asking = [:]; steps = [:]; order = []; offered = nil; measured = []; bytes = [:]; batch = []
         try? FileManager.default.removeItem(at: file)
+        try? FileManager.default.removeItem(at: Self.stills)
+        try? FileManager.default.removeItem(at: Self.pieces)
     }
 
     // MARK: files the clean-ups must leave
@@ -140,14 +151,15 @@ final class RecoverDetails: ObservableObject {
             return (ref, url, at)
         }
         let found = await Task.detached(priority: .userInitiated) {
-            var out: [(String, UInt64)] = []
+            var out: [(ref: String, at: UInt64, bytes: Int)] = []
             for f in here {
                 guard let m = await RecoverFrames.measure(f.url, video: MediaKind(ref: f.ref) == .video) else { continue }
-                if shrunk.contains(f.ref) || RecoverMatch.mayLackDetail(m.facts, codec: m.codec) { out.append((f.ref, f.at)) }
+                if shrunk.contains(f.ref) || RecoverMatch.mayLackDetail(m.facts, codec: m.codec) { out.append((f.ref, f.at, m.bytes)) }
             }
-            return out.sorted { $0.1 > $1.1 }.map(\.0)
+            return out.sorted { $0.at > $1.at }
         }.value
-        offered = found
+        for f in found { bytes[f.ref] = f.bytes }
+        offered = found.map(\.ref)
     }
 
     /// Start on these, first come first served. `one`: from a single post, so its owner is watching.
@@ -158,11 +170,43 @@ final class RecoverDetails: ObservableObject {
         for r in refs where ledger.settled[r] == .recovered && steps[r] == nil { steps[r] = .finished(.fine) }
         for r in more { steps[r] = .waiting }
         order += refs.filter { !order.contains($0) }
+        weigh(refs)
+        if !running { batch = [] }
+        batch += more.filter { !batch.contains($0) }
         change { l in
             l.queue = one ? more + l.queue.filter { !more.contains($0) } : l.queue + more.filter { !l.queue.contains($0) }
             for r in more { l.settled[r] = nil }      // asked for by hand: look again
         }
         single = one
+        go()
+    }
+
+    private func weigh(_ refs: [String]) {
+        for r in refs where bytes[r] == nil {
+            guard let u = MediaStore.shared.storagePath(for: r), let n = (try? u.resourceValues(forKeys: [.fileSizeKey]))?.fileSize else { continue }
+            bytes[r] = n
+        }
+    }
+
+    var tally: RecoverTally {
+        var results: [String: RecoverFlow.Result] = [:]
+        let queue = Set(ledger.queue)
+        for r in batch where !queue.contains(r) { if case .finished(let f) = steps[r] { results[r] = f } }
+        return RecoverTally(order: batch, waiting: queue, results: results, bytes: bytes)
+    }
+
+    /// A new copy was made and thrown away; the person looked at both and wants it all the same.
+    func useAnyway(_ ref: String) {
+        guard case .finished(.noGain(let why)) = steps[ref] else { return }
+        change { l in
+            l.insisted = (l.insisted ?? [:]).merging([ref: why.source]) { $1 }
+            l.settled[ref] = nil
+            l.queue = l.queue.filter { $0 != ref } + [ref]
+        }
+        steps[ref] = .waiting
+        if !running { batch = [] }
+        batch = batch.filter { $0 != ref } + [ref]
+        single = !running
         go()
     }
 
@@ -222,6 +266,8 @@ final class RecoverDetails: ObservableObject {
             HavenLog.sync("recover: \(queue.count) copies are too large for their length, making them again")
             for ref in queue { steps[ref] = .waiting }
             order = queue + order.filter { !queue.contains($0) }
+            if !running { batch = [] }
+            batch += queue.filter { !batch.contains($0) }
             go(awake: asked)
         }
     }
@@ -279,6 +325,9 @@ final class RecoverDetails: ObservableObject {
             var tries: [String: Int] = [:]
             while !stopping, let ref = ledger.queue.first {
                 if !order.contains(ref) { order.append(ref) }
+                if !batch.contains(ref) { batch.append(ref) }
+                current = ref
+                weigh([ref])
                 await untilCalm()
                 await AppPresence.shared.untilOpen()
                 if stopping { break }
@@ -291,15 +340,27 @@ final class RecoverDetails: ObservableObject {
                     continue
                 }
                 approved[ref] = nil
-                change { l in l.queue.removeAll { $0 == ref } }
+                change { l in
+                    l.queue.removeAll { $0 == ref }
+                    if l.insisted?[ref] != nil { l.insisted?[ref] = nil }
+                }
                 steps[ref] = .finished(result)
                 HavenLog.sync("recover: \(ref.prefix(12)) \(result.name)")
                 switch result {
-                case .better, .corrected, .fine, .noGain, .unused: offered?.removeAll { $0 == ref }
+                case .better, .corrected, .fine, .unused: offered?.removeAll { $0 == ref }
+                case .noGain(let why):
+                    offered?.removeAll { $0 == ref }
+                    if let a = why.old, let b = why.new {
+                        HavenLog.sync("recover: kept \(Int(a.mean * 1000))/\(Int(a.worst * 1000)), new \(Int(b.mean * 1000))/\(Int(b.worst * 1000)) of 1000")
+                    }
                 default: break
                 }
             }
+            // Stopped in the middle of it: it is as it was.
+            if let c = current { if case .finished = steps[c] {} else { steps[c] = nil } }
+            current = nil
             running = false
+            stopping = false
             pause = nil
         }
     }
@@ -327,7 +388,7 @@ final class RecoverDetails: ObservableObject {
     func flow() -> RecoverFlow {
         RecoverFlow(
             posted: { [self] ref in
-                if ref == ledger.queue.first { steps[ref] = .looking }      // a new copy is measured this way too
+                if ref == current { steps[ref] = .looking }      // a new copy is measured this way too
                 return await posted(ref)
             },
             own: { [self] ref, posted in await own(ref, posted) },
@@ -392,7 +453,7 @@ final class RecoverDetails: ObservableObject {
         let f = await library.file(id, edited: edited, mayDownload: may) { [weak self] p in
             if p < 1 { self?.steps[ref] = .downloading(p) }
         }
-        steps[ref] = .comparing
+        steps[ref] = .comparing(nil)
         if case .here(let u) = f { fetched[key(id, edited)] = u }
         return f
     }
@@ -435,7 +496,10 @@ final class RecoverDetails: ObservableObject {
                     if !video || RecoverMatch.sameLength(posted.facts.seconds, m.facts.seconds) {
                         verdict = RecoverMatch.judge(posted: looks, found: await RecoverFrames.looks(url, video: video, at: at), video: video)
                     } else if RecoverMatch.couldContain(m.facts.seconds, posted.facts.seconds) {
-                        (verdict, source.start) = await part(of: url, looks: looks, at: at, seconds: posted.facts.seconds)
+                        (verdict, source.start) = await part(of: url, looks: looks, at: at, seconds: posted.facts.seconds) { [weak self] p in
+                            if case .comparing = self?.steps[ref] { self?.steps[ref] = .comparing(p) }
+                        }
+                        steps[ref] = .comparing(nil)
                     }
                     if verdict == .same { return source }
                     if verdict == .unsure, maybe == nil { maybe = source } else { drop(c.id, edited) }
@@ -488,9 +552,10 @@ final class RecoverDetails: ObservableObject {
     }
 
     /// Find the posted clip inside a longer one, then compare there, to within a frame.
-    private func part(of url: URL, looks: [RecoverMatch.Look?], at: [Double], seconds: Double) async -> (RecoverMatch.Verdict, Double?) {
+    private func part(of url: URL, looks: [RecoverMatch.Look?], at: [Double], seconds: Double,
+                      progress: @escaping @MainActor @Sendable (Double) -> Void) async -> (RecoverMatch.Verdict, Double?) {
         let fps = 15.0
-        let strip = await RecoverFrames.strip(url, fps: fps)
+        let strip = await RecoverFrames.strip(url, fps: fps, progress: progress)
         let rough = await Task.detached(priority: .utility) { RecoverMatch.place(posted: looks, at: at, in: strip, fps: fps, seconds: seconds) }.value
         guard let rough else { return (.different, nil) }
         var best = (score: -1.0, start: rough, looks: [RecoverMatch.Look?]())
@@ -514,7 +579,7 @@ final class RecoverDetails: ObservableObject {
             guard FileManager.default.fileExists(atPath: path) else { return .gone }
             whole = URL(fileURLWithPath: path)
         case .photos(let id, let edited):
-            let ref = ledger.queue.first ?? ""
+            let ref = current ?? ""
             switch await fetch(id, edited: edited, for: ref) {
             case .here(let u): whole = u
             case let other: return other
@@ -532,45 +597,95 @@ final class RecoverDetails: ObservableObject {
         return free > bytes + 512 * 1_048_576
     }
 
-    /// How much detail a copy has kept, over five moments. A copy shows a frame a hair earlier or later than the camera's
-    /// file does, so each is compared with its neighbours too and the best counts.
-    private func detail(_ copy: String, _ original: URL) async -> Double? {
+    /// The moments compared, and the original's pictures there. The same for the old copy and the new one.
+    private struct Original { var at: [Double]; var frame: Double; var width: Int; var height: Int; var grey: [[UInt8]]; var worst: Double? }
+    private struct Score: Sendable { var moment: Int; var neighbour: Int; var score: Double }
+    private static let around = [-2, -1, 0, 1, 2]
+
+    /// How much detail a copy has kept, over five moments or more, some of them where the most moves. A copy shows a frame a
+    /// hair earlier or later than the camera's file does, so each is compared with its neighbours too and the best counts.
+    private func detail(_ copy: String, _ original: URL) async -> RecoverMatch.Kept? {
         let video = MediaKind(ref: copy) == .video, url = postedURL(copy)
+        // The posted one is always looked at first.
+        let ref = current ?? copy, folder = Self.stills(of: ref), name = copy == ref ? "old" : "new"
+        if copy == ref { try? FileManager.default.removeItem(at: folder) }
+        if case .compressing = steps[ref] { steps[ref] = .comparing(nil) }
         guard video else {
             return await Task.detached(priority: .utility) {
                 guard let a = RecoverFrames.photo(url, longest: 1024), let b = RecoverFrames.photo(original, longest: 1024) else { return nil }
+                Self.keep(a, name, in: folder); Self.keep(b, "original", in: folder)
                 return RecoverMatch.detail(original: RecoverFrames.grey(b, a.width, a.height), copy: RecoverFrames.grey(a, a.width, a.height),
-                                           width: a.width, height: a.height)
+                                           width: a.width, height: a.height).map { .init(mean: $0, worst: $0) }
             }.value
         }
         guard let m = await RecoverFrames.measure(url, video: true) else { return nil }
-        let at = RecoverMatch.moments(m.facts.seconds, count: 5), around = [-2, -1, 0, 1, 2]
+        let seconds = m.facts.seconds, around = Self.around
+        var theirs = originals[original.path]
+        let at: [Double]
+        if let theirs { at = theirs.at } else {
+            let even = RecoverMatch.moments(seconds, count: RecoverMatch.momentCount(seconds))
+            let busy = seconds < 6 ? [] : RecoverMatch.busiest(await RecoverFrames.bytesPerSecond(url), count: 4, taken: even)
+            at = (even + busy.filter { $0 < seconds - 0.2 }).sorted()
+        }
         let copies = await RecoverFrames.pictures(url, at: at, longest: 960)
         guard let size = copies.compactMap({ $0 }).first else { return nil }
         let w = size.width, h = size.height
-        if originals[original.path]?.width != w || originals[original.path]?.height != h {
+        if theirs?.width != w || theirs?.height != h {
             guard let o = await RecoverFrames.measure(original, video: true) else { return nil }
             let frame = 1 / max(24, min(240, o.rate))
-            let times = at.flatMap { t in around.map { t + Double($0) * frame } }
-            let pictures = await RecoverFrames.pictures(original, at: times, longest: 960)
-            originals[original.path] = (w, h, await Task.detached(priority: .utility) { pictures.map { $0.map { RecoverFrames.grey($0, w, h) } ?? [] } }.value)
+            let pictures = await RecoverFrames.pictures(original, at: at.flatMap { t in around.map { t + Double($0) * frame } }, longest: 960)
+            let grey = await Task.detached(priority: .utility) { pictures.map { $0.map { RecoverFrames.grey($0, w, h) } ?? [] } }.value
+            theirs = Original(at: at, frame: frame, width: w, height: h, grey: grey, worst: theirs?.worst)
         }
-        guard let theirs = originals[original.path]?.grey else { return nil }
-        return await Task.detached(priority: .utility) {
-            var sum = 0.0, n = 0
+        guard var base = theirs else { return nil }
+        let grey = base.grey
+        let scores = await Task.detached(priority: .utility) { () -> [Score] in
+            var out: [Score] = []
             for (i, c) in copies.enumerated() {
                 guard let c, c.width == w, c.height == h else { continue }
                 let mine = RecoverFrames.grey(c, w, h)
-                let best = around.indices.compactMap { RecoverMatch.detail(original: theirs[i * around.count + $0], copy: mine, width: w, height: h) }.max()
-                if let best { sum += best; n += 1 }
+                var best: Score?
+                for k in around.indices {
+                    guard let d = RecoverMatch.detail(original: grey[i * around.count + k], copy: mine, width: w, height: h) else { continue }
+                    if d > (best?.score ?? -1) { best = Score(moment: i, neighbour: k, score: d) }
+                }
+                if let best { out.append(best) }
             }
-            return n >= 3 ? sum / Double(n) : nil
+            return out
         }.value
+        guard scores.count >= 3, let low = scores.min(by: { $0.score < $1.score }) else { originals[original.path] = base; return nil }
+        // Kept to be looked at: the moment at which the posted copy is at its worst.
+        let shown = base.worst.flatMap { w in scores.first { at[$0.moment] == w } } ?? low
+        if base.worst == nil {
+            base.worst = at[shown.moment]
+            let t = at[shown.moment] + Double(around[shown.neighbour]) * base.frame
+            if let o = await RecoverFrames.pictures(original, at: [t], longest: 1440).first ?? nil { Self.keep(o, "original", in: folder) }
+        }
+        if let c = await RecoverFrames.pictures(url, at: [at[shown.moment]], longest: 1440).first ?? nil { Self.keep(c, name, in: folder) }
+        originals[original.path] = base
+        return RecoverMatch.Kept(scores.map(\.score))
+    }
+
+    // MARK: stills to compare
+
+    private nonisolated static let stills = FileManager.default.temporaryDirectory.appendingPathComponent("recover-stills", isDirectory: true)
+    /// Longer videos are compressed in pieces, and the finished ones survive leaving Haven.
+    private nonisolated static let pieces = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("recover-pieces", isDirectory: true)
+    private nonisolated static func stills(of ref: String) -> URL { stills.appendingPathComponent(ref.filter { $0.isLetter || $0.isNumber }) }
+    private nonisolated static func keep(_ image: CGImage, _ name: String, in folder: URL) {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? MediaStore.encodeJPEG(image, quality: 0.95)?.write(to: folder.appendingPathComponent(name + ".jpg"))
+    }
+    /// The posted copy, the new one and the original at the same moment. Until Haven is closed, or the post changes.
+    func still(_ name: String, of ref: String) -> URL? {
+        let u = Self.stills(of: ref).appendingPathComponent(name + ".jpg")
+        return FileManager.default.fileExists(atPath: u.path) ? u : nil
     }
 
     /// Through the same door as a new attachment, so it gets whatever settings new videos get.
     private func encode(_ original: URL, _ ref: String, _ source: RecoverSource) async -> RecoverFlow.Encoded {
-        steps[ref] = .compressing
+        let clock = { ProcessInfo.processInfo.systemUptime }
+        steps[ref] = .compressing(RecoverPace(now: clock()))
         var from: String?, asset: String?
         switch source.place {
         case .haven(let r): from = r
@@ -584,7 +699,16 @@ final class RecoverDetails: ObservableObject {
         }
         let left = AppPresence.shared.timesLeft
         let before = await RecoverFrames.measure(original, video: true)
-        let made = await MediaStore.shared.prepareVideo(url: original, forceOptimize: true, alsoOriginal: false, quiet: true)
+        let turn = UUID(), work = Self.pieces.appendingPathComponent(ref.filter { $0.isLetter || $0.isNumber })
+        MediaProcessing.shared.follow(turn) { [weak self] value, pass in
+            guard let self, case .compressing(var pace) = steps[ref] else { return }
+            pace.report(value, pass: pass, now: clock())
+            steps[ref] = .compressing(pace)
+        }
+        defer { MediaProcessing.shared.follow(turn, nil) }
+        let made = await MediaStore.shared.prepareVideo(url: original, forceOptimize: true, alsoOriginal: false, quiet: true, work: work, turn: turn)
+        // Leaving Haven in the middle keeps the finished pieces for the next start.
+        if AppPresence.shared.timesLeft == left { try? FileManager.default.removeItem(at: work) }
         let trouble: RecoverFlow.Encoded = AppPresence.shared.timesLeft != left ? .interrupted : .failed
         guard !made.isEmpty, let after = await RecoverFrames.measure(postedURL(made.videoRef), video: true) else { return trouble }
         let result = RecoverLedger.Made(ref: made.videoRef, poster: made.posterRef, bytes: after.bytes, from: from, asset: asset)

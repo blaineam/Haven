@@ -13,6 +13,8 @@ struct RecoverDetailsView: View {
     @State private var pickFor: String?
     @State private var picked: PhotosPickerItem?
     @State private var wrongPick = false
+    @State private var comparing: Compared?
+    private struct Compared: Identifiable { let id: String; let why: RecoverFlow.NoGain }
 
     /// What is being worked on or has an answer, then the rest.
     private var refs: [String] {
@@ -63,6 +65,7 @@ struct RecoverDetailsView: View {
         } message: {
             Text("Haven only uses an original that shows the same as the post.")
         }
+        .sheet(item: $comparing) { RecoverCompare(ref: $0.id, why: $0.why) }
     }
 
     private var intro: some View {
@@ -80,32 +83,62 @@ struct RecoverDetailsView: View {
                 Label("Recover details", systemImage: "sparkles")
             }
             .accessibilityIdentifier("recover.start")
+            soFar
         } else if recover.scanning || recover.offered == nil {
             HStack(spacing: 10) { ProgressView().controlSize(.small); Text("Checking your shared media…").foregroundStyle(.secondary) }
         } else if let offered = recover.offered, !offered.isEmpty {
             Button { Task { await recover.start(offered) } } label: {
-                Label("Recover details (\(offered.count))", systemImage: "sparkles")
+                VStack(alignment: .leading, spacing: 2) {
+                    Label("Recover details (\(offered.count))", systemImage: "sparkles")
+                    let all = offered.compactMap { recover.bytes[$0] }.reduce(0, +)
+                    if all > 0 { Text("Together \(size(all)) now").font(.caption).foregroundStyle(.secondary) }
+                }
             }
             .accessibilityIdentifier("recover.start")
+            soFar
         } else if recover.asking.isEmpty {
             Label("Nothing you shared needs this.", systemImage: "checkmark.circle").foregroundStyle(.secondary)
+            soFar
+        }
+    }
+
+    /// What the finished ones weighed, and weigh now.
+    @ViewBuilder private var soFar: some View {
+        let t = recover.tally
+        if t.done > 0, t.before > 0 {
+            Text(recover.running ? "So far \(size(t.before)) became \(size(t.after))" : "\(size(t.before)) became \(size(t.after))")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 
     private var progress: some View {
-        HStack(spacing: 10) {
-            ProgressView().controlSize(.small)
-            VStack(alignment: .leading, spacing: 2) {
-                switch recover.pause {
-                case .call: Text("Waiting for your call to end")
-                case .heat: Text("Waiting for this device to cool down")
-                case nil: Text("\(recover.ledger.queue.count) left")
+        let t = recover.tally
+        return HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 6) {
+                if recover.stopping {
+                    Text("Stopping after this one…")
+                } else {
+                    switch recover.pause {
+                    case .call: Text("Waiting for your call to end")
+                    case .heat: Text("Waiting for this device to cool down")
+                    case nil: Text("\(t.done) of \(t.total) done")
+                    }
                 }
+                ProgressView(value: overall(t)).progressViewStyle(.linear)
+                soFar
                 Text("Keep Haven open. If you leave, it goes on when you come back.").font(.caption).foregroundStyle(.secondary)
             }
-            Spacer()
-            Button("Stop") { recover.stop() }.buttonStyle(.borderless)
+            if !recover.stopping { Button("Stop") { recover.stop() }.buttonStyle(.borderless) }
         }
+        .accessibilityIdentifier("recover.progress")
+    }
+
+    /// The one under way counts for as far as it is, so that one long video moves this bar too.
+    private func overall(_ t: RecoverTally) -> Double {
+        guard t.total > 0 else { return 0 }
+        var part = 0.0
+        for s in recover.steps.values { if case .compressing(let p) = s, p.pass == 1 { part = max(part, (p.fraction ?? 0) * 0.9) } else if case .compressing = s { part = 0.9 } }
+        return min(1, (Double(t.done) + part) / Double(t.total))
     }
 
     private var accessNote: some View {
@@ -134,7 +167,7 @@ struct RecoverDetailsView: View {
             HStack(spacing: 12) {
                 RecoverThumb(ref: ref)
                 VStack(alignment: .leading, spacing: 4) {
-                    status(recover.steps[ref], video: MediaKind(ref: ref) == .video)
+                    status(recover.steps[ref], ref)
                     if mayPick(recover.steps[ref]) {
                         Button("Choose the original…") { pickFor = ref; showPicker = true }.font(.callout).buttonStyle(.borderless)
                     }
@@ -151,27 +184,83 @@ struct RecoverDetailsView: View {
         }
     }
 
-    @ViewBuilder private func status(_ step: RecoverDetails.Step?, video: Bool) -> some View {
+    @ViewBuilder private func status(_ step: RecoverDetails.Step?, _ ref: String) -> some View {
         switch step {
-        case nil: Text(video ? "Video" : "Photo").foregroundStyle(.secondary)
-        case .waiting: Text("Waiting").foregroundStyle(.secondary)
+        case nil:
+            Text(MediaKind(ref: ref) == .video ? "Video" : "Photo").foregroundStyle(.secondary)
+            weight(ref)
+        case .waiting:
+            Text("Waiting").foregroundStyle(.secondary)
+            weight(ref)
         case .looking: working("Looking for the original…")
         case .downloading(let p):
             VStack(alignment: .leading, spacing: 4) {
                 Text("Downloading the original from iCloud…")
                 ProgressView(value: p).progressViewStyle(.linear)
             }
-        case .comparing: working("Comparing…")
-        case .compressing: working("Compressing…")
-        case .finished(let r): outcome(r)
+        case .comparing(let p?):
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Comparing… \(percent(p))").monospacedDigit()
+                ProgressView(value: p).progressViewStyle(.linear)
+            }
+        case .comparing(nil): working("Comparing…")
+        case .compressing(let pace):
+            TimelineView(.periodic(from: .now, by: 1)) { _ in compressing(pace, quiet: pace.isQuiet(now: ProcessInfo.processInfo.systemUptime)) }
+        case .finished(let r): outcome(r, ref)
         }
     }
+
+    @ViewBuilder private func weight(_ ref: String) -> some View {
+        if let b = recover.bytes[ref] { Text(verbatim: size(b)).font(.caption).foregroundStyle(.secondary) }
+    }
+
+    @ViewBuilder private func compressing(_ pace: RecoverPace, quiet: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let f = pace.fraction {
+                Text(pace.pass > 1 ? "Once more, to keep it small… \(percent(f))" : "Compressing… \(percent(f))").monospacedDigit()
+                ProgressView(value: f).progressViewStyle(.linear)
+            } else {
+                working(pace.pass > 1 ? "Once more, to keep it small…" : "Trying out the best settings…")
+            }
+            if quiet {
+                Text("This one stopped moving. Haven starts it again by itself.").font(.caption).foregroundStyle(.orange)
+            } else if let left = pace.left {
+                Text(left < 60 ? "Less than a minute left" : "About \(Int((left / 60).rounded(.up))) min left").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+    private func percent(_ f: Double) -> String { f.formatted(.percent.precision(.fractionLength(0))) }
 
     private func working(_ text: LocalizedStringKey) -> some View {
         HStack(spacing: 8) { ProgressView().controlSize(.small); Text(text) }
     }
 
-    @ViewBuilder private func outcome(_ r: RecoverFlow.Result) -> some View {
+    /// Why the new copy isn't used, in what was measured and nothing else.
+    @ViewBuilder private func noGain(_ why: RecoverFlow.NoGain, _ ref: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label("Kept as it is", systemImage: "checkmark.circle").foregroundStyle(.secondary)
+            Group {
+                if why.identical {
+                    Text("Compressing the original again gave exactly the same file.")
+                } else if let old = why.old, let new = why.new {
+                    Text(new.mean < old.mean - 0.001
+                         ? "Haven made a new copy and compared both with the original. The one in your post shows more: \(percent1(old.mean)) of the fine detail, the new one \(percent1(new.mean))."
+                         : "Haven made a new copy and compared both with the original. It keeps \(percent1(new.mean)) of the fine detail, the one in your post \(percent1(old.mean)): too close to see.")
+                } else {
+                    Text("Haven made a new copy but couldn't compare the two on this device just now, and it isn't clearly larger. You can try again.")
+                }
+            }
+            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if !why.identical, recover.still("new", of: ref) != nil, recover.still("old", of: ref) != nil {
+                Button("Compare them yourself…") { comparing = .init(id: ref, why: why) }.font(.callout).buttonStyle(.borderless)
+                    .accessibilityIdentifier("recover.compare")
+            }
+        }
+    }
+    private func percent1(_ f: Double) -> String { f.formatted(.percent.precision(.fractionLength(1))) }
+
+    @ViewBuilder private func outcome(_ r: RecoverFlow.Result, _ ref: String) -> some View {
         switch r {
         case .better(let from, let to):
             VStack(alignment: .leading, spacing: 2) {
@@ -185,7 +274,7 @@ struct RecoverDetailsView: View {
             }
         case .tooLarge: note("The new copy came out too large, so the post stays as it is.")
         case .fine: Label("Already looks like the original", systemImage: "checkmark.circle").foregroundStyle(.secondary)
-        case .noGain: Label("A new copy wouldn't look better", systemImage: "checkmark.circle").foregroundStyle(.secondary)
+        case .noGain(let why): noGain(why, ref)
         case .gone: note("No original found. The post stays as it is.")
         case .noAccess: note("Haven can't look in your photo library.")
         case .notHere: note("This isn't on this device. Open the post to load it, then try again.")
@@ -201,6 +290,109 @@ struct RecoverDetailsView: View {
         Text(text).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
     private func size(_ bytes: Int) -> String { ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file) }
+}
+
+/// The posted copy, the new one and the original at the same moment, close up. All three move together.
+struct RecoverCompare: View {
+    let ref: String
+    let why: RecoverFlow.NoGain
+    @Environment(\.dismiss) private var dismiss
+    @State private var pictures: [String: PlatformImage] = [:]
+    @State private var zoom: CGFloat = 2
+    @GestureState private var pinch: CGFloat = 1
+    @State private var place = CGSize.zero           // in parts of the picture's own size
+    @GestureState private var drag = CGSize.zero
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if MediaKind(ref: ref) == .video {
+                        Text("The moment at which the copy in your post lost the most.").font(.callout).foregroundStyle(.secondary)
+                    }
+                    panes
+                    HStack(spacing: 10) {
+                        Image(systemName: "minus.magnifyingglass").accessibilityHidden(true)
+                        Slider(value: $zoom, in: 1...6).accessibilityLabel(Text("Zoom"))
+                        Image(systemName: "plus.magnifyingglass").accessibilityHidden(true)
+                    }
+                    .foregroundStyle(.secondary)
+                    Button {
+                        RecoverDetails.shared.useAnyway(ref)
+                        dismiss()
+                    } label: { Text("Use the new one anyway").frame(maxWidth: .infinity) }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("recover.anyway")
+                    Text("Haven makes it again and updates the post. Nobody gets an alert.").font(.caption).foregroundStyle(.secondary)
+                }
+                .padding()
+            }
+            .background { HavenBackground() }
+            .navigationTitle("Compare")
+            .havenInlineNavTitle()
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
+        }
+        .macSheetFrame()
+        .task {
+            for name in ["old", "new", "original"] {
+                guard let u = RecoverDetails.shared.still(name, of: ref) else { continue }
+                let cg = await Task.detached { RecoverFrames.photo(u, longest: 1440) }.value
+                pictures[name] = cg.map { PlatformImage(cgImage: $0) }
+            }
+        }
+    }
+
+    private var tall: Bool { (pictures["old"] ?? pictures["new"]).map { $0.size.height > $0.size.width } ?? true }
+
+    @ViewBuilder private var panes: some View {
+        let all = Group {
+            pane("old", "In your post", why.oldBytes, why.old)
+            pane("new", "New copy", why.newBytes, why.new)
+            pane("original", "Original", nil, nil)
+        }
+        if tall { HStack(alignment: .top, spacing: 8) { all } } else { VStack(spacing: 12) { all } }
+    }
+
+    private func pane(_ name: String, _ title: LocalizedStringKey, _ bytes: Int?, _ kept: RecoverMatch.Kept?) -> some View {
+        let picture = pictures[name], shape = pictures["old"].map { $0.size.width / max(1, $0.size.height) } ?? 0.5625
+        return VStack(alignment: .leading, spacing: 4) {
+            Color(.tertiarySystemFill)
+                .aspectRatio(shape, contentMode: .fit)
+                .overlay {
+                    GeometryReader { g in
+                        if let picture {
+                            let z = min(8, max(1, zoom * pinch)), at = spot(g.size, z)
+                            Image(platformImage: picture).resizable().interpolation(.none).scaledToFill()
+                                .frame(width: g.size.width, height: g.size.height)
+                                .scaleEffect(z).offset(at)
+                        }
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .contentShape(Rectangle())
+                .overlay { GeometryReader { g in Color.clear.contentShape(Rectangle()).gesture(move(g.size)) } }
+            Text(title).font(.caption.weight(.semibold))
+            if let bytes { Text(verbatim: ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)).font(.caption2).foregroundStyle(.secondary) }
+            if let kept { Text("\(kept.mean.formatted(.percent.precision(.fractionLength(1)))) of the detail").font(.caption2).foregroundStyle(.secondary) }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    /// Never past the edge of the picture.
+    private func spot(_ size: CGSize, _ z: CGFloat) -> CGSize {
+        let x = place.width * size.width + drag.width, y = place.height * size.height + drag.height
+        let mx = size.width * (z - 1) / 2, my = size.height * (z - 1) / 2
+        return CGSize(width: min(mx, max(-mx, x)), height: min(my, max(-my, y)))
+    }
+    private func move(_ size: CGSize) -> some Gesture {
+        SimultaneousGesture(
+            DragGesture(minimumDistance: 4).updating($drag) { v, s, _ in s = v.translation }.onEnded { v in
+                let z = min(8, max(1, zoom)), mx = (z - 1) / 2
+                place.width = min(mx, max(-mx, place.width + v.translation.width / max(1, size.width)))
+                place.height = min(mx, max(-mx, place.height + v.translation.height / max(1, size.height)))
+            },
+            MagnifyGesture().updating($pinch) { v, s, _ in s = v.magnification }.onEnded { v in zoom = min(6, max(1, zoom * v.magnification)) })
+    }
 }
 
 /// Nearly sure isn't sure: the person sees both and decides.

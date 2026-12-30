@@ -43,6 +43,8 @@ struct RecoverLedger: Codable, Equatable, Sendable {
     /// Copies that came out far too large and have been replaced: deleted once nobody waits for them. (Optional: older
     /// ledgers don't have it.)
     var spent: [String]? = nil
+    /// "Use the new one anyway": made from this, and not weighed against the old one.
+    var insisted: [String: RecoverSource]? = nil
 
     /// The compression settings that "a new copy would look no better" was found with.
     var settings = ""
@@ -103,8 +105,8 @@ struct RecoverFlow {
         case tooLarge
         /// It already looks like the original.
         case fine
-        /// A new copy would not look better.
-        case noGain
+        /// A new copy would not look better, and why.
+        case noGain(NoGain)
         /// No original: the post stays as it is.
         case gone
         case noAccess
@@ -134,6 +136,16 @@ struct RecoverFlow {
             }
         }
     }
+    /// A new copy was made and is not used.
+    struct NoGain: Equatable, Sendable {
+        /// nil: could not be compared with the original.
+        var old: RecoverMatch.Kept?, new: RecoverMatch.Kept?
+        var oldBytes: Int, newBytes: Int
+        /// Compressing the original again gave the very same file.
+        var identical = false
+        var source: RecoverSource
+        var compared: Bool { old != nil && new != nil }
+    }
     struct Posted: Equatable, Sendable { var facts: RecoverMatch.Facts; var bytes: Int }
 
     var posted: (_ ref: String) async -> Posted?
@@ -142,7 +154,7 @@ struct RecoverFlow {
     var photos: (_ ref: String, _ posted: Posted) async -> Lookup
     var open: (_ source: RecoverSource, _ posted: Posted) async -> File
     /// How much detail `copy` still has next to the original.
-    var detail: (_ copy: String, _ original: URL) async -> Double?
+    var detail: (_ copy: String, _ original: URL) async -> RecoverMatch.Kept?
     var encode: (_ original: URL, _ ref: String, _ source: RecoverSource) async -> Encoded
     /// Throw away a copy that is not used.
     var discard: (_ made: RecoverLedger.Made) -> Void
@@ -168,7 +180,8 @@ struct RecoverFlow {
         if isTooLarge(ref, now) { return await correct(ref, now) }
 
         let source: RecoverSource
-        if let approved {
+        let insists = load().insisted?[ref]
+        if let approved = insists ?? approved {
             source = approved
         } else {
             let mine = await own(ref, now)
@@ -199,7 +212,7 @@ struct RecoverFlow {
         defer { if original.lastPathComponent.hasPrefix(Self.scratch) { try? FileManager.default.removeItem(at: original) } }
 
         let before = await detail(ref, original)
-        if RecoverMatch.isFine(before) { return settle(ref, .fine, .fine) }
+        if insists == nil, RecoverMatch.isFine(before) { return settle(ref, .fine, .fine) }
 
         var made: RecoverLedger.Made
         switch await encode(original, ref, source) {
@@ -217,11 +230,15 @@ struct RecoverFlow {
             guard let smaller else { return .tooLarge }
             made = smaller
         }
-        guard made.ref != ref else { return settle(ref, .noGain, .noGain) }
+        guard made.ref != ref else {
+            return settle(ref, .noGain, .noGain(.init(old: before, new: before, oldBytes: now.bytes, newBytes: now.bytes, identical: true, source: source)))
+        }
         let after = await detail(made.ref, original)
-        guard RecoverMatch.isWorthIt(old: before, new: after, oldBytes: now.bytes, newBytes: made.bytes) else {
+        guard insists != nil || RecoverMatch.isWorthIt(old: before, new: after, oldBytes: now.bytes, newBytes: made.bytes) else {
             discard(made)
-            return settle(ref, .noGain, .noGain)
+            let why = NoGain(old: before, new: after, oldBytes: now.bytes, newBytes: made.bytes, source: source)
+            guard why.compared else { return .noGain(why) }       // not settled: next time they may be readable
+            return settle(ref, .noGain, .noGain(why))
         }
         change { $0.made[ref] = made }          // before the post is touched: from here on nothing is made twice
         return await finish(ref, made, old: now, corrects: false)
@@ -290,6 +307,7 @@ struct RecoverFlow {
         change {
             $0.made[ref] = nil
             $0.asking[ref] = nil
+            $0.insisted?[ref] = nil
             if posts > 0, corrects {
                 $0.corrected(ref, made.ref)
             } else if posts > 0 {

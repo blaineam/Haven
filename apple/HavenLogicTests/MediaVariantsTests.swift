@@ -53,6 +53,25 @@ final class MediaVariantsTests: XCTestCase {
         XCTAssertFalse(display.contains(where: { $0.hasPrefix("orig:") }))
     }
 
+    /// A video on its way was a gray box although its still had arrived.
+    func testAVideoOnItsWayHasItsOwnStillToShow() {
+        let media = MediaVariants.composeVideoMedia(poster: "img_p", optimized: "vid_v", original: "vid_o")
+            + ["thumb:img_p:img_t", "img_other", "thumb:img_other:img_small"]
+        XCTAssertEqual(MediaVariants.stills(for: "vid_v", in: media), ["img_p", "img_t"])
+        XCTAssertEqual(MediaVariants.stills(for: "img_other", in: media), ["img_small"])
+        XCTAssertEqual(MediaVariants.stills(for: "vid_unknown", in: media), [])
+    }
+
+    /// The camera file loaded on every friend's device, though it is only shown to whoever asks for it.
+    func testOriginalsDoNotLoadByThemselves() {
+        let media = MediaVariants.composeVideoMedia(poster: "img_p", optimized: "vid_v", original: "vid_o")
+        let loads = MediaVariants.withoutOriginals(media)
+        XCTAssertFalse(loads.contains("vid_o"))
+        XCTAssertTrue(loads.contains("vid_v"))
+        XCTAssertTrue(loads.contains("img_p"))
+        XCTAssertEqual(MediaVariants.withoutOriginals(["img_a", "vid_b"]), ["img_a", "vid_b"])
+    }
+
     func testDataSaverPrefetchSkipsVideosKeepsPostersAndImages() {
         let media = [
             "img_still",

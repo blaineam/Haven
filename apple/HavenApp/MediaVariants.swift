@@ -169,6 +169,22 @@ enum MediaVariants {
         return nil
     }
 
+    /// Pictures that may stand in for `content` until it is here, best first: its preview or thumb, then for a video
+    /// the still that came with it (or that still's own thumb, which arrives sooner). The still was downloaded and
+    /// never shown, so a video on its way was a gray box.
+    static func stills(for content: String, in media: [String]) -> [String] {
+        let still = poster(for: content, in: media)
+        return [preview(for: content, in: media), thumb(for: content, in: media), still,
+                still.flatMap { preview(for: $0, in: media) }, still.flatMap { thumb(for: $0, in: media) }].compactMap { $0 }
+    }
+
+    /// What loads by itself. A full-size original is there for whoever picks "Show original": loading it
+    /// for everyone made each friend wait for twenty times the video they were shown.
+    static func withoutOriginals(_ media: [String]) -> [String] {
+        let originals = Set(allOriginals(in: media))
+        return originals.isEmpty ? media : media.filter { !originals.contains($0) }
+    }
+
     /// Every thumb image ref declared in the list (prefetched everywhere — tiny by contract).
     static func allThumbs(in media: [String]) -> [String] {
         media.compactMap { parseThumb($0)?.thumb }

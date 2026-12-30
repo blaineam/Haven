@@ -362,4 +362,82 @@ final class FakeWireTests: XCTestCase {
         XCTAssertTrue(wire.requests(method: "GET").contains { $0.path == "/k/haven/media/\(ref)" })
         MediaStore.shared.delete(ref)
     }
+
+    private func asked(for ref: String) -> Bool {
+        wire.requests(method: "GET").contains { $0.path == "/k/haven/media/\(ref)" }
+    }
+
+    /// Dec 30, 2026: every friend's device pulled the camera file along with the small video.
+    func testAnOriginalStaysOnTheRelayUntilSomeoneAsksForIt() async throws {
+        let store = await Harness.feed()
+        store.debugAssumeTransport = true
+        defer { store.debugAssumeTransport = false }
+        let ivy = Peer(byte: 0xB8, name: "Ivy")
+        await ivy.befriend(store)
+        store.setActiveCircle("default")
+        let (small, smallData) = jpeg("small"), (big, bigData) = jpeg("camera")
+        for (r, d) in [(small, smallData), (big, bigData)] {
+            wire.putRelay("haven/media/\(r)", try ivy.engine.sealCircleMedia(circleId: "default", data: d))
+        }
+        let body = "with an original \(UUID().uuidString.prefix(6))"
+        await ivy.post(body, into: store, media: [small, big, MediaVariants.originalMarker(optimized: small, original: big)])
+        await until("the post shows") { store.items.contains { !$0.isMe && $0.body == body } }
+        store.nudgeMediaPrefetchNow()
+        await until("the small copy arrives", timeout: 60) { MediaStore.shared.hasLocalFile(small) }
+        store.nudgeMediaPrefetchNow()
+        try await Task.sleep(nanoseconds: 3_000_000_000)   // past the next sweep
+        XCTAssertFalse(asked(for: big), "nobody asked for the original")
+        store.requestMedia(big)
+        await until("the original arrives for whoever picks it", timeout: 60) { MediaStore.shared.hasLocalFile(big) }
+        MediaStore.shared.delete(small); MediaStore.shared.delete(big)
+    }
+
+    /// Dec 30, 2026: on a call, a friend's post in front of you never loaded.
+    func testDuringACallThePostOnScreenStillLoadsAndTheRestWaits() async throws {
+        let store = await Harness.feed()
+        store.debugAssumeTransport = true
+        HeavyWorkMonitor.shared.qaCall(true)
+        defer { store.debugAssumeTransport = false; HeavyWorkMonitor.shared.qaCall(false) }
+        XCTAssertTrue(ThermalPolicy.suspendHeavyIO)
+        let joe = Peer(byte: 0xB9, name: "Joe")
+        await joe.befriend(store)
+        store.setActiveCircle("default")
+        let (seen, seenData) = jpeg("seen"), (below, belowData) = jpeg("below")
+        for (r, d) in [(seen, seenData), (below, belowData)] {
+            wire.putRelay("haven/media/\(r)", try joe.engine.sealCircleMedia(circleId: "default", data: d))
+        }
+        let body = "during a call \(UUID().uuidString.prefix(6))"
+        await joe.post(body, into: store, media: [seen, below])
+        await until("the post shows") { store.items.contains { !$0.isMe && $0.body == body } }
+        store.setOnScreen(below, false)
+        store.setOnScreen(seen, true)
+        defer { store.setOnScreen(seen, false) }
+        store.nudgeMediaPrefetchNow()
+        await until("what is on screen arrives", timeout: 60) { MediaStore.shared.hasLocalFile(seen) }
+        XCTAssertFalse(MediaStore.shared.hasLocalFile(below), "loading ahead waits for the call to end")
+        HeavyWorkMonitor.shared.qaCall(false)
+        store.nudgeMediaPrefetchNow()
+        await until("and the rest afterwards", timeout: 60) { MediaStore.shared.hasLocalFile(below) }
+        MediaStore.shared.delete(seen); MediaStore.shared.delete(below)
+    }
+
+    /// A video its author has made smaller since: the rest of the large copy is not downloaded.
+    func testAStoppedDownloadEndsAtTheNextPiece() async throws {
+        let store = await Harness.feed()
+        let engine = try XCTUnwrap(store.engineForUploads)
+        let ref = jpeg("large").ref, pieces = 200
+        wire.putRelay("haven/media/\(ref)", SharedStore.manifestMagic + (try JSONSerialization.data(withJSONObject:
+            ["v": 1, "chunks": pieces, "total": pieces * 64, "sizes": Array(repeating: 64, count: pieces)])))
+        for i in 0..<pieces { wire.putRelay("haven/media/\(ref).p/\(i)", Data(repeating: UInt8(i & 0xFF), count: 64)) }
+        func got() -> Int { wire.requests(method: "GET").filter { $0.path.contains(ref) && $0.path != "/k/haven/media/\(ref)" }.count }
+        let download = Task { await SharedStore.restore(ref: ref, circleIds: ["default"], engine: engine) }
+        for _ in 0..<5_000 where got() == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+        XCTAssertGreaterThan(got(), 0, "the download is under way")
+        SharedStore.stopRestore(ref)
+        let bytes = await download.value
+        XCTAssertNil(bytes)
+        XCTAssertLessThan(got(), pieces)
+        XCTAssertTrue(SharedStore.takeStoppedRestore(ref), "so nobody is asked for it instead")
+        XCTAssertFalse(SharedStore.takeStoppedRestore(ref))
+    }
 }

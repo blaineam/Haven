@@ -122,6 +122,45 @@ final class MediaVideoTests: XCTestCase {
         for p in done { MediaStore.shared.delete(p.videoRef); if let s = p.posterRef { MediaStore.shared.delete(s) } }
     }
 
+    /// Dec 30, 2026: when compressing failed, the camera file went out at twenty times the size and nobody was told.
+    func testAVideoThatCannotBeMadeSmallerIsNotSentWithoutAsking() async throws {
+        let store = MediaStore.shared
+        // Large enough to matter: over 8 MB, and far above our bitrate.
+        let clip = try await makeClip(frames: 10)
+        let padding = try FileHandle(forWritingTo: clip)
+        try padding.seekToEnd()
+        let size = 12_000_000
+        try padding.write(contentsOf: withUnsafeBytes(of: UInt32(size).bigEndian) { Data($0) } + Data("free".utf8) + Data(count: size - 8))
+        try padding.close()
+        var tries = 0, answers: [VideoShrink.Answer] = [.leaveOut], sizes: [Int] = []
+        MediaStore.testEncoder = { tries += 1; return false }
+        let ask = MediaStore.askAboutFullSize
+        MediaStore.askAboutFullSize = { sizes.append($0); return answers.removeFirst() }
+        defer { MediaStore.testEncoder = nil; MediaStore.askAboutFullSize = ask }
+
+        let left = await store.prepareVideo(url: clip, alsoOriginal: false)
+        XCTAssertTrue(left.isEmpty, "left out when the person says so")
+        XCTAssertEqual(tries, 2)
+        XCTAssertGreaterThan(try XCTUnwrap(sizes.first), 12_000_000)
+
+        answers = [.tryAgain, .fullSize]
+        let full = await store.prepareVideo(url: clip, alsoOriginal: false)
+        XCTAssertFalse(full.isEmpty, "sent at full size once they chose it")
+        XCTAssertEqual(tries, 6)
+        XCTAssertTrue(answers.isEmpty)
+        store.delete(full.videoRef)
+
+        // The encoder is back on the second go: nobody is asked.
+        tries = 0
+        MediaStore.testEncoder = { tries += 1; return tries > 1 }
+        let small = await store.prepareVideo(url: clip, alsoOriginal: false)
+        XCTAssertFalse(small.isEmpty)
+        XCTAssertLessThan(try XCTUnwrap(store.rawBytes(small.videoRef)).count, 1_000_000)
+        XCTAssertEqual(sizes.count, 3)
+        store.delete(small.videoRef)
+        for p in [full.posterRef, small.posterRef].compactMap({ $0 }) { store.delete(p) }
+    }
+
     func testTheOriginalRidesAlongWhenAskedFor() async throws {
         let store = MediaStore.shared
         let clip = try await makeClip(frames: 8)

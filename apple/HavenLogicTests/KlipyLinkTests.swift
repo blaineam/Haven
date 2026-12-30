@@ -4,8 +4,10 @@ import XCTest
 /// Klipy GIF link rules and the search-response parser. docs/klipy-gifs.json is the cross-platform contract.
 final class KlipyLinkTests: XCTestCase {
     private func spec() throws -> [String: Any] {
-        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent("docs/klipy-gifs.json")
+        // From the test bundle (the QA VM has no checkout), else from the repo next to this file.
+        let url = Bundle(for: Self.self).url(forResource: "klipy-gifs", withExtension: "json")
+            ?? URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+                .deletingLastPathComponent().appendingPathComponent("docs/klipy-gifs.json")
         return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
     }
 

@@ -510,6 +510,11 @@ targets:
     platform: macOS
     deploymentTarget: "14.0"
     sources:
+      # The cross-platform spec tables, carried in the bundle: the QA VM gets build products, not the repo.
+      - path: ../docs/klipy-gifs.json
+        buildPhase: resources
+      - path: ../docs/paid-tier.json
+        buildPhase: resources
       - path: HavenApp/MediaUploadPlan.swift
       # Terms gate version rule (re-acceptance on a version bump).
       - path: HavenApp/TermsPolicy.swift

@@ -38,7 +38,11 @@ enum HavenHTTP {
     nonisolated(unsafe) static var testPace: (@Sendable (_ request: URLRequest, _ bytes: Int, _ arrived: @escaping @Sendable (_ soFar: Int, _ over: Bool) -> Void) -> Void)?
 
     final class TestTransport: URLProtocol, @unchecked Sendable {
-        override class func canInit(with request: URLRequest) -> Bool { HavenHTTP.testHandler != nil }
+        /// The tests' own hosts stay here with no handler too: a request a finished test left behind would otherwise go
+        /// out to the real network, fail there seconds later and mark the next test's relay as away.
+        override class func canInit(with request: URLRequest) -> Bool {
+            HavenHTTP.testHandler != nil || request.url?.host?.hasSuffix(".fake.test") == true
+        }
         override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
         override func startLoading() {
             var body = request.httpBody

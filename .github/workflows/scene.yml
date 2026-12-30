@@ -1,0 +1,42 @@
+# Temporary: draws a made-up scene and puts it through Haven's own video encoder, for the comparison in the app and on the site. Never merged.
+name: tmp-plans-compare-scene
+on: { push: { branches: [tmp/plans-compare-scene] } }
+permissions: { contents: read }
+concurrency: { group: tmp-plans-compare-scene, cancel-in-progress: true }
+jobs:
+  draw:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy: { fail-fast: true, matrix: { part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.13" }
+      - run: pip -q install bpy==5.3.1 numpy; mkdir -p f; python meadow.py $PWD/f $(( ${{ matrix.part }} * 20 )) $(( ${{ matrix.part }} * 20 + 20 )) 1 1080 720 16 | grep -c Saved
+      - uses: actions/upload-artifact@v5
+        with: { name: "f-${{ matrix.part }}", path: f, retention-days: 2 }
+  pack:
+    needs: draw
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v6
+        with: { pattern: "f-*", merge-multiple: true, path: f }
+      - run: pip -q install imageio-ffmpeg --break-system-packages; mkdir -p o; ls f | wc -l; bash pack.sh "$(python3 -c 'import imageio_ffmpeg as i;print(i.get_ffmpeg_exe())')" f o/meadow.mov; ls -la o
+      - uses: actions/upload-artifact@v5
+        with: { name: originals, path: o, retention-days: 5 }
+  encode:
+    needs: pack
+    runs-on: macos-26
+    timeout-minutes: 20
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/download-artifact@v6
+        with: { name: originals, path: o }
+      - run: bash encode.sh o out
+      - run: |
+          cd out; git init -q -b tmp/plans-compare-out; git add -A; git -c user.name=Claude -c user.email=noreply@anthropic.com commit -qm "Made-up scene through Haven's encoder (temporary, never merged)"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" tmp/plans-compare-out

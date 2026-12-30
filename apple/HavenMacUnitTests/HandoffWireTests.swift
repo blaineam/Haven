@@ -34,6 +34,7 @@ final class HandoffWireTests: XCTestCase {
         wire.install()
         MediaKeysSender.shared.reset()
         SharedStore.clearAllHttpUrlBad()
+        RelayHealth.shared.resetBackoffs()
         let r = RelayMailboxStore.shared
         r.add(circleId: "default", nodeHex: relayHex)
         r.setHttpInterface(relayHex, urls: [FakeWire.relayBase], token: "tok")

@@ -9,21 +9,43 @@ final class SlowLink: @unchecked Sendable {
     private let queue = DispatchQueue(label: "slow-link")
     private var open: [(all: Int, left: Int, arrived: @Sendable (Int, Bool) -> Void)] = []
     private var busy = false
+    private var waiting: [Int: @Sendable (Int, Bool) -> Void] = [:], asked = 0, closed = false
+    /// The link in use, so that the end of a test ends what is still on it.
+    nonisolated(unsafe) static weak var current: SlowLink?
 
     init(latency: Double, bytesPerSecond: Double) { self.latency = latency; self.bytesPerSecond = bytesPerSecond }
 
     func install() {
+        Self.current = self
         HavenHTTP.testPace = { [self] req, bytes, arrived in
             let path = req.url?.path(percentEncoded: false) ?? ""
             if silent.contains(req.url?.host ?? "") || stuck.contains(where: { path.contains($0) }) {
-                queue.asyncAfter(deadline: .now() + (req.timeoutInterval > 0 ? req.timeoutInterval : 60)) { arrived(-1, true) }
+                queue.async { [self] in
+                    guard !closed else { return arrived(-1, true) }
+                    asked += 1
+                    let id = asked
+                    waiting[id] = arrived
+                    queue.asyncAfter(deadline: .now() + (req.timeoutInterval > 0 ? req.timeoutInterval : 60)) {
+                        self.waiting.removeValue(forKey: id)?(-1, true)
+                    }
+                }
                 return
             }
             queue.asyncAfter(deadline: .now() + latency) {
+                guard !self.closed else { return arrived(-1, true) }
                 self.open.append((bytes, bytes, arrived))
                 self.pump()
             }
         }
+    }
+    /// Every transfer still on the link fails now. Left alone, a request that hangs times out up to a minute later, in the
+    /// middle of another test, and marks that test's relay as away.
+    func hangUp() {
+        let left = queue.sync {
+            defer { closed = true; waiting = [:]; open = [] }
+            return Array(waiting.values) + open.map(\.arrived)
+        }
+        left.forEach { $0(-1, true) }
     }
     private func pump() {
         guard !busy, !open.isEmpty else { return }
@@ -31,6 +53,7 @@ final class SlowLink: @unchecked Sendable {
         let next = open.removeFirst(), piece = min(32 * 1024, next.left)
         queue.asyncAfter(deadline: .now() + Double(piece) / bytesPerSecond) {
             self.busy = false
+            guard !self.closed else { return next.arrived(-1, true) }
             let left = next.left - piece, soFar = next.all - left
             if left > 0 {
                 if soFar / 262_144 > (soFar - piece) / 262_144 { next.arrived(soFar, false) }
@@ -95,6 +118,7 @@ final class FakeWire: @unchecked Sendable {
         HavenNet.testHTTPLane = true
     }
     func uninstall() {
+        SlowLink.current?.hangUp()
         HavenHTTP.testPace = nil
         HavenNet.testHTTPLane = false
         HavenHTTP.testHandler = nil

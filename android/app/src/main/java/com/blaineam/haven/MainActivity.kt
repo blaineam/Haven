@@ -472,13 +472,10 @@ class MainActivity : FragmentActivity() {
             ?.takeIf { it.startsWith("dm:") }
         val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
         ShareInbox.offer(ShareInbox.Payload(text = text, targetCircleId = target))
-        // Any app can fire a share at us, so refuse URIs that would read Haven's own files: file://
-        // (our private dirs) and content:// URIs served by our own provider (state, identity).
-        val own = "${applicationContext.packageName}."
-        val safeUris = uris.filter { u ->
-            val scheme = u.scheme?.lowercase()
-            scheme == "content" && u.authority?.startsWith(own) != true
-        }
+        // Any app can fire a share at us, so a URI that would read Haven's own files (state, identity) is refused:
+        // file:// here, and content:// by where it really points (mayReadShared below). Not by provider name alone:
+        // that also dropped a photo or file shared from Haven back into Haven, without a word.
+        val safeUris = uris.filter { it.scheme.equals("content", ignoreCase = true) }
         if (safeUris.isEmpty()) return
         lifecycleScope.launch(Dispatchers.IO) {
             val cid = HavenNet.activeCircle.value

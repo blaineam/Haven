@@ -434,6 +434,7 @@ struct FeedView: View {
                         RelayNudgeBanner(circleId: store.activeCircleId)
                         PhotoNudgeBanner(circleId: store.activeCircleId)
                         storiesTray
+                        OutgoingPostCards(circleId: store.activeCircleId)
                         if store.feedItems.isEmpty {
                             emptyState
                         }
@@ -677,11 +678,14 @@ struct FeedView: View {
                           allowedContentTypes: [.image, .movie, .item, .data, .archive, .folder],
                           allowsMultipleSelection: true) { result in
                 guard case let .success(urls) = result else { return }
-                let places = PendingAttachment.reserve(urls.count, in: &attachedMedia)
+                let batches = MediaImport.batches(urls), draft = $attachedMedia
+                let places = DraftLanding.reserve(batches.count, in: &attachedMedia)
                 Task { @MainActor in
-                    let refs = await MediaImport.importURLs(urls)
-                    // Several plain files become one attachment, so they land together in the first place.
-                    for (i, p) in places.enumerated() { PendingAttachment.settle(p, with: i == 0 ? refs : [], in: &attachedMedia) }
+                    let kept = zip(batches, places).map { MediaImport.keep($0, for: $1) }
+                    for (batch, token) in zip(kept, places) {
+                        let refs = await MediaImport.importURLs(batch, work: PostingFiles.work(token))
+                        DraftLanding.settle(token, with: refs, in: draft)
+                    }
                 }
             }
             .confirmationDialog("This media may be sensitive",
@@ -830,7 +834,7 @@ struct FeedView: View {
                 // yellow = still syncing, red = only on this device. So you know if a post got out.
                 // Delivery light: tap the yellow/red pill to dive into live sync detail (sent/received/waiting).
                 HStack { Spacer(); SyncStatusBadge(circleId: store.activeCircleId) }
-                MediaProcessingCard()   // spinner while a video encodes — see MediaProcessing
+                ComposerProcessingCard(waiting: pendingMedia > 0)   // spinner while a video encodes — see MediaProcessing
                 EmojiSuggestionStrip(text: $compose, circleId: store.activeCircleId)
                 PasteImageChip { attachedMedia.append($0) }
                 if !attachedMedia.isEmpty || attachedTrack != nil || composeRetention != nil { attachmentTray }
@@ -916,17 +920,14 @@ struct FeedView: View {
                         .background(HavenTheme.brand, in: Capsule())
                         .shadow(color: HavenTheme.pink.opacity(0.4), radius: 8, y: 4)
                         .contentShape(Capsule())
-                        .onTapGesture { if pendingMedia == 0 { sendTargets = nil; send() } }
-                        .onLongPressGesture(minimumDuration: 0.45) { if pendingMedia == 0 { openCirclePicker() } }
+                        .onTapGesture { sendTargets = nil; send() }
+                        .onLongPressGesture(minimumDuration: 0.45) { openCirclePicker() }
                         #if os(macOS)
                         .contextMenu { Button("Post to several circles…") { openCirclePicker() } }
                         #endif
                         .accessibilityAddTraits(.isButton)
                         .accessibilityAction(named: Text("Post to several circles")) { openCirclePicker() }
-                    // Dimmed, not hidden, while picked media is still being prepared: the pill stays where
-                    // it is and the placeholders in the tray say what it is waiting for.
-                    .allowsHitTesting(pendingMedia == 0)
-                    .opacity(pendingMedia > 0 ? 0.45 : 1)
+                    // Picked media need not be ready: `PostOutbox` sees the post through, in or out of the app.
                     .accessibilityIdentifier("composeSend")
                     .accessibilityLabel(Text("Post to everyone in \(store.activeCircleTitle)"))
                     .accessibilityHint(pendingMedia > 0 ? Text("Preparing \(pendingMedia) attachments") : Text(""))
@@ -960,19 +961,16 @@ struct FeedView: View {
         for p in providers {
             if p.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
                 handled = true
+                let draft = $attachedMedia
+                let token = DraftLanding.reserve(1, in: &attachedMedia)[0]
                 p.loadFileRepresentation(forTypeIdentifier: UTType.movie.identifier) { url, _ in
-                    guard let url else { return }
                     // The provided URL is a short-lived temp; copy it before the closure returns.
-                    let ext = url.pathExtension.isEmpty ? "mov" : url.pathExtension
-                    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("drop_\(UUID().uuidString).\(ext)")
-                    try? FileManager.default.copyItem(at: url, to: tmp)
+                    let kept = url.flatMap { PostingFiles.place($0, for: token) }
                     Task { @MainActor in
-                        let bundle = await MediaStore.shared.prepareVideo(url: tmp)
-                        TempSweep.discardIfTemp(tmp)   // the dropped copy is consumed
-                        // prepareVideo returns empty mediaRefs when it REFUSES the clip (over the
-                        // 15-minute limit). Appending nothing is correct — never attach an empty ref.
-                        guard !bundle.isEmpty else { return }
-                        attachedMedia.append(contentsOf: bundle.mediaRefs)
+                        // Empty mediaRefs when the clip was REFUSED (over the 15-minute limit): its place just goes.
+                        var refs: [String] = []
+                        if let kept { refs = await MediaStore.shared.prepareVideo(url: kept, work: PostingFiles.work(token)).mediaRefs }
+                        DraftLanding.settle(token, with: refs, in: draft)
                     }
                 }
             } else if p.hasItemConformingToTypeIdentifier(UTType.gif.identifier) || p.hasItemConformingToTypeIdentifier(UTType.webP.identifier) {
@@ -1159,12 +1157,12 @@ struct FeedView: View {
 
     private func send() {
         let text = compose.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard pendingMedia == 0 else { return }   // the button is disabled; belt and braces for the keyboard path
         guard !text.isEmpty || !attachedMedia.isEmpty || attachedTrack != nil else { return }
         // Sender-side check: if on-device Sensitive Content Analysis flags an attachment, ask before
         // sending. (Only when the user has SCA on; otherwise post straight away.)
+        // What is not ready yet is checked when it is (`PostOutbox`).
         let media = attachedMedia
-        guard SensitiveContentScanner.shared.isEnabled, !media.isEmpty else { doSend(flagged: []); return }
+        guard SensitiveContentScanner.shared.isEnabled, !media.isEmpty, pendingMedia == 0 else { doSend(flagged: []); return }
         Task { @MainActor in
             var flagged: [String] = []
             for ref in media where await SensitiveContentScanner.shared.isSensitive(ref: ref) { flagged.append(ref) }
@@ -1179,13 +1177,21 @@ struct FeedView: View {
         let text = compose.trimmingCharacters(in: .whitespacesAndNewlines)
         // Snapshot compose state, then clear the UI immediately (the geocode is async).
         let base = attachedMedia, track = attachedTrack, retention = composeRetention, mute = muteVideo
-        let wantLocation = showLocation
+        let wantLocation = showLocation, original = highQuality
         let targets = MultiCirclePost.targets(picked: sendTargets, active: store.activeCircleId)
         sendTargets = nil
         postCount += 1
         if postCount >= 6 { multiHintShown = true }
         compose = ""; attachedMedia = []; attachedTrack = nil; composeRetention = nil; muteVideo = false; highQuality = false
         showLocation = false; composeFocused = false
+        BackgroundPosting.shared.posted(base)
+        if PendingAttachment.count(base) > 0 {
+            withAnimation(HavenTheme.smooth) {
+                PostOutbox.shared.send(text, media: base, track: track, retentionSecs: retention, muteVideo: mute, to: targets,
+                                       wantsLocation: wantLocation, highQuality: original)
+            }
+            return
+        }
         Task { @MainActor in
             var media = base
             if wantLocation,

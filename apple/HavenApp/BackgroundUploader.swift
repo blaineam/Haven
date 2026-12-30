@@ -198,7 +198,7 @@ final class BackgroundUploader: ObservableObject {
         for (i, item) in work.enumerated() {
             #if canImport(UIKit)
             // System revoked our time — leave this item and the rest queued for the next wake.
-            if bgId == .invalid {
+            if bgId == .invalid, !BackgroundPosting.shared.continued {
                 stillPending.append(contentsOf: work[i...])
                 break
             }

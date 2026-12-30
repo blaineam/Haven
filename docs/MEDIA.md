@@ -238,6 +238,40 @@ Android-only divergences:
 - **Audio is never a candidate.** Android has no audio-file import path, so every `aud_` ref it
   authored came from the recorder at 64 kbps mono AAC — provably already at target.
 
+## Posting goes on without you (iPhone, iPad)
+
+Tapping Post is the last thing the author does. What happens after it, and where it lives:
+
+1. A picked photo or video is copied to `haven-posting/<id>/` in Application Support (`PostingFiles`) and compressed from there. The Post
+   button works at once. Until everything is ready the post is an `OutgoingPost` in `PostOutbox`, sealed on disk, and shows at the top of its
+   author's feed as "Still sending". A ref is the hash of the finished bytes, so the post itself can only be written when the last file is done.
+2. `createdAt` is fixed at the tap, once per circle. A post's id is made from its author and that time, and `FeedStore.postOnce` looks for it
+   first, so a post taken up again after a quit is never written twice.
+3. From there the usual lanes take over: `MediaBackupQueue` for the files (parts of 8 MB, resumable), `HeldPostStore` until friends can play them.
+
+**Off screen** (`BackgroundPosting`, pure rules in `PostingPlan`):
+
+| | iOS 26 and later | before iOS 26 |
+| --- | --- | --- |
+| How | `BGContinuedProcessingTask`, asked for at the tap on Post, with iOS's own progress display and Stop button | the half minute iOS gives (`beginBackgroundTask`), then `BGProcessingTask` / `BGAppRefreshTask` windows when iOS finds one |
+| Until | everything is sent, nobody has answered for 90 seconds, or the person presses Stop | iOS ends it |
+| Swiped away in the app switcher | iOS ends it; goes on when Haven is next opened | the same |
+
+A circle without a relay does not keep Haven awake: nothing could be sent, and friends get the post when both have Haven open.
+
+**Compressing off screen.** iOS keeps the graphics chip from an app that is not on screen, so `EncodingRoute.direct` scales, turns and brings
+frames to SDR with VideoToolbox's transfer and rotation sessions (`FrameTurner`) instead of a video composition. "Background GPU Access"
+(`com.apple.developer.background-tasks.continued-processing.gpu`) would allow the usual route; no iPhone offers it, some iPads do, and Haven asks
+`BGTaskScheduler.supportedResources` first. It is not an entitlement for encoding video, and nothing depends on it. If iOS refuses to compress off
+screen all the same (twice), Haven rests and goes on when it is opened; sending what is ready goes on.
+
+**Pieces.** From 14 seconds on, a video is compressed in pieces of 10 seconds that are kept as they get done, then joined without encoding again,
+with the sound of the original (`VideoEncoderPieces`). Whatever stops it costs at most one piece. If pieces don't fit together, the whole is
+encoded in one go instead, with Haven open.
+
+**Not used:** a background `URLSession`. Relay requests are signed for five minutes, uploads iOS runs by itself can start much later, and
+relays reached over iroh or the local network could not use it.
+
 ## Deferred: "Optimize media from others" (recompress-on-receive)
 
 Not yet shipped. The intent is an anti-abuse control (default ON) that recompresses media **received**

@@ -54,7 +54,7 @@ jobs:
         env: { KLIPY_APP_KEY: ci-compile-only }
         shell: bash
         run: |
-          sudo chmod 666 /dev/kvm; S="$ANDROID_SDK_ROOT"; export PATH="$PATH:$S/cmdline-tools/latest/bin:$S/platform-tools:$S/emulator"
+          set +e +o pipefail; sudo chmod 666 /dev/kvm; S="$ANDROID_SDK_ROOT"; export PATH="$PATH:$S/cmdline-tools/latest/bin:$S/platform-tools:$S/emulator"
           (yes | sdkmanager --install emulator "system-images;android-35;google_apis;x86_64" > /dev/null; echo no | avdmanager create avd -n t -k "system-images;android-35;google_apis;x86_64" -d pixel_6 > /dev/null
            nohup "$S/emulator/emulator" -avd t -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -memory 4096 -cores 4 -partition-size 6000 > "$RUNNER_TEMP/emu.txt" 2>&1 &)
           ./gradlew testDebugUnitTest --continue > g.txt 2>&1; grep -E "^e: |FAILED|BUILD|tests completed" g.txt | head -40

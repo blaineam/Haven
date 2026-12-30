@@ -16,20 +16,24 @@ jobs:
         working-directory: apple/PlansDemo
         shell: bash
         run: |
-          S=/tmp/shots; mkdir -p $S; xcodegen -q
+          set +e; S=/tmp/shots; mkdir -p $S; xcodegen -q
           xcodebuild build-for-testing -scheme PlansDemo -destination "generic/platform=iOS Simulator" ARCHS=arm64 -derivedDataPath /tmp/dd > /tmp/b.txt 2>&1 || F=1; grep -E "error:|PlansVideo.*warning|BUILD" /tmp/b.txt | sort -u | head -40
           xcodebuild build -scheme PlansDemoMac -derivedDataPath /tmp/dd ARCHS=arm64 CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES > /tmp/c.txt 2>&1 || F=1; grep -E "error:|PlansVideo.*warning|BUILD" /tmp/c.txt | sort -u | head -40
           [ -n "$F" ] && { cp /tmp/b.txt $S/; exit 1; }
           open -n /tmp/dd/Build/Products/Debug/PlansDemoMac.app --args -light; sleep 12; screencapture -x $S/mac.png; pkill -x PlansDemoMac
           rt="$(xcrun simctl list runtimes -j | python3 -c 'import json,sys;print([r["identifier"] for r in json.load(sys.stdin)["runtimes"] if r["platform"]=="iOS" and r["isAvailable"]][-1])')"
-          for d in phone ipad; do case $d in phone) t="iPhone 17";; ipad) t="$(xcrun simctl list devicetypes | grep -E 'iPad Pro 11-inch' | head -1 | sed 's/ (com.*//')";; esac
-            id="$(xcrun simctl create "$d" "$t" "$rt")"; xcrun simctl boot "$id"; xcrun simctl bootstatus "$id" > /dev/null
-            if [ $d = phone ]; then xcodebuild test-without-building -scheme PlansDemo -derivedDataPath /tmp/dd -destination "id=$id" -resultBundlePath /tmp/$d.xcresult > /tmp/t.txt 2>&1 || F=1; grep -E "error:|Test Case.*(passed|failed)|TEST" /tmp/t.txt | sort -u | head -40
-              xcrun xcresulttool export attachments --path /tmp/$d.xcresult --output-path $S/$d > /dev/null
-              xcrun simctl launch "$id" org.example.PlansDemo -light; sleep 3; xcrun simctl io "$id" recordVideo --codec h264 $S/phone.mov & sleep 14; kill -INT $!; wait
-            else xcrun simctl install "$id" /tmp/dd/Build/Products/Debug-iphonesimulator/PlansDemo.app; xcrun simctl launch "$id" org.example.PlansDemo -light; sleep 14; xcrun simctl io "$id" screenshot $S/ipad.png; fi; done
-          [ -z "$F" ]
+          mk(){ id="$(xcrun simctl create "$1" "$2" "$rt")"; xcrun simctl boot "$id"; xcrun simctl bootstatus "$id" > /dev/null; xcrun simctl install "$id" /tmp/dd/Build/Products/Debug-iphonesimulator/PlansDemo.app; }
+          pic(){ n=$1; shift; xcrun simctl terminate "$id" org.example.PlansDemo 2> /dev/null; xcrun simctl launch "$id" org.example.PlansDemo "$@" > /dev/null; sleep 11; xcrun simctl io "$id" screenshot $S/$n.png > /dev/null 2>&1; echo "$n $SECONDS s"; }
+          mk phone "iPhone 17"; pic 1-first -light; pic 2-card -light -scroll 330; pic 3-dark-still -dark -still -scroll 330; pic 4-german -light -scroll 330 -AppleLanguages "(de)"; pic 5-large -light -scroll 520 -UIPreferredContentSizeCategoryName UICTContentSizeCategoryAccessibilityL
+          xcrun simctl launch "$id" org.example.PlansDemo -light -scroll 330 > /dev/null; sleep 4; xcrun simctl io "$id" recordVideo --codec h264 $S/phone.mov & sleep 14; kill -INT $!; wait
+          xcrun simctl terminate "$id" org.example.PlansDemo
+          (xcodebuild test-without-building -scheme PlansDemo -only-testing:PlansDemoUITests/PlansUITests/testSlider -derivedDataPath /tmp/dd -destination "id=$id" -resultBundlePath /tmp/p.xcresult > /tmp/t.txt 2>&1; echo "ended $?" >> /tmp/t.txt) & T=$!
+          for i in $(seq 42); do sleep 10; grep -q "^ended" /tmp/t.txt && break; done; pkill -INT xcodebuild; sleep 5; grep -E "error:|Test Case.*(passed|failed)|TEST|ended| t = " /tmp/t.txt | tail -60; grep -E '^(PULL|BACK)' /tmp/t.txt
+          xcrun simctl shutdown "$id"
+          xcrun xcresulttool export attachments --path /tmp/p.xcresult --output-path $S/touch > /dev/null; rm -f $S/touch/*.mp4 $S/touch/*.mov
+          export -f mk pic; export rt S; (mk ipad "$(xcrun simctl list devicetypes | grep -E 'iPad Pro 11-inch' | head -1 | sed 's/ (com.*//')"; pic ipad -light; pic ipad-scrolled -light -scroll 200) & P=$!; for i in $(seq 15); do sleep 10; kill -0 $P 2> /dev/null || break; done; kill $P 2> /dev/null || true
+          grep -q "TEST.*SUCCEEDED" /tmp/t.txt
       - if: always()
         run: |
           cd /tmp/shots; git init -q -b tmp/plans-compare-shots; git add -A; git -c user.name=Claude -c user.email=noreply@anthropic.com commit -qm "Pictures of the plans screen (temporary)"
-          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" tmp/plans-compare-shots
+          git config http.postBuffer 157286400; du -sh .; git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" tmp/plans-compare-shots

@@ -23,8 +23,14 @@ final class PlansUITests: XCTestCase {
         XCTAssertEqual(card.frame.minY, y0, accuracy: 2, "a sideways drag must not scroll")
         at(w * 0.8, art).press(forDuration: 0.05, thenDragTo: at(w * 0.2, art)); sleep(1); shot("4-left"); XCTAssertEqual(card.frame.minY, y0, accuracy: 2)
         at(w * 0.5, art).tap(); sleep(1); shot("5-tap")
-        // Up over the picture: the page scrolls.
-        at(w * 0.5, art + 40).press(forDuration: 0.05, thenDragTo: at(w * 0.5, art - 160)); sleep(1); XCTAssertLessThan(card.frame.minY, y0 - 60, "the card must not hold up scrolling"); shot("6-scrolled")
+        // Up over the picture: the page scrolls, as much as beside it.
+        func pull(_ name: String, _ x: CGFloat, _ from: CGFloat) -> CGFloat {
+            let y = card.frame.minY; at(x, from).press(forDuration: 0.05, thenDragTo: at(x, from - 150)); sleep(2); let d = y - card.frame.minY
+            print("PULL \(name) at \(Int(x)),\(Int(from)) card \(card.frame) before \(y) moved \(d)"); shot("6-\(name)"); return d
+        }
+        let onPicture = pull("picture", w * 0.35, card.frame.minY + 150), beside = pull("text", w * 0.35, card.frame.maxY - 25)
+        let back = card.frame.minY; at(w * 0.35, 200).press(forDuration: 0.05, thenDragTo: at(w * 0.35, 420)); sleep(1); print("BACK \(card.frame.minY - back)")
+        XCTAssertGreaterThan(onPicture, 60, "the card must not hold up scrolling (beside the picture: \(beside))")
     }
     func testStill() { let (app, card) = open(["-still", "-dark"]); reveal(app, card); sleep(2); shot("7-still-dark"); XCUIDevice.shared.orientation = .landscapeLeft; sleep(2); shot("8-landscape") }
     func testLarge() { let (app, card) = open(["-light", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]); reveal(app, card); sleep(8); shot("9-large") }

@@ -20,7 +20,18 @@ import MillerSuite
         WindowGroup {
             SuiteShowcaseView(store: store, content: .haven(), style: .haven, focus: nil, onBought: { _ in })
                 .environment(\.suiteShowcaseStill, args.contains("-still"))
+                .task { await scrollToTheCard() }
                 .preferredColorScheme(args.contains("-dark") ? .dark : args.contains("-light") ? .light : nil)
         }
     }
+}
+
+/// "-scroll 300": bring the card into view without a finger, for a picture.
+@MainActor private func scrollToTheCard() async {
+    #if os(iOS)
+    let a = ProcessInfo.processInfo.arguments; guard let i = a.firstIndex(of: "-scroll"), i + 1 < a.count, let y = Double(a[i + 1]) else { return }
+    try? await Task.sleep(for: .seconds(1.5))
+    func find(_ v: UIView) -> UIScrollView? { if let s = v as? UIScrollView, s.contentSize.height > s.bounds.height { return s }; for w in v.subviews { if let s = find(w) { return s } }; return nil }
+    for s in UIApplication.shared.connectedScenes { for w in (s as? UIWindowScene)?.windows ?? [] { find(w)?.setContentOffset(CGPoint(x: 0, y: y), animated: false) } }
+    #endif
 }

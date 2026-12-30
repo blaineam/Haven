@@ -3,36 +3,48 @@ import Foundation
 /// The encoder's output targets, split from `VideoEncoder` (AVAssetWriter + the app's image shims) so
 /// `MediaOptimizationTarget` — which measures files against them — stays dependency-free and testable.
 enum VideoEncoderTargets {
+    // MARK: - Two looks
+
+    /// What a video is made for. `standard` is what everyone sends: decent and small, 30 frames a second. `high` is the
+    /// choice Haven Plus offers for a post: 60 frames a second where the camera had them, and a finer picture.
+    enum Look: Sendable, CaseIterable { case standard, high }
+
     // MARK: - How large a video may be
 
     /// The most a finished video may measure overall, audio and container included: bytes × 8 ÷ seconds. It depends on
     /// the LENGTH: what matters is what a clip weighs. One rate for all (2.4 Mbps) gave ten seconds of a thousand
     /// little lights as few bits as fifteen minutes of someone talking, which is where the blocks came from.
     ///
-    /// Up to five minutes at `shortRate`: 195 MB for five minutes, under the 200 MB the owner set for them (Dec 30, 2026),
-    /// and below what an ordinary connection carries, so a video can play while it loads. A longer clip gets what keeps
-    /// it at `share`, but never less than `longRate`: 298 MB for the longest allowed (15 minutes), under the 300 MB set for that.
-    static func ceiling(seconds: Double) -> Int {
-        guard seconds.isFinite, seconds > 0 else { return longRate }
-        return Int(min(Double(shortRate), max(Double(longRate), Double(share) * 8 / seconds)))
+    /// It is a LIMIT for clips with a lot going on, not what a clip gets: ordinary ones come out far below it (`quality`).
+    /// The owner's figures (Dec 30, 2026): standard, five minutes under 200 MB and fifteen under 300, with ordinary
+    /// footage near 200 for fifteen; high quality, under 8 Mbps so it plays on an ordinary connection, and fifteen
+    /// minutes 400 MB.
+    static func ceiling(seconds: Double, look: Look = .standard) -> Int {
+        let l = limits(look)
+        guard seconds.isFinite, seconds > 0 else { return l.long }
+        return Int(min(Double(l.short), max(Double(l.long), Double(l.share) * 8 / seconds)))
     }
-    static let shortRate = 5_200_000
-    static let longRate = 2_650_000
-    static let share = 195_000_000
+    /// `short`: any clip up to where it weighs `share`. Then what keeps it at that, never less than `long`.
+    static func limits(_ look: Look) -> (short: Int, long: Int, share: Int) {
+        switch look {
+        case .standard: return (5_200_000, 2_650_000, 195_000_000)
+        case .high: return (7_000_000, 3_450_000, 388_000_000)
+        }
+    }
 
     /// The same for one file: a clip that is lean already (a screen recording, something sent before) is not blown up.
-    static func ceiling(seconds: Double, sourceBytes: Int) -> Int {
-        let most = ceiling(seconds: seconds)
+    static func ceiling(seconds: Double, sourceBytes: Int, look: Look = .standard) -> Int {
+        let most = ceiling(seconds: seconds, look: look)
         guard seconds.isFinite, seconds > 0, sourceBytes > 0 else { return most }
         return min(most, max(600_000, Int(Double(sourceBytes) * 8 / seconds * 1.25)))
     }
 
     // MARK: - How good it should look
 
-    /// VideoToolbox's constant quality, 0…1. The encoder spends what the scene takes: measured on Apple's hardware
-    /// encoder at 1080p30, about 3 Mbps for a calm street and 7 for a walk through thousands of lights at night, for the
-    /// same look. A clip that would need more than its ceiling is encoded at a rate instead (`Aim.within`).
-    static let quality = 0.55
+    /// VideoToolbox's constant quality, 0…1. The encoder spends what the scene takes, so a calm clip is small and a busy
+    /// one gets what it needs for the same look. A clip that would need more than its ceiling is encoded at a rate
+    /// instead (`Aim.within`).
+    static func quality(_ look: Look) -> Double { look == .high ? 0.55 : 0.47 }
 
     /// VideoToolbox `DataRateLimits` (`[bytes, seconds]`) for an encode aiming at `bitrate`: half as much again in any
     /// one second. The old limit (10% over in three seconds) allowed no burst, and made the encoder end a fifth UNDER
@@ -45,11 +57,10 @@ enum VideoEncoderTargets {
 
     // MARK: - Frame rate
 
-    /// What a phone screen needs. A camera set to 60 fps doubles the frames to decode, scale and encode, and
-    /// halves the bits each one gets, for something nobody sees in a feed.
-    static let maxFrameRate = 30
+    /// Standard: 30. A camera set to 60 or 120 fps leaves each frame a half or a quarter of the bits. High: 60.
+    static func maxFrameRate(_ look: Look) -> Int { look == .high ? 60 : 30 }
     /// Only a source clearly above it: 29.97 and 30.02 are both "30" and keep their own frame times.
-    static func capsFrameRate(_ nominal: Float) -> Bool { nominal.isFinite && nominal > Float(maxFrameRate) * 1.1 }
+    static func capsFrameRate(_ nominal: Float, at most: Int) -> Bool { nominal.isFinite && nominal > Float(most) * 1.1 }
 
     // MARK: - Finding out on a sample
 
@@ -62,26 +73,33 @@ enum VideoEncoderTargets {
         return [0.12, 0.5, 0.85].map { ($0 * seconds * 10).rounded() / 10 }
     }
 
-    /// One way to encode: at our quality (`bitrate` nil) or at a rate, and how large a picture.
+    /// One way to encode: at our quality (`bitrate` nil) or at a rate, how large a picture, and how many frames.
     struct Aim: Equatable, Sendable {
         var bitrate: Int?
         var maxDimension: Double
+        var frameRate = 30
 
         /// At our quality the picture takes `needs` bits a second. More than the clip may have: a rate that fits, and
         /// when it is about twice that, a smaller picture too. Too few bits for the pixels is what makes blocks. Up to
         /// there the full picture looks better at the same rate (measured), so it keeps its size.
-        static func within(_ ceiling: Int, needs: Int, maxDimension: Double) -> Aim {
+        ///
+        /// Sixty frames take more than thirty for the same look, so a LONG high quality clip, whose ceiling is low, keeps
+        /// them only while the picture doesn't pay for it.
+        static func within(_ ceiling: Int, needs: Int, maxDimension: Double, frameRate: Int = 30) -> Aim {
             let room = VideoEncoderTargets.videoRoom(ceiling)
-            guard needs > room else { return Aim(bitrate: nil, maxDimension: maxDimension) }
-            let over = Double(needs) / Double(room)
-            return Aim(bitrate: room, maxDimension: over > 4 ? min(maxDimension, 1280) : over > 1.8 ? min(maxDimension, 1600) : maxDimension)
+            guard needs > room else { return Aim(bitrate: nil, maxDimension: maxDimension, frameRate: frameRate) }
+            var over = Double(needs) / Double(room), rate = frameRate
+            if frameRate > 30, over > 1.3, ceiling < VideoEncoderTargets.limits(.standard).short { rate = 30; over /= 1.6 }
+            return Aim(bitrate: room, maxDimension: over > 4 ? min(maxDimension, 1280) : over > 1.8 ? min(maxDimension, 1600) : maxDimension,
+                       frameRate: rate)
         }
 
         /// It came out at `got` overall and that is over `ceiling`.
         func lowered(got: Int, ceiling: Int) -> Aim {
-            guard let bitrate, got > 0 else { return .within(ceiling, needs: max(got, ceiling), maxDimension: maxDimension) }
+            guard let bitrate, got > 0 else { return .within(ceiling, needs: max(got, ceiling), maxDimension: maxDimension, frameRate: frameRate) }
             // Asking an encoder for less is not always answered with less: give it a smaller picture as well.
-            return Aim(bitrate: max(300_000, Int(Double(bitrate) * Double(ceiling) / Double(got) * 0.95)), maxDimension: maxDimension > 1600 ? 1600 : min(maxDimension, 1280))
+            return Aim(bitrate: max(300_000, Int(Double(bitrate) * Double(ceiling) / Double(got) * 0.95)),
+                       maxDimension: maxDimension > 1600 ? 1600 : min(maxDimension, 1280), frameRate: frameRate)
         }
     }
     /// What the picture may use of `ceiling`: room for the sound, the container and an encoder that runs a little over.

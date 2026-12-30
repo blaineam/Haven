@@ -31,20 +31,20 @@ enum VideoEncoder {
     /// tried on a few two-second stretches, so all of it is normally encoded once. What comes back is under the ceiling,
     /// or is the smallest of the attempts.
     ///
-    /// `progress`: 0…1 through the encode under way, and which one it is.
-    static func encode(_ src: URL, to dst: URL, maxDimension: CGFloat = 1920,
+    /// `look`: what everyone sends, or the finer one of Haven Plus. `progress`: 0…1 through the encode under way, and which one it is.
+    static func encode(_ src: URL, to dst: URL, look: VideoEncoderTargets.Look = .standard, maxDimension: CGFloat = 1920,
                        progress: @escaping @Sendable (Double, Int) -> Void = { _, _ in }) async -> Encoded? {
         let seconds = (try? await AVURLAsset(url: src).load(.duration).seconds) ?? 0
-        let ceiling = VideoEncoderTargets.ceiling(seconds: seconds, sourceBytes: size(src))
-        var aim = await tryOut(src, near: dst, seconds: seconds, ceiling: ceiling, maxDimension: Double(maxDimension))
-        guard var done = await encodeOnce(src, to: dst, aim: aim, seconds: seconds, progress: { progress($0, 1) }) else { return nil }
+        let ceiling = VideoEncoderTargets.ceiling(seconds: seconds, sourceBytes: size(src), look: look)
+        var aim = await tryOut(src, near: dst, look: look, seconds: seconds, ceiling: ceiling, maxDimension: Double(maxDimension))
+        guard var done = await encodeOnce(src, to: dst, aim: aim, look: look, seconds: seconds, progress: { progress($0, 1) }) else { return nil }
         for pass in 2...VideoEncoderTargets.maxPasses {
             let got = overall(dst, seconds: seconds)
             guard got > ceiling else { break }
             aim = aim.lowered(got: got, ceiling: ceiling)
             let retry = dst.deletingLastPathComponent().appendingPathComponent("retry-\(UUID().uuidString).mp4")
             defer { try? FileManager.default.removeItem(at: retry) }
-            guard let again = await encodeOnce(src, to: retry, aim: aim, seconds: seconds, progress: { progress($0, pass) }),
+            guard let again = await encodeOnce(src, to: retry, aim: aim, look: look, seconds: seconds, progress: { progress($0, pass) }),
                   overall(retry, seconds: seconds) < got else { break }
             try? FileManager.default.removeItem(at: dst)
             guard (try? FileManager.default.moveItem(at: retry, to: dst)) != nil else { return nil }
@@ -62,24 +62,25 @@ enum VideoEncoder {
 
     /// What our quality takes on a few short stretches of the clip, and from that how to encode all of it. A few seconds
     /// of encoding, however long the clip.
-    private static func tryOut(_ src: URL, near dst: URL, seconds: Double, ceiling: Int, maxDimension: Double) async -> VideoEncoderTargets.Aim {
-        let first = VideoEncoderTargets.Aim(bitrate: nil, maxDimension: maxDimension)
+    private static func tryOut(_ src: URL, near dst: URL, look: VideoEncoderTargets.Look, seconds: Double, ceiling: Int,
+                               maxDimension: Double) async -> VideoEncoderTargets.Aim {
+        let first = VideoEncoderTargets.Aim(bitrate: nil, maxDimension: maxDimension, frameRate: VideoEncoderTargets.maxFrameRate(look))
         let starts = VideoEncoderTargets.sampleStarts(seconds: seconds)
         guard !starts.isEmpty else { return first }
         var bits = 0.0
         for start in starts {
             let piece = dst.deletingLastPathComponent().appendingPathComponent("sample-\(UUID().uuidString).mp4")
             defer { try? FileManager.default.removeItem(at: piece) }
-            guard await encodeOnce(src, to: piece, aim: first, seconds: seconds, only: start) != nil else { return first }
+            guard await encodeOnce(src, to: piece, aim: first, look: look, seconds: seconds, only: start) != nil else { return first }
             bits += Double(size(piece)) * 8
         }
         // A tenth more, for the stretches that were not looked at.
         let needs = Int(bits / (Double(starts.count) * VideoEncoderTargets.sampleLength) * 1.1)
-        return .within(ceiling, needs: needs, maxDimension: maxDimension)
+        return .within(ceiling, needs: needs, maxDimension: maxDimension, frameRate: first.frameRate)
     }
 
     /// One encode of the whole clip, or (`only`) of the two seconds from there, without sound.
-    private static func encodeOnce(_ src: URL, to dst: URL, aim: VideoEncoderTargets.Aim, seconds: Double,
+    private static func encodeOnce(_ src: URL, to dst: URL, aim: VideoEncoderTargets.Aim, look: VideoEncoderTargets.Look, seconds: Double,
                                    only sampleStart: Double? = nil,
                                    progress: @escaping @Sendable (Double) -> Void = { _ in }) async -> Encoded? {
         try? FileManager.default.removeItem(at: dst)
@@ -119,8 +120,8 @@ enum VideoEncoder {
         let comp = AVMutableVideoComposition()
         comp.instructions = [instruction]
         comp.renderSize = CGSize(width: outW, height: outH)
-        let capped = VideoEncoderTargets.capsFrameRate(nominal)
-        comp.frameDuration = CMTime(value: 1, timescale: CMTimeScale(VideoEncoderTargets.maxFrameRate))
+        let capped = VideoEncoderTargets.capsFrameRate(nominal, at: aim.frameRate)
+        comp.frameDuration = CMTime(value: 1, timescale: CMTimeScale(aim.frameRate))
         // At or under the cap every frame keeps its own time, so a slow or uneven clip gains no frames.
         if !capped { comp.sourceTrackIDForFrameTiming = vTrack.trackID }
         // SDR, ALWAYS. An iPhone records HDR (HLG / Dolby Vision) by default. Left alone, the
@@ -149,16 +150,16 @@ enum VideoEncoder {
 
         func settings(quality: Double?) -> [String: Any] {
             var how: [String: Any] = [
-                AVVideoMaxKeyFrameIntervalKey: 60,
+                AVVideoMaxKeyFrameIntervalKey: 2 * aim.frameRate,
                 AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
                 AVVideoAllowFrameReorderingKey: true,
-                AVVideoExpectedSourceFrameRateKey: capped || nominal < 1 ? VideoEncoderTargets.maxFrameRate : Int(nominal.rounded()),
+                AVVideoExpectedSourceFrameRateKey: capped || nominal < 1 ? aim.frameRate : Int(nominal.rounded()),
             ]
             if let quality {
                 // Alone: next to a rate limit VideoToolbox quietly ignores it.
                 how[kVTCompressionPropertyKey_Quality as String] = quality
             } else {
-                let rate = aim.bitrate ?? VideoEncoderTargets.videoRoom(VideoEncoderTargets.ceiling(seconds: seconds))
+                let rate = aim.bitrate ?? VideoEncoderTargets.videoRoom(VideoEncoderTargets.ceiling(seconds: seconds, look: look))
                 how[AVVideoAverageBitRateKey] = rate
                 // A limit on what any one second may spend. The result is measured afterwards all the same.
                 how[kVTCompressionPropertyKey_DataRateLimits as String] = VideoEncoderTargets.dataRateLimits(for: rate)
@@ -177,7 +178,7 @@ enum VideoEncoder {
             ]
         }
         // An encoder without constant quality gets the clip's rate instead. Asked first: setting what it can't do is a crash.
-        var encoding = settings(quality: aim.bitrate == nil ? VideoEncoderTargets.quality : nil)
+        var encoding = settings(quality: aim.bitrate == nil ? VideoEncoderTargets.quality(look) : nil)
         if aim.bitrate == nil, !writer.canApply(outputSettings: encoding, forMediaType: .video) { encoding = settings(quality: nil) }
         let vIn = AVAssetWriterInput(mediaType: .video, outputSettings: encoding)
         vIn.expectsMediaDataInRealTime = false

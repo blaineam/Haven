@@ -279,6 +279,29 @@ One-time guest setup:
   (`tart stop soren27`, then `tart run soren27`), start a run, and click Allow once. Until then a run
   that includes calls stops with exit 75
 
+### e2e on GitHub
+
+The same suite, by the same command, on GitHub's free runners (`.github/workflows/fleet.yml`). A throwaway machine is its own clean
+guest, so `qa-e2e-vm.mjs` runs the harness right there (`E2E_WHERE=here`, the default when `SOREN_VM=0`) instead of copying the
+fleet into the Tart guest. Harness, steps, budgets and verdicts are the ones used on the Mac.
+
+| Job | Machine | What it does |
+|---|---|---|
+| `apk` | Linux | the Android debug app |
+| `apple` | macOS | `qa-e2e-vm.mjs --stage DIR`: the iPhone simulator app, the Mac stub, the desktop app and the relay, signed ad hoc. The Rust programs are kept between runs while `core/` and `desktop/` don't change |
+| `phone` | Linux with KVM | the Android emulator (port 5584) and a TURN server for calls |
+| `fleet` | macOS | the iPhone simulator, the stub, the desktop app and the harness |
+
+`phone` and `fleet` are joined by Ark's `peer` action for the length of the run (its `soren/docs/devices.md` says how, and why that is
+safe in a public repository). adb and TURN are loopback ports on the Mac, as they are with the Docker host at home: the emulator reaches
+the relay and the TURN server through `adb reverse`.
+
+**Shares.** `soren ci Haven e2e --shard K/N` runs one of N even shares, each with a fleet of its own. The pieces are in
+`soren.config.mjs` (`e2e.split`): steps that build on each other stay together, and `Scripts/lib/e2e-split.test.mjs` fails when a step
+of the harness is in no piece.
+
+Every account, key and credential is made inside the run. Nothing there is signed with a real identity, and no secret is used.
+
 ### Relay-first, new friends, screen share, call gate, audience, launch, responsiveness
 
 Pure decisions for these steps live in `Scripts/lib/e2e-steps.mjs` (unit-tested, soren `qa-harness`).

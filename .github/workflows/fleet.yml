@@ -11,6 +11,16 @@ on:
   push:
     branches: [qa-fleet]
     paths: ['.github/workflows/fleet.yml', 'Scripts/qa-e2e*', 'Scripts/lib/**']
+  workflow_call:
+    inputs:
+      ref: { type: string, default: '', description: 'Branch, tag or commit to test (blank: the one this runs on)' }
+      shares: { type: string, default: '[1, 2, 3]', description: 'JSON list 1..N: the suite in N shares, each on a Mac and a Linux machine of its own' }
+      steps: { type: string, default: '', description: 'Only these steps, comma-separated (blank: all)' }
+  workflow_dispatch:
+    inputs:
+      ref: { type: string, default: '', description: 'Branch, tag or commit to test (blank: the one this runs on)' }
+      shares: { type: string, default: '[1, 2, 3]', description: 'JSON list 1..N: the suite in N shares, each on a Mac and a Linux machine of its own' }
+      steps: { type: string, default: '', description: 'Only these steps, comma-separated (blank: all)' }
 
 permissions:
   contents: read
@@ -37,7 +47,7 @@ jobs:
         with: { path: qa, persist-credentials: false }
       - uses: ./qa/.github/actions/qa-setup
         with:
-          sha: ${{ github.sha }}
+          sha: ${{ inputs.ref || github.sha }}
           ark: ${{ env.ARK }}
           rust-cache: core
           rust-targets: x86_64-linux-android,aarch64-linux-android,armv7-linux-androideabi,i686-linux-android
@@ -67,7 +77,7 @@ jobs:
         with: { path: qa, persist-credentials: false }
       - uses: ./qa/.github/actions/qa-setup
         with:
-          sha: ${{ github.sha }}
+          sha: ${{ inputs.ref || github.sha }}
           ark: ${{ env.ARK }}
           apple: 'true'
           rust-cache: core
@@ -113,6 +123,9 @@ jobs:
     needs: [apk, apple]
     runs-on: ubuntu-latest
     timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix: { share: "${{ fromJSON(inputs.shares || '[1]') }}" }
     env: { ANDROID_USER_HOME: /home/runner/.android, ANDROID_AVD_HOME: /home/runner/.android/avd }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -120,7 +133,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { repository: blaineam/ark, ref: "${{ env.ARK }}", path: _shared, persist-credentials: false }
       - uses: ./_shared/.github/actions/peer
-        with: { role: open, name: phone, token: "${{ github.token }}" }
+        with: { role: open, name: "phone-${{ matrix.share }}", token: "${{ github.token }}" }
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with: { distribution: temurin, java-version: "17" }
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
@@ -137,21 +150,24 @@ jobs:
           qa/.github/qa/android-emulator.sh
           "$ANDROID_HOME/platform-tools/adb" kill-server
           touch "$RUNNER_TEMP/phone-ready"
-      - run: '"$PEER" hold phone'
+      - run: '"$PEER" hold phone-${{ matrix.share }}'
       - if: always()
-        run: '"$PEER" log phone; tail -30 "$RUNNER_TEMP/emulator.log"; tail -30 "$RUNNER_TEMP"/turn.log* ; free -m; uptime'
+        run: '"$PEER" log phone-${{ matrix.share }}; tail -30 "$RUNNER_TEMP/emulator.log"; tail -30 "$RUNNER_TEMP"/turn.log* ; free -m; uptime'
 
   fleet:
     needs: [apk, apple]
     runs-on: xcode-27
     timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix: { share: "${{ fromJSON(inputs.shares || '[1]') }}" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { path: qa, persist-credentials: false }
       - uses: ./qa/.github/actions/qa-setup
-        with: { sha: "${{ github.sha }}", ark: "${{ env.ARK }}" }
+        with: { sha: "${{ inputs.ref || github.sha }}", ark: "${{ env.ARK }}" }
       - uses: ./_shared/.github/actions/peer
-        with: { role: join, name: phone, token: "${{ github.token }}", ports: "5584 5585 3479" }
+        with: { role: join, name: "phone-${{ matrix.share }}", token: "${{ github.token }}", ports: "5584 5585 3479" }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { pattern: fleet-*, path: "${{ runner.temp }}/in", run-id: "${{ env.BUILDS_RUN || github.run_id }}", github-token: "${{ github.token }}" }
       - name: Tools, sound and the staged fleet
@@ -167,27 +183,30 @@ jobs:
       - name: The phone on the other machine
         run: |
           set -euo pipefail
-          for i in $(seq 1 90); do "$PEER" ssh phone 'test -f ~/work/_temp/phone-ready' && break; [ $i = 90 ] && exit 1; sleep 10; done
+          for i in $(seq 1 90); do "$PEER" ssh phone-${{ matrix.share }} 'test -f ~/work/_temp/phone-ready' && break; [ $i = 90 ] && exit 1; sleep 10; done
           # An emulator trusts the one adb key it was started with. The TURN secret stays there; what comes here are credentials for this run.
           umask 077; mkdir -p ~/.android
-          "$PEER" ssh phone 'cat ~/.android/adbkey' > ~/.android/adbkey;
+          "$PEER" ssh phone-${{ matrix.share }} 'cat ~/.android/adbkey' > ~/.android/adbkey;
           adb start-server; for i in $(seq 1 30); do adb devices | grep -q "^emulator-5584.*device" && break; sleep 2; done; adb devices
-          "$PEER" ssh phone 'cat ~/work/_temp/turn-secret' > "$RUNNER_TEMP/turn-secret"
+          "$PEER" ssh phone-${{ matrix.share }} 'cat ~/work/_temp/turn-secret' > "$RUNNER_TEMP/turn-secret"
       - name: Soren
         working-directory: Haven
         env:
           E2E_STAGE: ${{ runner.temp }}/stage
           E2E_EMU_PORT: '5584'
           E2E_FAIL_FAST: '0'
-          E2E_STEPS: ${{ vars.FLEET_STEPS || 'newfriend,profile,circle,post,dm,react,comment' }}
+          E2E_STEPS: ${{ inputs.steps || (github.event_name == 'push' && 'newfriend,profile,circle,post,media,dm,react,comment') || '' }}
+          SHARE: ${{ matrix.share }}/${{ strategy.job-total }}
           E2E_TURN_URL: turn:127.0.0.1:3479?transport=tcp
           E2E_TURN_SECRET_FILE: ${{ runner.temp }}/turn-secret
           QA_OUT: ${{ runner.temp }}/fleet-out
         run: |
           ( while :; do echo "$(date +%T) load $(sysctl -n vm.loadavg) free $(memory_pressure -Q | tail -1) swap $(sysctl -n vm.swapusage)"; ps -Ao rss,pcpu,comm -m | head -8; sleep 60; done ) > "$RUNNER_TEMP/load.log" 2>&1 &
-          node ../_shared/soren/soren.mjs ci Haven e2e
+          # Steps picked by hand run as they are; otherwise this machine's share of all of them.
+          if [ -n "$E2E_STEPS" ]; then node ../_shared/soren/soren.mjs ci Haven e2e
+          else unset E2E_STEPS; node ../_shared/soren/soren.mjs ci Haven e2e --shard "$SHARE"; fi
       - if: always()
-        run: '"$PEER" done phone || true; "$PEER" log phone; grep -A8 "^" "$RUNNER_TEMP/load.log" | tail -400'
+        run: '"$PEER" done phone-${{ matrix.share }} || true; "$PEER" log phone-${{ matrix.share }}; grep -A8 "^" "$RUNNER_TEMP/load.log" | tail -400'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
-        with: { name: soren-results-e2e, path: "${{ runner.temp }}/soren/", if-no-files-found: ignore, overwrite: true, retention-days: 14 }
+        with: { name: "soren-results-e2e-${{ matrix.share }}", path: "${{ runner.temp }}/soren/", if-no-files-found: ignore, overwrite: true, retention-days: 14 }

@@ -2697,6 +2697,7 @@ struct MissingMediaPlaceholder: View {
     /// FeedStore publish re-rendered every placeholder on screen. What this view DOES draw from is
     /// observed below, plus `MediaArrivals` so it clears the moment the bytes land.
     private var feed: FeedStore { FeedStore.shared }
+    @State private var viewID = UUID()
     @ObservedObject private var arrivals = MediaArrivals.shared
     @ObservedObject private var transfer = MediaTransferState.shared   // spinner / i-of-n / waiting / gone
     @ObservedObject private var evicted = EvictedMediaStore.shared
@@ -2757,11 +2758,11 @@ struct MissingMediaPlaceholder: View {
             }
             content
         }
-        .onAppear { if !bytesPresent { feed.setOnScreen(ref, true) } }
-        .onDisappear { feed.setOnScreen(ref, false) }
+        .onAppear { if !bytesPresent { feed.setOnScreen(ref, true, by: viewID) } }
+        .onDisappear { feed.setOnScreen(ref, false, by: viewID) }
         .onChange(of: ref) { old, new in   // the author made it smaller while it was on screen
-            feed.setOnScreen(old, false)
-            if !MediaStore.shared.hasLocalFile(new) { feed.setOnScreen(new, true) }
+            feed.setOnScreen(old, false, by: viewID)
+            if !MediaStore.shared.hasLocalFile(new) { feed.setOnScreen(new, true, by: viewID) }
         }
     }
 

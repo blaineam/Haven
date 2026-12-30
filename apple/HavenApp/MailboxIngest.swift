@@ -36,11 +36,17 @@ enum MailboxIngest {
         changed || unlockedCircle || deferred + owed > cap
     }
 
-    /// Whether the next pass follows at once: there is more, this one brought something new, and somebody is looking.
+    /// Whether the next pass follows at once: there is more, this one took something in, and somebody is looking.
+    /// `taken` counts what was read, opened or not: posts read before the key that opens them come to nothing yet, and a
+    /// new friend whose key was not among the first 200 files saw an empty feed until the next poll, or the one after.
     /// Bounded, and not for a relay's host, whose own store is read in its own time.
-    static func goesOn(ingested: Int, backlog: Bool, open: Bool, hosting: Bool, hot: Bool, passes: Int) -> Bool {
-        ingested > 0 && backlog && open && !hosting && !hot && passes < 50
+    static func goesOn(taken: Int, backlog: Bool, open: Bool, hosting: Bool, hot: Bool, passes: Int) -> Bool {
+        taken > 0 && backlog && open && !hosting && !hot && passes < 50
     }
+
+    /// How many files one pass takes from a relay. What comes is shown forty at a time, so while someone is looking there
+    /// is no reason to stop at 200 and wait for the pass to end, which one relay that is away delays by 20 seconds.
+    static func fetchCap(open: Bool, hosting: Bool, hot: Bool) -> Int { open && !hosting && !hot ? 2_000 : 200 }
 
     static let controlReofferBudget = 48
     static let controlReofferScanCap = 300

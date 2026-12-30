@@ -7639,6 +7639,7 @@ final class FeedStore: ObservableObject {
         // Each relay's share is ingested as it arrives, one after another, and a relay that is away holds up neither
         // the others' posts nor the other circles.
         let line = SerialLine(), total = PullTotal()
+        mailboxTaken = 0
         if backlogPasses == 0 { syncSelfSent = [:] }
         await SharedStore.pollMailbox(circleIds: LaunchOrder.mailboxPhases(ids, active: activeCircleId).flatMap { $0 }) { msgs in
             await line.run {
@@ -7649,7 +7650,7 @@ final class FeedStore: ObservableObject {
         }
         // More is waiting than one pass takes: go on at once while someone is looking. A friend who had been away for a
         // few days, or a new one, got 200 files, waited 45 seconds, and got the next 200.
-        if MailboxIngest.goesOn(ingested: total.n, backlog: SharedStore.anyOutstandingBacklog(), open: appIsForeground,
+        if MailboxIngest.goesOn(taken: mailboxTaken, backlog: SharedStore.anyOutstandingBacklog(), open: appIsForeground,
                                 hosting: RelayHost.shared.serving, hot: ThermalPolicy.isSeriousOrWorse, passes: backlogPasses) {
             backlogPasses += 1
             pullMailboxQueued = true
@@ -7661,6 +7662,8 @@ final class FeedStore: ObservableObject {
     @MainActor private final class PullTotal { var n = 0 }
     /// Passes in a row that followed the one before without a pause.
     private var backlogPasses = 0
+    /// Files this pass took in for the first time, opened or still waiting for their key.
+    private var mailboxTaken = 0
     /// Silent pushes to my other devices, per circle: counted over all shares of a pass and the passes that follow it.
     private var syncSelfSent: [String: Int] = [:]
 
@@ -7913,6 +7916,7 @@ final class FeedStore: ObservableObject {
             HavenPerf.shared.noteInboundChange("mailbox changed=\(batch.realChanged.count) unlocked=\(batch.unlockedCircles.count)")
         }
         let owed = MailboxIngest.marksOwed(processed, durablySeen: SharedStore.isDurablySeen)
+        mailboxTaken += owed.count
         if !owed.isEmpty {
             SharedStore.holdAwaitingPersist(owed)
             let marks: @MainActor (Bool) -> Void = { saved in
@@ -10750,7 +10754,7 @@ final class FeedStore: ObservableObject {
         // lowers it if the bytes stop coming.
         watchTransfer(ref, markUnavailableOnStall: false)
         Task { @MainActor in
-            defer { self.relayRestoreInFlight.remove(ref); self.sweepHeldBackMedia() }
+            defer { self.relayRestoreInFlight.remove(ref); self.sweepHeldBackMedia(soon: !self.smallMediaRefs.contains(ref)) }
             if await SharedStore.restore(ref: ref, circleIds: circleIds, engine: engine) != nil {
                 mediaArrived(ref); MediaFetchBackoff.clear(ref)
                 QaMediaStats.bump("received_via_relay")
@@ -11051,7 +11055,7 @@ final class FeedStore: ObservableObject {
                 // watchdog takes it down only when no bytes have arrived for a while.
                 watchTransfer(ref, markUnavailableOnStall: false)
                 Task { @MainActor in
-                    defer { self.relayRestoreInFlight.remove(ref); self.sweepHeldBackMedia() }
+                    defer { self.relayRestoreInFlight.remove(ref); self.sweepHeldBackMedia(soon: !self.smallMediaRefs.contains(ref)) }
                     if let bytes = await SharedStore.restore(ref: ref, circleIds: circleIds, engine: engine) {
                         HavenLog.relay("MEDIA-FETCH ok ref=\(ref.prefix(10)) bytes=\(bytes) via=relay")
                         self.mediaArrived(ref)
@@ -11141,8 +11145,12 @@ final class FeedStore: ObservableObject {
         let ordered = DownloadOrder.sorted(missing.map { ref, info in
             .init(ref: ref, onScreen: mediaOnScreen.contains(ref), video: restoreLane(ref) == .video, createdAt: info.at)
         }).compactMap { w in missing[w.ref].map { (w.ref, $0) } }
+        // What someone is looking at goes before all the rest, however old its post is. A free place went to the newest
+        // post's next video each time, so an hour-old video on screen came after every one of them.
+        let looked = ordered.filter { mediaOnScreen.contains($0.0) }, unlooked = ordered.filter { !mediaOnScreen.contains($0.0) }
         var fastBudget = ThermalPolicy.mediaBudget(8)
-        for (ref, info) in ordered where info.fresh && mayLoad(ref) {
+        func loadFresh(_ refs: [(String, (circleId: String, fresh: Bool, at: UInt64))]) {
+          for (ref, info) in refs where info.fresh && mayLoad(ref) {
             let st = fastReq[ref] ?? (n: 0, due: 0)
             // No "spent" park: a fresh ref keeps its slow cadence until it stops being fresh (it
             // then ages into the old lane). See `FreshMediaLane`.
@@ -11151,14 +11159,14 @@ final class FeedStore: ObservableObject {
             fastBudget -= 1
             fastReq[ref] = (n: st.n + 1, due: nowMs + FreshMediaLane.gap(afterAttempt: st.n))
             fetch(ref, circleId: info.circleId)
+          }
         }
-        if fastReq.count > 500 { fastReq = fastReq.filter { missing[$0.key] != nil } }
-        armFastMediaTimer(fastActive)
 
         // OLD lane: parked entirely at .serious+ (thermal), halved budget at .fair.
-        if !ThermalPolicy.parkMediaRetries || whilePaused > 0 {
-            var budget = ThermalPolicy.mediaBudget(12)
-            for (ref, info) in ordered where !info.fresh && mayLoad(ref) {
+        var budget = ThermalPolicy.mediaBudget(12)
+        func loadOld(_ refs: [(String, (circleId: String, fresh: Bool, at: UInt64))]) {
+            guard !ThermalPolicy.parkMediaRetries || whilePaused > 0 else { return }
+            for (ref, info) in refs where !info.fresh && mayLoad(ref) {
                 guard budget > 0 else { break }
                 // AN ACTIVE PEER TRANSFER OUTRANKS THE RELAY BACKOFF.
                 //
@@ -11226,6 +11234,12 @@ final class FeedStore: ObservableObject {
                 fetch(ref, circleId: info.circleId)
             }
         }
+        loadFresh(looked)
+        loadOld(looked)
+        loadFresh(unlooked)
+        loadOld(unlooked)
+        if fastReq.count > 500 { fastReq = fastReq.filter { missing[$0.key] != nil } }
+        armFastMediaTimer(fastActive)
 
         // Thumbs: no lanes, no data-saver gate, no thermal budget — a plain 90s per-ref throttle.
         for (t, cid) in thumbs {
@@ -11245,16 +11259,27 @@ final class FeedStore: ObservableObject {
     }
     /// Missing photos and videos on screen now (`MissingMediaPlaceholder`): they load first.
     private(set) var mediaOnScreen = Set<String>()
+    /// Who shows each of them. The card is drawn anew when its still arrives: the new view comes before the old one goes,
+    /// and the old one's leaving took the video off the list while it was in plain sight, so it loaded last.
+    private var onScreenViews: [String: Set<UUID>] = [:]
+    private static let someView = UUID()
     private var onScreenTryAt: [String: UInt64] = [:]
     /// The circle each ref was last fetched for by the sweep.
     private var sweptCircle: [String: String] = [:]
-    func setOnScreen(_ ref: String, _ on: Bool) {
-        guard on else { mediaOnScreen.remove(ref); return }
-        guard !MediaStore.isSynthetic(ref), mediaOnScreen.insert(ref).inserted else { return }
+    /// `view` tells apart the views that show the same file; leaving without one means that nothing shows it any more.
+    func setOnScreen(_ ref: String, _ on: Bool, by view: UUID? = nil) {
+        guard on else {
+            if let view { onScreenViews[ref]?.remove(view) } else { onScreenViews[ref] = nil }
+            if onScreenViews[ref]?.isEmpty != false { onScreenViews[ref] = nil; mediaOnScreen.remove(ref) }
+            return
+        }
+        guard !MediaStore.isSynthetic(ref) else { return }
+        onScreenViews[ref, default: []].insert(view ?? Self.someView)
+        guard mediaOnScreen.insert(ref).inserted else { return }
         if onScreenTryAt.count > 500 { onScreenTryAt.removeAll() }
         if sweptCircle.count > 5_000 { sweptCircle.removeAll() }
         mediaHeldBack = true
-        sweepHeldBackMedia()
+        sweepHeldBackMedia(soon: true)
     }
     /// Any post, story or comment of the circle still lists `ref`, whatever this pass chose to load.
     private func isNamed(_ ref: String, in circleId: String) -> Bool {
@@ -11264,14 +11289,17 @@ final class FeedStore: ObservableObject {
     private var mediaHeldBack = false
     private var heldBackSweepArmed = false
     /// A download ended: give its slot to what the last sweep held back. One sweep per burst of
-    /// endings, after the sweep's own 2 s limit has passed.
-    private func sweepHeldBackMedia() {
+    /// endings, after the sweep's own 2 s limit has passed; `soon` for a full-size file or one that came on screen, when a
+    /// second between two sweeps is enough: six videos one after another spent 12 seconds just waiting for the next to start.
+    private func sweepHeldBackMedia(soon: Bool = false) {
         guard mediaHeldBack, !heldBackSweepArmed else { return }
         heldBackSweepArmed = true
+        let since = now() &- lastMediaScanMs, wait: UInt64 = !soon ? 2_100 : since < 1_000 ? 1_200 - since : 200
         Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 2_100_000_000)
+            try? await Task.sleep(nanoseconds: wait * 1_000_000)
             guard let self else { return }
             self.heldBackSweepArmed = false
+            if soon { self.lastMediaScanMs = 0 }
             self.requestMissingMedia()
         }
     }

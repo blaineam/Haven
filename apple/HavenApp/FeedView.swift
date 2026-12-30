@@ -1979,6 +1979,7 @@ struct PostMasonryTile: View {
     let ref: String
     let height: CGFloat
     @Binding var zoomTarget: ZoomTarget?
+    @State private var viewID = UUID()
     @ObservedObject private var transfer = MediaTransferState.shared   // the download badge's source of truth
     /// Re-check `hasLocalFile` when media lands — the tile swaps from placeholder to image then.
     @ObservedObject private var arrivals = MediaArrivals.shared
@@ -2053,8 +2054,8 @@ struct PostMasonryTile: View {
                 }
             }
             .frame(width: height * aspect, height: height)
-            .onAppear { FeedStore.shared.setOnScreen(ref, true) }
-            .onDisappear { FeedStore.shared.setOnScreen(ref, false) }
+            .onAppear { FeedStore.shared.setOnScreen(ref, true, by: viewID) }
+            .onDisappear { FeedStore.shared.setOnScreen(ref, false, by: viewID) }
         }
     }
 }

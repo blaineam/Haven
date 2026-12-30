@@ -27,6 +27,8 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   incomplete video, and the larger file stays on your device until you clean up unused media yourself; the weekly clean-up used to delete it.
 - **One file that hangs no longer stops everything else for a minute** (iPhone, iPad, Mac). When a photo or video did not come within 20 seconds, Haven
   took the whole relay for unreachable and asked it for nothing for a minute, although it was sending other files the whole time.
+- **What you look at loads first, whatever its age** (iPhone, iPad, Mac). A video on screen could lose its place when its still arrived, and then came
+  after every video of the newest post. The next file now starts at once instead of two seconds after the last. And a new friend no longer sees an empty feed because the key to a long history came late in the list.
 - **Friends' posts show and load sooner** (iPhone, iPad, Mac). A video on its way shows its still instead of a gray box. What is on screen loads first,
   then the newest posts, and it also loads during a call or in Low Power Mode, when it used to wait without saying so. A full-size original loads
   only when someone picks "Show original", and a large video its author has made smaller since is no longer downloaded to the end.

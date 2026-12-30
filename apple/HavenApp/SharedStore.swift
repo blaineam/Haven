@@ -4469,8 +4469,10 @@ enum SharedStore {
                         f.sort { controlKeyRank($0) < controlKeyRank($1) }
                         return f
                     }.value
-                    let deferred = max(0, fresh.count - mailboxFetchCap)
-                    if deferred > 0 { fresh = Array(fresh.prefix(mailboxFetchCap)) }
+                    let cap = MailboxIngest.fetchCap(open: FeedStore.shared.appIsForeground, hosting: RelayHost.shared.serving,
+                                                     hot: ThermalPolicy.isSeriousOrWorse)
+                    let deferred = max(0, fresh.count - cap)
+                    if deferred > 0 { fresh = Array(fresh.prefix(cap)) }
                     noteBacklog(node, cid, keys: keys.count, fresh: fresh.count, deferred: deferred)
                     // GETs run CONCURRENTLY (bounded): up to 200 awaited one-by-one meant a slow relay
                     // held the whole pass — every other circle and relay waited behind it. A key a

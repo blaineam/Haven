@@ -172,6 +172,8 @@ final class SharedStoreRelayTests: XCTestCase {
     /// One relay is dead. It used to be asked for every file before the next could start, and each file it failed took
     /// a wait of its own. The post is through as soon as ONE relay has it, photos first, and all counts agree on the way.
     func testAPostWithSeveralVideosIsThroughOnceOneRelayHasItAndTheCountsAgree() async throws {
+        // The pill counts all that is on its way, and other tests' posts may still be.
+        MediaBackupQueue.shared.giveUpAuthored(before: .max) { _, _ in true }
         let (media, videos, photos) = severalVideos()
         defer { for r in media { MediaStore.shared.delete(r) } }
         wire.unreachable2 = true

@@ -38,7 +38,7 @@ class PostingServiceTest {
     @Test fun it_stays_while_a_post_is_made_ready_off_screen_and_leaves_when_it_is_over() {
         ActivityScenario.launch(MainActivity::class.java).use { screen ->
             val gate = CompletableDeferred<Unit>()
-            PostOutbox.prepare = { _, _, _, _ -> gate.await(); Prepared.Missing }
+            PostOutbox.prepare = { _, _, _, _, _ -> gate.await(); Prepared.Missing }
             val token = PendingAttachment.token()
             java.io.File(ctx.filesDir, "haven-posting/${token.removePrefix(PendingAttachment.PREFIX)}").mkdirs()
             java.io.File(ctx.filesDir, "haven-posting/${token.removePrefix(PendingAttachment.PREFIX)}/source.video").writeBytes(ByteArray(4))

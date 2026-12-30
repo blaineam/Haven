@@ -83,11 +83,14 @@ object PostOutbox {
     private val active = HashSet<String>()
     private val drafts = HashMap<String, (List<String>) -> Unit>()
     private val finishing = HashSet<String>()
+    /** Items their author took back while they were being made ready: whoever works on one stops, and nothing is asked. */
+    private val takenBack = HashSet<String>()
+    private fun isTakenBack(token: String) = synchronized(lock) { token in takenBack }
     /** One at a time: a phone has few encoders, and each video takes all of one. */
     private val turn = Mutex()
 
     /** Swapped by the JVM tests, which have no codecs. */
-    internal var prepare: suspend (File, OutgoingPost?, Context, File?) -> Prepared = ::prepareFile
+    internal var prepare: suspend (File, OutgoingPost?, Context, File?, stopped: () -> Boolean) -> Prepared = ::prepareFile
 
     @Synchronized
     fun init(context: Context) {
@@ -158,12 +161,14 @@ object PostOutbox {
     }
 
     private suspend fun work(token: String, file: File?, highQuality: Boolean, circleId: String) = turn.withLock {
+        if (isTakenBack(token)) { files.drop(token); return@withLock }   // before it was even copied
         val post = posts.value.firstOrNull { token in it.media }
             // In a draft: only what the picker knew.
             ?: OutgoingPost("", "", emptyList(), listOf(OutgoingPost.Target(circleId, 0)), highQuality = highQuality)
         val got = if (file == null) Prepared.Missing
-            else runCatching { prepare(file, post, appContext, files.work(token)) }
+            else runCatching { prepare(file, post, appContext, files.work(token)) { isTakenBack(token) } }
                 .getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it; Log.w(TAG, "preparing failed: ${it.message}"); Prepared.Missing }
+        if (isTakenBack(token)) { synchronized(lock) { active -= token }; files.drop(token); return@withLock }
         when (got) {
             is Prepared.Ready -> land(token, got.refs)
             Prepared.Missing -> land(token, emptyList())
@@ -197,6 +202,8 @@ object PostOutbox {
                     HavenNet.PostedOnce.NotNow -> return   // the next `resume` goes on with the circles that are left
                     HavenNet.PostedOnce.CircleGone -> update({ it.id == id }) { it.done(t.circleId, null) }
                     is HavenNet.PostedOnce.Posted -> update({ it.id == id }) { it.done(t.circleId, r.eventId) }
+                        // Taken back in the moment it went out.
+                        ?: run { HavenNet.unsendPost(t.circleId, r.eventId); null }
                 } ?: return   // discarded meanwhile
             }
             val members = p.targets.mapNotNull { t -> t.eventId?.let { MultiPostGroups.Member(t.circleId, it) } }
@@ -226,22 +233,39 @@ object PostOutbox {
         PostingService.start(appContext)
         resume()
     }
-    fun discard(id: String) = remove(id)
+    /** Gone, wherever it was: nothing goes on being made or sent, and circles it has reached lose it again. */
+    fun discard(id: String) {
+        val p = synchronized(lock) {
+            val p = posts.value.firstOrNull { it.id == id } ?: return
+            takenBack += p.tokens
+            p.tokens.forEach { drafts.remove(it) }
+            remove(id)
+            p
+        }
+        failed.removeAll(p.tokens)
+        for (t in p.targets) t.eventId?.let { HavenNet.unsendPost(t.circleId, it) }
+    }
+
+    /** Haven is open again with something still on its way: Android may have ended what kept it going, or the person did. */
+    fun opened(context: Context) {
+        if (hasWork) PostingService.start(context)
+        resume()
+    }
     /** Taken out of a draft before it was sent. */
     fun forget(token: String) {
-        synchronized(lock) { drafts.remove(token) }
+        synchronized(lock) { drafts.remove(token); if (token in active) takenBack += token }
         failed.remove(token)
         files.drop(token)
     }
 
     /** A small picture of an item that is still being made ready. Not on main. */
-    fun still(token: String): android.graphics.Bitmap? {
+    fun still(token: String, side: Int = 360): android.graphics.Bitmap? {
         val f = (if (this::files.isInitialized) files.source(token) else null) ?: return null
         return runCatching {
             if (f.name == "source.video") android.media.MediaMetadataRetriever().use { r ->
                 r.setDataSource(f.absolutePath)
-                r.getScaledFrameAtTime(0, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 360, 360)
-            } else loadAndDownscale(appContext, Uri.fromFile(f), maxDim = 360, quality = 70)
+                r.getScaledFrameAtTime(0, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, side, side)
+            } else loadAndDownscale(appContext, Uri.fromFile(f), maxDim = side, quality = 70)
                 ?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }
         }.getOrNull()
     }
@@ -271,7 +295,7 @@ object PostOutbox {
         appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("posts", a.toString()).commit()
     }
 
-    private suspend fun prepareFile(file: File, post: OutgoingPost?, context: Context, work: File?): Prepared {
+    private suspend fun prepareFile(file: File, post: OutgoingPost?, context: Context, work: File?, stopped: () -> Boolean): Prepared {
         val circle = post?.targets?.firstOrNull()?.circleId ?: HavenNet.activeCircle.value
         val uri = Uri.fromFile(file)
         return MediaProcessing.processing {
@@ -286,8 +310,11 @@ object PostOutbox {
                 tooLarge = false
                 val v = LocalMedia.prepareVideo(context, uri, circle, maxSeconds = PlusPolicy.videoLimitSeconds(Entitlement.tier),
                     look = if (post?.highQuality == true && Entitlement.canUseHighQuality()) VideoLook.HIGH else VideoLook.STANDARD,
-                    onProgress = MediaProcessing::report, work = work,
-                    refuseFullSize = { if (post?.fullSize == true) false else { tooLarge = true; true } })
+                    // Thrown out of the encoder at its next frame: every step after it stops the same way.
+                    onProgress = { if (it != null && stopped()) throw kotlinx.coroutines.CancellationException("taken back"); MediaProcessing.report(it) },
+                    work = work,
+                    refuseFullSize = { if (stopped()) true else if (post?.fullSize == true) false else { tooLarge = true; true } })
+                if (stopped()) return@processing Prepared.Missing
                 if (!v.isEmpty) return@processing Prepared.Ready(v.mediaRefs)
                 if (!tooLarge) return@processing Prepared.Missing
                 if (go == 1) delay(2_000)   // another app may have had the encoder
@@ -301,7 +328,7 @@ object PostOutbox {
         check(BuildConfig.DEBUG)
         scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
         scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        synchronized(lock) { posts.value = emptyList(); active.clear(); drafts.clear(); finishing.clear() }
+        synchronized(lock) { posts.value = emptyList(); active.clear(); drafts.clear(); finishing.clear(); takenBack.clear() }
         failed.clear()
         prepare = ::prepareFile
     }

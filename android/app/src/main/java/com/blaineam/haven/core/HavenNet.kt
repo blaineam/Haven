@@ -788,7 +788,8 @@ object HavenNet : InboundListener {
 
     /** Start the iroh node and begin syncing. Safe to call repeatedly. */
     fun start() {
-        PostOutbox.resume()   // posts still being made ready when Haven was last closed
+        // Posts still being made ready when Haven was last closed. On screen, they get their notification back too.
+        if (isForeground) PostOutbox.opened(appContext) else PostOutbox.resume()
         // haven_no_net: this was the ONLY thing the flag ever gated, and only in demo mode. It is
         // now the least of it — every lane below refuses on its own — but the node still must not
         // bind, and the sync/poll heartbeats this arms still must not be scheduled.

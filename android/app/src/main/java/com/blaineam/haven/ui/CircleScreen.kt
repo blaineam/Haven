@@ -1460,7 +1460,7 @@ fun LocationChip(ref: String) {
  * read (LocalMedia.pixelSize is blocking), and its answer is banked for good.
  */
 @Composable
-private fun rememberAspect(circleId: String, ref: String): Float? {
+internal fun rememberAspect(circleId: String, ref: String): Float? {
     val seed = remember(ref) { LocalMedia.cachedAspect(ref) }
     var aspect by remember(ref, circleId) { mutableStateOf(seed) }
     // Re-ask on a feed bump WHILE still unknown: a video has no readable size until it's been decrypted
@@ -1475,7 +1475,7 @@ private fun rememberAspect(circleId: String, ref: String): Float? {
     return aspect
 }
 
-private const val DEFAULT_ASPECT = 4f / 3f
+internal const val DEFAULT_ASPECT = 4f / 3f
 
 /** Above this sealed size the feed won't autoplay a clip. Scrolling past something shouldn't buy a
  *  hundreds-of-MB native decrypt + cache write the user never asked for; over the cap the page keeps
@@ -1485,7 +1485,7 @@ private const val FEED_AUTOPLAY_MAX_BYTES = 128L * 1024 * 1024
 /** Tallest a feed media tile may get before it starts eating the whole screen (iOS parity: a portrait
  *  phone lets a tall photo fill the column; wider layouts fit it inside a shorter cap). */
 @Composable
-private fun mediaMaxHeight(): androidx.compose.ui.unit.Dp {
+internal fun mediaMaxHeight(): androidx.compose.ui.unit.Dp {
     val cfg = androidx.compose.ui.platform.LocalConfiguration.current
     return if (cfg.screenWidthDp < cfg.screenHeightDp) 620.dp else 420.dp
 }
@@ -1495,7 +1495,7 @@ private fun mediaMaxHeight(): androidx.compose.ui.unit.Dp {
  * a MIXED set takes the TALLEST item's so no page is ever cropped — clamped so one 9:16 clip can't
  * squeeze the whole card into a narrow column (the other pages letterbox onto their backdrop instead).
  */
-private fun carouselAspect(aspects: List<Float>): Float {
+internal fun carouselAspect(aspects: List<Float>): Float {
     val first = aspects.firstOrNull() ?: return DEFAULT_ASPECT
     val tallest = aspects.minOrNull() ?: DEFAULT_ASPECT
     val uniform = aspects.all { kotlin.math.abs(it - first) < 0.06f }
@@ -1513,7 +1513,7 @@ private fun carouselAspect(aspects: List<Float>): Float {
  * by upscaling a tiny copy — derived once per bitmap, never per frame.
  */
 @Composable
-private fun MediaBackdrop(source: ImageBitmap, modifier: Modifier = Modifier) {
+internal fun MediaBackdrop(source: ImageBitmap, modifier: Modifier = Modifier) {
     val blurable = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
     val src = if (blurable) source else remember(source) { source.downscaled(24) }
     Image(

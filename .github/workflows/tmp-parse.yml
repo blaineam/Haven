@@ -19,4 +19,5 @@ jobs:
           import PackageDescription
           let package = Package(name: "p", targets: [.target(name: "HavenLogicTests"), .testTarget(name: "T", dependencies: ["HavenLogicTests"])])
           P
+          echo 'import Foundation' > /tmp/p/Sources/HavenLogicTests/Shim.swift; echo 'extension ProcessInfo { enum ThermalState { case nominal, fair, serious, critical } }' >> /tmp/p/Sources/HavenLogicTests/Shim.swift
           cd /tmp/p && swift test 2>&1 | grep -vE "passed|started" | tail -50

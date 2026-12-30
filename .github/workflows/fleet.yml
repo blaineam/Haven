@@ -32,7 +32,7 @@ concurrency:
 
 env:
   # Trials only: take the four apps from this earlier run instead of building them again.
-  BUILDS_RUN: ''
+  BUILDS_RUN: ${{ contains(github.event.head_commit.message || '', '[reuse builds]') && '52854971767' || '' }}
   ARK: 347ca10ab5f3e7369eaced2f5a6a4f2fe0adae9c
   CARGO_PROFILE_RELEASE_LTO: "off"
   CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
@@ -40,6 +40,7 @@ env:
 
 jobs:
   apk:
+    if: ${{ !contains(github.event.head_commit.message || '', '[reuse builds]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -70,6 +71,7 @@ jobs:
         with: { name: fleet-apk, path: Haven/android/app/build/outputs/apk/debug/app-universal-debug.apk, if-no-files-found: error, retention-days: 3 }
 
   apple:
+    if: ${{ !contains(github.event.head_commit.message || '', '[reuse builds]') }}
     runs-on: xcode-27
     timeout-minutes: 150
     steps:
@@ -86,7 +88,23 @@ jobs:
       - id: key
         run: echo "key=fleet-rust-1-$(git -C Haven rev-parse HEAD:core HEAD:desktop HEAD:apple/build-rust-xcframework.sh | shasum -a 256 | cut -c1-40)" >> "$GITHUB_OUTPUT"
       - id: rust
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with: { path: fleet-rust.tgz, key: "${{ steps.key.outputs.key }}" }
+      - name: The Rust programs
+        working-directory: Haven
+        run: |
+          set -euo pipefail
+          rm -rf apple/Generated
+          if [ -f ../fleet-rust.tgz ]; then tar -xzf ../fleet-rust.tgz; exit; fi
+          export RUSTUP="$(command -v rustup)" CARGO="$(rustup which cargo)" RUSTC="$(rustup which rustc)"
+          brew list nasm >/dev/null 2>&1 || brew install -q nasm
+          tools/fetch-cloudflared.sh
+          time bash apple/build-rust-xcframework.sh
+          time cargo build -q -p haven-relay --manifest-path core/Cargo.toml
+          ( cd desktop/src-tauri && time cargo build -q --profile qa --bin haven-desktop )
+          tar -czf ../fleet-rust.tgz apple/HavenFFI.xcframework apple/Generated desktop/src-tauri/target/qa/haven-desktop core/target/debug/haven-relay
+      - if: steps.rust.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with: { path: fleet-rust.tgz, key: "${{ steps.key.outputs.key }}" }
       - name: What this machine lets a test do
         run: |
@@ -96,21 +114,13 @@ jobs:
           system_profiler SPAudioDataType || true
           command -v ffmpeg node adb cargo || true; echo "ANDROID_HOME=${ANDROID_HOME:-}"
           xcrun simctl list runtimes available
-      - name: Build and stage the Apple half
+      - name: The iPhone app and the Mac stub, staged with the rest
         working-directory: Haven
-        env:
-          SOREN_ADHOC_SIGN: '1'
-          E2E_SKIP_RUST: ${{ steps.rust.outputs.cache-hit == 'true' && '1' || '0' }}
+        env: { SOREN_ADHOC_SIGN: '1', E2E_SKIP_RUST: '1' }
         run: |
           set -euo pipefail
-          export RUSTUP="$(command -v rustup)" CARGO="$(rustup which cargo)" RUSTC="$(rustup which rustc)"
-          rm -rf apple/Generated
-          brew list nasm >/dev/null 2>&1 || brew install -q nasm
-          tools/fetch-cloudflared.sh --apple-helpers; tools/fetch-cloudflared.sh
-          rust=(apple/HavenFFI.xcframework apple/Generated desktop/src-tauri/target/qa/haven-desktop core/target/debug/haven-relay)
-          [ "$E2E_SKIP_RUST" = 1 ] && tar -xzf ../fleet-rust.tgz
+          tools/fetch-cloudflared.sh --apple-helpers
           node Scripts/qa-e2e-vm.mjs --stage "$RUNNER_TEMP/stage"
-          [ "$E2E_SKIP_RUST" = 1 ] || tar -czf ../fleet-rust.tgz "${rust[@]}"
           du -sh "$RUNNER_TEMP/stage"/*
           tar -C "$RUNNER_TEMP/stage" -czf "$RUNNER_TEMP/fleet.tgz" .
       - if: failure()
@@ -121,6 +131,7 @@ jobs:
   # The Android phone, on the only free runners that can run one, and the TURN server for the calls between it and the Mac.
   phone:
     needs: [apk, apple]
+    if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-latest
     timeout-minutes: 240
     strategy:
@@ -156,6 +167,7 @@ jobs:
 
   fleet:
     needs: [apk, apple]
+    if: ${{ !cancelled() && !failure() }}
     runs-on: xcode-27
     timeout-minutes: 240
     strategy:
@@ -179,6 +191,7 @@ jobs:
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           mkdir -p "$RUNNER_TEMP/stage" && tar -C "$RUNNER_TEMP/stage" -xzf "$RUNNER_TEMP/in/fleet-apple/fleet.tgz"
           apk="$RUNNER_TEMP/stage/repo/android/app/build/outputs/apk/debug"; mkdir -p "$apk" && cp "$RUNNER_TEMP"/in/fleet-apk/*.apk "$apk/app-universal-debug.apk"
+          rsync -a --delete Haven/Scripts/ "$RUNNER_TEMP/stage/repo/Scripts/"   # the same files, unless a trial reuses older builds
           swift qa/.github/qa/display.swift || true
       - name: The phone on the other machine
         run: |

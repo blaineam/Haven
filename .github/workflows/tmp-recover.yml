@@ -35,7 +35,7 @@ jobs:
           t=t[:i]+'            content\n'+t[k+len('            }\n'):]
           open(p,'w').write(t)
           P
-          exit 0; xcodebuild -scheme Haven -configuration Debug -destination 'generic/platform=iOS' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/i.txt" 2>&1 || F=1
+          xcodebuild -scheme Haven -configuration Debug -destination 'generic/platform=iOS' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/i.txt" 2>&1 || F=1
           grep -E "error:|BUILD |Recover[A-Za-z]*.swift.*warning" "$RUNNER_TEMP/i.txt" | sort -u | cut -c1-400 | head -60; [ -z "$F" ]
       - name: Mac tests
         if: always()

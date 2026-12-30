@@ -51,20 +51,20 @@ final class PlusUITests: HavenUITestCase {
 
     /// Every paywall surface carries the optional-support note, a Restore button and a way out.
     private func assertPaywall(_ app: XCUIApplication, _ why: String, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertTrue(element(app, "PlusTitle").waitForExistence(timeout: 10), "\(why): the paywall should open", file: file, line: line)
-        XCTAssertTrue(element(app, "PlusSupportNote").exists, "\(why): the optional-support note must be on the paywall", file: file, line: line)
-        XCTAssertTrue(element(app, "PlusRestore").exists, "\(why): Restore Purchases must be offered", file: file, line: line)
-        let note = element(app, "PlusSupportNote").label
+        XCTAssertTrue(element(app, "SuiteShowcaseHeadline").waitForExistence(timeout: 10), "\(why): the paywall should open", file: file, line: line)
+        XCTAssertTrue(element(app, "SuiteSupportNote").exists, "\(why): the optional-support note must be on the paywall", file: file, line: line)
+        XCTAssertTrue(element(app, "SuiteShowcaseRestore").exists, "\(why): Restore Purchases must be offered", file: file, line: line)
+        XCTAssertTrue(element(app, "SuiteShowcaseTerms").exists, "\(why): the Terms of Use link must be offered", file: file, line: line)
+        XCTAssertTrue(element(app, "SuiteShowcasePrivacy").exists, "\(why): the Privacy Policy link must be offered", file: file, line: line)
+        let note = element(app, "SuiteSupportNote").label
         XCTAssertTrue(note.contains("optional"), "\(why): the note says Haven Plus is optional, got \(note)", file: file, line: line)
     }
 
     private func dismissPaywall(_ app: XCUIApplication) {
-        // On iPad the picker's own sheet is still up under the paywall, so more than one "Done" exists; the paywall's is
-        // the topmost, which is the last one in the tree.
-        let dones = app.buttons.matching(NSPredicate(format: "label == %@", "Done"))
-        XCTAssertTrue(dones.firstMatch.waitForExistence(timeout: 10), "the paywall offers Done")
-        dones.element(boundBy: dones.count - 1).tap()
-        XCTAssertTrue(element(app, "PlusTitle").waitForNonExistence(timeout: 10), "Done closes the paywall")
+        let close = element(app, "SuiteShowcaseClose")
+        XCTAssertTrue(close.waitForExistence(timeout: 10), "the paywall offers Close")
+        close.tap()
+        XCTAssertTrue(element(app, "SuiteShowcaseHeadline").waitForNonExistence(timeout: 10), "Close closes the paywall")
     }
 
     // MARK: free tier
@@ -82,7 +82,7 @@ final class PlusUITests: HavenUITestCase {
         XCTAssertTrue(found, "a paid group should show as locked, not vanish")
         locked.tap()
         assertPaywall(app, "locked emoji group")
-        XCTAssertTrue(element(app, "PlusBuy.haven.plus.lifetime").exists || text(app, containing: "Prices are not available").exists,
+        XCTAssertTrue(element(app, "SuiteOffer.haven.plus.lifetime").exists || text(app, containing: "Prices are not available").waitForExistence(timeout: 10),
                       "the paywall shows the products, or says prices are unavailable")
         dismissPaywall(app)
         XCTAssertTrue(app.navigationBars["React"].exists, "closing the paywall returns to the picker")
@@ -140,48 +140,85 @@ final class PlusUITests: HavenUITestCase {
         XCTAssertTrue(scroll(app, to: row, up: false, max: 8) || row.waitForExistence(timeout: 5), "Appearance has a Haven Plus row")
         row.tap()
         assertPaywall(app, "settings row")
-        element(app, "PlusRestore").tap()
+        element(app, "SuiteShowcaseRestore").tap()
         XCTAssertTrue(text(app, containing: "Nothing to restore").waitForExistence(timeout: 10),
                       "Restore with no purchase says there is nothing to restore")
-        XCTAssertFalse(element(app, "PlusUnlocked").exists)
+        XCTAssertFalse(text(app, containing: "Haven Plus is unlocked").exists)
         dismissPaywall(app)
     }
 
-    /// App Review screenshot of the purchase sheet (DEBUG price rows, see PlusSheet). Attaches a PNG named `review-plus-sheet`.
-    func testCaptureReviewScreenshots() {
-        let app = launch(tab: "you", env: ["HAVEN_PLUS": "free", "HAVEN_PLUS_SHOT_PRICES": "1"])
+    /// Opens the paywall from Settings with pinned prices: the simulator has no StoreKit products (DEBUG only, see HavenShowcaseStore).
+    /// The bundle prices are stand-ins; a screenshot run passes the real ones as `TEST_RUNNER_HAVEN_SUITE_SHOT_PRICES`.
+    private func openPricedPaywall(_ why: String) -> XCUIApplication {
+        let suite = ProcessInfo.processInfo.environment["HAVEN_SUITE_SHOT_PRICES"]
+            ?? "suite.monthly=$1.00;suite.yearly=$2.00;ultimate.monthly=$3.00;ultimate.yearly=$4.00;ultimate.lifetime=$5.00"
+        let app = launch(tab: "you", env: ["HAVEN_PLUS": "free", "HAVEN_PLUS_SHOT_PRICES": "1", "HAVEN_SUITE_SHOT_PRICES": suite])
         openSettings(app)
         let row = element(app, "settings.plus")
         XCTAssertTrue(scroll(app, to: row, up: false, max: 8) || row.waitForExistence(timeout: 5))
         row.tap()
-        assertPaywall(app, "review screenshot")
-        XCTAssertTrue(element(app, "PlusBuy.haven.plus.lifetime").waitForExistence(timeout: 10))
+        assertPaywall(app, why)
+        XCTAssertTrue(element(app, "SuiteOffer.haven.plus.lifetime").waitForExistence(timeout: 10))
+        return app
+    }
+
+    private func attach(_ app: XCUIApplication, _ name: String) {
         sleep(1)
         let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = "review-plus-sheet"; shot.lifetime = .keepAlways
+        shot.name = name; shot.lifetime = .keepAlways
         add(shot)
     }
 
-    /// Design-review contact sheet: the paywall's hero in each of its three scenes (it cycles every ~4 s). Attaches `paywall-scene-N`.
-    func testCapturePaywallScenes() {
-        let app = launch(tab: "you", env: ["HAVEN_PLUS": "free", "HAVEN_PLUS_SHOT_PRICES": "1"])
-        openSettings(app)
-        let row = element(app, "settings.plus")
-        XCTAssertTrue(scroll(app, to: row, up: false, max: 8) || row.waitForExistence(timeout: 5))
-        row.tap()
-        assertPaywall(app, "paywall scenes")
-        XCTAssertTrue(element(app, "PlusBuy.haven.plus.lifetime").waitForExistence(timeout: 10))
-        for i in 0..<3 {
-            sleep(i == 0 ? 1 : 4)
-            let shot = XCTAttachment(screenshot: app.screenshot())
-            shot.name = "paywall-scene-\(i)"; shot.lifetime = .keepAlways
-            add(shot)
+    /// Picks the offer with this id in the buy panel, checks it is the selected one and that the button is ready, then keeps a picture.
+    private func captureOffer(_ app: XCUIApplication, _ id: String, _ name: String) {
+        let tile = element(app, "SuiteOffer.\(id)")
+        XCTAssertTrue(tile.waitForExistence(timeout: 10), "\(id) is on the paywall")
+        tile.tap()
+        XCTAssertTrue(wait(tile, until: "isSelected == true"), "\(id) is selected")
+        XCTAssertTrue(element(app, "SuiteShowcaseBuy").isEnabled, "\(id) can be bought")
+        XCTAssertTrue(element(app, "SuiteRenewalLine").exists, "\(id) says how it is billed")
+        attach(app, name)
+    }
+
+    /// App Review screenshots, one for each purchase. Attaches PNGs named `review-…`.
+    func testCaptureReviewScreenshots() {
+        let app = openPricedPaywall("review screenshot")
+        captureOffer(app, "haven.plus.yearly", "review-plus-yearly")
+        captureOffer(app, "haven.plus.lifetime", "review-plus-lifetime")
+        for (tier, periods) in [("suite", ["monthly", "yearly"]), ("ultimate", ["monthly", "yearly", "lifetime"])] {
+            let card = element(app, "SuiteBundle.\(tier)")
+            XCTAssertTrue(scrollPaywall(app, to: card), "the \(tier) bundle is on the page")
+            card.tap()
+            for period in periods {
+                captureOffer(app, "com.blaineam.kith.suite.\(tier).\(period)", "review-\(tier)-\(period)")
+            }
+            element(app, "SuiteShowcaseBack").tap()
         }
-        element(app, "PlusBuy.haven.plus.lifetime").tap()
-        sleep(1)
-        let sel = XCTAttachment(screenshot: app.screenshot())
-        sel.name = "paywall-lifetime-selected"; sel.lifetime = .keepAlways
-        add(sel)
+        dismissPaywall(app)
+    }
+
+    /// Scrolls the paywall's page until `target` is above the pinned buy panel.
+    private func scrollPaywall(_ app: XCUIApplication, to target: XCUIElement, max: Int = 14) -> Bool {
+        let window = app.windows.firstMatch
+        for _ in 0..<max {
+            if target.exists, target.isHittable, target.frame.midY < window.frame.height * 0.55 { return true }
+            let from = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+            let to = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+            from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.1)
+        }
+        return target.exists && target.isHittable
+    }
+
+    /// Design-review contact sheet: the paywall's page from top to bottom. Attaches `paywall-page-N`.
+    func testCapturePaywallScenes() {
+        let app = openPricedPaywall("paywall scenes")
+        let window = app.windows.firstMatch
+        for i in 0..<4 {
+            attach(app, "paywall-page-\(i)")
+            let from = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            let to = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15))
+            from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.1)
+        }
     }
 
     // MARK: Plus and legacy tiers
@@ -195,15 +232,16 @@ final class PlusUITests: HavenUITestCase {
         ocean.tap()
         SpringboardHygiene.dismissIconChangedAlert()
         XCTAssertTrue(wait(ocean, until: "isSelected == true"), "a Plus user applies a paid palette directly")
-        XCTAssertFalse(element(app, "PlusTitle").exists, "no paywall for a Plus user")
+        XCTAssertFalse(element(app, "SuiteShowcaseHeadline").exists, "no paywall for a Plus user")
         element(app, "settings.palette.sunset").tap()
         SpringboardHygiene.dismissIconChangedAlert()
         let row = element(app, "settings.plus")
         XCTAssertTrue(scroll(app, to: row, up: false, max: 8) || row.waitForExistence(timeout: 5))
         row.tap()
-        XCTAssertTrue(element(app, "PlusUnlocked").waitForExistence(timeout: 10), "the sheet says Haven Plus is unlocked")
-        XCTAssertTrue(element(app, "PlusSupportNote").exists)
-        XCTAssertFalse(element(app, "PlusBuy.haven.plus.lifetime").exists, "an entitled user is not shown a buy button")
+        XCTAssertTrue(text(app, containing: "Haven Plus is unlocked").waitForExistence(timeout: 10), "the sheet says Haven Plus is unlocked")
+        XCTAssertTrue(element(app, "SuiteSupportNote").exists)
+        XCTAssertFalse(element(app, "SuiteOffer.haven.plus.yearly").exists, "an entitled user is not offered Plus again")
+        XCTAssertFalse(element(app, "SuiteOffer.haven.plus.lifetime").exists, "an entitled user is not offered Plus again")
         dismissPaywall(app)
     }
 
@@ -228,8 +266,9 @@ final class PlusUITests: HavenUITestCase {
         let row = element(app, "settings.plus")
         XCTAssertTrue(scroll(app, to: row, up: false, max: 8) || row.waitForExistence(timeout: 5))
         row.tap()
-        XCTAssertTrue(element(app, "PlusLegacy").waitForExistence(timeout: 10), "the sheet explains the install predates Plus")
-        XCTAssertTrue(element(app, "PlusSupportNote").exists)
+        XCTAssertTrue(text(app, containing: "while it was paid").waitForExistence(timeout: 10), "the sheet explains the install predates Plus")
+        XCTAssertFalse(element(app, "SuiteOffer.haven.plus.lifetime").exists, "an earlier buyer is not offered Plus")
+        XCTAssertTrue(element(app, "SuiteSupportNote").exists)
         dismissPaywall(app)
     }
 }

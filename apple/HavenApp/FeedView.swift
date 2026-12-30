@@ -156,7 +156,7 @@ extension SyncBadgeState {
     var color: Color {
         switch self {
         case .synced: return .green
-        case .sending, .queued: return .yellow
+        case .sending, .queued: return HavenTheme.pink   // the accent; never yellow or amber
         case .retrying: return .orange
         case .deviceOnly: return .red
         }
@@ -172,7 +172,7 @@ extension SyncBadgeState {
     }
 }
 
-/// A small green/yellow/red light + label showing whether posts in this circle are getting out. Recomputed
+/// A small status light + label showing whether posts in this circle are getting out. Recomputed
 /// on a light timer so it reflects an upload finishing or a peer connecting without needing a manual refresh.
 /// Live media-sync counters, kept OUT of FeedStore so incrementing them never re-renders the feed/You
 /// tab (that was the sync-time lag). Only the tap-to-open SyncDetailView observes this.
@@ -212,7 +212,7 @@ struct SyncStatusBadge: View {
                     .havenGlass(in: Capsule())
                 }
                 .buttonStyle(.plain)
-                .help("Tap for live sync detail. Yellow: still syncing. Red: only on this device.")
+                .help("Tap for live sync detail. Red: only on this device.")
                 .accessibilityIdentifier("syncBadge")
                 .transition(.opacity)
                 .popover(isPresented: $showDetail, arrowEdge: .bottom) { SyncDetailView(circleId: circleId) }

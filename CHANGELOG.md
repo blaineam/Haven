@@ -20,6 +20,10 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   device; nothing about it reaches a relay or another person.
 
 ### Changed
+- **The Haven Plus screen shows what you get** (iPhone, iPad, Mac). A picture for each paid feature, both Plus plans and the Miller Suite bundles in
+  one screen, with the price, the renewal terms, Restore and the legal links always in view. It opens saying what you just tried to use. Anyone who
+  already has Plus, including people who bought Haven while it was paid, is not offered it again.
+- **The "Sending" pill's dot is Haven's accent color** (iPhone, iPad, Mac, Android).
 - **Haven in a browser has the same free limits as the apps.** It gave the Plus features away: every emoji group, custom emoji and GIF sending,
   15-minute clips, 30 photos a post, higher-quality photos, all palettes and larger calls. Someone who already used custom emoji or GIFs in a
   browser keeps them, and a palette already chosen stays. Seeing what others send is not limited. Haven Plus can't be bought or used in a

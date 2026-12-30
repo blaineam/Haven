@@ -180,18 +180,24 @@ final class PlusStore: ObservableObject {
         products = list.sorted { (order.firstIndex(of: $0.id) ?? 9) < (order.firstIndex(of: $1.id) ?? 9) }
     }
 
-    func buy(_ p: Product) async {
+    @discardableResult
+    func buy(_ p: Product) async -> SuiteShowcaseOutcome {
         busy = true; message = nil
         defer { busy = false }
         do {
             switch try await p.purchase() {
             case .success(let v):
-                if case .verified(let t) = v { await t.finish(); await refresh() }
-                else { message = "The App Store could not verify that purchase." }
-            case .pending, .userCancelled: break
-            @unknown default: break
+                if case .verified(let t) = v { await t.finish(); await refresh(); return .bought }
+                message = "The App Store could not verify that purchase."
+                return .failed
+            case .pending: return .pending
+            case .userCancelled: return .cancelled
+            @unknown default: return .cancelled
             }
-        } catch { message = error.localizedDescription }
+        } catch {
+            message = error.localizedDescription
+            return .failed
+        }
     }
 
     func restore() async {

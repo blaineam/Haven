@@ -97,3 +97,5 @@ __pycache__/
 
 # Miller Suite private registry (never commit; Xcode Cloud writes it from MILLER_SUITE_REGISTRY_B64)
 apple/HavenApp/Suite/MillerSuiteRegistry.json
+# The other apps' icons for the paywall's bundle pictures: private, like the registry beside it.
+apple/HavenApp/Suite/SuiteIcons.xcassets/

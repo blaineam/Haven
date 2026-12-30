@@ -31,6 +31,6 @@ struct PlansOfferHost: ViewModifier {
         content
             .onReceive(FeedStore.shared.$publishedPostCount.dropFirst()) { _ in PlansOffer.center.finishedSomething() }
             .onChange(of: tab) { _, _ in PlansOffer.center.calmMoment() }
-            .suiteOffer(PlansOffer.center) { PlusSheet(reason: .general).macSheetFrame() }
+            .suiteOffer(PlansOffer.center) { PlusSheet(reason: .general) }
     }
 }

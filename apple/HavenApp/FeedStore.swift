@@ -7619,19 +7619,34 @@ final class FeedStore: ObservableObject {
         // the phases run back to back inside it, never overlapping.
         let passStart = Date()
         defer { QaLaunch.once("first_mailbox_pass", Int(Date().timeIntervalSince(passStart) * 1000)); QaLaunch.mark("first_mailbox_pass_done") }
-        let active = activeCircleId
-        let phases = LaunchOrder.mailboxPhases(ids, active: active)
+        //
+        // Each relay's share is ingested as it arrives, one after another, and a relay that is away holds up neither
+        // the others' posts nor the other circles.
+        let line = SerialLine()
         var total = 0
-        for phase in phases {
-            let msgs = await SharedStore.pollMailbox(circleIds: phase)
-            guard self.engine === engine else { return total }
-            guard !msgs.isEmpty else { continue }
-            QaLaunch.ingested(circles: Set(msgs.filter { !$0.1.contains("/__") }.map(\.0)))
-            total += await ingestMailboxBatch(msgs, engine: engine)
-            guard self.engine === engine else { return total }
+        if backlogPasses == 0 { syncSelfSent = [:] }
+        await SharedStore.pollMailbox(circleIds: LaunchOrder.mailboxPhases(ids, active: activeCircleId).flatMap { $0 }) { msgs in
+            await line.run {
+                guard self.engine === engine else { return }
+                QaLaunch.ingested(circles: Set(msgs.filter { !$0.1.contains("/__") }.map(\.0)))
+                total += await self.ingestMailboxBatch(msgs, engine: engine)
+            }
+        }
+        // More is waiting than one pass takes: go on at once while someone is looking. A friend who had been away for a
+        // few days, or a new one, got 200 files, waited 45 seconds, and got the next 200.
+        if MailboxIngest.goesOn(ingested: total, backlog: SharedStore.anyOutstandingBacklog(), open: appIsForeground,
+                                hosting: RelayHost.shared.serving, hot: ThermalPolicy.isSeriousOrWorse, passes: backlogPasses) {
+            backlogPasses += 1
+            pullMailboxQueued = true
+        } else {
+            backlogPasses = 0
         }
         return total
     }
+    /// Passes in a row that followed the one before without a pause.
+    private var backlogPasses = 0
+    /// Silent pushes to my other devices, per circle: counted over all shares of a pass and the passes that follow it.
+    private var syncSelfSent: [String: Int] = [:]
 
     /// The ingest half of one `pullMailbox` phase: route hellos / relay announces, receive() the
     /// content off-main, re-open circles a new key unlocked, paint, save, THEN mark seen.
@@ -7931,7 +7946,6 @@ final class FeedStore: ObservableObject {
         // to fire one APNs push PER envelope — the Mac storm pushed dozens a second at the iPhone
         // (heat + battery). The push's job is waking the device and painting the newest message;
         // the woken device drains the rest from the mailbox itself.
-        var syncSelfSent: [String: Int] = [:]
         for item in fanOut.reversed() where syncSelfSent[item.circleId, default: 0] < 3 {
             syncSelfSent[item.circleId, default: 0] += 1
             PushManager.shared.syncSelf(event: item.envelope.base64EncodedString())

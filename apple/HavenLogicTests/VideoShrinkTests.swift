@@ -100,6 +100,16 @@ final class VideoShrinkTests: XCTestCase {
         XCTAssertEqual(DownloadOrder.onScreenWhilePaused(.init(forced: "qa")), 0)
     }
 
+    func testAFriendWhoWasAwayIsNotMadeToWaitBetweenPasses() {
+        func on(_ ingested: Int = 200, backlog: Bool = true, open: Bool = true, hosting: Bool = false, hot: Bool = false, passes: Int = 0) -> Bool {
+            MailboxIngest.goesOn(ingested: ingested, backlog: backlog, open: open, hosting: hosting, hot: hot, passes: passes)
+        }
+        XCTAssertTrue(on())
+        XCTAssertFalse(on(0), "nothing new came: no loop")
+        XCTAssertFalse(on(backlog: false)); XCTAssertFalse(on(open: false)); XCTAssertFalse(on(hosting: true)); XCTAssertFalse(on(hot: true))
+        XCTAssertFalse(on(passes: 50))
+    }
+
     func testAFullLaneMakesRoomForOneThingOnScreen() {
         XCTAssertFalse(RestoreAdmission.admits(.video, running: 2))
         XCTAssertTrue(RestoreAdmission.admitsOnScreen(.video, running: 2, onScreen: 0))

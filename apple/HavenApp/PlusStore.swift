@@ -133,15 +133,6 @@ final class PlusStore: ObservableObject {
         #if DEBUG
         if Self.pinned != nil { return }
         #endif
-        // Miller Suite, Ultimate and Ultimate Lifetime. Read first and on its own: it does not depend on Haven's own Plus record,
-        // and the answer survives an unreadable App Store (the verified record is kept in the shared keychain on this device).
-        if !DemoEnv.isDemo {
-            if let covered = await HavenSuite.shared.covers() {
-                if covered != suite { suite = covered }
-                syncSnapshot()
-                Task.detached { Self.writeFlag("haven.plus.suite", covered) }
-            }
-        }
         var found = false
         var failed = false
         for await result in Transaction.currentEntitlements {
@@ -161,11 +152,23 @@ final class PlusStore: ObservableObject {
             }
         } catch { failed = true }
         // A transient StoreKit failure must not take Plus away from someone who has it: keep the cache.
-        if failed && !found { return }
+        if failed && !found { await refreshSuite(); return }
         isPlus = found
         legacy = grand
         syncSnapshot()
         Task.detached { Self.writeCache(found) }
+        await refreshSuite()
+    }
+
+    /// Miller Suite, Ultimate and Ultimate Lifetime. On its own, since it does not depend on Haven's own Plus record, and after
+    /// it, since asking iCloud can take a while. The answer survives an unreadable App Store (the verified record is kept in the
+    /// shared keychain).
+    private func refreshSuite() async {
+        if DemoEnv.isDemo { return }
+        guard let covered = await HavenSuite.shared.covers() else { return }
+        if covered != suite { suite = covered }
+        syncSnapshot()
+        Task.detached { Self.writeFlag("haven.plus.suite", covered) }
     }
 
     func loadProducts() async {

@@ -3,7 +3,6 @@
 // is never put in a frame, request, profile or push call. It only adds a way to be entitled: Haven's own Plus is untouched.
 
 import Foundation
-import Security
 import CryptoKit
 import MillerSuite
 
@@ -33,15 +32,19 @@ final class HavenSuite {
         } else {
             catalog = SuiteCatalog()   // private registry absent: the Suite covers nothing, Haven's own Plus still works
         }
-        // Sandbox purchases count only in a build installed with a sandbox receipt (TestFlight, App Review); see MillerSuite.
-        access = HavenSuiteRules.makeAccess(
-            trust: trust, catalog: catalog, environments: SuiteEnvironment.forThisBuild,
-            stores: [KeychainEntitlementStore(accessGroup: Self.keychainAccessGroup(), service: HavenSuiteConfig.keychainService)],
-            own: StoreKitSuiteSource(bundleID: HavenSuiteConfig.bundleID))
+        // The package picks the places (both shared keychain groups and iCloud), so every Suite app looks in the same ones,
+        // and the environments (sandbox purchases count only in TestFlight and App Review installs, on a Mac too).
+        access = HavenSuiteRules.makeAccess(trust: trust, catalog: catalog, stores: SuiteSharing.stores(),
+                                            own: StoreKitSuiteSource(bundleID: HavenSuiteConfig.bundleID))
+        #if DEBUG
+        let problems = SuiteSharing.configurationProblems()
+        if !problems.isEmpty { print("MillerSuite sharing: \(problems.joined(separator: "; "))") }
+        #endif
     }
 
     /// Re-reads the Suite purchases and answers whether Suite, Ultimate or the Ultimate Lifetime covers Haven right now.
     /// `nil` means the answer could not be read (the keychain is locked or unreadable): keep what was known, never take Plus away.
+    /// iCloud alone being out of reach is not that: the keychain keeps a copy of whatever was found there.
     /// Concurrent callers share one pass.
     func covers() async -> Bool? {
         if let running { return await running.value }
@@ -55,29 +58,5 @@ final class HavenSuite {
         let answer = await task.value
         running = nil
         return answer
-    }
-
-    /// The shared keychain group needs the team prefix. It is read from the app's own default group by writing one probe item
-    /// (no Haven data), so no build setting has to be threaded through.
-    private static func keychainAccessGroup() -> String? {
-        let base: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "HavenSuitePrefixProbe",
-            kSecAttrAccount as String: "probe",
-        ]
-        var query = base
-        query[kSecReturnAttributes as String] = true
-        var out: CFTypeRef?
-        var status = SecItemCopyMatching(query as CFDictionary, &out)
-        if status == errSecItemNotFound {
-            var add = base
-            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            add[kSecReturnAttributes as String] = true
-            status = SecItemAdd(add as CFDictionary, &out)
-        }
-        guard status == errSecSuccess, let attrs = out as? [String: Any],
-              let group = attrs[kSecAttrAccessGroup as String] as? String,
-              let team = group.split(separator: ".").first, !team.isEmpty else { return nil }
-        return "\(team).\(HavenSuiteConfig.keychainGroup)"
     }
 }

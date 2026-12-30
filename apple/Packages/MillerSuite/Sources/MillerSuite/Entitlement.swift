@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(StoreKit)
+import StoreKit
+#endif
 
 public enum SuiteEnvironment: String, Codable, Sendable { case production = "Production", sandbox = "Sandbox", xcode = "Xcode" 
     /// The environments a build should accept, so apps stop carrying their own copy of this list.
@@ -10,7 +13,37 @@ public enum SuiteEnvironment: String, Codable, Sendable { case production = "Pro
         return receiptFileName == "sandboxReceipt" ? [.production, .sandbox] : [.production]
     }
 
-    /// `accepted(...)` for the running build.
+    /// The same, also counting what Apple's verified AppTransaction says about the install. On a Mac the TestFlight and
+    /// App Review receipt is not named `sandboxReceipt`, so the file name alone would refuse a reviewer's purchase.
+    public static func accepted(isDebug: Bool, receiptFileName: String?, install: SuiteEnvironment?) -> Set<SuiteEnvironment> {
+        var accepted = accepted(isDebug: isDebug, receiptFileName: receiptFileName)
+        if install == .sandbox { accepted.insert(.sandbox) }
+        return accepted
+    }
+
+    /// The environment of this install from the verified AppTransaction; nil when it could not be read.
+    static func ofThisInstall() async -> SuiteEnvironment? {
+        #if canImport(StoreKit)
+        guard case .verified(let app)? = try? await AppTransaction.shared else { return nil }
+        switch app.environment {
+        case .production: return .production
+        case .sandbox: return .sandbox
+        default: return .xcode
+        }
+        #else
+        return nil
+        #endif
+    }
+
+    /// The environments to accept in this build and install. Use this wherever `forThisBuild` was passed on by hand.
+    public static func current() async -> Set<SuiteEnvironment> {
+        var accepted = forThisBuild
+        if !accepted.contains(.sandbox), await ofThisInstall() == .sandbox { accepted.insert(.sandbox) }
+        return accepted
+    }
+
+    /// `accepted(...)` for the running build, from what can be read without waiting. A `SuiteVerifier.forThisBuild` verifier
+    /// also asks about the install when `SuiteAccess` refreshes.
     public static var forThisBuild: Set<SuiteEnvironment> {
         #if DEBUG
         let debug = true

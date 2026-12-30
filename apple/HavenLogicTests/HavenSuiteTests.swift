@@ -38,6 +38,13 @@ final class HavenEarlierBuyerTests: XCTestCase {
         XCTAssertFalse(HavenSuiteRules.unreadable(["verify: expired", "verify: revoked"]))
         XCTAssertTrue(HavenSuiteRules.unreadable(["keychain: errSecInteractionNotAllowed"]))
         XCTAssertTrue(HavenSuiteRules.unreadable(["verify: expired", "keychain: unreadable"]))
+        XCTAssertTrue(HavenSuiteRules.unreadable(["keychain-legacy: keychain read -25308"]))
+    }
+
+    /// Signed out of iCloud, or offline: the keychain still answers, so an ended Suite is not kept for good.
+    func testAnICloudErrorAloneIsStillAnAnswer() {
+        XCTAssertFalse(HavenSuiteRules.unreadable(["cloudkit: not authenticated", "cloudkit save: network unavailable", "verify: expired"]))
+        XCTAssertTrue(HavenSuiteRules.unreadable(["cloudkit: not authenticated", "keychain: locked"]))
     }
 }
 
@@ -78,8 +85,8 @@ final class HavenSuiteLifetimeTests: XCTestCase {
     private func access(own: [String] = [], stores: [SuiteEntitlementStore] = [InMemoryEntitlementStore()],
                         envs: Set<SuiteEnvironment> = [.production], at: Date? = nil, catalog custom: SuiteCatalog? = nil) -> SuiteAccess {
         let when = at ?? now
-        return HavenSuiteRules.makeAccess(trust: StubTrust(key: key.publicKey), catalog: custom ?? catalog, environments: envs, stores: stores,
-                                          own: StubOwn(pairs: own.map { SuiteJWSPair(transaction: $0, renewal: nil) }), clock: { when })
+        return HavenSuiteRules.makeAccess(trust: StubTrust(key: key.publicKey), catalog: custom ?? catalog, stores: stores,
+                                          own: StubOwn(pairs: own.map { SuiteJWSPair(transaction: $0, renewal: nil) }), environments: envs, clock: { when })
     }
 
     // MARK: what Haven sells
@@ -186,5 +193,34 @@ final class HavenSuiteLifetimeTests: XCTestCase {
         _ = await a.refresh()
         let covers = await a.covers(bundleID: "com.blaineam.ScriptureAlone")
         XCTAssertFalse(covers)
+    }
+}
+
+/// What the signed app has to carry for purchases to reach the other Suite apps, and what must never move.
+final class HavenSuiteSharingSetupTests: XCTestCase {
+    private let apple = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+
+    private func plist(_ path: String) throws -> [String: Any] {
+        let data = try Data(contentsOf: apple.appendingPathComponent(path))
+        return try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any], path)
+    }
+
+    /// Haven saves its keys without naming a group, so they live in the FIRST one. Moving it locks people out of their accounts.
+    func testHavensOwnKeychainGroupStaysFirstAndTheSuiteGroupsFollow() throws {
+        for file in ["Haven.entitlements", "Haven.Debug.entitlements", "Haven.macOS.entitlements", "Haven.macOS.Debug.entitlements"] {
+            let e = try plist("HavenApp/\(file)")
+            XCTAssertEqual(e["keychain-access-groups"] as? [String], [
+                "$(AppIdentifierPrefix)com.blaineam.kith", "$(AppIdentifierPrefix)com.blaineam.kith.shared",
+                "$(AppIdentifierPrefix)\(SuiteSharing.keychainGroup)", "$(AppIdentifierPrefix)\(SuiteSharing.legacyKeychainGroup)"], file)
+            XCTAssertEqual(e["com.apple.developer.icloud-container-identifiers"] as? [String], [SuiteSharing.cloudContainer], file)
+            XCTAssertEqual(e["com.apple.developer.icloud-services"] as? [String], ["CloudKit"], file)
+        }
+    }
+
+    /// The iOS app may only touch iCloud when the flag says the entitlement is there (CKContainer traps without it).
+    func testTheIOSAppSaysItHasICloud() throws {
+        XCTAssertEqual(try plist("HavenApp/Info.plist")[SuiteSharing.cloudInfoKey] as? Bool, true)
+        let project = try String(contentsOf: apple.appendingPathComponent("project.yml"), encoding: .utf8)
+        XCTAssertTrue(project.contains("\(SuiteSharing.cloudInfoKey): true"), "xcodegen rewrites Info.plist from project.yml")
     }
 }

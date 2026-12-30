@@ -39,8 +39,20 @@
 	<array>
 		<string>$(AppIdentifierPrefix)com.blaineam.kith</string>
 		<string>$(AppIdentifierPrefix)com.blaineam.kith.shared</string>
-		<!-- Miller Suite: the Apple-signed Suite purchase record, shared with the owner's other apps. Holds no Haven data. -->
+		<!-- Miller Suite: the Apple-signed Suite purchase record, shared with the owner's other apps. Holds no Haven data.
+		     Keep Haven's own group FIRST: items saved without a group go there. -->
+		<string>$(AppIdentifierPrefix)com.blainemiller.suite</string>
 		<string>$(AppIdentifierPrefix)com.blainemiller.suite.entitlement</string>
+	</array>
+	<!-- Miller Suite: the same record in the user's own private iCloud database, so a Suite bought on one device is found
+	     on the others. Needs MillerSuiteCloudKit in the iOS Info.plist. -->
+	<key>com.apple.developer.icloud-container-identifiers</key>
+	<array>
+		<string>iCloud.com.blainemiller.suite</string>
+	</array>
+	<key>com.apple.developer.icloud-services</key>
+	<array>
+		<string>CloudKit</string>
 	</array>
 </dict>
 </plist>

@@ -27,8 +27,11 @@ public enum SuiteOfferCode {
     public static func present() async -> Bool {
         #if os(macOS)
         guard let window = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first(where: \.isVisible) else { return false }
-        #if compiler(>=6.4)   // names the macOS 27 SDK
-        if #available(macOS 27.0, *) { return (try? await AppStore.presentOfferCodeRedeemSheet(from: window)) != nil }
+        // The window and view-controller forms arrived with the 27 SDKs (Xcode 27, Swift 6.4).
+        #if compiler(>=6.4)
+        if #available(macOS 27.0, *) {
+            return (try? await AppStore.presentOfferCodeRedeemSheet(from: window)) != nil
+        }
         #endif
         if #available(macOS 15.0, *) {
             guard let controller = window.contentViewController else { return false }
@@ -40,7 +43,7 @@ public enum SuiteOfferCode {
             .compactMap({ $0 as? UIWindowScene })
             .first(where: { $0.activationState == .foregroundActive }) ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first
         else { return false }
-        #if compiler(>=6.4)   // names the iOS 27 SDK
+        #if compiler(>=6.4)
         if #available(iOS 27.0, visionOS 27.0, *) {
             guard let controller = scene.keyWindow?.rootViewController else { return false }
             var top = controller

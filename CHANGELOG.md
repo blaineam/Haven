@@ -20,6 +20,10 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   device; nothing about it reaches a relay or another person.
 
 ### Fixed
+- **A Miller Suite purchase now reaches Haven from the other apps, and Haven's reaches them** (iPhone, iPad, Mac). Haven looked in one shared
+  keychain place and not in iCloud, so a Suite bought in an app that keeps it elsewhere, or on another device, was not found. It now reads and
+  writes the standard places every Suite app uses, including the Apple-signed purchase record in your own private iCloud. No Haven data goes
+  there, and Haven's own keys stay where they are. The note on the Plus sheet now says the app keeps working either way.
 - **A post with several videos uploads without standing still** (iPhone, iPad, Mac). A post could sit at "Uploading" for an hour on the relay's own
   Wi-Fi. A file now counts as uploaded once one relay friends can reach has it, and the other relays get their copies afterwards; before, every
   file went to every relay in turn before the next could start. While no relay answers, Haven asks again every 3 to 30 seconds and holds it

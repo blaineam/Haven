@@ -1,6 +1,42 @@
 import Foundation
 @testable import HavenUITestHost
 
+/// A link of a given speed that every transfer shares: each open transfer gets its turn, a piece at a time.
+/// Hosts in `silent`, and media in `stuck`, take a request and never answer.
+final class SlowLink: @unchecked Sendable {
+    let latency: Double, bytesPerSecond: Double
+    var silent = Set<String>(), stuck = Set<String>()
+    private let queue = DispatchQueue(label: "slow-link")
+    private var open: [(left: Int, arrived: @Sendable (Bool) -> Void)] = []
+    private var busy = false
+
+    init(latency: Double, bytesPerSecond: Double) { self.latency = latency; self.bytesPerSecond = bytesPerSecond }
+
+    func install() {
+        HavenHTTP.testPace = { [self] req, bytes, arrived in
+            let path = req.url?.path(percentEncoded: false) ?? ""
+            if silent.contains(req.url?.host ?? "") || stuck.contains(where: { path.contains($0) }) {
+                queue.asyncAfter(deadline: .now() + (req.timeoutInterval > 0 ? req.timeoutInterval : 60)) { arrived(false) }
+                return
+            }
+            queue.asyncAfter(deadline: .now() + latency) {
+                self.open.append((max(bytes, 1), arrived))
+                self.pump()
+            }
+        }
+    }
+    private func pump() {
+        guard !busy, !open.isEmpty else { return }
+        busy = true
+        let next = open.removeFirst(), piece = min(32 * 1024, next.left)
+        queue.asyncAfter(deadline: .now() + Double(piece) / bytesPerSecond) {
+            self.busy = false
+            if next.left > piece { self.open.append((next.left - piece, next.arrived)) } else { next.arrived(true) }
+            self.pump()
+        }
+    }
+}
+
 /// An in-process relay + S3 bucket behind `HavenHTTP`'s test transport. The app's real HTTP lanes
 /// (signed relay PUT/GET/HEAD/LIST, SigV4 bucket PUT/GET/HEAD/LIST) run against it with no network:
 /// `install()` points the session at this handler and opens ONLY the HTTP lane
@@ -27,6 +63,13 @@ final class FakeWire: @unchecked Sendable {
     private var _refuse = false
     private var _unreachable = false
     private var _dropMedia = false
+    private var _stumble = 0
+    /// Answer this many uploads of a file's PARTS with an error, then work again: Wi-Fi with a hiccup.
+    var stumble: Int { get { lock.withLock { _stumble } } set { lock.withLock { _stumble = newValue } } }
+    private var _full = false
+    /// Answer every upload of a video with 507, as a relay does that is nearly out of disk space. By name, not size:
+    /// a sealed photo grows with the number of friends in its circle.
+    var full: Bool { get { lock.withLock { _full } } set { lock.withLock { _full = newValue } } }
     /// Fail only media reads (the account lane still answers): a blob nobody could be asked for.
     var dropMedia: Bool { get { lock.withLock { _dropMedia } } set { lock.withLock { _dropMedia = newValue } } }
     private var _ranged: [(path: String, bytes: Int)] = []
@@ -48,12 +91,13 @@ final class FakeWire: @unchecked Sendable {
         HavenNet.testHTTPLane = true
     }
     func uninstall() {
+        HavenHTTP.testPace = nil
         HavenNet.testHTTPLane = false
         HavenHTTP.testHandler = nil
         reset()
     }
     func reset() {
-        lock.withLock { relay = [:]; relay2 = [:]; bucketKV = [:]; log = []; _refuse = false; _unreachable = false; down2 = false; refusing2 = false; _ranged = []; _dropMedia = false }
+        lock.withLock { relay = [:]; relay2 = [:]; bucketKV = [:]; log = []; _refuse = false; _unreachable = false; down2 = false; refusing2 = false; _ranged = []; _dropMedia = false; _stumble = 0; _full = false }
     }
 
     // MARK: Inspecting and seeding the stores
@@ -100,6 +144,11 @@ final class FakeWire: @unchecked Sendable {
                 if second ? refusing2 : _refuse { return ans(403) }
                 if path.hasPrefix("/k/") {
                     let key = String(path.dropFirst(3))
+                    if method == "PUT", _stumble > 0, key.hasPrefix("haven/media/"), key.contains(".p/") {
+                        _stumble -= 1
+                        return ans(500)
+                    }
+                    if method == "PUT", _full, key.hasPrefix("haven/media/vid_"), !key.contains(".c/") { return ans(507) }
                     switch method {
                     case "PUT": if second { relay2[key] = body ?? Data() } else { relay[key] = body ?? Data() }; return ans(200)
                     case "GET":

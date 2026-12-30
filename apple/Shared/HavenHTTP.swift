@@ -18,6 +18,8 @@ enum HavenHTTP {
         c.requestCachePolicy = .reloadIgnoringLocalCacheData
         c.httpCookieStorage = nil
         c.httpShouldSetCookies = false
+        // The default is 4 on a phone: two videos and an upload left one for all the posts, faces and stills from the
+        // same relay. (HTTP/2 shares one connection and is not limited by this.)
         #if DEBUG
         c.protocolClasses = [TestTransport.self] + (c.protocolClasses ?? [])
         #endif
@@ -30,7 +32,11 @@ enum HavenHTTP {
     /// protocol declines every request) unless a test installs `testHandler`.
     nonisolated(unsafe) static var testHandler: (@Sendable (URLRequest, Data?) -> (status: Int, headers: [String: String], body: Data)?)?
 
-    final class TestTransport: URLProtocol {
+    /// How long an answer of so many bytes takes to arrive (a slow link, a host that never answers). nil = at once.
+    /// `whole` false: it timed out.
+    nonisolated(unsafe) static var testPace: (@Sendable (_ request: URLRequest, _ bytes: Int, _ arrived: @escaping @Sendable (_ whole: Bool) -> Void) -> Void)?
+
+    final class TestTransport: URLProtocol, @unchecked Sendable {
         override class func canInit(with request: URLRequest) -> Bool { HavenHTTP.testHandler != nil }
         override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
         override func startLoading() {
@@ -47,8 +53,15 @@ enum HavenHTTP {
                 stream.close()
                 body = data
             }
-            guard let handler = HavenHTTP.testHandler, let url = request.url,
-                  let answer = handler(request, body) else {
+            let answer = HavenHTTP.testHandler?(request, body)
+            if let pace = HavenHTTP.testPace {
+                pace(request, (answer?.body.count ?? 0) + (body?.count ?? 0)) { [self] whole in finish(whole ? answer : nil) }
+            } else {
+                finish(answer)
+            }
+        }
+        private func finish(_ answer: (status: Int, headers: [String: String], body: Data)?) {
+            guard let answer, let url = request.url else {
                 client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
                 return
             }

@@ -2203,6 +2203,11 @@ final class MediaStore: ObservableObject {
         posterFailedPaths.remove(url.path)
     }
 
+    /// Other work that decodes video pictures takes its turn here too (`RecoverFrames`).
+    nonisolated static func onPosterQueue<T: Sendable>(_ body: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { c in posterQueue.async { c.resume(returning: body()) } }
+    }
+
     /// Async entry point. Hops onto [posterQueue] rather than blocking a cooperative thread.
     nonisolated static func posterAsync(for url: URL) async -> PlatformImage? {
         if posterKnownBad(url) { return nil }

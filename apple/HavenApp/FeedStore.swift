@@ -2648,6 +2648,7 @@ final class FeedStore: ObservableObject {
             inUse.formUnion(pinnedStems)
             return inUse
         }
+        inUse.formUnion(RecoverDetails.shared.neededStems())
         // Unasked, the better copies that re-optimizing replaced stay.
         if unasked {
             let named = inUse
@@ -2884,6 +2885,7 @@ final class FeedStore: ObservableObject {
         // What still has to be uploaded exists nowhere else: deleting it here would lose it, not free it.
         let pinnedStems = PinnedMediaStore.shared.inUseStems().union(MediaBackupQueue.shared.onlyHereStems)
             .union(ReplacedMedia.all().keys.flatMap { MediaStore.storedStems(for: $0) })
+            .union(RecoverDetails.shared.neededStems())
         let historyMissing = MediaSweepGuard.isHeld()
         Task { @MainActor [weak self] in
             let inUse = await engine.run { Self.mediaInUseStems($0) }
@@ -3836,6 +3838,7 @@ final class FeedStore: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 if !HeldPostStore.shared.items.isEmpty { self.announceWatchablePosts() }
+                RecoverDetails.shared.carryOn()
                 #if os(iOS)
                 // One device does this. Two would each replace the same video, and friends would load it twice.
                 Task { await MediaReoptimizer.shared.tidyNext() }

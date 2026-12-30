@@ -10,6 +10,11 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 ## Unreleased
 
 ### Added
+- **Recover details** (iPhone, iPad, Mac). For photos and videos that were compressed too hard: from a post's ⋯ menu, or for everything you shared under
+  Settings, Storage. Haven looks for the original (a larger copy it still has, then your photo library, iCloud included), compares the pictures to be sure,
+  compresses it again with today's quality and updates the same post: place, date, comments and reactions stay, nobody gets an alert, and friends keep the
+  copy they have until the better one is ready for them. A trimmed post is found inside the longer video. When Haven isn't sure it shows both and asks,
+  and when an original is gone, or a new copy wouldn't look better, the post stays as it is. Everything is compared on your device.
 - **Your own comments can be unsent, on every platform.** A ⋯ beside a comment of yours offers Unsend (and, on iPhone, iPad and Mac, Edit where
   there are words), and it takes back everything in the comment, a GIF or photo too, for everyone. On iPhone, iPad and Mac a long press already had
   "Delete", now called Unsend, but a picture's own long press hid it, so a comment that was only a GIF could not be taken back; the picture's

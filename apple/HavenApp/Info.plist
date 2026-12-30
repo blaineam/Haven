@@ -69,7 +69,7 @@
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Haven can save photos and videos you share or receive to your Photos library, so they're ready when you open Photos.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Haven lets you pick photos and videos from your library to share privately with your circle.</string>
+	<string>Haven lets you pick photos and videos from your library to share privately with your circle. When you use Recover details, it looks for the originals of what you shared. This happens on your device.</string>
 	<key>NSUserActivityTypes</key>
 	<array>
 		<string>INSendMessageIntent</string>

@@ -19,6 +19,8 @@ final class NotificationManager {
     /// Long-running history handoff (either role) — iOS runs processing tasks while the phone is
     /// idle, typically charging overnight, which is exactly when a big account's backlog should move.
     static let historyTaskId = "com.blaineam.kith.history"
+    /// Minutes to finish something posted from here (`scheduleFinishPosts`).
+    static let finishPostsTaskId = "com.blaineam.kith.finish-posts"
 
     private var authorized = false
     // Dedupe keys of everything we've already notified about — PERSISTED. This was in-memory
@@ -81,6 +83,10 @@ final class NotificationManager {
             guard let processing = task as? BGProcessingTask else { task.setTaskCompleted(success: false); return }
             Task { @MainActor in self.handleHistoryProcessing(processing) }
         }
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.finishPostsTaskId, using: nil) { task in
+            guard let processing = task as? BGProcessingTask else { task.setTaskCompleted(success: false); return }
+            Task { @MainActor in self.handleFinishPosts(processing) }
+        }
         #endif
     }
 
@@ -92,6 +98,45 @@ final class NotificationManager {
         req.requiresNetworkConnectivity = true
         req.requiresExternalPower = false
         try? BGTaskScheduler.shared.submit(req)
+    }
+
+    /// Something posted from here is not through yet: ask for a window of minutes, whenever iOS finds one. (iOS 26 mostly
+    /// finishes a post right away, see `BackgroundPosting`; this is for older versions and for what was cut short.)
+    func scheduleFinishPosts() {
+        guard PostOutbox.shared.hasWork || MediaBackupQueue.shared.hasFreshPending else { return }
+        let req = BGProcessingTaskRequest(identifier: Self.finishPostsTaskId)
+        req.requiresNetworkConnectivity = true
+        req.requiresExternalPower = false
+        try? BGTaskScheduler.shared.submit(req)
+    }
+
+    private func handleFinishPosts(_ task: BGProcessingTask) {
+        let work = Task { @MainActor in
+            defer {
+                FeedStore.shared.syncForegroundFromSystem()
+                self.scheduleFinishPosts()
+                task.setTaskCompleted(success: !Task.isCancelled)
+            }
+            FeedStore.shared.syncForegroundFromSystem()
+            if !FeedStore.shared.engineReady {
+                FeedStore.shared.configureForCurrentIdentity()
+                for _ in 0..<40 where !FeedStore.shared.engineReady { try? await Task.sleep(nanoseconds: 250_000_000) }
+            }
+            await BackgroundPosting.shared.inWindow { await self.finishPosts(within: 600) }
+        }
+        task.expirationHandler = { work.cancel() }
+    }
+
+    /// Go on with what was posted until it is through, nobody takes it, or the time is up.
+    private func finishPosts(within seconds: Double) async {
+        let until = Date().addingTimeInterval(seconds)
+        while !Task.isCancelled, Date() < until {
+            PostOutbox.shared.resume()
+            MediaBackupQueue.shared.finishFresh()
+            await BackgroundUploader.shared.flush()
+            guard PostingEnd.now(BackgroundPosting.shared.left(), open: false) == .goOn else { return }
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+        }
     }
 
     private func handleHistoryProcessing(_ task: BGProcessingTask) {
@@ -149,7 +194,7 @@ final class NotificationManager {
     #if os(iOS)
     /// Unfinished outbound work that a background window could actually finish.
     private var backgroundWorkOutstanding: Bool {
-        BackgroundUploader.shared.hasAnyPending
+        PostOutbox.shared.hasWork || BackgroundUploader.shared.hasAnyPending
             || MediaBackupQueue.shared.hasAnyPending
             || HistoryHandoff.shared.hasOutstandingWork
             || SharedStore.anyOutstandingBacklog()
@@ -203,6 +248,9 @@ final class NotificationManager {
             // don't run the foreground cadence under the refresh assertion.
             FeedStore.shared.syncForegroundFromSystem()
             await BackgroundUploader.shared.flush()   // finish any posts that didn't reach the mailbox
+            if PostOutbox.shared.hasWork || MediaBackupQueue.shared.hasFreshPending {
+                await BackgroundPosting.shared.inWindow { await self.finishPosts(within: 15) }
+            }
             // SLIM background sync — NOT forceSync. A BG-refresh window is ~30s of battery the
             // system lends us while the phone is pocketed: bringing up Multipeer discovery and
             // fanning hello+roster to every contact there was pure heat with nobody to answer.

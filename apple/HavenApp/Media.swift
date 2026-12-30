@@ -1083,8 +1083,9 @@ final class MediaStore: ObservableObject {
     /// Encode + poster + optional original for a freshly attached video. See `addVideo` for the
     /// encoder ladder; this is the compose-time entry point that returns everything the post needs.
     /// `quiet`: nobody asked for this one just now, so no composer says that it is preparing a video.
+    /// `work`: where the finished pieces of a long video are kept, so that a second call goes on from them.
     func prepareVideo(url src: URL, forceOptimize: Bool = false,
-                      alsoOriginal: Bool? = nil, quiet: Bool = false) async -> PreparedVideo {
+                      alsoOriginal: Bool? = nil, quiet: Bool = false, work kept: URL? = nil) async -> PreparedVideo {
         let empty = PreparedVideo(videoRef: "", posterRef: nil, originalRef: nil, mediaRefs: [])
         // Transcode into scratch first: the ref is the digest of the FINAL bytes, so it can only be
         // known once the export has produced them.
@@ -1115,6 +1116,10 @@ final class MediaStore: ObservableObject {
                 return empty
             }
         }
+        // Something being posted may be compressed off screen too, in pieces. Tidying up old posts waits for the app.
+        let posting = !forceOptimize && !quiet
+        let work = kept ?? (posting ? FileManager.default.temporaryDirectory.appendingPathComponent("pieces-\(UUID().uuidString)") : nil)
+        defer { if kept == nil, let work { try? FileManager.default.removeItem(at: work) } }
         let wantOptimize = forceOptimize || CircleSettingsStore.shared.autoOptimize(FeedStore.shared.activeCircleId)
         // Always try to produce an optimized playable when possible. Auto-optimize OFF used to skip
         // the encoder entirely and ship the camera file as the only ref — recipients on data saver
@@ -1135,10 +1140,10 @@ final class MediaStore: ObservableObject {
         shrinking: while true {
             await PreparationTurn.video.take(first: !forceOptimize)
             if !quiet { MediaProcessing.shared.started(turn) }
-            ok = await VideoShrink.untilSmall(interruptions: { AppPresence.shared.timesLeft },
-                                              untilOpen: { await AppPresence.shared.untilOpen() }) {
+            ok = await VideoShrink.untilSmall(interruptions: { AppPresence.shared.timesLeft + BackgroundPosting.shared.turnedDown },
+                                              untilOpen: { posting ? await BackgroundPosting.shared.untilMayEncode() : await AppPresence.shared.untilOpen() }) {
                 encoded = nil
-                return await self.shrink(src, to: scratch, turn: turn, keep: { encoded = $0 })
+                return await self.shrink(src, to: scratch, turn: turn, seconds: seconds, work: work, keep: { encoded = $0 })
             }
             await PreparationTurn.video.give()
             // Re-optimizing and imports have a file that is already shared, or nobody watching: as before.
@@ -1230,14 +1235,31 @@ final class MediaStore: ObservableObject {
     #endif
 
     /// One go at making `src` small: at our own bitrate, then the two system exports.
-    private func shrink(_ src: URL, to scratch: URL, turn: UUID, keep: (VideoEncoder.Encoded?) -> Void) async -> Bool {
+    private func shrink(_ src: URL, to scratch: URL, turn: UUID, seconds: Double, work: URL?, keep: (VideoEncoder.Encoded?) -> Void) async -> Bool {
         #if DEBUG
         if let gate = Self.testEncoder, await !gate() { return false }
         #endif
         try? FileManager.default.removeItem(at: scratch)
-        let done = await VideoEncoder.encode(src, to: scratch) { done, pass in
+        let tell: @Sendable (Double, Int) -> Void = { done, pass in
             Task { @MainActor in MediaProcessing.shared.report(done, pass: pass, of: turn) }
         }
+        let posting = BackgroundPosting.shared, left = AppPresence.shared.timesLeft
+        var done: VideoEncoder.Encoded?
+        if let work, posting.rights.encoding != .composed || seconds >= VideoPieces.fromSeconds {
+            done = await VideoEncoder.encodeInPieces(src, to: scratch, work: work, route: {
+                await MainActor.run { BackgroundPosting.shared.rights.encoding }
+            }, progress: tell)
+            if done == nil {
+                // Left in the middle of it: go on another way. What is finished is kept.
+                if AppPresence.shared.timesLeft != left { return false }
+                // Off screen the steps below would fail just the same.
+                if !posting.rights.open {
+                    if posting.rights.encoding != nil { posting.encodingRefused() }
+                    return false
+                }
+            }
+        }
+        if done == nil { done = await VideoEncoder.encode(src, to: scratch, progress: tell) }
         if let done {
             keep(done)
             HavenLog.sync("video add: encoded 1080p SDR H.264 @ \(VideoEncoder.videoBitrate / 1000) kbps")

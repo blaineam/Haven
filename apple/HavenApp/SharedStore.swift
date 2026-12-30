@@ -110,7 +110,7 @@ final class MediaBackupQueue {
     }
     /// Something just posted is uploading, or could be this moment. While no relay answers it is neither: the
     /// backfill lane gains nothing from that wait, and loses nothing by it either.
-    private var freshBusy: Bool { freshDraining && !waitingOutage }
+    var freshBusy: Bool { freshDraining && !waitingOutage }
 
     private func save() {
         reindexPending()
@@ -221,6 +221,11 @@ final class MediaBackupQueue {
         !pending.isEmpty || !priorityPending.isEmpty || !inFlightHi.isEmpty || !inFlightLo.isEmpty
     }
 
+    /// Something just posted is still here, and only that is worth asking iOS for minutes in the background.
+    var hasFreshPending: Bool { !priorityPending.isEmpty || !inFlightHi.isEmpty }
+    /// Go on with it now, and only with it.
+    func finishFresh() { if let engine = FeedStore.shared.engineForUploads { drainFresh(engine: engine) } }
+
     /// `priority`: a just-authored event's media — drained before any backfill backlog. Callers
     /// enqueue in the media list's order (thumbs/posters ride before the video), which the lane
     /// preserves, so a poster is on the relay before its (much larger) video starts.
@@ -326,13 +331,14 @@ final class MediaBackupQueue {
             }
             #endif
             while !HeavyWorkMonitor.current.pauseEverything {
-                let onScreen = FeedStore.shared.appIsForeground
-                if outOfTime, !onScreen { break }
+                // On screen, or iOS lets a post finish without it (`BackgroundPosting`).
+                let mayGoOn = BackgroundPosting.shared.mayStay
+                if outOfTime, !mayGoOn { break }
                 guard let job = nextFresh() else {
                     let now = Self.nowMs(), waiting = Set(priorityPending.map(\.cid))
                     let waits = outages.filter { waiting.contains($0.key) }.map { $0.value.wait(nowMs: now) }.filter { $0 > 0 }
                     // Off screen nobody is waiting: the next wake or open tries again.
-                    guard let wait = waits.min(), onScreen else { break }
+                    guard let wait = waits.min(), mayGoOn else { break }
                     waitingOutage = true
                     drainBackfill(engine: engine)
                     await nap(wait)
@@ -415,7 +421,8 @@ final class MediaBackupQueue {
         freshAlarm?.cancel()
         let refs = priorityPending.filter { LowDataMonitor.shared.effective != .ultra
             || MediaStore.shared.maySendOnUltraConstrained($0.ref) }.map(\.ref)
-        guard FeedStore.shared.appIsForeground, !HeavyWorkMonitor.current.pauseEverything, !refs.isEmpty else { return }
+        guard BackgroundPosting.shared.mayStay,
+              !HeavyWorkMonitor.current.pauseEverything, !refs.isEmpty else { return }
         let now = Self.nowMs()
         let due = MediaBackupBackoff.earliestDue(refs) ?? (now + 2_000)
         freshAlarm = Task { @MainActor [weak self] in
@@ -2875,7 +2882,9 @@ enum SharedStore {
         req.setValue(auth, forHTTPHeaderField: "Authorization")
         req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         do {
-            let (_, resp) = try await HavenHTTP.session.upload(for: req, from: body)
+            // Large ones say how far they are.
+            let (_, resp) = try await HavenHTTP.session.upload(for: req, from: body,
+                                                               delegate: body.count > 262_144 ? UploadPulse(key: key) : nil)
             switch (resp as? HTTPURLResponse)?.statusCode ?? 0 {
             case 200...299: qaCount(base, "putOk"); return .success(())
             case 401, 403:

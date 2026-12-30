@@ -54,7 +54,7 @@ struct MediaPicker: UIViewControllerRepresentable {
             // regression).
             guard !providers.isEmpty else { parent.dismiss(); return }
             var places = parent.media
-            let tokens = PendingAttachment.reserve(providers.count, in: &places)
+            let tokens = DraftLanding.reserve(providers.count, in: &places)
             parent.media = places
             MediaProcessing.shared.announce(videos: providers.filter(Coordinator.isVideo).count)
             // The circle's optimize setting is main-actor state; read it once here and carry it to the
@@ -62,8 +62,8 @@ struct MediaPicker: UIViewControllerRepresentable {
             let optimize = CircleSettingsStore.shared.autoOptimize(FeedStore.shared.activeCircleId)
             let draft = parent.$media
             for (token, provider) in zip(tokens, providers) {
-                Coordinator.loadRefs(from: provider, optimize: optimize, highQuality: parent.highQuality) { refs in
-                    DispatchQueue.main.async { PendingAttachment.settle(token, with: refs, in: &draft.wrappedValue) }
+                Coordinator.loadRefs(from: provider, token: token, optimize: optimize, highQuality: parent.highQuality) { refs in
+                    DispatchQueue.main.async { DraftLanding.settle(token, with: refs, in: draft) }
                 }
             }
             parent.dismiss()
@@ -93,7 +93,10 @@ struct MediaPicker: UIViewControllerRepresentable {
         /// Load one picker item to one or more stored media refs via completion handlers, so the
         /// transfer is initiated synchronously (connection still live) and survives the picker's
         /// dismissal. Videos return a bundle (poster + optimized + optional original).
-        private static func loadRefs(from provider: NSItemProvider, optimize: Bool, highQuality: Bool = false,
+        ///
+        /// What it is made from is kept under `token` until it is ready (`PostingFiles`): Post can be tapped before
+        /// that, and the post goes out even if Haven is quit in between.
+        private static func loadRefs(from provider: NSItemProvider, token: String, optimize: Bool, highQuality: Bool = false,
                                      completion: @escaping ([String]) -> Void) {
             if let type = preferredImageType(provider) {
                 // FILE representation: the bytes stay on disk and ImageIO decodes them straight to the
@@ -101,9 +104,7 @@ struct MediaPicker: UIViewControllerRepresentable {
                 // valid inside the handler — copy it out first.
                 provider.loadFileRepresentation(forTypeIdentifier: type) { url, _ in
                     guard let url else { loadImageData(from: provider, optimize: optimize, highQuality: highQuality, completion: completion); return }
-                    let ext = url.pathExtension.isEmpty ? "img" : url.pathExtension
-                    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("pick_\(UUID().uuidString).\(ext)")
-                    do { try FileManager.default.copyItem(at: url, to: tmp) } catch {
+                    guard let tmp = PostingFiles.place(url, for: token) else {
                         loadImageData(from: provider, optimize: optimize, highQuality: highQuality, completion: completion); return
                     }
                     decodeQueue.async {
@@ -123,12 +124,12 @@ struct MediaPicker: UIViewControllerRepresentable {
                         completion([]); return
                     }
                     // Copy out of the temporary location before it's reclaimed.
-                    let dest = FileManager.default.temporaryDirectory
-                        .appendingPathComponent(UUID().uuidString + "." + url.pathExtension)
-                    try? FileManager.default.copyItem(at: url, to: dest)
+                    guard let dest = PostingFiles.place(url, for: token) else {
+                        Task { @MainActor in MediaProcessing.shared.withdraw() }
+                        completion([]); return
+                    }
                     Task { @MainActor in
-                        let bundle = await MediaStore.shared.prepareVideo(url: dest)
-                        TempSweep.discardIfTemp(dest)   // the copy is consumed (it used to live in tmp forever)
+                        let bundle = await MediaStore.shared.prepareVideo(url: dest, work: PostingFiles.work(token))
                         completion(bundle.isEmpty ? [] : bundle.mediaRefs)
                     }
                 }
@@ -196,7 +197,7 @@ struct MediaPicker: NSViewControllerRepresentable {
             finished = true
             let providers = results.map(\.itemProvider)
             var places = parent.media
-            let tokens = PendingAttachment.reserve(providers.count, in: &places)
+            let tokens = DraftLanding.reserve(providers.count, in: &places)
             parent.media = places
             let draft = parent.$media
             let videos = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.movie.identifier) }.count
@@ -210,15 +211,12 @@ struct MediaPicker: NSViewControllerRepresentable {
                         let dest: URL? = await withCheckedContinuation { cont in
                             provider.loadFileRepresentation(forTypeIdentifier: UTType.movie.identifier) { url, _ in
                                 guard let url else { cont.resume(returning: nil); return }
-                                let dest = FileManager.default.temporaryDirectory
-                                    .appendingPathComponent(UUID().uuidString + "." + url.pathExtension)
-                                try? FileManager.default.copyItem(at: url, to: dest)
-                                cont.resume(returning: dest)
+                                cont.resume(returning: PostingFiles.place(url, for: token))
                             }
                         }
                         if let dest { clips.append((token, dest)) } else {
                             MediaProcessing.shared.withdraw()
-                            PendingAttachment.settle(token, with: [], in: &draft.wrappedValue)
+                            DraftLanding.settle(token, with: [], in: draft)
                         }
                     } else {
                         var img: PlatformImage?
@@ -227,14 +225,13 @@ struct MediaPicker: NSViewControllerRepresentable {
                                 provider.loadObject(ofClass: PlatformImage.self) { obj, _ in cont.resume(returning: obj as? PlatformImage) }
                             }
                         }
-                        PendingAttachment.settle(token, with: img.map { [MediaStore.shared.addImage($0)] } ?? [], in: &draft.wrappedValue)
+                        DraftLanding.settle(token, with: img.map { [MediaStore.shared.addImage($0)] } ?? [], in: draft)
                     }
                 }
                 self?.parent.dismiss()
                 for clip in clips {
-                    let bundle = await MediaStore.shared.prepareVideo(url: clip.file)
-                    TempSweep.discardIfTemp(clip.file)   // the copy is consumed
-                    PendingAttachment.settle(clip.token, with: bundle.mediaRefs, in: &draft.wrappedValue)
+                    let bundle = await MediaStore.shared.prepareVideo(url: clip.file, work: PostingFiles.work(clip.token))
+                    DraftLanding.settle(clip.token, with: bundle.mediaRefs, in: draft)
                 }
             }
         }
@@ -275,7 +272,27 @@ struct FilePicker: View {
 /// bundle), and everything else as a zipped `file_` attachment (folders included).
 @MainActor
 enum MediaImport {
-    static func importURLs(_ urls: [URL]) async -> [String] {
+    private static func type(_ url: URL) -> UTType? {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        return try? url.resourceValues(forKeys: [.contentTypeKey]).contentType
+    }
+    private static func isMedia(_ url: URL) -> Bool { type(url).map { $0.conforms(to: .movie) || $0.conforms(to: .image) } ?? false }
+
+    /// What becomes one attachment each: every photo or video by itself, all other files together.
+    static func batches(_ urls: [URL]) -> [[URL]] {
+        let rest = urls.filter { !isMedia($0) }
+        return urls.filter(isMedia).map { [$0] } + (rest.isEmpty ? [] : [rest])
+    }
+    /// A photo or video is copied to where it outlasts a quit (`PostingFiles`); other files stay where they are.
+    static func keep(_ batch: [URL], for token: String) -> [URL] {
+        guard batch.count == 1, let url = batch.first, isMedia(url) else { return batch }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        return PostingFiles.place(url, for: token).map { [$0] } ?? batch
+    }
+
+    static func importURLs(_ urls: [URL], work: URL? = nil) async -> [String] {
         var refs: [String] = []
         // Non-media files/folders are batched into ONE zip so attaching a folder + a PDF doesn't
         // produce two separate posts' worth of blobs when the user meant "these things".
@@ -291,7 +308,7 @@ enum MediaImport {
             }
             let type = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType
             if let type, type.conforms(to: .movie) {
-                let bundle = await MediaStore.shared.prepareVideo(url: url)
+                let bundle = await MediaStore.shared.prepareVideo(url: url, work: work)
                 if !bundle.isEmpty { refs.append(contentsOf: bundle.mediaRefs) }
             } else if let type, type.conforms(to: .image), let img = Self.loadImage(url) {
                 refs.append(MediaStore.shared.addImage(img))

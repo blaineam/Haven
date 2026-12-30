@@ -1140,6 +1140,7 @@ final class FeedStore: ObservableObject {
         // Foreground open: finish mid-flight uploads so the user sees them land.
         for p in HeldPostStore.shared.items { MediaBackupQueue.shared.learnItems(p.media, circleId: p.circleId) }
         if appIsForeground, let engine { MediaBackupQueue.shared.drainPersisted(engine: engine) }
+        PostOutbox.shared.resume()   // posts that were still being prepared when Haven was last quit
         giveUpUnusedUploads()
         await seedDemoIfNeeded()   // HAVEN_DEMO=1 only — PII-free synthetic dataset for screenshots
         restoreReassemblies()   // pick half-finished media transfers back up instead of restarting them
@@ -2442,6 +2443,7 @@ final class FeedStore: ObservableObject {
     @discardableResult
     func sendMessage(to circleId: String, _ body: String, media rawMedia: [String], music: TrackRefFfi?, retentionSecs: UInt64? = nil) -> Bool {
         guard engine != nil else { return false }
+        BackgroundPosting.shared.posted(rawMedia)
         Task { @MainActor in _ = await self.authorMessage(to: circleId, body, media: rawMedia, music: music, retentionSecs: retentionSecs) }
         return true
     }
@@ -2557,7 +2559,7 @@ final class FeedStore: ObservableObject {
         guard let engine, !DemoEnv.isDemo, !purgedCircles.contains(circleId) else { return }
         purgedCircles.insert(circleId)
         let nowMs = now()
-        let scheduledRefs = ScheduledStore.shared.items.flatMap(\.media)
+        let scheduledRefs = ScheduledStore.shared.items.flatMap(\.media) + PostOutbox.shared.refs
         let pinnedStems = PinnedMediaStore.shared.inUseStems()   // device-pinned blobs are cleanup-exempt
         Task { @MainActor [weak self] in
             let (purged, inUseFinal): ([String], Set<String>) = await engine.run { s in
@@ -2640,7 +2642,7 @@ final class FeedStore: ObservableObject {
     /// Asked for, it does what was asked, and ends the hold the person was warned about.
     func cleanupUnusedMedia(grace: TimeInterval = 3600, unasked: Bool = false) async -> (bytes: Int64, files: Int) {
         guard let engine, !DemoEnv.isDemo else { return (0, 0) }
-        let scheduledRefs = ScheduledStore.shared.items.flatMap(\.media)
+        let scheduledRefs = ScheduledStore.shared.items.flatMap(\.media) + PostOutbox.shared.refs
         let pinnedStems = PinnedMediaStore.shared.inUseStems()   // device-pinned blobs are cleanup-exempt
         var inUse: Set<String> = await engine.run { s in
             var inUse = Self.mediaInUseStems(s)
@@ -2699,7 +2701,7 @@ final class FeedStore: ObservableObject {
         let pinned = PinnedMediaStore.shared.refs
         let circleNames = Dictionary(circles.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
         var scheduledStems = Set<String>()
-        for r in ScheduledStore.shared.items.flatMap(\.media) { scheduledStems.formUnion(MediaStore.storedStems(for: r)) }
+        for r in ScheduledStore.shared.items.flatMap(\.media) + PostOutbox.shared.refs { scheduledStems.formUnion(MediaStore.storedStems(for: r)) }
         // stem -> the event that references it (first/newest wins). Built from every circle's feed
         // + comments so a row can name where its bytes came from.
         let owner: [String: (circleId: String, snippet: String, ts: UInt64)] = await engine.run { s in
@@ -2884,6 +2886,7 @@ final class FeedStore: ObservableObject {
         // What still has to be uploaded exists nowhere else: deleting it here would lose it, not free it.
         let pinnedStems = PinnedMediaStore.shared.inUseStems().union(MediaBackupQueue.shared.onlyHereStems)
             .union(ReplacedMedia.all().keys.flatMap { MediaStore.storedStems(for: $0) })
+            .union(PostOutbox.shared.refs.flatMap { MediaStore.storedStems(for: $0) })
         let historyMissing = MediaSweepGuard.isHeld()
         Task { @MainActor [weak self] in
             let inUse = await engine.run { Self.mediaInUseStems($0) }
@@ -3836,6 +3839,7 @@ final class FeedStore: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 if !HeldPostStore.shared.items.isEmpty { self.announceWatchablePosts() }
+                PostOutbox.shared.resume()
                 #if os(iOS)
                 // One device does this. Two would each replace the same video, and friends would load it twice.
                 Task { await MediaReoptimizer.shared.tidyNext() }
@@ -5551,6 +5555,28 @@ final class FeedStore: ObservableObject {
             if targets.count > 1 { PostGroups.shared.register(members) }
         }
     }
+    enum PostedOnce { case posted(String), notNow, circleGone }
+    /// `postNow`, for a post whose sending can be taken up again after a kill (`PostOutbox`). The id of a post comes from
+    /// its author and `createdAt`, so one that is in my history already is not written a second time.
+    func postOnce(_ body: String, media: [String], music: TrackRefFfi?, retentionSecs: UInt64?, muteVideo: Bool,
+                  circleId: String, createdAt: UInt64) async -> PostedOnce {
+        guard let engine else { return .notNow }
+        await awaitPendingCircleOp(circleId)
+        guard circles.contains(where: { $0.id == circleId }) else { return circles.isEmpty ? .notNow : .circleGone }
+        if let id = await engine.run({ $0.lastAuthoredEventId(circleId: circleId, createdAt: createdAt) }) {
+            // Stopped between writing it and noting that down. Queueing its files again changes nothing if they are.
+            enqueueAuthoredMedia(withPreviewMarkers(withThumbMarkers(media)), circleId: circleId, engine: engine)
+            return .posted(id)
+        }
+        guard let id = await postNow(body, media: media, music: music, retentionSecs: retentionSecs, muteVideo: muteVideo,
+                                     circleId: circleId, createdAt: createdAt) else { return .notNow }
+        return .posted(id)
+    }
+    /// One post to several circles: its files are sealed once, for all of them (`MediaCircleSets`).
+    func shareSeal(of media: [String], with circleIds: [String]) {
+        MediaCircleSets.shared.register(refs: authoredMediaRefs(withPreviewMarkers(withThumbMarkers(media))), circleIds: circleIds)
+    }
+
     /// The awaitable form of `post`: the new post's id once it is sealed and handed to every transport
     /// (nil when the engine is down or the seal failed). The QA driver dumps after it.
     @discardableResult
@@ -5795,6 +5821,7 @@ final class FeedStore: ObservableObject {
     /// `withPosterCompanions` is the same helper the camera path uses, and it is idempotent: a ref
     /// that already declares a poster passes through untouched, and non-video refs are left alone.
     func postStory(media: [String], caption: String = "", music: TrackRefFfi? = nil) {
+        BackgroundPosting.shared.posted(media)
         post(caption, media: CameraView.withPosterCompanions(media), music: music,
              retentionSecs: 86_400, story: true)
     }

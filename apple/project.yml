@@ -171,6 +171,8 @@ targets:
         BGTaskSchedulerPermittedIdentifiers:
           - com.blaineam.kith.refresh
           - com.blaineam.kith.history
+          - com.blaineam.kith.finish-posts
+          - com.blaineam.kith.posting.*   # iOS 26: a post that goes on after Haven is left (BackgroundPosting)
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.blaineam.kith
@@ -588,6 +590,8 @@ targets:
       # A just-posted file's way to its first relay, how uploads are counted; the draft while videos compress.
       - path: HavenApp/UploadLane.swift
       - path: HavenApp/PreparationProgress.swift
+      # A post that goes on after its author has left: what may run off screen, its bar, pieces of a long video.
+      - path: HavenApp/PostingPlan.swift
       - path: HavenApp/VideoShrink.swift
       # Byte-identical device-roster re-deliveries (receive() reports a known roster as applied).
       - path: HavenApp/RosterEcho.swift

@@ -6,6 +6,8 @@
 	<array>
 		<string>com.blaineam.kith.refresh</string>
 		<string>com.blaineam.kith.history</string>
+		<string>com.blaineam.kith.finish-posts</string>
+		<string>com.blaineam.kith.posting.*</string>
 	</array>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
@@ -44,6 +46,8 @@
 	<string>public.app-category.social-networking</string>
 	<key>MillerSuiteCloudKit</key>
 	<true/>
+	<key>MillerSuiteIdentifier</key>
+	<string>com.blainemiller.suite</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>
@@ -118,8 +122,5 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
-	<!-- The Suite's shared identifier; MillerSuite derives the keychain groups and iCloud container from it. -->
-	<key>MillerSuiteIdentifier</key>
-	<string>com.blainemiller.suite</string>
 </dict>
 </plist>

@@ -2642,18 +2642,29 @@ final class FeedStore: ObservableObject {
         guard let engine, !DemoEnv.isDemo else { return (0, 0) }
         let scheduledRefs = ScheduledStore.shared.items.flatMap(\.media)
         let pinnedStems = PinnedMediaStore.shared.inUseStems()   // device-pinned blobs are cleanup-exempt
-        let inUse: Set<String> = await engine.run { s in
+        var inUse: Set<String> = await engine.run { s in
             var inUse = Self.mediaInUseStems(s)
             for r in scheduledRefs { inUse.formUnion(MediaStore.storedStems(for: r)) }
             inUse.formUnion(pinnedStems)
             return inUse
         }
+        // Unasked, the better copies that re-optimizing replaced stay.
+        if unasked {
+            let named = inUse
+            ReplacedMedia.seedOnce {
+                MediaStore.storedBlobs().filter { $0.ref.hasPrefix("vid_") && $0.bytes > 8 * 1_048_576
+                    && MediaStore.storedStems(for: $0.ref).isDisjoint(with: named) }.map(\.ref)
+            }
+            for r in ReplacedMedia.all().keys { inUse.formUnion(MediaStore.storedStems(for: r)) }
+        }
+        let used = inUse
         // While an earlier history can still be brought back, its photos count as wanted too.
         let copyKept = await historyCopyKeptAt() != nil
         let result = await Task.detached(priority: .utility) { () -> (Int64, Int) in
-            MediaStore.performOrphanSweep(inUse: inUse, graceSeconds: grace, unasked: unasked,
+            MediaStore.performOrphanSweep(inUse: used, graceSeconds: grace, unasked: unasked,
                                           historyMissing: MediaSweepGuard.isHeld() || copyKept)
         }.value
+        if !unasked { ReplacedMedia.forget() }
         if !unasked, MediaSweepGuard.isHeld() { MediaSweepGuard.release() }
         if result.1 > 0 {
             MediaStore.shared.clearMemoryCache()   // deleted files may still be decoded in the caches
@@ -2872,6 +2883,7 @@ final class FeedStore: ObservableObject {
         limitSweepInFlight = true
         // What still has to be uploaded exists nowhere else: deleting it here would lose it, not free it.
         let pinnedStems = PinnedMediaStore.shared.inUseStems().union(MediaBackupQueue.shared.onlyHereStems)
+            .union(ReplacedMedia.all().keys.flatMap { MediaStore.storedStems(for: $0) })
         let historyMissing = MediaSweepGuard.isHeld()
         Task { @MainActor [weak self] in
             let inUse = await engine.run { Self.mediaInUseStems($0) }

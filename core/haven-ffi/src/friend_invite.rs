@@ -201,7 +201,7 @@ pub fn friend_invite_build_slot_drop(
 #[derive(uniffi::Record)]
 pub struct FriendInviteAnswerFfi {
     /// Index into the tickets given to [`friend_invite_open_answer`].
-    pub link: u32,
+    pub ticket_index: u32,
     /// The friend's 32-byte slot; empty = the key a link's older-version friends share.
     pub slot: Vec<u8>,
     /// Their hello body; empty when the slot was cleared (answered and collected, or taken back).
@@ -225,7 +225,7 @@ pub fn friend_invite_open_answer(
         .unzip();
     let a = open_answer(&links, &key, &blob, now)?;
     Some(FriendInviteAnswerFfi {
-        link: idx[a.link],
+        ticket_index: idx[a.link],
         slot: a.slot.map(|s| s.to_vec()).unwrap_or_default(),
         payload: a.payload,
     })
@@ -283,7 +283,7 @@ mod tests {
         // A ticket text that no longer parses keeps the other indexes right.
         let links = vec!["junk".to_string(), other, link.clone()];
         let a = friend_invite_open_answer(links.clone(), key.clone(), drop.clone(), 2_000).unwrap();
-        assert_eq!((a.link, a.slot, a.payload), (2, slot.clone(), b"hello".to_vec()));
+        assert_eq!((a.ticket_index, a.slot, a.payload), (2, slot.clone(), b"hello".to_vec()));
         assert!(friend_invite_open_answer(links[..2].to_vec(), key.clone(), drop, 2_000).is_none());
         let grant = friend_invite_build_grant(mine(), exp, b"yes".to_vec()).unwrap();
         assert_eq!(friend_invite_open_grant(mine(), grant.clone(), 2_000).unwrap(), b"yes");

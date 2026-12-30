@@ -1085,8 +1085,9 @@ final class MediaStore: ObservableObject {
     /// `quiet`: nobody asked for this one just now, so no composer says that it is preparing a video.
     /// `highQuality`: Haven Plus's finer look, chosen for this post (never read on receive).
     /// `work`: where the finished pieces of a long video are kept, so that a second call goes on from them.
-    func prepareVideo(url src: URL, forceOptimize: Bool = false, highQuality: Bool = false,
-                      alsoOriginal: Bool? = nil, quiet: Bool = false, work kept: URL? = nil) async -> PreparedVideo {
+    /// `orNothing`: what is there already is better than a copy that could not be made small: then this is empty.
+    func prepareVideo(url src: URL, forceOptimize: Bool = false, highQuality: Bool = false, alsoOriginal: Bool? = nil,
+                      quiet: Bool = false, orNothing: Bool = false, work kept: URL? = nil) async -> PreparedVideo {
         let empty = PreparedVideo(videoRef: "", posterRef: nil, originalRef: nil, mediaRefs: [])
         // Transcode into scratch first: the ref is the digest of the FINAL bytes, so it can only be
         // known once the export has produced them.
@@ -1156,6 +1157,11 @@ final class MediaStore: ObservableObject {
             case .fullSize: chosen = true; break shrinking
             case .leaveOut: try? FileManager.default.removeItem(at: scratch); return empty
             }
+        }
+        if !ok, orNothing {
+            HavenLog.sync("video add: could not be made smaller, left as it was (\(inBytes / 1_048_576)MB, \(Int(seconds))s)")
+            try? FileManager.default.removeItem(at: scratch)
+            return empty
         }
         // Encoder failed entirely: share in the ORIGINAL format + quality (no transcode). Still do a
         // lossless passthrough remux to strip GPS/device metadata AND move the moov atom to the front
@@ -1247,6 +1253,7 @@ final class MediaStore: ObservableObject {
             Task { @MainActor in MediaProcessing.shared.report(done, pass: pass, of: turn) }
         }
         let posting = BackgroundPosting.shared, left = AppPresence.shared.timesLeft
+        VideoEncoder.note = { HavenLog.sync($0) }
         var done: VideoEncoder.Encoded?
         if let work, posting.rights.encoding != .composed || seconds >= VideoPieces.fromSeconds {
             done = await VideoEncoder.encodeInPieces(src, to: scratch, work: work, look: look, route: {
@@ -1262,7 +1269,9 @@ final class MediaStore: ObservableObject {
                 }
             }
         }
-        if done == nil { done = await VideoEncoder.encode(src, to: scratch, look: look, progress: tell) }
+        if done == nil {
+            done = await VideoEncoder.encode(src, to: scratch, look: look, stopped: { await MainActor.run { AppPresence.shared.timesLeft != left } }, progress: tell)
+        }
         if let done {
             keep(done)
             HavenLog.sync("video add: encoded, SDR H.264, \(look)")
@@ -1272,12 +1281,37 @@ final class MediaStore: ObservableObject {
         // 1080p H.264 with a faststart moov atom — small and universally playable, including on Androids that
         // can't decode the iPhone's native HEVC. Then a smaller preset: 720p is still a perfectly good
         // story/post, and it is enormously better than uploading the original.
-        for preset in [AVAssetExportPreset1920x1080, AVAssetExportPreset960x540] {
+        //
+        // The system picks the rate for these, and it goes up with the frames of the source.
+        // So they are measured like everything else, and one that is too large is no result.
+        let length = await VideoEncoder.length(src)
+        for preset in [AVAssetExportPreset1920x1080, AVAssetExportPreset1280x720, AVAssetExportPreset960x540] {
             try? FileManager.default.removeItem(at: scratch)
-            if await Self.optimizeVideo(src, to: scratch, preset: preset, turn: turn) { return true }
+            let made = await Self.optimizeVideo(src, to: scratch, preset: preset, turn: turn)
+            let bytes = VideoEncoder.size(scratch)
+            let keeps = bytes > 0 && bytes <= VideoEncoderTargets.mostBytes(seconds: length > 0 ? length : await VideoEncoder.length(scratch), look: look)
+            HavenLog.sync("video made: system export \(preset.suffix(9)) \(made ? "\(bytes / 1000) KB of \(Int(length)) s\(keeps ? "" : ", TOO LARGE")" : "failed")")
+            if made, keeps { return true }
         }
-        HavenLog.sync("video add: both exports FAILED too")
+        try? FileManager.default.removeItem(at: scratch)
+        HavenLog.sync("video add: the system exports gave nothing either")
         return false
+    }
+
+    /// The system's exports (a story slide, a muted or filtered copy) choose their own size. One over the promise is
+    /// compressed again; one made in Haven Plus's finer look may stay finer. False: it could not be, and the file is gone.
+    private static func keptToSize(_ file: URL, like src: URL) async -> Bool {
+        typealias Targets = VideoEncoderTargets
+        let whole = await VideoEncoder.length(src), seconds = await VideoEncoder.length(file)
+        let finer = VideoEncoder.size(src) > Targets.mostBytes(seconds: whole) && PlusTier.highQualityAllowed(entitled: PlusStore.entitledSnapshot)
+        let look: Targets.Look = finer ? .high : .standard
+        if VideoEncoder.size(file) <= Targets.mostBytes(seconds: seconds, look: look) { return true }
+        VideoEncoder.note = { HavenLog.sync($0) }
+        let smaller = file.deletingLastPathComponent().appendingPathComponent("fit-\(UUID().uuidString).mp4")
+        let done = await VideoEncoder.encode(file, to: smaller, look: look)
+        try? FileManager.default.removeItem(at: file)
+        guard done != nil else { return false }
+        return (try? FileManager.default.moveItem(at: smaller, to: file)) != nil
     }
 
     /// The video could not be made smaller: the person decides. Replaced in tests.
@@ -1370,12 +1404,12 @@ final class MediaStore: ObservableObject {
             let start = Double(i) * Self.storySlideMax
             let len = min(Self.storySlideMax, dur - start)
             if len <= 0.5 { break }
-            if let seg = await exportSegment(asset: asset, start: start, duration: len) { refs.append(seg) }
+            if let seg = await exportSegment(asset: asset, of: src, start: start, duration: len) { refs.append(seg) }
         }
         return refs.isEmpty ? [ref] : refs
     }
 
-    private func exportSegment(asset: AVAsset, start: Double, duration: Double) async -> String? {
+    private func exportSegment(asset: AVAsset, of source: URL, start: Double, duration: Double) async -> String? {
         let scratch = scratchURL("mp4")
         guard let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPreset1920x1080) else { return nil }
         export.outputURL = scratch
@@ -1386,7 +1420,7 @@ final class MediaStore: ObservableObject {
         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
             export.exportAsynchronously { c.resume() }
         }
-        guard export.status == .completed else {
+        guard export.status == .completed, await Self.keptToSize(scratch, like: source) else {
             try? FileManager.default.removeItem(at: scratch)
             return nil
         }
@@ -1415,7 +1449,7 @@ final class MediaStore: ObservableObject {
         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
             export.exportAsynchronously { c.resume() }
         }
-        guard export.status == .completed else {
+        guard export.status == .completed, await Self.keptToSize(scratch, like: src) else {
             try? FileManager.default.removeItem(at: scratch)
             return nil
         }
@@ -1503,7 +1537,7 @@ final class MediaStore: ObservableObject {
         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
             export.exportAsynchronously { c.resume() }
         }
-        guard export.status == .completed else {
+        guard export.status == .completed, await Self.keptToSize(scratch, like: src) else {
             try? FileManager.default.removeItem(at: scratch)
             return nil
         }
@@ -1565,9 +1599,12 @@ final class MediaStore: ObservableObject {
         // BAKE the camera rotation into the pixels: a passthrough CI composition renders each frame in
         // its display orientation, so the output is upright with an identity transform. Otherwise the
         // rotation rides as track metadata that Android ignores → portrait iPhone video shows sideways.
+        //
+        // And at most 30 frames a second: the export's rate goes up with them.
         if let vTrack = try? await asset.loadTracks(withMediaType: .video).first,
            let natural = try? await vTrack.load(.naturalSize),
-           let xf = try? await vTrack.load(.preferredTransform), !xf.isIdentity {
+           let xf = try? await vTrack.load(.preferredTransform), let nominal = try? await vTrack.load(.nominalFrameRate),
+           !xf.isIdentity || VideoEncoderTargets.capsFrameRate(nominal, at: 30) {
             // A custom videoComposition's renderSize OVERRIDES the 1920x1080 preset's downscale — so without
             // clamping it here, a portrait 4K clip re-encodes at full 4K (the 600MB "auto-optimize didn't
             // shrink it" bug; landscape clips took the identity-transform path and downscaled fine). Fit the
@@ -1592,6 +1629,10 @@ final class MediaStore: ObservableObject {
                 request.finish(with: src.transformed(by: CGAffineTransform(scaleX: s, y: s)), context: nil)
             }
             comp.renderSize = CGSize(width: renderW, height: renderH)
+            if VideoEncoderTargets.capsFrameRate(nominal, at: 30) {
+                comp.sourceTrackIDForFrameTiming = kCMPersistentTrackID_Invalid
+                comp.frameDuration = CMTime(value: 1, timescale: 30)
+            }
             export.videoComposition = comp
         }
         let watch = turn.map { reportProgress(of: export, turn: $0) }

@@ -3,18 +3,40 @@ import Foundation
 /// The encoder's output targets, split from `VideoEncoder` (AVAssetWriter + the app's image shims) so
 /// `MediaOptimizationTarget` — which measures files against them — stays dependency-free and testable.
 enum VideoEncoderTargets {
-    /// 1080p H.264, SDR. With the audio below this is 2.53 Mbps overall: the longest clip allowed
-    /// (15 minutes) comes to about 285 MB, under the 300 MB the owner set as the most a video may
-    /// cost a circle, and a few seconds comes to a megabyte or two. It was 4.5 Mbps (520 MB for
-    /// the same clip) until 2.2.2.
-    static let videoBitrate = 2_400_000
-    /// What a finished video may measure overall, audio and container included: bytes × 8 ÷
-    /// seconds. 2.65 Mbps is 298 MB for fifteen minutes. `VideoEncoder.encode` encodes again until
-    /// its output is under this.
-    static let overallCeiling = 2_650_000
-    /// VideoToolbox `DataRateLimits` (`[bytes, seconds]`) for an encode aiming at `bitrate`: at
-    /// most 10% over it in any three seconds.
-    static func dataRateLimits(for bitrate: Int) -> [Int] { [bitrate / 8 * 3 * 11 / 10, 3] }
+    // MARK: - How large a video may be
+
+    /// The most a finished video may measure overall, audio and container included: bytes × 8 ÷ seconds. It depends on
+    /// the LENGTH: what matters is what a clip weighs. One rate for all (2.4 Mbps) gave ten seconds of a thousand
+    /// little lights as few bits as fifteen minutes of someone talking, which is where the blocks came from.
+    ///
+    /// `shortRate` while the clip stays under `share`, then as much as keeps it there, but never less than `longRate`:
+    /// 2.65 Mbps is 298 MB for the longest clip allowed (15 minutes), under the 300 MB the owner set.
+    static func ceiling(seconds: Double) -> Int {
+        guard seconds.isFinite, seconds > 0 else { return longRate }
+        return Int(min(Double(shortRate), max(Double(longRate), Double(share) * 8 / seconds)))
+    }
+    static let shortRate = 8_000_000
+    static let longRate = 2_650_000
+    static let share = 45_000_000
+
+    /// The same for one file: a clip that is lean already (a screen recording, something sent before) is not blown up.
+    static func ceiling(seconds: Double, sourceBytes: Int) -> Int {
+        let most = ceiling(seconds: seconds)
+        guard seconds.isFinite, seconds > 0, sourceBytes > 0 else { return most }
+        return min(most, max(600_000, Int(Double(sourceBytes) * 8 / seconds * 1.25)))
+    }
+
+    // MARK: - How good it should look
+
+    /// VideoToolbox's constant quality, 0…1. The encoder spends what the scene takes: measured on Apple's hardware
+    /// encoder at 1080p30, about 3 Mbps for a calm street and 7 for a walk through thousands of lights at night, for the
+    /// same look. A clip that would need more than its ceiling is encoded at a rate instead (`Aim.within`).
+    static let quality = 0.55
+
+    /// VideoToolbox `DataRateLimits` (`[bytes, seconds]`) for an encode aiming at `bitrate`: half as much again in any
+    /// one second. The old limit (10% over in three seconds) allowed no burst, and made the encoder end a fifth UNDER
+    /// what it was asked for.
+    static func dataRateLimits(for bitrate: Int) -> [Int] { [bitrate / 8 * 3 / 2, 1] }
     /// Transparent for speech, and usually far leaner than the camera's original track.
     static let audioBitrate = 128_000
     /// Target for audio-only files. Speech-friendly and a fraction of an uncompressed source.
@@ -28,37 +50,41 @@ enum VideoEncoderTargets {
     /// Only a source clearly above it: 29.97 and 30.02 are both "30" and keep their own frame times.
     static func capsFrameRate(_ nominal: Float) -> Bool { nominal.isFinite && nominal > Float(maxFrameRate) * 1.1 }
 
-    // MARK: - Finding the bitrate on a sample
+    // MARK: - Finding out on a sample
 
     /// Clips shorter than this are simply encoded: a sample would be most of the clip.
     static let sampleFromSeconds = 16.0
     static let sampleLength = 2.0
-    /// Where to look: short stretches across the clip. An encoder misses its aim on busy footage by as much as four
-    /// times, and finding that out on the WHOLE clip meant encoding all of it up to four times.
+    /// Where to look: short stretches across the clip, to know what it takes without encoding all of it twice.
     static func sampleStarts(seconds: Double) -> [Double] {
         guard seconds >= sampleFromSeconds else { return [] }
         return [0.12, 0.5, 0.85].map { ($0 * seconds * 10).rounded() / 10 }
     }
 
-    /// One way to encode: how many bits, how large a picture.
+    /// One way to encode: at our quality (`bitrate` nil) or at a rate, and how large a picture.
     struct Aim: Equatable, Sendable {
-        var bitrate: Int
+        var bitrate: Int?
         var maxDimension: Double
-        /// Encodes that went into it; the last step down gives up resolution.
-        var step = 0
 
-        /// It came out at `got` overall and that is too much: aim lower by as much as it missed, with a little to
-        /// spare. A clip that busy needs a smaller picture more than it needs coarser blocks.
-        func lowered(got: Int) -> Aim {
-            guard got > 0 else { return self }
-            let next = max(300_000, Int(Double(bitrate) * Double(VideoEncoderTargets.videoBitrate) / Double(got) * 0.9))
-            let smaller = step + 1 >= 3 || got > VideoEncoderTargets.overallCeiling * 2
-            return Aim(bitrate: next, maxDimension: smaller ? min(maxDimension, 1280) : maxDimension, step: step + 1)
+        /// At our quality the picture takes `needs` bits a second. More than the clip may have: a rate that fits, and
+        /// when it is much more, a smaller picture too. Too few bits for the pixels is what makes blocks; a slightly
+        /// softer picture is what nobody notices on a phone.
+        static func within(_ ceiling: Int, needs: Int, maxDimension: Double) -> Aim {
+            let room = VideoEncoderTargets.videoRoom(ceiling)
+            guard needs > room else { return Aim(bitrate: nil, maxDimension: maxDimension) }
+            let over = Double(needs) / Double(room)
+            return Aim(bitrate: room, maxDimension: over > 3 ? min(maxDimension, 1280) : over > 1.7 ? min(maxDimension, 1600) : maxDimension)
+        }
+
+        /// It came out at `got` overall and that is over `ceiling`.
+        func lowered(got: Int, ceiling: Int) -> Aim {
+            guard let bitrate, got > 0 else { return .within(ceiling, needs: max(got, ceiling), maxDimension: maxDimension) }
+            // Asking an encoder for less is not always answered with less: give it a smaller picture as well.
+            return Aim(bitrate: max(300_000, Int(Double(bitrate) * Double(ceiling) / Double(got) * 0.95)), maxDimension: maxDimension > 1600 ? 1600 : min(maxDimension, 1280))
         }
     }
-    static let maxSteps = 3
-
-    /// What a video-only sample may measure for the whole file to stay under `overallCeiling`: room for the sound,
-    /// and for the stretches that were not looked at.
-    static let sampleCeiling = overallCeiling - audioBitrate
+    /// What the picture may use of `ceiling`: room for the sound, the container and an encoder that runs a little over.
+    static func videoRoom(_ ceiling: Int) -> Int { max(300_000, Int(Double(ceiling - audioBitrate) / 1.04)) }
+    /// Encodes one clip may take: at our quality, at a rate, and once more for an encoder that didn't keep to it.
+    static let maxPasses = 3
 }

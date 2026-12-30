@@ -140,8 +140,8 @@ class VideoTranscodeTargetTest {
         // again for less until it is under the overall ceiling. What comes out must therefore read
         // as at target to the re-optimize probe — not merely "well under the old 8 Mbps".
         assertTrue("overall rate ${after.bitrate / 1000} kbps must be under the " +
-            "${MediaOptimizationTarget.videoBitrateCeiling / 1000} kbps re-optimize line",
-            after.bitrate <= MediaOptimizationTarget.videoBitrateCeiling)
+            "${MediaOptimizationTarget.videoBitrateCeiling(after.ms / 1000.0) / 1000} kbps re-optimize line",
+            after.bitrate <= MediaOptimizationTarget.videoBitrateCeiling(after.ms / 1000.0))
         assertTrue("transcoded output must be faststart (moov before mdat)", isFaststart(dst))
 
         src.delete(); dst.delete()
@@ -197,7 +197,7 @@ class VideoTranscodeTargetTest {
     /**
      * "Optimize" must never make a file bigger.
      *
-     * [MediaTargets.VIDEO_BITRATE] is a target, not a ceiling on the source. A clip that is already
+     * [MediaTargets.videoBitrate] is a target, not a ceiling on the source. A clip that is already
      * leaner than the target would otherwise be re-encoded UP to it — paying bytes AND a generation of
      * quality for the privilege. This was caught by measuring, not by reading the code: the rotation
      * fixture went in at 0.48 MB and came out at 0.59 MB.
@@ -211,7 +211,7 @@ class VideoTranscodeTargetTest {
         val before = shapeOf(src)
         log("LEAN BEFORE $before")
         assertTrue("fixture must actually be leaner than the target, was ${before.bitrate / 1000} kbps",
-            before.bitrate < MediaTargets.VIDEO_BITRATE)
+            before.bitrate < MediaTargets.videoBitrate(before.ms / 1000.0))
 
         val out = readVideoBytes(ctx, android.net.Uri.fromFile(src))!!
         val dst = File(ctx.cacheDir, "lean-out.mp4").apply { writeBytes(out) }

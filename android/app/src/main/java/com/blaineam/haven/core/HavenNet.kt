@@ -554,6 +554,7 @@ object HavenNet : InboundListener {
         // sync or backfill hands one to a friend. The list is not part of the engine's own state.
         HeldPostStore.init(appContext)
         syncHeldEvents()
+        PostOutbox.init(appContext)
         // Calls (Haven + any other), thermal, Battery Saver → the heavy-media-I/O gate.
         HeavyWorkMonitor.onLifted = { heavyWorkLifted() }
         HeavyWorkMonitor.start(appContext)
@@ -786,6 +787,7 @@ object HavenNet : InboundListener {
 
     /** Start the iroh node and begin syncing. Safe to call repeatedly. */
     fun start() {
+        PostOutbox.resume()   // posts still being made ready when Haven was last closed
         // haven_no_net: this was the ONLY thing the flag ever gated, and only in demo mode. It is
         // now the least of it — every lane below refuses on its own — but the node still must not
         // bind, and the sync/poll heartbeats this arms still must not be scheduled.
@@ -4360,6 +4362,30 @@ object HavenNet : InboundListener {
         if (media.isNotEmpty() && CircleSettings.saveOwn(circleId))
             scope.launch { media.forEach { MediaSaver.autoSave(appContext, it) } }
         return postId
+    }
+
+    sealed class PostedOnce {
+        data class Posted(val eventId: String) : PostedOnce()
+        data object NotNow : PostedOnce()
+        data object CircleGone : PostedOnce()
+    }
+    /**
+     * [post], for one whose sending can be taken up again after a kill ([PostOutbox]). The id of a post comes from its
+     * author and [createdAt], so one that is in my history already is not written a second time. Never on main.
+     */
+    internal fun postOnce(circleId: String, body: String, media: List<String>, music: uniffi.haven_ffi.TrackRefFfi?,
+                          retentionSecs: ULong?, createdAt: ULong): PostedOnce {
+        if (!ready) return PostedOnce.NotNow
+        val circles = runCatching { social.circles().map { it.id } }.getOrNull() ?: return PostedOnce.NotNow
+        if (circleId !in circles) return if (circles.isEmpty()) PostedOnce.NotNow else PostedOnce.CircleGone
+        fun written() = runCatching { social.lastAuthoredEventId(circleId, createdAt) }.getOrNull()
+        written()?.let {
+            // Stopped between writing it and noting that down. Queueing its files again changes nothing if they are there.
+            enqueueAuthoredMedia(circleId, withPreviewMarkers(withThumbMarkers(media)))
+            return PostedOnce.Posted(it)
+        }
+        return (post(circleId, body, media, music, retentionSecs, createdAt = createdAt) ?: written())
+            ?.let { PostedOnce.Posted(it) } ?: PostedOnce.NotNow
     }
 
     /** Every blob ref [media] will upload when posted: contents plus the thumb/preview/poster/original
@@ -8075,6 +8101,7 @@ object HavenNet : InboundListener {
         // Custom emoji pictures and GIF reactions: people see them, no post names them.
         runCatching { social.emojiMediaRefs() }.onFailure { failed() }.getOrDefault(emptyList()).forEach(::add)
         ScheduledStore.items.forEach { it.media.forEach(::add) }
+        PostOutbox.refs.forEach(::add)
         // Device-pinned blobs are cleanup-exempt regardless of referencedness — union their on-disk
         // keys so the orphan sweep + purge GC never delete a "kept" blob. MUST stay in lockstep with
         // the limit-sweep skip-set in enforceLocalLimits (both take PinnedMediaStore.inUseKeys()).
@@ -8154,7 +8181,7 @@ object HavenNet : InboundListener {
         if (!ready) return emptyList()
         val circleNames = HashMap<String, String>()
         val scheduledKeys = HashSet<String>()
-        ScheduledStore.items.forEach { it.media.forEach { r -> scheduledKeys.addAll(LocalMedia.normalizedKeys(r)) } }
+        (ScheduledStore.items.flatMap { it.media } + PostOutbox.refs).forEach { r -> scheduledKeys.addAll(LocalMedia.normalizedKeys(r)) }
         // key (on-disk storage key) -> owning event (first/newest wins).
         val owner = HashMap<String, Triple<String, String, Long>>()  // key -> (circleId, snippet, ts)
         for (c in runCatching { social.circles() }.getOrDefault(emptyList())) {
@@ -11665,6 +11692,7 @@ object HavenNet : InboundListener {
         Presign.reset()
         CircleLock.reset()
         MultiPostGroups.clear()   // a new identity must not inherit the old multi-circle post index
+        PostOutbox.wipe()
         HeldPostStore.wipe()   // …nor send a post the old one was still holding
         heldReofferedAt.clear()
         heldNearby.clear()

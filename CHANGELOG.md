@@ -23,6 +23,9 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   iOS's own progress display; on earlier versions it uses the half minute iOS allows, then goes on when iOS gives it a moment or you open Haven.
   Leaving, losing the connection or quitting loses nothing: long videos are compressed in pieces that are kept, uploads go on from the last part,
   and nothing is posted twice or at full camera size.
+- **Tap Post and leave, on Android too.** Post works at once, the post shows in your feed as "Still sending", and a notification shows how far it is
+  while Haven is closed. Before, leaving the Circle tab threw away a video that was still being compressed, and a post sent meanwhile went out
+  without it.
 
 ### Fixed
 - **Videos no longer go out at full camera size without a word** (iPhone, iPad, Mac). When compressing was cut short, for example by leaving

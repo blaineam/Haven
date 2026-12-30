@@ -54451,54 +54451,54 @@
         }
       }
     },
-    "Higher quality photos are part of Haven Plus" : {
+    "Higher quality photos and videos are part of Haven Plus" : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fotos in höherer Qualität gehören zu Haven Plus"
+            "value" : "Fotos und Videos in höherer Qualität gehören zu Haven Plus"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Las fotos de mayor calidad forman parte de Haven Plus"
+            "value" : "Las fotos y los vídeos de mayor calidad forman parte de Haven Plus"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Les photos en meilleure qualité font partie de Haven Plus"
+            "value" : "Les photos et vidéos en meilleure qualité font partie de Haven Plus"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Le foto di qualità superiore fanno parte di Haven Plus"
+            "value" : "Le foto e i video di qualità superiore fanno parte di Haven Plus"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "高画質の写真はHaven Plusに含まれます"
+            "value" : "高画質の写真とビデオはHaven Plusに含まれます"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "고화질 사진은 Haven Plus에 포함됩니다"
+            "value" : "고화질 사진과 동영상은 Haven Plus에 포함됩니다"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fotos em maior qualidade fazem parte do Haven Plus"
+            "value" : "Fotos e vídeos em maior qualidade fazem parte do Haven Plus"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "更高画质的照片属于 Haven Plus"
+            "value" : "更高画质的照片和视频属于 Haven Plus"
           }
         }
       }
@@ -54971,106 +54971,106 @@
         }
       }
     },
-    "Higher quality photos" : {
+    "Higher quality photos and videos" : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fotos in höherer Qualität"
+            "value" : "Fotos und Videos in höherer Qualität"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fotos de mayor calidad"
+            "value" : "Fotos y vídeos de mayor calidad"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Photos en meilleure qualité"
+            "value" : "Photos et vidéos en meilleure qualité"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Foto di qualità superiore"
+            "value" : "Foto e video di qualità superiore"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "高画質の写真"
+            "value" : "高画質の写真とビデオ"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "고화질 사진"
+            "value" : "고화질 사진과 동영상"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fotos em maior qualidade"
+            "value" : "Fotos e vídeos em maior qualidade"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "更高画质的照片"
+            "value" : "更高画质的照片和视频"
           }
         }
       }
     },
-    "Choose a higher quality for any post, and send the original too." : {
+    "Sharper photos, and smoother videos at 60 frames a second, for any post. Send the original too." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wähle für jeden Beitrag eine höhere Qualität und sende auch das Original."
+            "value" : "Schärfere Fotos und flüssigere Videos mit 60 Bildern pro Sekunde, für jeden Beitrag. Auch das Original lässt sich senden."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Elige una calidad mayor en cualquier publicación y envía también el original."
+            "value" : "Fotos más nítidas y vídeos más fluidos a 60 fotogramas por segundo en cualquier publicación. Envía también el original."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Choisissez une qualité supérieure pour chaque publication, et envoyez aussi l’original."
+            "value" : "Des photos plus nettes et des vidéos plus fluides à 60 images par seconde, pour chaque publication. Envoyez aussi l’original."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Scegli una qualità superiore per ogni post e invia anche l’originale."
+            "value" : "Foto più nitide e video più fluidi a 60 fotogrammi al secondo, per ogni post. Invia anche l’originale."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "投稿ごとに高画質を選べて、オリジナルも送れます。"
+            "value" : "どの投稿でも、より鮮明な写真と毎秒60フレームのなめらかなビデオを。オリジナルも送れます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "게시물마다 더 높은 화질을 선택하고 원본도 보낼 수 있습니다."
+            "value" : "어떤 게시물이든 더 선명한 사진과 초당 60프레임의 부드러운 동영상으로. 원본도 보낼 수 있습니다."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Escolha uma qualidade maior em qualquer publicação e envie também o original."
+            "value" : "Fotos mais nítidas e vídeos mais fluidos a 60 quadros por segundo, em qualquer publicação. Envie também o original."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "为任意帖子选择更高画质，还能一并发送原图。"
+            "value" : "任意帖子都可使用更清晰的照片和每秒 60 帧的更流畅视频，还能一并发送原图。"
           }
         }
       }
@@ -55231,54 +55231,54 @@
         }
       }
     },
-    "Higher quality photos: on" : {
+    "Higher quality photos and videos: on" : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fotos in höherer Qualität: an"
+            "value" : "Fotos und Videos in höherer Qualität: an"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fotos de mayor calidad: activado"
+            "value" : "Fotos y vídeos de mayor calidad: activado"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Photos en meilleure qualité : activé"
+            "value" : "Photos et vidéos en meilleure qualité : activé"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Foto di qualità superiore: attivo"
+            "value" : "Foto e video di qualità superiore: attivo"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "高画質の写真：オン"
+            "value" : "高画質の写真とビデオ：オン"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "고화질 사진: 켜짐"
+            "value" : "고화질 사진과 동영상: 켜짐"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Fotos em maior qualidade: ativado"
+            "value" : "Fotos e vídeos em maior qualidade: ativado"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "更高画质照片：已开启"
+            "value" : "更高画质照片和视频：已开启"
           }
         }
       }

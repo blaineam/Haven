@@ -17,7 +17,7 @@ struct MediaPicker: UIViewControllerRepresentable {
     @Binding var media: [String]
     /// Max items this pick may add (the composer's remaining slots under the per-post limit).
     var limit: Int = 30
-    /// Plus's per-post higher-quality compression mode (photos picked now).
+    /// Plus's per-post higher-quality compression mode (photos and videos picked now).
     var highQuality: Bool = false
     @Environment(\.dismiss) private var dismiss
 
@@ -132,7 +132,7 @@ struct MediaPicker: UIViewControllerRepresentable {
                         completion([]); return
                     }
                     Task { @MainActor in
-                        let bundle = await MediaStore.shared.prepareVideo(url: dest, work: PostingFiles.work(token))
+                        let bundle = await MediaStore.shared.prepareVideo(url: dest, highQuality: highQuality, work: PostingFiles.work(token))
                         completion(bundle.isEmpty ? [] : bundle.mediaRefs)
                     }
                 }
@@ -173,7 +173,7 @@ struct MediaPicker: NSViewControllerRepresentable {
     @Binding var media: [String]
     /// Max items this pick may add (the composer's remaining slots under the per-post limit).
     var limit: Int = 30
-    /// Accepted for parity with iOS; the Mac picker adds photos at full quality already.
+    /// As on iOS, for videos; the Mac picker adds photos at full quality already.
     var highQuality: Bool = false
     @Environment(\.dismiss) private var dismiss
 
@@ -202,7 +202,7 @@ struct MediaPicker: NSViewControllerRepresentable {
             var places = parent.media
             let tokens = DraftLanding.reserve(providers.count, in: &places)
             parent.media = places
-            let draft = parent.$media
+            let draft = parent.$media, highQuality = parent.highQuality
             let videos = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.movie.identifier) }.count
             MediaProcessing.shared.announce(videos: videos)
             // READ before dismissing — the item providers stop vending data once the picker is torn down, so
@@ -236,7 +236,7 @@ struct MediaPicker: NSViewControllerRepresentable {
                 }
                 self?.parent.dismiss()
                 for clip in clips {
-                    let bundle = await MediaStore.shared.prepareVideo(url: clip.file, work: PostingFiles.work(clip.token))
+                    let bundle = await MediaStore.shared.prepareVideo(url: clip.file, highQuality: highQuality, work: PostingFiles.work(clip.token))
                     RecoverDetails.remember(bundle.mediaRefs, from: clip.asset)
                     DraftLanding.settle(clip.token, with: bundle.mediaRefs, in: draft)
                 }

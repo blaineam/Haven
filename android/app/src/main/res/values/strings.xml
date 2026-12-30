@@ -1076,5 +1076,5 @@
     <string name="klipy_settings_toggle">Klipy GIFs</string>
     <string name="klipy_settings_footer">Search Klipy for GIFs, and load GIFs that were sent as Klipy links. Klipy sees your IP address and what you search for and view; Haven does not. A GIF you pick is sent as the GIF itself. Links load as they come on screen when Play GIFs is set to Automatically, and otherwise when you tap them.</string>
     <string name="klipy_settings_where">To send one, open the attach menu in a post, reply or message and choose GIF search (Klipy).</string>
-    <string name="circle_high_quality_cd">Higher quality photos for this post</string>
+    <string name="circle_high_quality_cd">Higher quality photos and videos for this post</string>
 </resources>

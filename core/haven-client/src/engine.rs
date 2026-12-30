@@ -13620,7 +13620,10 @@ impl Engine {
         // Above ~64 MB decrypt file→file (native, streaming) rather than pulling the blob — and a copy
         // of it per circle — into RAM. "Too big to check in memory" must never become "declared
         // corrupt": that would delete perfectly good video.
-        let opened = if size > 64 * 1024 * 1024 {
+        //
+        // Not in a browser: `open_circle_media_file` reads and writes real files, which a browser doesn't have, so there
+        // every video over 64 MB was taken for corrupt and thrown away. It is checked in memory like any other.
+        let opened = if size > 64 * 1024 * 1024 && !cfg!(target_arch = "wasm32") {
             let probe = path.with_extension("openprobe");
             let ok = circles.iter().any(|c| {
                 self.social.open_circle_media_file(

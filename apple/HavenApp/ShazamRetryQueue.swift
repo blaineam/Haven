@@ -146,12 +146,13 @@ final class ShazamRetryQueue: ObservableObject {
         }
     }
 
-    /// Spill a stored video back to a temp file so AVFoundation can read its audio.
+    /// A copy of a stored video under a name AVFoundation takes, to read its sound. Copied by the file system, which
+    /// shares the bytes: reading it whole put hundreds of MB in memory, on the main thread, right after posting.
     private nonisolated static func clipURL(for ref: String) async -> URL? {
-        guard let bytes = await MainActor.run(body: { MediaStore.shared.rawBytes(ref) }) else { return nil }
+        guard let stored = await MainActor.run(body: { MediaStore.shared.storagePath(for: ref) }) else { return nil }
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("shazamretry_\(UUID().uuidString).mp4")
-        guard (try? bytes.write(to: url)) != nil else { return nil }
+        guard (try? FileManager.default.copyItem(at: stored, to: url)) != nil else { return nil }
         return url
     }
 }

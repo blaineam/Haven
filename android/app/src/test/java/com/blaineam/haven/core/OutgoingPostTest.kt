@@ -73,6 +73,9 @@ class OutgoingPostTest {
         assertNull(p.copy(finished = setOf(0, 1, 2, 3)).next)
         assertEquals(p, VideoPieces.fromJson(p.toJson()))
         assertTrue(p.fits(9, 40.0))
+        val finer = p.copy(high = true)
+        assertEquals(finer, VideoPieces.fromJson(finer.toJson()))
+        assertFalse("pieces of the other look", p.fits(9, 40.0, high = true)); assertTrue(finer.fits(9, 40.0, high = true))
         assertFalse(p.fits(10, 40.0)); assertFalse(p.fits(9, 41.0)); assertFalse(p.copy(finished = setOf(7)).fits(9, 40.0))
     }
 }

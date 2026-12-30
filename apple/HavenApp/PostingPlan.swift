@@ -146,16 +146,20 @@ struct VideoPieces: Codable, Equatable, Sendable {
 
     var sourceBytes: Int
     var seconds: Double
-    var bitrate: Int
+    /// nil: at the steady quality.
+    var bitrate: Int?
     var maxDimension: Double
-    var step: Int
+    var frameRate: Int
+    var high: Bool
+    var pass: Int
     var finished: Set<Int> = []
 
-    init(sourceBytes: Int, seconds: Double, aim: VideoEncoderTargets.Aim) {
+    init(sourceBytes: Int, seconds: Double, aim: VideoEncoderTargets.Aim, high: Bool = false, pass: Int = 1) {
         self.sourceBytes = sourceBytes; self.seconds = seconds
-        bitrate = aim.bitrate; maxDimension = aim.maxDimension; step = aim.step
+        bitrate = aim.bitrate; maxDimension = aim.maxDimension; frameRate = aim.frameRate
+        self.high = high; self.pass = pass
     }
-    var aim: VideoEncoderTargets.Aim { .init(bitrate: bitrate, maxDimension: maxDimension, step: step) }
+    var aim: VideoEncoderTargets.Aim { .init(bitrate: bitrate, maxDimension: maxDimension, frameRate: frameRate) }
 
     /// Start and length of each. A short rest joins the one before it.
     static func cut(_ seconds: Double) -> [(start: Double, length: Double)] {
@@ -177,7 +181,7 @@ struct VideoPieces: Codable, Equatable, Sendable {
         return min(1, (done + now) / seconds)
     }
     /// Pieces made from another file, or by a version that cut or aimed differently, are no use.
-    func fits(sourceBytes: Int, seconds: Double) -> Bool {
-        self.sourceBytes == sourceBytes && abs(self.seconds - seconds) < 0.01 && bitrate > 0 && finished.allSatisfy { $0 >= 0 && $0 < cuts.count }
+    func fits(sourceBytes: Int, seconds: Double, high: Bool = false) -> Bool {
+        self.sourceBytes == sourceBytes && abs(self.seconds - seconds) < 0.01 && self.high == high && (bitrate ?? 1) > 0 && finished.allSatisfy { $0 >= 0 && $0 < cuts.count }
     }
 }

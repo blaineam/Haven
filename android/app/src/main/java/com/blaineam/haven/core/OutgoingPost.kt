@@ -118,15 +118,17 @@ object PostingEnd {
  * A long video is made smaller in pieces, each kept when it is done, so that whatever stops the work costs one piece and
  * not the whole video. Apple `VideoPieces` parity.
  */
-data class VideoPieces(val sourceBytes: Long, val seconds: Double, val attempt: Int, val ask: Int, val finished: Set<Int> = emptySet()) {
+data class VideoPieces(val sourceBytes: Long, val seconds: Double, val attempt: Int, val ask: Int, val finished: Set<Int> = emptySet(),
+                       /** Made for the finer look ([VideoLook.HIGH]). */
+                       val high: Boolean = false) {
     val cuts: List<Pair<Double, Double>> get() = cut(seconds)
     val next: Int? get() = cuts.indices.firstOrNull { it !in finished }
 
-    /** Pieces of another file, or of a version that cut differently, are no use. */
-    fun fits(bytes: Long, secs: Double): Boolean =
-        sourceBytes == bytes && kotlin.math.abs(seconds - secs) < 0.01 && attempt >= 1 && ask > 0 && finished.all { it in cuts.indices }
+    /** Pieces of another file, made for the other look, or of a version that cut differently, are no use. */
+    fun fits(bytes: Long, secs: Double, high: Boolean = false): Boolean =
+        sourceBytes == bytes && this.high == high && kotlin.math.abs(seconds - secs) < 0.01 && attempt >= 1 && ask > 0 && finished.all { it in cuts.indices }
 
-    fun toJson(): String = JSONObject().put("bytes", sourceBytes).put("seconds", seconds).put("attempt", attempt).put("ask", ask)
+    fun toJson(): String = JSONObject().put("bytes", sourceBytes).put("seconds", seconds).put("attempt", attempt).put("ask", ask).put("high", high)
         .put("finished", JSONArray(finished.sorted())).toString()
 
     companion object {
@@ -144,7 +146,7 @@ data class VideoPieces(val sourceBytes: Long, val seconds: Double, val attempt: 
         fun fromJson(s: String): VideoPieces? = runCatching {
             val o = JSONObject(s); val f = o.getJSONArray("finished")
             VideoPieces(o.getLong("bytes"), o.getDouble("seconds"), o.getInt("attempt"), o.getInt("ask"),
-                (0 until f.length()).map(f::getInt).toSet())
+                (0 until f.length()).map(f::getInt).toSet(), o.optBoolean("high"))
         }.getOrNull()
     }
 }

@@ -1035,5 +1035,5 @@
     <string name="klipy_settings_toggle">Klipy GIF</string>
     <string name="klipy_settings_footer">Klipy에서 GIF를 검색하고, Klipy 링크로 보낸 GIF를 불러옵니다. Klipy는 내 IP 주소와 검색하거나 본 내용을 볼 수 있지만 Haven은 볼 수 없습니다. 선택한 GIF는 GIF 파일 자체로 보내집니다. 링크는 GIF 재생이 ‘자동’이면 화면에 나타날 때, 아니면 탭할 때 불러옵니다.</string>
     <string name="klipy_settings_where">보내려면 게시물, 답글 또는 메시지의 첨부 메뉴를 열고 ‘GIF 검색(Klipy)’을(를) 선택하세요.</string>
-    <string name="circle_high_quality_cd">이 게시물의 사진을 고화질로</string>
+    <string name="circle_high_quality_cd">이 게시물의 사진과 동영상을 고화질로</string>
 </resources>

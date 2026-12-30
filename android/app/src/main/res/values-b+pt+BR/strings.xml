@@ -1070,5 +1070,5 @@ O que já tentei:
     <string name="klipy_settings_toggle">GIFs do Klipy</string>
     <string name="klipy_settings_footer">Busque GIFs no Klipy e carregue GIFs enviados como links do Klipy. O Klipy vê seu endereço IP e o que você busca e visualiza; o Haven não. O GIF que você escolhe é enviado como o próprio GIF. Os links são carregados quando aparecem na tela se “Reproduzir GIFs” estiver em Automaticamente; caso contrário, quando você toca neles.</string>
     <string name="klipy_settings_where">Para enviar um, abra o menu de anexos em uma publicação, resposta ou mensagem e escolha Buscar GIF (Klipy).</string>
-    <string name="circle_high_quality_cd">Fotos em maior qualidade nesta publicação</string>
+    <string name="circle_high_quality_cd">Fotos e vídeos em maior qualidade nesta publicação</string>
 </resources>

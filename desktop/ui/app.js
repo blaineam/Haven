@@ -3201,8 +3201,17 @@ function secretBubble(body, isMe) {
 const MEDIA_TARGETS = {
   // Video: long edge 1920 (1080p), explicit bitrates. Container/codec diverge — see above.
   VIDEO_LONG_EDGE: 1920,
-  // 2.4 Mbps: 15 minutes (the cap below) is about 285 MB with its audio. Apple/Android parity.
-  VIDEO_BITRATE_BPS: 2_400_000,
+  // How many bits a second depends on the length (`videoRateFor`): what matters is what a clip weighs. Up to five
+  // minutes the higher rate (195 MB for five), then as much as keeps it at that, never less than the lower one (298 MB
+  // for 15 minutes, the cap below). Overall, audio included. Apple/Android parity.
+  VIDEO_RATE_SHORT_BPS: 5_200_000,
+  VIDEO_RATE_LONG_BPS: 2_650_000,
+  VIDEO_SHARE_BYTES: 195_000_000,
+  // The recorder knows only a rate, not a steady look as on iPhone, so everyone's videos get one in between.
+  VIDEO_RATE_PLAIN_BPS: 2_500_000,
+  // Haven Plus's higher quality: up to the higher rate for as long as it fits in this (15 minutes: 388 MB). 30 frames a
+  // second here all the same: the recorder works in real time, and half the computers would drop frames at 60.
+  VIDEO_SHARE_BYTES_HQ: 388_000_000,
   VIDEO_AUDIO_BITRATE_BPS: 128_000,
   // Stills: longest edge 1600, JPEG quality 0.62.
   STILL_LONG_EDGE: 1600,
@@ -3219,6 +3228,19 @@ const MEDIA_TARGETS = {
   // path additionally base64s the source across the IPC boundary — an unbounded drop is an OOM.
   MAX_SOURCE_BYTES_VIDEO: 512 * 1024 * 1024,
   MAX_SOURCE_BYTES_STILL: 64 * 1024 * 1024,
+};
+
+/** The most a clip of this length may cost overall, and what the encoder is asked for: that less the sound, with a little
+ *  room for one that runs over. A length nobody knows gets the lower rate. */
+const videoCeilingFor = (sec, hq = false) => (Number.isFinite(sec) && sec > 0
+  ? Math.min(MEDIA_TARGETS.VIDEO_RATE_SHORT_BPS, Math.max(MEDIA_TARGETS.VIDEO_RATE_LONG_BPS,
+    Math.floor((hq ? MEDIA_TARGETS.VIDEO_SHARE_BYTES_HQ : MEDIA_TARGETS.VIDEO_SHARE_BYTES) * 8 / sec)))
+  : MEDIA_TARGETS.VIDEO_RATE_LONG_BPS);
+/** The most any Haven app makes of a clip (the iPhone's higher quality): a video under this is never offered for shrinking. */
+const finestVideoFor = (sec) => Math.min(7_000_000, Math.max(3_450_000, MEDIA_TARGETS.VIDEO_SHARE_BYTES_HQ * 8 / (sec > 0 ? sec : Infinity)));
+const videoRateFor = (sec, hq = false) => {
+  const most = Math.floor((videoCeilingFor(sec, hq) - MEDIA_TARGETS.VIDEO_AUDIO_BITRATE_BPS) / 1.05);
+  return hq ? most : Math.min(most, MEDIA_TARGETS.VIDEO_RATE_PLAIN_BPS);
 };
 
 /** Human-readable size for the refusal toasts. */
@@ -3334,7 +3356,7 @@ function cameraDialog(circleId) {
         recStream = c.captureStream(30);
         stream.getAudioTracks().forEach((t) => recStream.addTrack(t)); // mix in the mic
         chunks = []; recorder = new MediaRecorder(recStream, {
-          videoBitsPerSecond: MEDIA_TARGETS.VIDEO_BITRATE_BPS,
+          videoBitsPerSecond: videoRateFor(mediaCapSec(), state.hqNext && highQualityAllowed()), // how long it gets is only known at the end
           audioBitsPerSecond: MEDIA_TARGETS.VIDEO_AUDIO_BITRATE_BPS,
         });
         recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
@@ -3410,7 +3432,7 @@ async function sanitizeMediaFile(f, isVideo) {
     const showProgress = !mediaQuiet;
     if (showProgress) PrepProgress.show(0);
     try {
-      return await optimizeVideoStrippingMetadata(f, undefined, showProgress ? (done) => PrepProgress.show(done) : null);
+      return await optimizeVideoStrippingMetadata(f, undefined, showProgress ? (done) => PrepProgress.show(done) : null, !!state.hqNext && highQualityAllowed());
     } finally {
       PrepProgress.hide();
     }
@@ -3498,7 +3520,7 @@ function videoTargetProbe(file) {
         // A slack factor, so a 1088px clip is not re-encoded to 1080 for a 1% saving that costs
         // its whole duration in main-thread time.
         oversized: long > MEDIA_TARGETS.VIDEO_LONG_EDGE * 1.05
-          || bitrate > MEDIA_TARGETS.VIDEO_BITRATE_BPS * 1.5,
+          || bitrate > finestVideoFor(v.duration) * 1.25,
       });
     }, { once: true });
     v.addEventListener("error", () => done(null), { once: true });
@@ -3577,7 +3599,7 @@ function withThumbMarkers(atts) {
 // the raw file is exactly the located original we must never post silently. The webviews desktop ships
 // on (WebView2 on Windows, WebKitGTK on Linux) support MediaRecorder — it's the same API the camera
 // dialog already relies on — but if it's unavailable the user is told, not leaked.
-function optimizeVideoStrippingMetadata(file, maxDim = MEDIA_TARGETS.VIDEO_LONG_EDGE, onProgress = null) {
+function optimizeVideoStrippingMetadata(file, maxDim = MEDIA_TARGETS.VIDEO_LONG_EDGE, onProgress = null, hq = false) {
   return new Promise((res, rej) => {
     if (typeof MediaRecorder === "undefined") {
       toast(t("video_cant_strip"));
@@ -3694,7 +3716,7 @@ function optimizeVideoStrippingMetadata(file, maxDim = MEDIA_TARGETS.VIDEO_LONG_
         const want = ["video/mp4;codecs=h264,mp4a.40.2", "video/mp4"]
           .find((m) => { try { return MediaRecorder.isTypeSupported(m); } catch (_) { return false; } });
         rec = new MediaRecorder(capStream, Object.assign({
-          videoBitsPerSecond: MEDIA_TARGETS.VIDEO_BITRATE_BPS,
+          videoBitsPerSecond: videoRateFor(dur, hq),
           audioBitsPerSecond: MEDIA_TARGETS.VIDEO_AUDIO_BITRATE_BPS,
         }, want ? { mimeType: want } : {}));
       } catch (e) { return fail(e); }

@@ -285,6 +285,7 @@ object PostOutbox {
             for (go in 1..2) {
                 tooLarge = false
                 val v = LocalMedia.prepareVideo(context, uri, circle, maxSeconds = PlusPolicy.videoLimitSeconds(Entitlement.tier),
+                    look = if (post?.highQuality == true && Entitlement.canUseHighQuality()) VideoLook.HIGH else VideoLook.STANDARD,
                     onProgress = MediaProcessing::report, work = work,
                     refuseFullSize = { if (post?.fullSize == true) false else { tooLarge = true; true } })
                 if (!v.isEmpty) return@processing Prepared.Ready(v.mediaRefs)

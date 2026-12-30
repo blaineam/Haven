@@ -69,7 +69,7 @@ private extension PlusReason {
         case .customEmoji: return String(localized: "Sending custom emoji is part of Haven Plus")
         case .gif: return String(localized: "Sending GIFs is part of Haven Plus")
         case .mediaCount: return String(localized: "Posts with more than 10 photos and videos are part of Haven Plus")
-        case .quality: return String(localized: "Higher quality photos are part of Haven Plus")
+        case .quality: return String(localized: "Higher quality photos and videos are part of Haven Plus")
         case .callSize: return String(localized: "Calls with more than 3 people are part of Haven Plus")
         }
     }

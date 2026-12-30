@@ -91,3 +91,19 @@ test('Advanced > Re-optimize media is drawn: the row was empty because its first
   assert.ok(btn, 'the Re-optimize button is present');
   assert.ok(!btn.disabled, 'and usable');
 });
+
+test('a video gets its bits by length: five minutes under 200 MB, the longest under 300 MB, a short clip more than a long one', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../ui/app.js', import.meta.url), 'utf8');
+  const cut = (from, to) => { const i = src.indexOf(from), j = src.indexOf(to, i); assert.ok(i >= 0 && j > i, from); return src.slice(i, j); };
+  const [ceiling, rate] = new Function(cut('const MEDIA_TARGETS = {', '/** Human-readable size') + 'return [videoCeilingFor, videoRateFor];')();
+  const MB = (sec) => ceiling(sec) * sec / 8e6;
+  assert.ok(MB(300) <= 200 && MB(300) > 180, `${MB(300)} MB`);
+  assert.ok(MB(900) <= 300, `${MB(900)} MB`);
+  assert.equal(ceiling(10), 5_200_000);
+  assert.ok(ceiling(900, true) * 900 / 8e6 < 400, 'higher quality: 15 minutes under 400 MB');
+  for (const s of [1, 60, 300, 450, 900]) assert.ok(rate(s, true) > rate(s), `higher quality gets more at ${s} s`);
+  assert.equal(ceiling(NaN), 2_650_000, 'a length nobody knows');
+  assert.equal(ceiling(Infinity), 2_650_000);
+  for (const s of [1, 60, 300, 450, 900]) assert.ok(rate(s) + 128_000 < ceiling(s), 'room for the sound');
+});

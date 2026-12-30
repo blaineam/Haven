@@ -1035,5 +1035,5 @@
     <string name="klipy_settings_toggle">Klipy-GIFs</string>
     <string name="klipy_settings_footer">GIFs bei Klipy suchen und GIFs laden, die als Klipy-Link gesendet wurden. Klipy sieht deine IP-Adresse und was du suchst und ansiehst, Haven nicht. Ein GIF, das du auswählst, wird als das GIF selbst gesendet. Links werden geladen, sobald sie auf dem Bildschirm erscheinen, wenn „GIFs abspielen“ auf „Automatisch“ steht, sonst erst, wenn du sie antippst.</string>
     <string name="klipy_settings_where">Zum Senden öffne das Anhang-Menü in einem Beitrag, einer Antwort oder einer Nachricht und wähle GIF-Suche (Klipy).</string>
-    <string name="circle_high_quality_cd">Höhere Fotoqualität für diesen Beitrag</string>
+    <string name="circle_high_quality_cd">Fotos und Videos in höherer Qualität für diesen Beitrag</string>
 </resources>

@@ -54555,6 +54555,58 @@
         }
       }
     },
+    "“Online” means Haven heard from them directly in the last two minutes. Someone new stays “Offline” until you're connected: just one of you needs to scan the other's invite, and the other gets a request to approve." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„Online“ heißt, dass Haven in den letzten zwei Minuten direkt von der Person gehört hat. Neue Personen bleiben „Offline“, bis ihr verbunden seid: Nur eine Person muss die Einladung der anderen scannen, die andere bekommt eine Anfrage zum Bestätigen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«En línea» significa que Haven supo de esa persona directamente en los últimos dos minutos. Alguien nuevo sigue «Sin conexión» hasta que se conecten: basta con que uno escanee la invitación del otro, y el otro recibe una solicitud para aprobar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "« En ligne » signifie que Haven a eu un contact direct avec cette personne au cours des deux dernières minutes. Une nouvelle personne reste « Hors ligne » tant que vous n'êtes pas connectés : il suffit que l'un de vous scanne l'invitation de l'autre, qui reçoit alors une demande à approuver."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“Online” significa che Haven ha avuto un contatto diretto con la persona negli ultimi due minuti. Chi è nuovo resta “Offline” finché non siete connessi: basta che uno di voi scansioni l'invito dell'altro, che riceve una richiesta da approvare."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「オンライン」は、直近2分以内にHavenがその人から直接通信を受け取ったことを示します。新しく追加した人は、つながるまで「オフライン」のままです。どちらか一人が相手の招待をスキャンすれば、もう一人に承認リクエストが届きます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘온라인’은 최근 2분 안에 Haven이 그 사람에게서 직접 신호를 받았다는 뜻이에요. 새로 추가한 사람은 연결될 때까지 ‘오프라인’으로 표시돼요. 둘 중 한 명만 상대방의 초대를 스캔하면 되고, 상대방은 승인 요청을 받아요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“Online” significa que o Haven teve contato direto com a pessoa nos últimos dois minutos. Quem é novo continua “Offline” até vocês se conectarem: basta um de vocês escanear o convite do outro, e o outro recebe uma solicitação para aprovar."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“在线”表示 Haven 在过去两分钟内直接收到过对方的消息。新添加的人在你们连接之前会一直显示“离线”：只需其中一人扫描另一人的邀请，另一人就会收到待批准的请求。"
+          }
+        }
+      }
+    },
     "Unlock for good" : {
       "localizations" : {
         "de" : {
@@ -55227,58 +55279,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "播放"
-          }
-        }
-      }
-    },
-    "“Online” means Haven heard from them directly in the last two minutes. Someone new stays “Offline” until you're connected: just one of you needs to scan the other's invite, and the other gets a request to approve." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "„Online“ heißt, dass Haven in den letzten zwei Minuten direkt von der Person gehört hat. Neue Personen bleiben „Offline“, bis ihr verbunden seid: Nur eine Person muss die Einladung der anderen scannen, die andere bekommt eine Anfrage zum Bestätigen."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "«En línea» significa que Haven supo de esa persona directamente en los últimos dos minutos. Alguien nuevo sigue «Sin conexión» hasta que se conecten: basta con que uno escanee la invitación del otro, y el otro recibe una solicitud para aprobar."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "« En ligne » signifie que Haven a eu un contact direct avec cette personne au cours des deux dernières minutes. Une nouvelle personne reste « Hors ligne » tant que vous n'êtes pas connectés : il suffit que l'un de vous scanne l'invitation de l'autre, qui reçoit alors une demande à approuver."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "“Online” significa che Haven ha avuto un contatto diretto con la persona negli ultimi due minuti. Chi è nuovo resta “Offline” finché non siete connessi: basta che uno di voi scansioni l'invito dell'altro, che riceve una richiesta da approvare."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "「オンライン」は、直近2分以内にHavenがその人から直接通信を受け取ったことを示します。新しく追加した人は、つながるまで「オフライン」のままです。どちらか一人が相手の招待をスキャンすれば、もう一人に承認リクエストが届きます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "‘온라인’은 최근 2분 안에 Haven이 그 사람에게서 직접 신호를 받았다는 뜻이에요. 새로 추가한 사람은 연결될 때까지 ‘오프라인’으로 표시돼요. 둘 중 한 명만 상대방의 초대를 스캔하면 되고, 상대방은 승인 요청을 받아요."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "“Online” significa que o Haven teve contato direto com a pessoa nos últimos dois minutos. Quem é novo continua “Offline” até vocês se conectarem: basta um de vocês escanear o convite do outro, e o outro recebe uma solicitação para aprovar."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "“在线”表示 Haven 在过去两分钟内直接收到过对方的消息。新添加的人在你们连接之前会一直显示“离线”：只需其中一人扫描另一人的邀请，另一人就会收到待批准的请求。"
           }
         }
       }

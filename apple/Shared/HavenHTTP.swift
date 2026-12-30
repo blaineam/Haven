@@ -56,14 +56,14 @@ enum HavenHTTP {
             }
             let answer = HavenHTTP.testHandler?(request, body)
             if let pace = HavenHTTP.testPace {
-                pace(request, (answer?.body.count ?? 0) + (body?.count ?? 0)) { [self] whole in finish(whole ? answer : nil) }
+                pace(request, (answer?.body.count ?? 0) + (body?.count ?? 0)) { [self] whole in finish(whole ? answer : nil, ranOut: !whole) }
             } else {
                 finish(answer)
             }
         }
-        private func finish(_ answer: (status: Int, headers: [String: String], body: Data)?) {
+        private func finish(_ answer: (status: Int, headers: [String: String], body: Data)?, ranOut: Bool = false) {
             guard let answer, let url = request.url else {
-                client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
+                client?.urlProtocol(self, didFailWithError: URLError(ranOut ? .timedOut : .cannotConnectToHost))
                 return
             }
             let resp = HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: "HTTP/1.1", headerFields: answer.headers)!

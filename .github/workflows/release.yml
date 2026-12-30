@@ -61,6 +61,7 @@ jobs:
   # See docs/RELEASING.md.
   meta:
     runs-on: ubuntu-latest
+    permissions: { contents: read, actions: write }   # reads the test runs of the tagged commit, and starts the ones it lacks
     outputs:
       version: ${{ steps.channel.outputs.core }}
       # The FULL version incl. any -rc.N — what the relay binary reports (HAVEN_RELAY_BUILD_VERSION)
@@ -108,7 +109,7 @@ jobs:
       # bump MARKETING_VERSION and re-tag. Downstream stamping uses the clean X.Y.Z (an rc stamps the version it is
       # a candidate for). See docs/RELEASING.md.
       - id: channel
-        uses: blaineam/ark/release@2928728f403962702b1f021f1ba82784c17119c5 # release-tags
+        uses: blaineam/ark/release@3544e916508da947d5d74025fa80f7341bc4aabf # release-tags
         with:
           ref: refs/tags/${{ steps.v.outputs.tag }}
           version: ${{ steps.v.outputs.project }}

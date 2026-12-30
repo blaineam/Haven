@@ -109,8 +109,18 @@ jobs:
               - 'core/**'
               - '.github/workflows/android.yml'
 
+  # The tag decides who gets a version, and it waits until every stage passed in full on its commit (.release.json).
+  stages:
+    name: Who gets this version
+    runs-on: ubuntu-latest
+    permissions: { contents: read, actions: write }   # reads the test runs of the tagged commit, and starts the ones it lacks
+    steps:
+      - uses: blaineam/ark/release@3544e916508da947d5d74025fa80f7341bc4aabf # release-tags
+        with:
+          prefix: v
+
   build:
-    needs: changes
+    needs: [changes, stages]
     # A MANUAL RUN ALWAYS BUILDS.
     #
     # This was `tag || paths-changed`, which quietly made the workflow_dispatch path useless: a
@@ -207,9 +217,10 @@ jobs:
         id: project
         run: echo "version=$(grep -m1 -E 'MARKETING_VERSION:' apple/project.yml | sed -E 's/.*"([^"]+)".*/\1/')" >> "$GITHUB_OUTPUT"
       - id: channel
-        uses: blaineam/ark/release@2928728f403962702b1f021f1ba82784c17119c5 # release-tags
+        uses: blaineam/ark/release@3544e916508da947d5d74025fa80f7341bc4aabf # release-tags
         with:
           version: ${{ steps.project.outputs.version }}
+          stages: 'false'   # the stages job waited for them
 
       # ── Resolve the Play target (version name + track + rollout) ──────────────────────────────
       # PROMOTION POLICY — THE TAG DECIDES THE CHANNEL. `vX.Y.Z-rc.N` is a release candidate and

@@ -1,7 +1,7 @@
 # Cut a release from the Actions dialog: stamp versions, tag, and fan out to every pipeline.
 #
-#   version: X.Y.Z        → v X.Y.Z: desktop GH release + Play PRODUCTION + App Store submit
-#   rc:      N (optional) → vX.Y.Z-rc.N: testers only (Play testing track, prerelease GH assets,
+#   kind: release → vX.Y.Z: desktop GH release + Play PRODUCTION + App Store submit
+#   kind: rc      → vX.Y.Z-rc.N: testers only (Play testing track, prerelease GH assets,
 #                           TestFlight; NO App Store submission)
 #
 # The tag is pushed with the default token, which deliberately does NOT auto-trigger workflows
@@ -12,11 +12,13 @@ name: cut-release
 on:
   workflow_dispatch:
     inputs:
+      kind:
+        description: "rc for testers, release for everyone"
+        type: choice
+        options: [rc, release]
+        default: rc
       version:
-        description: "X.Y.Z (stamped into project.yml / pbxproj / tauri.conf if not already)"
-        required: true
-      rc:
-        description: "RC number — leave empty for a full release"
+        description: "X.Y.Z, only to overrule the changelog (fixes: patch, something new: minor, BREAKING: major)"
         required: false
         default: ""
 
@@ -35,14 +37,21 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }
+      # The number: from the changelog, never below what the project already says, and the next free rc.
+      - id: pick
+        uses: blaineam/ark/release/cut@3544e916508da947d5d74025fa80f7341bc4aabf # release-tags
+        with:
+          kind: ${{ inputs.kind }}
+          version: ${{ inputs.version }}
+          dry-run: 'true'
       - name: Claims guard (the audit date must be current)
-        if: ${{ inputs.rc == '' }}
+        if: ${{ inputs.kind == 'release' }}
         run: node Scripts/check-claims.mjs --release
       - name: Validate + stamp + tag
         id: cut
         env:
-          V: ${{ inputs.version }}
-          RC: ${{ inputs.rc }}
+          V: ${{ steps.pick.outputs.version }}
+          RC: ${{ steps.pick.outputs.rc }}
         run: |
           set -euo pipefail
           [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::version must be X.Y.Z"; exit 1; }
@@ -113,12 +122,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.cut.outputs.tag }}
-          RC: ${{ inputs.rc }}
-          V: ${{ inputs.version }}
+          RC: ${{ steps.pick.outputs.rc }}
+          V: ${{ steps.pick.outputs.version }}
         run: |
           set -euo pipefail
           gh workflow run release.yml --ref "refs/tags/$TAG"
-          gh workflow run android.yml --ref "refs/tags/$TAG"
+          gh workflow run android.yml --ref "refs/tags/$TAG" -f play_track=auto   # the tag decides; a run by hand alone means testers
           gh workflow run apple-store.yml --ref "refs/tags/$TAG"
           # rc tags run apple-store in TestFlight-only mode (build to VALID, no App Store
           # version); full tags submit for review. The tag ref carries the version.

@@ -51,6 +51,7 @@ jobs:
   # The same version gate release.yml runs — the tag must be plain X.Y.Z and match the project.
   meta:
     runs-on: ubuntu-latest
+    permissions: { contents: read, actions: write }   # reads the test runs of the tagged commit, and starts the ones it lacks
     outputs:
       version: ${{ steps.channel.outputs.core }}
       is_rc: ${{ steps.channel.outputs.testers }}
@@ -86,10 +87,11 @@ jobs:
           { echo "tag=v${raw#v}"; echo "project=$asc"; echo "commit=$commit"; } >> "$GITHUB_OUTPUT"
       # Refuses anything but vX.Y.Z and vX.Y.Z-rc.N, and a tag that isn't for MARKETING_VERSION.
       - id: channel
-        uses: blaineam/ark/release@2928728f403962702b1f021f1ba82784c17119c5 # release-tags
+        uses: blaineam/ark/release@3544e916508da947d5d74025fa80f7341bc4aabf # release-tags
         with:
           ref: refs/tags/${{ steps.v.outputs.tag }}
           version: ${{ steps.v.outputs.project }}
+          stages: ${{ !inputs.dry_run }}
 
   submit:
     needs: meta
@@ -154,34 +156,7 @@ jobs:
       # the bump follows. Runs with GITHUB_TOKEN, so it triggers no other GitHub workflow.
       - name: Move main to the next patch version
         if: steps.gate.outputs.ready == 'true' && needs.meta.outputs.is_rc != 'true' && github.event.inputs.dry_run != 'true'
-        env:
-          V: ${{ needs.meta.outputs.version }}
-          COMMIT: ${{ needs.meta.outputs.commit }}
-        run: |
-          set -euo pipefail
-          git fetch -q origin main
-          TIP=$(git rev-parse origin/main)
-          if [ "$TIP" != "$COMMIT" ]; then
-            echo "::notice title=version bump skipped::main moved past the tagged commit (${TIP:0:10} vs ${COMMIT:0:10}) — bump it by hand if needed"
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -q -B main origin/main
-          NEXT="${V%.*}.$(( ${V##*.} + 1 ))"
-          python3 - <<PY
-          import re, os
-          v = "$NEXT"
-          p='desktop/src-tauri/tauri.conf.json'; s=open(p).read()
-          s=re.sub(r'"version": "[0-9.]+",', f'"version": "{v}",', s, count=1); open(p,'w').write(s)
-          p='apple/project.yml'; s=open(p).read()
-          s=re.sub(r'MARKETING_VERSION: "[0-9.]+"', f'MARKETING_VERSION: "{v}"', s); open(p,'w').write(s)
-          p='apple/Haven.xcodeproj/project.pbxproj'
-          if os.path.exists(p):   # xcodegen-generated, gitignored — normally absent in CI
-              s=open(p).read()
-              s=re.sub(r'MARKETING_VERSION = [0-9.]+;', f'MARKETING_VERSION = {v};', s); open(p,'w').write(s)
-          print("main ->", v)
-          PY
-          git add -A && git commit -q -m "back to development: $NEXT (the $V train closes on approval)" && git push origin HEAD:main
-          echo "::notice title=version bump::main is now $NEXT"
-          echo "- 🔁 main moved to $NEXT (the $V train closes on approval)" >> "$GITHUB_STEP_SUMMARY"
+        uses: blaineam/ark/release/next@3544e916508da947d5d74025fa80f7341bc4aabf # release-tags
+        with:
+          version: ${{ needs.meta.outputs.version }}
+          production: 'true'

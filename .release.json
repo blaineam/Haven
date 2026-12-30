@@ -1,0 +1,56 @@
+{
+  "changelog": "CHANGELOG.md",
+  "versions": [
+    { "file": "apple/project.yml", "match": "MARKETING_VERSION: \"([\\d.]+)\"" },
+    { "file": "desktop/src-tauri/tauri.conf.json", "match": "^  \"version\": \"([\\d.]+)\"" }
+  ],
+  "workflows": [
+    "release.yml",
+    {
+      "workflow": "android.yml",
+      "inputs": { "play_track": "auto" }
+    },
+    "apple-store.yml"
+  ],
+  "storeText": { "apple": ["appstore-metadata*.md"] },
+  "stages": {
+    "lint": [{ "workflow": "dependency-audit.yml", "jobs": "*", "always": true }],
+    "build": [
+      { "workflow": "desktop.yml", "jobs": "build*", "always": true },
+      { "workflow": "desktop.yml", "jobs": "flatpak", "always": true },
+      { "workflow": "core-security-tests.yml", "jobs": "Core builds*", "always": true }
+    ],
+    "unit": [
+      { "workflow": "core-security-tests.yml", "jobs": "Core tests", "always": true },
+      { "workflow": "desktop.yml", "jobs": "test-core", "always": true },
+      { "workflow": "apple-tests.yml", "jobs": "logic", "always": true }
+    ],
+    "qa": "The full run on GitHub is on the branch qa-parallel. Until that is merged, the full run on the Mac stands in.",
+    "e2e": [{ "workflow": "desktop.yml", "jobs": "web-client*", "always": true }],
+    "cross-device": "On the branch qa-fleet. Until that is merged, the Mac runs it."
+  },
+  "products": {
+    "relay-v": {
+      "workflows": ["relay-release.yml"],
+      "stages": {
+        "lint": [{ "workflow": "dependency-audit.yml", "jobs": "*", "always": true }],
+        "build": [{ "workflow": "desktop.yml", "jobs": "build*", "always": true }],
+        "unit": [{ "workflow": "core-security-tests.yml", "jobs": "Core tests", "always": true }],
+        "qa": "Covered by the browser run, which starts a relay.",
+        "e2e": [{ "workflow": "desktop.yml", "jobs": "web-client*", "always": true }],
+        "cross-device": "One program on a server."
+      }
+    },
+    "web-v": {
+      "workflows": ["web-release.yml"],
+      "stages": {
+        "lint": [{ "workflow": "dependency-audit.yml", "jobs": "*", "always": true }],
+        "build": [{ "workflow": "web-client.yml", "jobs": "build", "always": true }],
+        "unit": [{ "workflow": "core-security-tests.yml", "jobs": "Core tests", "always": true }],
+        "qa": [{ "workflow": "web-client.yml", "jobs": "wasm-check", "always": true }],
+        "e2e": [{ "workflow": "web-client.yml", "jobs": "smoke", "always": true }],
+        "cross-device": "The browser run already joins a page to a second device."
+      }
+    }
+  }
+}

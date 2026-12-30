@@ -2032,12 +2032,29 @@ struct PostMasonryTile: View {
                     }
                 }
         } else {
-            // Not downloaded yet — a compact loading tile keeps the gallery layout intact.
+            // Not here yet: its small still, which came with the post, and first in line. A post with many photos and
+            // videos lands in this grid, and it was all gray boxes with a spinner, loaded in no particular order.
+            let still = MediaVariants.stills(for: ref, in: item.media).first { MediaStore.shared.hasLocalFile($0) }
+            let known = still.flatMap { MediaStore.shared.pixelSize($0, allowSyncRead: false) }
+            let aspect = min(2.4, max(0.6, known.map { $0.width / max($0.height, 1) } ?? 1.2))
             ZStack {
-                RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemFill))
-                ProgressView()
+                if let still {
+                    FeedImage(ref: still, maxDimension: height * 3, contentMode: .fill) {
+                        RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemFill))
+                    }
+                    .frame(width: height * aspect, height: height)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .sensitiveContentGuard(ref: still, circleId: FeedStore.shared.activeCircleId, scan: !item.isMe)
+                    .sensitiveContentGuard(ref: ref, circleId: FeedStore.shared.activeCircleId, scan: false)
+                    if MediaKind(ref: ref) == .video { ProgressView().tint(.white) }
+                } else {
+                    RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemFill))
+                    ProgressView()
+                }
             }
-            .frame(width: height * 1.2, height: height)
+            .frame(width: height * aspect, height: height)
+            .onAppear { FeedStore.shared.setOnScreen(ref, true) }
+            .onDisappear { FeedStore.shared.setOnScreen(ref, false) }
         }
     }
 }

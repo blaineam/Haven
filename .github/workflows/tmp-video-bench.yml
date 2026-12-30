@@ -1,16 +1,16 @@
-name: tmp-video-bench
-on: { push: { branches: [tmp/video-bench-ci] } }
+name: tmp-video-bench15
+on: { push: { branches: [tmp/video-bench-ci15] } }
 permissions: { contents: read }
 env: { CARGO_PROFILE_RELEASE_LTO: "off", CARGO_PROFILE_RELEASE_OPT_LEVEL: "1", CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16" }
-concurrency: { group: tmp-video-bench, cancel-in-progress: true }
+concurrency: { group: tmp-video-bench15, cancel-in-progress: true }
 jobs:
   bench:
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: { persist-credentials: false, fetch-depth: 0 }
-      - run: brew install ffmpeg 2>&1 | tail -1
+      - run: "ls -d /Applications/Xcode*; X=$(ls -d /Applications/Xcode_26*.app | tail -1); sudo xcode-select -s $X; brew install ffmpeg 2>&1 | tail -1"
       - name: Build old and new encoder
         shell: bash
         run: |

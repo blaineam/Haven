@@ -656,6 +656,8 @@ struct StoryCameraView: View {
     @State private var pressing = false
     @State private var startedVideo = false   // this press became a video hold (auto-splits into 15s segments)
     @State private var showLibrary = false
+    /// What was picked from the library, while it is being prepared.
+    @State private var picked: [String] = []
     @State private var showReview = false
     @State private var draft: StoryDraft?
     @State private var dualMode = false
@@ -784,20 +786,24 @@ struct StoryCameraView: View {
             AudioCoordinator.shared.appBecameActive()   // hand the audio stage back to the feed
         }
         .sheet(isPresented: $showLibrary) {
-            MediaPicker { refs in
-                // NOT refs.first. A picked VIDEO expands to its companion group, and
-                // composeVideoMedia puts the POSTER at the front:
-                //     [poster, posterMarker, playable, original?, originalMarker?]
-                // so taking the first ref handed the composer a still of frame 0 — which is exactly
-                // what the story then shared: a photo of the video's first frame, no clip attached.
-                // displayRefs drops posters/thumbs/originals/markers and leaves the playable ref.
-                //
-                // Deliberately one ref, not the whole group: StoryDraft's `refs` are separate CLIPS
-                // (each posted as its own story), so passing the companions would publish the poster
-                // as a second, silent photo story next to the real one.
-                guard let playable = MediaVariants.displayRefs(refs).first ?? refs.first else { return }
-                draft = StoryDraft(mediaRef: playable)
-            }
+            // One: a story made here starts from one photo or clip.
+            MediaPicker(media: $picked, limit: 1)
+        }
+        .onChange(of: picked) { _, refs in
+            guard !refs.isEmpty, PendingAttachment.count(refs) == 0 else { return }   // still being prepared
+            picked = []
+            // NOT refs.first. A picked VIDEO expands to its companion group, and
+            // composeVideoMedia puts the POSTER at the front:
+            //     [poster, posterMarker, playable, original?, originalMarker?]
+            // so taking the first ref handed the composer a still of frame 0 — which is exactly
+            // what the story then shared: a photo of the video's first frame, no clip attached.
+            // displayRefs drops posters/thumbs/originals/markers and leaves the playable ref.
+            //
+            // Deliberately one ref, not the whole group: StoryDraft's `refs` are separate CLIPS
+            // (each posted as its own story), so passing the companions would publish the poster
+            // as a second, silent photo story next to the real one.
+            guard let playable = MediaVariants.displayRefs(refs).first ?? refs.first else { return }
+            draft = StoryDraft(mediaRef: playable)
         }
         // Fully STOP capture while the review/editor is up, and restart it on "capture more". A running
         // AVCaptureSession holds the shared audio session in PlayAndRecord (non-mixing) and keeps

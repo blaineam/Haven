@@ -63,13 +63,22 @@ final class MediaLimitSweepTests: XCTestCase {
         let engine = try XCTUnwrap(store.engineForUploads)
         let waiting = stem(), other = stem()
         let waitingURL = try plant(waiting, daysOld: 30), otherURL = try plant(other, daysOld: 30)
+        // Both in a post: a file nothing shows is kept anyway while this device's history looks incomplete.
+        store.setActiveCircle("default")
+        let ann = Peer(byte: 0x3E, name: "Ann")
+        await ann.befriend(store)
+        let body = "two photos \(UUID().uuidString.prefix(6))"
+        await ann.post(body, into: store, media: [waiting, other])
+        await Harness.until(store, "the post that shows them is in the feed") { store.items.contains { $0.body == body } }
         MediaBackupQueue.shared.enqueue(waiting, circleId: "default", engine: engine, priority: true, media: [waiting])
         XCTAssertTrue(MediaBackupQueue.shared.onlyHereStems.contains(waiting))
         SettingsStore.shared.localMediaMaxDays = 7
         store.enforceLocalLimits(force: true)
         await Harness.until(store, timeout: 60, "the sweep ran") { !self.exists(otherURL) }
         XCTAssertTrue(exists(waitingURL))
+        XCTAssertFalse(EvictedMediaStore.shared.contains(waiting))
         MediaBackupQueue.shared.giveUpAuthored(before: .max) { ref, _ in ref == waiting }
+        EvictedMediaStore.shared.clear(other)
     }
 
     func testTheSizeLimitEvictsOldestFirstUntilItFits() throws {

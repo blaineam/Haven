@@ -1,0 +1,156 @@
+{
+ "app": "Haven",
+ "version": "2.4.4",
+ "problems": [
+  "iphone-duo: no captures"
+ ],
+ "pictures": [
+  {
+   "slot": "APP_IPHONE_67",
+   "locale": "en-US",
+   "picture": "1",
+   "state": "same",
+   "differs": 0.0
+  },
+  {
+   "slot": "APP_IPHONE_67",
+   "locale": "en-US",
+   "picture": "2",
+   "state": "same",
+   "differs": 0.0
+  },
+  {
+   "slot": "APP_IPHONE_67",
+   "locale": "en-US",
+   "picture": "3",
+   "state": "same",
+   "differs": 0.0
+  },
+  {
+   "slot": "APP_IPHONE_67",
+   "locale": "en-US",
+   "picture": "4",
+   "state": "same",
+   "differs": 0.0
+  },
+  {
+   "slot": "APP_IPHONE_67",
+   "locale": "en-US",
+   "picture": "5",
+   "state": "same",
+   "differs": 0.0
+  },
+  {
+   "slot": "APP_IPHONE_67",
+   "locale": "en-US",
+   "picture": "6",
+   "state": "same",
+   "differs": 0.0
+  },
+  {
+   "slot": "APP_IPHONE_67",
+   "locale": "en-US",
+   "picture": "7",
+   "state": "same",
+   "differs": 0.0
+  },
+  {
+   "slot": "APP_IPAD_PRO_3GEN_129",
+   "locale": "en-US",
+   "picture": "1",
+   "state": "same",
+   "differs": 0.0
+  },
+  {
+   "slot": "APP_IPAD_PRO_3GEN_129",
+   "locale": "en-US",
+   "picture": "2",
+   "state": "same",
+   "differs": 0.0
+  },
+  {
+   "slot": "APP_IPAD_PRO_3GEN_129",
+   "locale": "en-US",
+   "picture": "3",
+   "state": "same",
+   "differs": 0.0
+  },
+  {
+   "slot": "APP_IPAD_PRO_3GEN_129",
+   "locale": "en-US",
+   "picture": "4",
+   "state": "same",
+   "differs": 0.0
+  },
+  {
+   "slot": "APP_IPAD_PRO_3GEN_129",
+   "locale": "en-US",
+   "picture": "5",
+   "state": "same",
+   "differs": 0.0
+  },
+  {
+   "slot": "APP_IPAD_PRO_3GEN_129",
+   "locale": "en-US",
+   "picture": "6",
+   "state": "same",
+   "differs": 0.0
+  },
+  {
+   "slot": "APP_IPAD_PRO_3GEN_129",
+   "locale": "en-US",
+   "picture": "7",
+   "state": "same",
+   "differs": 0.0
+  },
+  {
+   "slot": "APP_DESKTOP",
+   "locale": "en-US",
+   "picture": "1",
+   "state": "new",
+   "differs": null
+  },
+  {
+   "slot": "APP_DESKTOP",
+   "locale": "en-US",
+   "picture": "2",
+   "state": "new",
+   "differs": null
+  },
+  {
+   "slot": "APP_DESKTOP",
+   "locale": "en-US",
+   "picture": "3",
+   "state": "new",
+   "differs": null
+  },
+  {
+   "slot": "APP_DESKTOP",
+   "locale": "en-US",
+   "picture": "4",
+   "state": "new",
+   "differs": null
+  },
+  {
+   "slot": "APP_DESKTOP",
+   "locale": "en-US",
+   "picture": "5",
+   "state": "new",
+   "differs": null
+  },
+  {
+   "slot": "APP_DESKTOP",
+   "locale": "en-US",
+   "picture": "6",
+   "state": "new",
+   "differs": null
+  },
+  {
+   "slot": "APP_DESKTOP",
+   "locale": "en-US",
+   "picture": "7",
+   "state": "new",
+   "differs": null
+  }
+ ]
+}

@@ -173,6 +173,10 @@ pub fn is_acceptable_entry(entry: &str) -> bool {
     if is_safe(entry) {
         return true;
     }
+    // What a post says about a video's pieces: only the exact form, it may be longer than other entries.
+    if crate::mediastream::Pieces::parse(entry).is_some() {
+        return true;
+    }
     if !is_synthetic(entry) || entry.len() > 1024 || entry.chars().any(char::is_control) {
         return false;
     }

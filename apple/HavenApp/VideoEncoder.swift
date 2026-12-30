@@ -26,32 +26,88 @@ enum VideoEncoder {
     /// video this cannot handle is still shareable rather than lost.
     ///
     /// THE LOOK IS STEADY, THE SIZE HAS A LIMIT. A clip is encoded at `VideoEncoderTargets.quality`, so a calm one comes
-    /// out small and a busy one gets the bits it needs. What a clip may weigh is a promise (`ceiling`): the result is
-    /// MEASURED, and one that is over it is encoded again from the original at a rate that fits. A longer clip is first
-    /// tried on a few two-second stretches, so all of it is normally encoded once. What comes back is under the ceiling,
-    /// or is the smallest of the attempts.
+    /// out small and a busy one gets the bits it needs. What a clip may weigh is a promise (`mostBytes`): the result is
+    /// MEASURED, and one that is over its ceiling is encoded again from the original at a rate that fits, then with a
+    /// smaller picture as well (`VideoLadder`). A longer clip is first tried on a few two-second stretches, so all of it is
+    /// normally encoded once. What comes back keeps the promise; anything else is nil.
     ///
     /// `look`: what everyone sends, or the finer one of Haven Plus. `progress`: 0…1 through the encode under way, and which one it is.
+    /// `stopped`: Haven left the screen meanwhile, so there is no point in trying another way.
     static func encode(_ src: URL, to dst: URL, look: VideoEncoderTargets.Look = .standard, maxDimension: CGFloat = 1920, stop: StopFlag? = nil,
-                       progress: @escaping @Sendable (Double, Int) -> Void = { _, _ in }) async -> Encoded? {
-        let seconds = (try? await AVURLAsset(url: src).load(.duration).seconds) ?? 0
-        let ceiling = VideoEncoderTargets.ceiling(seconds: seconds, sourceBytes: size(src), look: look)
-        var aim = await tryOut(src, near: dst, look: look, seconds: seconds, ceiling: ceiling, maxDimension: Double(maxDimension), stop: stop)
-            ?? .first(look, maxDimension: Double(maxDimension))
-        guard var done = await encodeOnce(src, to: dst, aim: aim, look: look, seconds: seconds, stop: stop, progress: { progress($0, 1) }) else { return nil }
-        for pass in 2...VideoEncoderTargets.maxPasses {
-            let got = overall(dst, seconds: seconds)
-            guard got > ceiling else { break }
-            aim = aim.lowered(got: got, ceiling: ceiling, look: look)
-            let retry = dst.deletingLastPathComponent().appendingPathComponent("retry-\(UUID().uuidString).mp4")
-            defer { try? FileManager.default.removeItem(at: retry) }
-            guard let again = await encodeOnce(src, to: retry, aim: aim, look: look, seconds: seconds, stop: stop, progress: { progress($0, pass) }),
-                  overall(retry, seconds: seconds) < got else { break }
-            try? FileManager.default.removeItem(at: dst)
-            guard (try? FileManager.default.moveItem(at: retry, to: dst)) != nil else { return nil }
-            done = again
+                       progress: @escaping @Sendable (Double, Int) -> Void = { _, _ in },
+                       stopped: @escaping @Sendable () async -> Bool = { false }) async -> Encoded? {
+        typealias Targets = VideoEncoderTargets
+        try? FileManager.default.removeItem(at: dst)
+        let seconds = await length(src), bytes = size(src)
+        let ceiling = Targets.ceiling(seconds: seconds, sourceBytes: bytes, look: look)
+        var first = Targets.Aim.first(look, maxDimension: Double(maxDimension)), direct = false
+        if !QualitySetting.works {
+            first = .steady(look, ceiling: ceiling, maxDimension: Double(maxDimension))
+        } else if let tried = await tryOut(src, near: dst, look: look, seconds: seconds, ceiling: ceiling, maxDimension: Double(maxDimension), stop: stop) {
+            first = tried
+        } else {
+            direct = true       // the usual way just failed on two seconds of it
         }
-        return done
+        var way: [String] = []
+        let made = await VideoLadder.run(first: first, look: look, sourceBytes: bytes, direct: direct,
+                                         stopped: { if stop?.isSet == true { return true }; return await stopped() },
+                                         drop: { (m: (Encoded, URL)) in try? FileManager.default.removeItem(at: m.1) }) { aim, direct, pass in
+            let file = dst.deletingLastPathComponent().appendingPathComponent("go-\(UUID().uuidString).mp4")
+            let done = await encodeOnce(src, to: file, aim: aim, look: look, seconds: seconds, route: direct ? .direct : .composed,
+                                        stop: stop, progress: { progress($0, pass) })
+            let got = size(file)
+            way.append(aim.said + (direct ? " direct" : "") + (done == nil ? " failed" : " \(got / 1000) KB"))
+            guard let done else { try? FileManager.default.removeItem(at: file); return nil }
+            if aim.bitrate == nil { QualitySetting.doubt(overall(file, seconds: seconds), look: look, seconds: seconds) }
+            var lasts = seconds
+            if lasts <= 0 { lasts = await length(file) }
+            return VideoLadder.Go(made: (done, file), bytes: got, seconds: lasts)
+        }
+        let before = await about(src)
+        var after = "NOTHING"
+        if let made { after = await about(made.made.1) }
+        note("video made: \(before) → \(after), \(look), limit \(Targets.mostBytes(seconds: seconds, look: look) / 1000) KB: \(way.joined(separator: ", "))")
+        guard let made else { return nil }
+        do { try FileManager.default.moveItem(at: made.made.1, to: dst) } catch { try? FileManager.default.removeItem(at: made.made.1); return nil }
+        return made.made.0
+    }
+
+    #if DEBUG
+    /// Tests: an encoder that gives nothing for the settings this says false to.
+    nonisolated(unsafe) static var testEncoder: ((VideoEncoderTargets.Aim, EncodingRoute) -> Bool)?
+    #endif
+    /// Where a line per video goes: sizes, lengths and settings, no names. The app sends it to its log.
+    nonisolated(unsafe) static var note: @Sendable (String) -> Void = { _ in }
+    /// "50000 KB 10.0 s 3840x2160@120 hvc1"
+    static func about(_ url: URL) async -> String {
+        let asset = AVURLAsset(url: url), seconds = await length(url)
+        guard let t = try? await asset.loadTracks(withMediaType: .video).first, let n = try? await t.load(.naturalSize) else { return "\(size(url) / 1000) KB, no picture" }
+        let fps = (try? await t.load(.nominalFrameRate)) ?? 0
+        let code = ((try? await t.load(.formatDescriptions))?.first).map { CMFormatDescriptionGetMediaSubType($0) } ?? 0
+        let kind = String(decoding: [24, 16, 8, 0].map { UInt8(truncatingIfNeeded: code >> UInt32($0)) }, as: UTF8.self)
+        return "\(size(url) / 1000) KB \(String(format: "%.1f", seconds)) s \(Int(n.width))x\(Int(n.height))@\(Int(fps.rounded())) \(kind)"
+    }
+    /// 0 when nobody knows.
+    static func length(_ url: URL) async -> Double {
+        let asset = AVURLAsset(url: url)
+        if let s = try? await asset.load(.duration).seconds, s.isFinite, s > 0 { return s }
+        if let t = try? await asset.loadTracks(withMediaType: .video).first, let r = try? await t.load(.timeRange), r.end.seconds.isFinite, r.end.seconds > 0 { return r.end.seconds }
+        return 0
+    }
+
+    /// Does this device's encoder act on the quality setting? It was measured on Macs. One result that no scene explains and
+    /// this version of Haven goes by rates here from then on.
+    enum QualitySetting {
+        private static let key = "haven.video.qualityIgnoredIn"
+        private static var version: String { (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "?" }
+        static var works: Bool { UserDefaults.standard.string(forKey: key) != version }
+        static func doubt(_ rate: Int, look: VideoEncoderTargets.Look, seconds: Double) {
+            // A second or less is mostly its first frame, which is large.
+            guard works, seconds >= 2, VideoEncoderTargets.implausible(rate, look: look) else { return }
+            UserDefaults.standard.set(version, forKey: key)
+            note("video made: this encoder ignores the quality setting, rates from now on")
+        }
+        static func forget() { UserDefaults.standard.removeObject(forKey: key) }
     }
 
     static func size(_ url: URL) -> Int {
@@ -78,6 +134,7 @@ enum VideoEncoder {
         }
         // A tenth more, for the stretches that were not looked at.
         let needs = Int(bits / (Double(starts.count) * VideoEncoderTargets.sampleLength) * 1.1)
+        QualitySetting.doubt(needs, look: look, seconds: VideoEncoderTargets.sampleLength)
         return .within(ceiling, needs: needs, maxDimension: maxDimension, frameRate: first.frameRate, look: look)
     }
 
@@ -88,6 +145,9 @@ enum VideoEncoder {
                            progress: @escaping @Sendable (Double) -> Void = { _ in }) async -> Encoded? {
         guard stop?.isSet != true else { return nil }
         try? FileManager.default.removeItem(at: dst)
+        #if DEBUG
+        if let testEncoder, !testEncoder(aim, route) { return nil }
+        #endif
         let asset = AVURLAsset(url: src)
         guard let vTrack = try? await asset.loadTracks(withMediaType: .video).first,
               let natural = try? await vTrack.load(.naturalSize),
@@ -210,7 +270,11 @@ enum VideoEncoder {
         if stretch == nil, let s = await sound(of: asset, from: reader, to: writer) { aOut = s.out; aIn = s.into }
 
         writer.shouldOptimizeForNetworkUse = true   // moov atom first → playback starts while streaming
-        guard reader.startReading(), writer.startWriting() else { return nil }
+        func why() -> String {
+            func code(_ e: Error?) -> String { (e as NSError?).map { e in "\(e.code)" + ((e.userInfo[NSUnderlyingErrorKey] as? NSError).map { "/\($0.code)" } ?? "") } ?? "-" }
+            return "\(aim.said)\(turner == nil ? "" : " direct")\(stretch == nil ? "" : " sample"): reader \(reader.status.rawValue) \(code(reader.error)), writer \(writer.status.rawValue) \(code(writer.error))"
+        }
+        guard reader.startReading(), writer.startWriting() else { note("video encode did not start, \(why())"); return nil }
         writer.startSession(atSourceTime: from)
 
         // BOTH tracks are pumped CONCURRENTLY, and that is not a nicety.
@@ -258,11 +322,13 @@ enum VideoEncoder {
             await video
         }
 
-        guard await !gaveUp(watch, writer) else { return nil }
+        guard await !gaveUp(watch, writer) else { note("video encode stood still, \(why()), \(clock.frames) frames"); return nil }
         guard reader.status == .completed || (reader.status == .reading && writer.status == .writing) else {
+            note("video encode stopped, \(why()), \(clock.frames) frames")
             writer.cancelWriting(); return nil
         }
         await finish(writer, watch)
+        if writer.status != .completed { note("video encode did not finish, \(why()), \(clock.frames) frames") }
         // Handed back with ITS video. It was kept in one place for all encodes, so two at a time could swap stills.
         return writer.status == .completed ? Encoded(poster: posterSink.image) : nil
     }

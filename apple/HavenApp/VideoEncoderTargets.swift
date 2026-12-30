@@ -39,6 +39,15 @@ enum VideoEncoderTargets {
         return min(most, max(600_000, Int(Double(sourceBytes) * 8 / seconds * 1.25)))
     }
 
+    /// The PROMISE: no video Haven makes is ever larger than this, whatever encoded it. `ceiling` is what an encode aims to
+    /// stay under; this is that with a little to spare (and a few hundred KB, which matter only for clips of a second or
+    /// two). Larger is a failure, never a result: an encode that failed used to be
+    /// followed by a system export nobody measured (Dec 30, 2026).
+    static func mostBytes(seconds: Double, look: Look = .standard) -> Int {
+        guard seconds.isFinite, seconds > 0 else { return 8_000_000 }      // of unknown length: a few megabytes at most
+        return Int(Double(ceiling(seconds: seconds, look: look)) * seconds / 8 * 1.08) + 300_000
+    }
+
     // MARK: - How good it should look
 
     /// VideoToolbox's constant quality, 0…1. The encoder spends what the scene takes, so a calm clip is small and a busy
@@ -109,11 +118,80 @@ enum VideoEncoderTargets {
             guard let bitrate, got > 0 else { return .within(ceiling, needs: max(got, ceiling), maxDimension: maxDimension, frameRate: frameRate, look: look) }
             // Asking an encoder for less is not always answered with less: give it a smaller picture as well.
             return Aim(bitrate: max(300_000, Int(Double(bitrate) * Double(ceiling) / Double(got) * 0.95)),
-                       maxDimension: maxDimension > 1600 ? 1600 : min(maxDimension, 1280), frameRate: frameRate)
+                       maxDimension: smallerPicture, frameRate: frameRate)
         }
+        private var smallerPicture: Double { [1600, 1280, 960, 640].first { $0 < maxDimension } ?? maxDimension }
+
+        /// A rate from the start, for a device whose encoder took the quality setting and did not keep to it: near what
+        /// ordinary scenes take at our quality.
+        static func steady(_ look: Look, ceiling: Int, maxDimension: Double) -> Aim {
+            Aim(bitrate: min(videoRoom(ceiling), look == .high ? 5_500_000 : 3_200_000), maxDimension: maxDimension,
+                frameRate: VideoEncoderTargets.maxFrameRate(look))
+        }
+
+        /// It could not be encoded at all this way: at a rate, which every encoder can do, then a smaller picture as well.
+        func easier(_ look: Look, ceiling: Int) -> Aim {
+            guard bitrate != nil else {
+                var a = Aim.steady(look, ceiling: ceiling, maxDimension: maxDimension)
+                a.frameRate = frameRate
+                return a
+            }
+            var a = self
+            a.maxDimension = min(maxDimension, 1280)
+            return a
+        }
+
+        /// For the log: "quality 1920@30", "4.8 Mbps 1600@30".
+        var said: String { (bitrate.map { String(format: "%.1f Mbps", Double($0) / 1e6) } ?? "quality") + " \(Int(maxDimension))@\(frameRate)" }
     }
+
+    /// At our quality no scene takes this much. An encoder that does isn't acting on the setting.
+    static func implausible(_ rate: Int, look: Look) -> Bool { rate > (look == .high ? 60_000_000 : 40_000_000) }
     /// What the picture may use of `ceiling`: room for the sound, the container and an encoder that runs a little over.
     static func videoRoom(_ ceiling: Int) -> Int { max(300_000, Int(Double(ceiling - audioBitrate) / 1.04)) }
-    /// Encodes one clip may take: at our quality, at a rate, and once more for an encoder that didn't keep to it.
-    static let maxPasses = 3
+    /// Encodes one clip may take: at our quality, at a rate, and then smaller pictures for an encoder that doesn't keep to it.
+    static let maxPasses = 6
+    /// From here on a file that keeps the promise is good enough, though it missed what it aimed for.
+    static let settleFrom = 3
+}
+
+/// Encoding one clip until it fits. Free of AVFoundation, so that every way it can go wrong is tested.
+enum VideoLadder {
+    /// What one encode gave. `seconds`: of the source, or of the result where the source doesn't say.
+    struct Go<T> { var made: T; var bytes: Int; var seconds: Double }
+    /// Encodes in a row that may give nothing. The next one goes another way each time.
+    static let maxFailures = 3
+
+    /// The smallest file made, which keeps the promise (`VideoEncoderTargets.mostBytes`), or nil. NEVER a larger one.
+    ///
+    /// `direct`: begin without the graphics chip. `encode`: one go, `drop`: a result that isn't used, `stopped`: Haven
+    /// left the screen, so failing says nothing.
+    static func run<T>(first: VideoEncoderTargets.Aim, look: VideoEncoderTargets.Look, sourceBytes: Int, direct startDirect: Bool = false,
+                       stopped: () async -> Bool = { false }, drop: (T) -> Void,
+                       encode: (_ aim: VideoEncoderTargets.Aim, _ direct: Bool, _ pass: Int) async -> Go<T>?) async -> Go<T>? {
+        typealias Targets = VideoEncoderTargets
+        var aim = first, direct = startDirect, failures = 0, seconds = 0.0
+        var best: Go<T>?
+        for pass in 1...Targets.maxPasses {
+            guard let got = await encode(aim, direct, pass), got.bytes > 0 else {
+                failures += 1
+                if failures >= maxFailures { break }
+                if await stopped() { break }
+                aim = aim.easier(look, ceiling: Targets.ceiling(seconds: seconds, sourceBytes: sourceBytes, look: look))
+                direct.toggle()
+                continue
+            }
+            if got.seconds.isFinite, got.seconds > 0 { seconds = got.seconds }
+            if let old = best, old.bytes <= got.bytes { drop(got.made) } else { if let old = best { drop(old.made) }; best = got }
+            let most = Targets.mostBytes(seconds: seconds, look: look), ceiling = Targets.ceiling(seconds: seconds, sourceBytes: sourceBytes, look: look)
+            // Of unknown length: only a small file is surely right, and "far over" is all that can be said of another.
+            let rate = seconds > 0 ? Int(Double(got.bytes) * 8 / seconds) : (got.bytes <= most ? 0 : ceiling * 4)
+            if rate <= ceiling { break }
+            if pass >= Targets.settleFrom, let best, best.bytes <= most { break }
+            aim = aim.lowered(got: rate, ceiling: ceiling, look: look)
+        }
+        guard let best else { return nil }
+        guard best.bytes <= Targets.mostBytes(seconds: seconds, look: look) else { drop(best.made); return nil }
+        return best
+    }
 }

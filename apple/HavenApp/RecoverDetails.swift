@@ -536,7 +536,7 @@ final class RecoverDetails: ObservableObject {
         }
         let left = AppPresence.shared.timesLeft
         let before = await RecoverFrames.measure(original, video: true)
-        let made = await MediaStore.shared.prepareVideo(url: original, forceOptimize: true, alsoOriginal: false, quiet: true)
+        let made = await MediaStore.shared.prepareVideo(url: original, forceOptimize: true, alsoOriginal: false, quiet: true, orNothing: true)
         let trouble: RecoverFlow.Encoded = AppPresence.shared.timesLeft != left ? .interrupted : .failed
         guard !made.isEmpty, let after = await RecoverFrames.measure(postedURL(made.videoRef), video: true) else { return trouble }
         let result = RecoverLedger.Made(ref: made.videoRef, poster: made.posterRef, bytes: after.bytes, from: from)
@@ -546,7 +546,7 @@ final class RecoverDetails: ObservableObject {
             && !VideoShrink.fineAsItIs(bytes: after.bytes, seconds: after.facts.seconds))
         let whole = VideoShrink.isWhole(oldSeconds: mine?.facts.seconds ?? 0, newSeconds: after.facts.seconds,
                                         oldHasSound: mine?.sound ?? false, newHasSound: after.sound)
-        guard !passedOn, whole else {
+        guard !passedOn, whole, after.bytes <= VideoEncoderTargets.mostBytes(seconds: after.facts.seconds) else {
             flow().discard(result)
             return trouble
         }

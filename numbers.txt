@@ -1,0 +1,13 @@
+== meadow
+  original: 1080x720, 60 fps, 4.0 s, 98.1 MB, 196186 kbps
+done true
+done 2.7s
+done 3.6s
+M meadow-old.mp4                     1080x720   2114 kbps  vmaf   8.2 low   3.1  dark: block  0.13 worst  0.27 colour 4.79 detail 0.62 psnr 18.2
+M meadow-free.mp4                    1080x720   4939 kbps  vmaf  72.4 low  55.9  dark: block -0.02 worst  0.02 colour 2.21 detail 0.85 psnr 31.8
+60 M meadow-high.mp4                    1080x720   6668 kbps  vmaf  62.0 low  53.0  dark: block -0.03 worst  0.02 colour 2.32 detail 0.81 psnr 30.7
+60 M meadow-free.mp4                    1080x720   4939 kbps  vmaf  11.4 low   9.1  dark: block  0.00 worst  0.03 colour 4.98 detail 0.89 psnr 18.0
+IOServiceMatchingfailed for: AppleM2ScalerParavirtDriver
+  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(tv, bt709, progressive), 1080x720, 2106 kb/s, 60 fps, 60 tbr, 600 tbn (default)
+  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(tv, bt709, progressive), 1080x720, 4934 kb/s, 30 fps, 30 tbr, 600 tbn (default)
+  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(tv, bt709, progressive), 1080x720, 6660 kb/s, 60 fps, 60 tbr, 600 tbn (default)

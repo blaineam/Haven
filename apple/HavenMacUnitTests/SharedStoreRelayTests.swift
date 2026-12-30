@@ -236,6 +236,49 @@ final class SharedStoreRelayTests: XCTestCase {
         XCTAssertFalse(BackgroundUploader.shared.progress.retryingCircles.contains("default"))
     }
 
+    /// Haven opens and the relay does not answer in the first seconds. That used to be the only try there was for
+    /// minutes, and it counted against every file: quitting and opening again just repeated it. Nobody has to do
+    /// anything now.
+    func testARelayThatAnswersLateAfterOpeningGetsEverythingWithNobodyTouchingAnything() async throws {
+        let (media, _, _) = severalVideos()
+        defer { for r in media { MediaStore.shared.delete(r) } }
+        RelayMailboxStore.shared.eraseNow(relayB); RelayMailboxStore.shared.dropErased(relayB)
+        wire.unreachable = true
+        let id = try await post(media)
+        await until("the first tries failed") { BackgroundUploader.shared.progress.retryingCircles.contains("default") }
+        try? await Task.sleep(nanoseconds: 9_000_000_000)   // two or three more fail as well
+        for r in media { XCTAssertFalse(MediaBackupBackoff.isStalled(r)) }
+        wire.unreachable = false
+        await until("all of it is there within one more wait", timeout: 40) { self.holds(media) }
+        await until("friends are told") { !HeldPostStore.shared.isHeld(id) }
+    }
+
+    /// Two files failed earlier, over and over, and wait an hour. As soon as another one lands they go too: before,
+    /// they stayed behind until the app was quit and opened again.
+    func testFilesThatFailedEarlierGoAsSoonAsAnotherLands() async throws {
+        let (media, videos, _) = severalVideos()
+        defer { for r in media { MediaStore.shared.delete(r) } }
+        wire.unreachable2 = true
+        for r in videos.prefix(2) { for _ in 0..<8 { MediaBackupBackoff.recordStalled(r) } }
+        let hour = try XCTUnwrap(MediaBackupBackoff.earliestDue(Array(videos.prefix(2))))
+        XCTAssertGreaterThan(hour, UInt64(Date().timeIntervalSince1970 * 1000) + 30 * 60_000, "the wait that held them")
+        let id = try await post(media)
+        await until("all of it is there, with nobody touching anything", timeout: 40) { self.holds(media) }
+        await until("friends are told") { !HeldPostStore.shared.isHeld(id) }
+        XCTAssertTrue(MediaBackupQueue.shared.freshPending(media, circleId: "default").isEmpty)
+    }
+
+    /// What was just posted never sits out a long wait, however often it failed.
+    func testAFreshFileNeverWaitsLongerThanAMinute() {
+        let ref = "img_" + String(repeating: "f", count: 64)
+        defer { MediaBackupBackoff.recordLanded(ref) }
+        for _ in 0..<12 {
+            MediaBackupBackoff.recordStalled(ref, fresh: true)
+            let due = MediaBackupBackoff.earliestDue([ref]) ?? 0
+            XCTAssertLessThanOrEqual(due, UInt64(Date().timeIntervalSince1970 * 1000) + 60_000)
+        }
+    }
+
     /// One failed try is one strike. It was two, so the short waits were skipped: 20 s, 4 min, 16 min, an hour.
     func testAFailedTryCountsOnce() async throws {
         let (ref, data) = jpeg("once")

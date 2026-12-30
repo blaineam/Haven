@@ -338,12 +338,13 @@ final class MediaBackupQueue {
                 priorityPending.removeAll { $0.ref == job.ref && $0.cid == job.cid }
                 inFlightHi = [job]
                 reindexPending()
-                let result = await SharedStore.backupFresh(ref: job.ref, circleId: job.cid, engine: engine)
+                let result = await tryFresh(job, engine: engine)
                 inFlightHi = []
                 let takenBack = givenUp.remove("\(job.ref)|\(job.cid)") != nil
                 switch result {
                 case .landed(let more):
                     outages[job.cid] = nil
+                    MediaBackupBackoff.anotherLanded(priorityPending.filter { $0.cid == job.cid }.map(\.ref))
                     if more, !takenBack, !pending.contains(where: { $0.ref == job.ref && $0.cid == job.cid }) {
                         pending.append(Job(ref: job.ref, cid: job.cid, at: nil, mine: job.mine))
                     }
@@ -379,6 +380,15 @@ final class MediaBackupQueue {
             freshDraining = false
             armFreshAlarm(engine: engine)
             drainBackfill(engine: engine)   // it stood back for this one
+        }
+    }
+
+    /// One try at a file, let go of when nothing about it has moved for a long time. A request that never comes back
+    /// must not hold this slot: every file behind it would wait until the app is quit.
+    private func tryFresh(_ job: Job, engine: Engine) async -> FreshCopy {
+        let work = Task { @MainActor in await SharedStore.backupFresh(ref: job.ref, circleId: job.cid, engine: engine) }
+        return await UploadPatience.unlessSilent(for: UploadPatience.silenceMs, work: work, silent: .unreachable) {
+            MediaUploadProgress.shared.state(job.ref)?.done ?? 0
         }
     }
 
@@ -888,6 +898,11 @@ enum MediaBackupBackoff {
         return refs.count
     }
 
+    /// Another file has just landed, so uploading works: files that failed earlier without a reason of their own go
+    /// now. Dec 29: the last files of a post sat out an hour's wait while larger ones went past them in seconds, and
+    /// only quitting the app, which forgets the waits, got them moving.
+    static func anotherLanded(_ refs: [String]) { forgive(refs.filter { troubles[$0] == nil }) }
+
     /// The network changed or the app was opened: failures from before say nothing about now.
     static func forgive(_ refs: [String]) {
         // A file that is gone stays gone whatever the network does: its count goes on, only its wait ends.
@@ -903,7 +918,8 @@ enum MediaBackupBackoff {
     private static let quickGapsMs: [UInt64] = [5_000, 20_000]
 
     /// The blob reached NO destination this pass — grow the retry gap.
-    static func recordStalled(_ ref: String) {
+    /// `fresh`: something just posted. Its author is looking at it, so it never waits long.
+    static func recordStalled(_ ref: String, fresh: Bool = false) {
         if refusedPendingEnrollment.remove(ref) != nil {
             nextTry[ref] = nowMs() + PendingEnrollment.retryGapMs   // flat, no strike
             awaitingEnrollment.insert(ref)
@@ -919,7 +935,7 @@ enum MediaBackupBackoff {
             let shift = min(n - 1 - quickGapsMs.count, 5)    // then 2,4,8,16,32,64 min → capped
             gap = min(baseMs << UInt64(shift), capMs)
         }
-        nextTry[ref] = nowMs() + gap
+        nextTry[ref] = nowMs() + (fresh ? min(gap, UploadPatience.freshWaitMs) : gap)
         if nextTry.count > 20_000 {                          // bound memory on huge feeds
             nextTry.removeAll(); fails.removeAll(); troubles.removeAll()
         }
@@ -1227,7 +1243,7 @@ enum SharedStore {
         }
         guard HeavyWorkPolicy.mayMoveOverLink(ultraConstrained: LowDataMonitor.shared.effective == .ultra,
                                               satelliteSafe: MediaStore.shared.maySendOnUltraConstrained(ref)) else {
-            MediaBackupBackoff.recordStalled(ref)
+            MediaBackupBackoff.recordStalled(ref, fresh: true)
             return .failed
         }
         MediaBackupBackoff.beginTry(ref)
@@ -1271,7 +1287,7 @@ enum SharedStore {
             return .landed(more: more)
         }
         if !got.answered, !counts.isEmpty { return .unreachable }
-        MediaBackupBackoff.recordStalled(ref)
+        MediaBackupBackoff.recordStalled(ref, fresh: true)
         return .failed
     }
 

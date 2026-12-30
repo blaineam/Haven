@@ -894,6 +894,8 @@ object LocalMedia {
         }
         // Too big for the managed heap — decrypt to a scratch file off-heap instead of guessing.
         val probe = plainCacheFile(ref, "probe") ?: return null
+        // Without room for the copy it would fail for every circle, and a full phone would read as a broken video.
+        if ((probe.parentFile?.usableSpace ?: 0L) < f.length() + 32L * 1024 * 1024) return null
         try {
             for (c in circles) {
                 val ok = runCatching {

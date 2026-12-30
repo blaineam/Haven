@@ -28,6 +28,9 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - **Friends' posts show and load sooner** (iPhone, iPad, Mac). A video on its way shows its still instead of a gray box. What is on screen loads first,
   then the newest posts, and it also loads during a call or in Low Power Mode, when it used to wait without saying so. A full-size original loads
   only when someone picks "Show original", and a large video its author has made smaller since is no longer downloaded to the end.
+- **Opening Haven shows friends' posts at once, also after days away and when a relay is off** (iPhone, iPad, Mac). Posts appear as each relay
+  answers; before, one relay that was away kept everything off the screen until its requests had timed out. A long absence is caught up in one
+  go; before, 200 files came at a time with 45 seconds in between.
 - **Photos and videos made smaller after posting no longer get stuck** (iPhone, iPad, Mac). They waited behind spare copies, which stand still during
   calls, on a warm phone and in Low Power Mode, and the sync pill didn't count them. They now upload like a new post, and friends keep the old
   copies until the smaller ones are on the relay. Anything posted in the last week that friends still can't fetch moves up as well.

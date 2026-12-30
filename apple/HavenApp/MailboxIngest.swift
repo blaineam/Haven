@@ -36,6 +36,12 @@ enum MailboxIngest {
         changed || unlockedCircle || deferred + owed > cap
     }
 
+    /// Whether the next pass follows at once: there is more, this one brought something new, and somebody is looking.
+    /// Bounded, and not for a relay's host, whose own store is read in its own time.
+    static func goesOn(ingested: Int, backlog: Bool, open: Bool, hosting: Bool, hot: Bool, passes: Int) -> Bool {
+        ingested > 0 && backlog && open && !hosting && !hot && passes < 50
+    }
+
     static let controlReofferBudget = 48
     static let controlReofferScanCap = 300
 

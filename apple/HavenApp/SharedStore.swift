@@ -2537,7 +2537,8 @@ enum SharedStore {
         guard !(await relayNameRefused(base)) else { return .failure(URLError(.cannotFindHost)) }
         guard let url = httpListURL(base, prefix) else { return .failure(URLError(.badURL)) }
         guard let auth = httpAuth(token, "GET", prefix, Data()) else { return .failure(URLError(.userAuthenticationRequired)) }
-        var req = URLRequest(url: url, timeoutInterval: 60)
+        // Without an answer for this long it is away: the pass, and every pass after it, waits for this one.
+        var req = URLRequest(url: url, timeoutInterval: 25)
         req.setValue(auth, forHTTPHeaderField: "Authorization")
         if let digest, !digest.isEmpty { req.setValue(digest, forHTTPHeaderField: "X-Haven-List-Digest") }
         do {
@@ -4289,6 +4290,15 @@ enum SharedStore {
     /// single-flight, and nothing here marks a key seen (the ingest does, after the bytes are in
     /// hand and the engine state is saved) — both mailbox invariants are untouched.
     static func pollMailbox(circleIds: [String]) async -> [(String, String, Data)] {
+        var all: [(String, String, Data)] = []
+        await pollMailbox(circleIds: circleIds) { all += $0 }
+        return all
+    }
+
+    /// The same pass, handing over what each relay brings as it comes, `mailboxSlice` envelopes at a time. A pass used
+    /// to hand everything over at its end: one relay that was away kept every post off the screen until its requests
+    /// had timed out, and a long absence until the last of 200 files was in.
+    static func pollMailbox(circleIds: [String], deliver: @escaping @MainActor ([(String, String, Data)]) async -> Void) async {
         let myHelloIds = myHelloClaimIds()   // hello slots addressed to anyone else stay untouched
         let claims = MailboxPassClaims()
         var units: [MailboxPollUnit] = []
@@ -4302,23 +4312,29 @@ enum SharedStore {
                 for node in nodes { units.append(MailboxPollUnit(cid: cid, node: node)) }
             }
         }
-        let parts = await fanOut(units, limit: mailboxUnitConcurrency) { u -> [(String, String, Data)] in
+        _ = await fanOut(units, limit: mailboxUnitConcurrency) { u -> Bool in
+            let rest: [(String, String, Data)]
             if let node = u.node {
-                return await pollMailboxRelay(cid: u.cid, node: node, myHelloIds: myHelloIds, claims: claims)
+                rest = await pollMailboxRelay(cid: u.cid, node: node, myHelloIds: myHelloIds, claims: claims, deliver: deliver)
+            } else {
+                rest = await pollMailboxNonRelay(cid: u.cid)
             }
-            return await pollMailboxNonRelay(cid: u.cid)
+            if !rest.isEmpty { await deliver(rest) }
+            return true
         }
-        return parts.flatMap { $0 }
     }
+    /// How many envelopes a relay's share brings before they are shown.
+    static let mailboxSlice = 40
 
     /// (circle, relay) units in flight at once, and per-unit concurrent key GETs. Bounded so a big
     /// backlog can't open hundreds of sockets: at most units × keys requests at any moment.
-    static let mailboxUnitConcurrency = 4
-    static let mailboxKeyFetchConcurrency = 4
+    static let mailboxUnitConcurrency = 6
+    static let mailboxKeyFetchConcurrency = 8
 
     /// One relay's share of a mailbox pass for one circle (the body of the old serial loop).
     private static func pollMailboxRelay(cid: String, node: String, myHelloIds: Set<String>,
-                                         claims: MailboxPassClaims) async -> [(String, String, Data)] {
+                                         claims: MailboxPassClaims,
+                                         deliver: @escaping @MainActor ([(String, String, Data)]) async -> Void) async -> [(String, String, Data)] {
         var out: [(String, String, Data)] = []
         // Held after a pending-enrollment refusal: it will refuse the LIST too — skip until the gap
         // elapses or the grant / an announce lifts the hold.
@@ -4442,17 +4458,26 @@ enum SharedStore {
                     // same content-addressed key); skipping is not a failure for this listing.
                     var allFetched = true
                     let token = http.token
-                    let got = await fanOut(fresh, limit: Self.mailboxKeyFetchConcurrency) { key -> (Data?, Bool) in
-                        if claims.has(cid, key) { return (nil, true) }
-                        if case .success(let data?) = await httpGet(base, token, key) {
-                            claims.add(cid, key)
-                            return (data, true)
+                    var from = 0
+                    while from < fresh.count {
+                        let slice = Array(fresh[from..<min(from + Self.mailboxSlice, fresh.count)])
+                        from += slice.count
+                        let got = await fanOut(slice, limit: Self.mailboxKeyFetchConcurrency) { key -> (Data?, Bool) in
+                            if claims.has(cid, key) { return (nil, true) }
+                            if case .success(let data?) = await httpGet(base, token, key) {
+                                claims.add(cid, key)
+                                return (data, true)
+                            }
+                            return (nil, false)
                         }
-                        return (nil, false)
-                    }
-                    for (i, r) in got.enumerated() {
-                        if let data = r.0 { out.append((cid, fresh[i], data)) }
-                        if !r.1 { allFetched = false }
+                        for (i, r) in got.enumerated() {
+                            if let data = r.0 { out.append((cid, slice[i], data)) }
+                            if !r.1 { allFetched = false }
+                        }
+                        if from < fresh.count, !out.isEmpty {
+                            await deliver(out)
+                            out = []
+                        }
                     }
                     // Commit the digest ONLY when this listing is fully drained — a 204
                     // next poll must never hide keys we still owe a GET.

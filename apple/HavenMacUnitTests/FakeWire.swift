@@ -1,6 +1,42 @@
 import Foundation
 @testable import HavenUITestHost
 
+/// A link of a given speed that every transfer shares: each open transfer gets its turn, a piece at a time.
+/// Hosts in `silent`, and media in `stuck`, take a request and never answer.
+final class SlowLink: @unchecked Sendable {
+    let latency: Double, bytesPerSecond: Double
+    var silent = Set<String>(), stuck = Set<String>()
+    private let queue = DispatchQueue(label: "slow-link")
+    private var open: [(left: Int, arrived: @Sendable (Bool) -> Void)] = []
+    private var busy = false
+
+    init(latency: Double, bytesPerSecond: Double) { self.latency = latency; self.bytesPerSecond = bytesPerSecond }
+
+    func install() {
+        HavenHTTP.testPace = { [self] req, bytes, arrived in
+            let path = req.url?.path(percentEncoded: false) ?? ""
+            if silent.contains(req.url?.host ?? "") || stuck.contains(where: { path.contains($0) }) {
+                queue.asyncAfter(deadline: .now() + (req.timeoutInterval > 0 ? req.timeoutInterval : 60)) { arrived(false) }
+                return
+            }
+            queue.asyncAfter(deadline: .now() + latency) {
+                self.open.append((max(bytes, 1), arrived))
+                self.pump()
+            }
+        }
+    }
+    private func pump() {
+        guard !busy, !open.isEmpty else { return }
+        busy = true
+        let next = open.removeFirst(), piece = min(32 * 1024, next.left)
+        queue.asyncAfter(deadline: .now() + Double(piece) / bytesPerSecond) {
+            self.busy = false
+            if next.left > piece { self.open.append((next.left - piece, next.arrived)) } else { next.arrived(true) }
+            self.pump()
+        }
+    }
+}
+
 /// An in-process relay + S3 bucket behind `HavenHTTP`'s test transport. The app's real HTTP lanes
 /// (signed relay PUT/GET/HEAD/LIST, SigV4 bucket PUT/GET/HEAD/LIST) run against it with no network:
 /// `install()` points the session at this handler and opens ONLY the HTTP lane
@@ -55,6 +91,7 @@ final class FakeWire: @unchecked Sendable {
         HavenNet.testHTTPLane = true
     }
     func uninstall() {
+        HavenHTTP.testPace = nil
         HavenNet.testHTTPLane = false
         HavenHTTP.testHandler = nil
         reset()

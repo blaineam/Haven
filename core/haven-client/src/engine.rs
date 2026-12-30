@@ -138,6 +138,11 @@ struct DynState {
     /// ref -> (re-asks so far, last at ms) after a relay hint this relay-less device could not use.
     hint_reasks: HashMap<String, (usize, u64)>,
     pending: Vec<PendingRequest>,
+    /// Blobs under my invite prefix that answer none of the links THIS device made (another of my
+    /// devices made them, or they are junk): not fetched again while the app runs.
+    invite_foreign: HashSet<String>,
+    /// Relay key → when it was last looked at again although its request is already approved.
+    invite_rechecked: HashMap<String, u64>,
     /// node ids we initiated a connect to (scanned their QR) → expected verify hash.
     initiated: HashMap<String, String>,
     /// Mailbox keys already ingested or confirmed uploaded — PERSISTED to `mailbox-seen.txt`
@@ -1233,6 +1238,7 @@ impl Engine {
                 .map(|t| t.lines().filter_map(|l| l.split_once('\t').and_then(|(k, at)| Some((k.to_string(), at.parse().ok()?)))).collect())
                 .unwrap_or_default(),
             media_unopenable: HashSet::new(),
+            pending: load_friend_requests(&prefs),
             media_upload_progress: crate::fs::read_to_string(paths.root.join("media-upload-progress.txt"))
                 .map(|t| {
                     t.lines()
@@ -1379,6 +1385,7 @@ impl Engine {
                 .map(|t| t.lines().filter_map(|l| l.split_once('\t').and_then(|(k, at)| Some((k.to_string(), at.parse().ok()?)))).collect())
                 .unwrap_or_default(),
             media_unopenable: HashSet::new(),
+            pending: load_friend_requests(&prefs),
             media_upload_progress: crate::fs::read_to_string(paths.root.join("media-upload-progress.txt"))
                 .map(|t| {
                     t.lines()
@@ -6521,6 +6528,7 @@ impl Engine {
         // Scanning/pasting an invite is a DELIBERATE add: clear any old removal tombstone, or their
         // hellos stay dropped (handshake guard) and self-sync re-severs them (re-add never sticks).
         self.clear_circle_removal(DEFAULT_CIRCLE, &info.id_hex);
+        self.prefs.lock().friend_requests_ignored.remove(&id);
         // Store the invite's device-id hints BEFORE the hello, so the very first dial can reach
         // their device (their account id resolves to no node post-device-seed).
         self.record_device_hints(&info.id_hex, Self::extract_invite_hints(&trimmed));
@@ -6550,6 +6558,7 @@ impl Engine {
             idx.map(|i| st.pending.remove(i))
         };
         if let Some(req) = req {
+            self.save_friend_requests();
             // Approving IS a deliberate re-add — clear any old removal tombstone or their hellos
             // stay dropped (handshake guard) and self-sync re-severs them on every pass.
             self.clear_circle_removal(DEFAULT_CIRCLE, &req.id_hex);
@@ -6569,9 +6578,64 @@ impl Engine {
         }
     }
 
+    /// Ignore a request. The other person is told nothing. It used to come straight back — the
+    /// request is still parked on the relay, and their app says hello again whenever it runs — so
+    /// the choice is remembered (see [`Self::friend_request_ignored`]).
     pub fn dismiss(self: &Arc<Self>, id_hex: String) {
         self.dyn_state.lock().pending.retain(|p| p.id_hex != id_hex);
+        {
+            let mut p = self.prefs.lock();
+            let now = friend_invite_now();
+            p.friend_requests_ignored.retain(|_, at| now.saturating_sub(*at) < FRIEND_IGNORE_SECS);
+            p.friend_requests_ignored.insert(id_hex.to_lowercase(), now);
+        }
+        self.save_friend_requests();
         self.emit_changed();
+    }
+
+    /// Did I ignore this account's request within the last month?
+    fn friend_request_ignored(&self, id_hex: &str) -> bool {
+        self.prefs
+            .lock()
+            .friend_requests_ignored
+            .get(&id_hex.to_lowercase())
+            .is_some_and(|at| friend_invite_now().saturating_sub(*at) < FRIEND_IGNORE_SECS)
+    }
+
+    /// Hold a request until the person answers it — on disk too, so it is there at the next start.
+    fn hold_friend_request(self: &Arc<Self>, req: PendingRequest) {
+        if self.friend_request_ignored(&req.id_hex) {
+            return;
+        }
+        {
+            let mut st = self.dyn_state.lock();
+            if st.pending.iter().any(|p| p.id_hex == req.id_hex) || st.pending.len() >= 200 {
+                return;
+            }
+            st.pending.push(req);
+        }
+        self.save_friend_requests();
+        self.emit_changed();
+    }
+
+    fn save_friend_requests(&self) {
+        use base64::Engine as _;
+        let saved: Vec<crate::store::SavedFriendRequest> = self
+            .dyn_state
+            .lock()
+            .pending
+            .iter()
+            .take(MAX_SAVED_REQUESTS)
+            .map(|r| crate::store::SavedFriendRequest {
+                id_hex: r.id_hex.clone(),
+                name: r.name.clone(),
+                verify_hex: r.verify_hex.clone(),
+                bundle_b64: base64::engine::general_purpose::STANDARD.encode(&r.bundle),
+            })
+            .collect();
+        let mut p = self.prefs.lock();
+        p.friend_requests = saved;
+        let _ = p.save(&self.paths);
     }
 
     /// QA: forward a UI action to the webview (`haven:qa-ui`). See qa.rs `"ui"`.
@@ -6605,6 +6669,7 @@ impl Engine {
             let _ = p.save(&self.paths);
         }
         self.dyn_state.lock().pending.retain(|r| r.id_hex != id_hex);
+        self.save_friend_requests();
         self.persist();
         self.nudge_self_sync(); // block + contact tombstone reach my other devices promptly
         self.emit_changed();
@@ -6716,7 +6781,21 @@ impl Engine {
 
     // ---- outbound helpers ---------------------------------------------------------------
 
+    /// The hello a friend request or its answer carries: my ordinary one, without the profile photo
+    /// when the photo would take it past what a relay accepts in that lane.
+    fn invite_hello(&self) -> Option<Vec<u8>> {
+        let full = self.hello_payload(DEFAULT_CIRCLE)?;
+        if full.len() <= haven_p2p::friend_invite::MAX_INVITE_PAYLOAD {
+            return Some(full);
+        }
+        self.hello_payload_with(DEFAULT_CIRCLE, false)
+    }
+
     fn hello_payload(&self, circle_id: &str) -> Option<Vec<u8>> {
+        self.hello_payload_with(circle_id, true)
+    }
+
+    fn hello_payload_with(&self, circle_id: &str, photo: bool) -> Option<Vec<u8>> {
         let profile = self.prefs.lock().profile.clone();
         let name = if profile.name.trim().is_empty() { "Someone".to_string() } else { profile.name.clone() };
         let circle_name = self
@@ -6731,8 +6810,11 @@ impl Engine {
         // (`HavenNet.kt:1105`). The UI already caps it at 192px / JPEG q0.7 (`avatarDataUrl`), so
         // it's the same handful of KB those two send — but we store it as a `data:` URL and the
         // wire is RAW base64 (iOS decodes with `Data(base64Encoded:)`), hence the strip.
-        let signed =
-            self.social.my_signed_profile(name, profile.bio, profile.link, raw_base64(&profile.avatar), profile.emoji);
+        let signed = if photo {
+            self.social.my_signed_profile(name, profile.bio, profile.link, raw_base64(&profile.avatar), profile.emoji)
+        } else {
+            self.social.my_photoless_profile(name, profile.bio, profile.link, profile.emoji)
+        };
         Some(wire::hello_payload(circle_id, &circle_name, &bundle, &signed))
     }
 
@@ -7404,10 +7486,7 @@ impl Engine {
             return;
         }
         if !hello.circle_id.starts_with("dm:") {
-            let mut st = self.dyn_state.lock();
-            if !st.pending.iter().any(|p| p.id_hex == id_hex) && st.pending.len() < 200 {
-                st.pending.push(PendingRequest { id_hex, name, verify_hex: actual_verify, bundle: hello.bundle });
-            }
+            self.hold_friend_request(PendingRequest { id_hex, name, verify_hex: actual_verify, bundle: hello.bundle });
         }
     }
 
@@ -15913,6 +15992,9 @@ pub mod cov_engine_http_tests;
 #[path = "tests_engine_peermedia.rs"]
 mod cov_engine_peermedia_tests;
 #[cfg(test)]
+#[path = "tests_friend_requests.rs"]
+mod friend_request_tests;
+#[cfg(test)]
 #[path = "tests_nodataloss.rs"]
 mod no_data_loss_tests;
 
@@ -16149,20 +16231,51 @@ impl Engine {
 
 // ═══ Offline friend invites (docs/OFFLINE-FRIEND-INVITES.md) — iOS parity ══════════════════════
 //
-// Persisted in Prefs (NOT dyn_state.pending: a drop is only marked handled once consumed or
-// granted, so a restart between ingest and approval re-surfaces the prompt from the parked blob).
-// Inviter: invite_uri/invite_link ride a `?t=` ticket; the heartbeat sync bucket polls
-// haven/invite/<my-acct>/ on my relays, opens drops against live tickets, and feeds them through
-// handle_hello_from — the normal approval prompt. approve() parks the reply hello under the grant
-// key and consumes the ticket. Acceptor: connect_by_link persists a ticketed acceptance; the tick
-// parks my hello under the drop key on the INVITER's relays (retried until landed), polls the
-// grant, ingests it, and adopts the ticket relays so standard sync carries everything else.
+// Persisted in Prefs. Inviter: invite_uri/invite_link ride a `?t=` ticket; the heartbeat sync bucket
+// polls haven/invite/<my-acct>/ on my relays, opens every request answering one of my links, and
+// feeds it through handle_hello_from — the normal approval prompt. approve() parks the reply hello
+// under that friend's grant key; the link stays good for the next friend. Acceptor: connect_by_link
+// persists a ticketed acceptance; the tick parks my hello in my own slot on the INVITER's relays
+// (retried until landed, repeated weekly), polls the grant, ingests it, and adopts the ticket relays
+// so standard sync carries everything else.
+
+/// How long an ignored request stays quiet.
+const FRIEND_IGNORE_SECS: u64 = 30 * 24 * 3600;
+/// Unanswered requests kept across a restart.
+const MAX_SAVED_REQUESTS: usize = 50;
+/// A request that has been waiting this long is sent again: a relay keeps one for 30 days at most,
+/// and the person it is for may be away for longer.
+const FRIEND_RESEND_SECS: u64 = 7 * 24 * 3600;
+/// How long I keep asking somebody who never answers.
+const FRIEND_ASK_SECS: u64 = 90 * 24 * 3600;
+/// Requests one link accepts (a relay holds at most 64 blobs for one inviter).
+const MAX_LINK_GUESTS: usize = 64;
+
+fn load_friend_requests(prefs: &Prefs) -> Vec<PendingRequest> {
+    use base64::Engine as _;
+    prefs
+        .friend_requests
+        .iter()
+        .filter(|r| !prefs.blocked.contains(&r.id_hex) && !prefs.contacts.iter().any(|c| c.id_hex == r.id_hex))
+        .filter_map(|r| {
+            Some(PendingRequest {
+                id_hex: r.id_hex.clone(),
+                name: r.name.clone(),
+                verify_hex: r.verify_hex.clone(),
+                bundle: base64::engine::general_purpose::STANDARD.decode(&r.bundle_b64).ok()?,
+            })
+        })
+        .collect()
+}
 
 fn friend_invite_now() -> u64 {
-    web_time::SystemTime::now()
+    let now = web_time::SystemTime::now()
         .duration_since(web_time::UNIX_EPOCH)
         .map(|d| d.as_secs())
-        .unwrap_or(0)
+        .unwrap_or(0);
+    #[cfg(test)]
+    let now = now + invite_stub::SKEW.with(|s| *s.borrow());
+    now
 }
 
 fn friend_invite_live(issued_at: u64) -> bool {
@@ -16170,8 +16283,19 @@ fn friend_invite_live(issued_at: u64) -> bool {
         <= haven_p2p::friend_invite::DEFAULT_TTL_SECS
 }
 
-/// The sender account hex inside a hello body (`[LP circleId][LP circleName][LP bundle][profile]`).
+/// Are answers to this link still read? For a month after it stops being shared: a friend may have
+/// answered on its last day, while I was away. (Replacing the link ends it at once.)
+fn friend_invite_readable(issued_at: u64) -> bool {
+    friend_invite_now().saturating_sub(issued_at) <= haven_p2p::friend_invite::DEFAULT_TTL_SECS + FRIEND_IGNORE_SECS
+}
+
+/// The sender account hex inside a hello body.
 fn friend_invite_hello_sender(body: &[u8]) -> Option<String> {
+    friend_invite_hello_bundle(body).map(|id| hex::encode(id.node_id_bytes()))
+}
+
+/// The sender's bundle inside a hello body (`[LP circleId][LP circleName][LP bundle][profile]`).
+fn friend_invite_hello_bundle(body: &[u8]) -> Option<haven_p2p::identity::HavenId> {
     // LP here is the HELLO wire's u16-LE prefix — NOT the enroll/invite wires' u32.
     let mut i = 0usize;
     let mut lp = || -> Option<&[u8]> {
@@ -16190,8 +16314,7 @@ fn friend_invite_hello_sender(body: &[u8]) -> Option<String> {
     lp()?;
     lp()?;
     let bundle = lp()?;
-    let id = haven_p2p::identity::HavenId::from_bytes(bundle).ok()?;
-    Some(id.node_id_bytes().iter().map(|b| format!("{b:02x}")).collect())
+    haven_p2p::identity::HavenId::from_bytes(bundle).ok()
 }
 
 fn friend_invite_hex32(s: &str) -> Option<[u8; 32]> {
@@ -16213,6 +16336,7 @@ impl Engine {
     /// land — the link stays live-only, exactly as before).
     fn friend_invite_link_value(&self) -> Option<String> {
         self.friend_invite_prune();
+        let relays = self.active_relay_hexes();
         {
             let p = self.prefs.lock();
             if let Some(live) = p
@@ -16220,11 +16344,16 @@ impl Engine {
                 .iter()
                 .rev()
                 .find(|i| i.consumed_at == 0 && friend_invite_live(i.issued_at))
+                // A link naming only relays I no longer use would send every answer where I never look.
+                .filter(|i| {
+                    relays.is_empty()
+                        || haven_p2p::friend_invite::FriendTicket::parse_text(&i.ticket)
+                            .is_ok_and(|t| t.relays.iter().any(|r| relays.iter().any(|m| m.eq_ignore_ascii_case(r))))
+                })
             {
                 return live.ticket.strip_prefix("haven-friend:").map(str::to_string);
             }
         }
-        let relays = self.active_relay_hexes();
         if relays.is_empty() {
             log::info!("friend-invite: mint skipped — no relays (live-only link)");
             return None;
@@ -16249,8 +16378,7 @@ impl Engine {
             p.friend_invites_issued.push(crate::store::IssuedFriendInvite {
                 ticket: text.clone(),
                 issued_at: t.issued_at,
-                consumed_at: 0,
-                acceptor_hex: String::new(),
+                ..Default::default()
             });
             let _ = p.save(&self.paths);
         }
@@ -16295,17 +16423,34 @@ impl Engine {
         p.friend_invites_accepted.push(crate::store::AcceptedFriendInvite {
             ticket: text,
             accepted_at: friend_invite_now(),
-            drop_landed: false,
-            granted: false,
+            slot: hex::encode(haven_p2p::friend_invite::new_slot()),
+            ..Default::default()
         });
         let _ = p.save(&self.paths);
         log::info!("friend-invite: accepted ticket (relays={})", t.relays.len());
     }
 
     fn friend_invite_prune(&self) {
+        let now = friend_invite_now();
         let mut p = self.prefs.lock();
+        for i in p.friend_invites_issued.iter_mut() {
+            // A link from before slots: its one unanswered request sits at the shared key.
+            if i.guests.is_empty() && i.consumed_at == 0 && !i.acceptor_hex.is_empty() {
+                let g = crate::store::InviteGuest {
+                    acceptor_hex: std::mem::take(&mut i.acceptor_hex).to_lowercase(),
+                    seen_at: now,
+                    ..Default::default()
+                };
+                i.guests.push(g);
+            }
+        }
+        // An expired link still holding a request I have not answered stays until that request would
+        // have left the relay too: approving it needs the link's secret.
+        let waiting = |i: &crate::store::IssuedFriendInvite| {
+            i.guests.iter().any(|g| g.granted_at == 0 && now.saturating_sub(g.seen_at) < FRIEND_IGNORE_SECS)
+        };
         p.friend_invites_issued
-            .retain(|i| i.consumed_at != 0 || friend_invite_live(i.issued_at));
+            .retain(|i| i.consumed_at != 0 || friend_invite_readable(i.issued_at) || waiting(i));
         while p.friend_invites_issued.iter().filter(|i| i.consumed_at == 0).count() > 16 {
             if let Some(idx) = p.friend_invites_issued.iter().position(|i| i.consumed_at == 0) {
                 p.friend_invites_issued.remove(idx);
@@ -16314,7 +16459,40 @@ impl Engine {
             }
         }
         p.friend_invites_accepted
-            .retain(|a| !a.granted && friend_invite_live(a.accepted_at));
+            .retain(|a| !a.granted && now.saturating_sub(a.accepted_at) <= FRIEND_ASK_SECS);
+    }
+
+    // The lane's relay I/O. The in-process relay this device hosts is read and written directly
+    // (`relay_client_for` refuses a self-dial); everything else goes through a client.
+    async fn invite_put(self: &Arc<Self>, relay: &str, key: &str, blob: &[u8]) -> bool {
+        #[cfg(test)]
+        if let Some(ok) = invite_stub::put(relay, key, blob) {
+            return ok;
+        }
+        match self.relay_client_for(relay).await {
+            Some(c) => c.put(key.to_string(), blob.to_vec()).await.is_ok(),
+            None => false,
+        }
+    }
+
+    async fn invite_get(self: &Arc<Self>, relay: &str, key: &str) -> Option<Vec<u8>> {
+        #[cfg(test)]
+        if let Some(b) = invite_stub::get(relay, key) {
+            return b;
+        }
+        let c = self.relay_client_for(relay).await?;
+        c.get(key.to_string()).await.filter(|b| !b.is_empty())
+    }
+
+    async fn invite_list(self: &Arc<Self>, relay: &str, prefix: &str) -> Vec<String> {
+        #[cfg(test)]
+        if let Some(l) = invite_stub::list(relay, prefix) {
+            return l;
+        }
+        match self.relay_client_for(relay).await {
+            Some(c) => c.list(prefix.to_string()).await.unwrap_or_default(),
+            None => Vec::new(),
+        }
     }
 
     /// One pass of every pending invite duty — heartbeat sync bucket; cheap no-op when idle.
@@ -16325,35 +16503,99 @@ impl Engine {
         self.friend_invite_poll_drops().await;
     }
 
+    /// Every relay the lane may use for `me`, with the store of the relay I host read directly.
+    async fn invite_get_any(self: &Arc<Self>, relays: &[String], key: &str) -> Option<Vec<u8>> {
+        let hosted = self.relay_host.lock().clone().and_then(|h| h.local_get(key.to_string()));
+        if hosted.as_ref().is_some_and(|b| !b.is_empty()) {
+            return hosted;
+        }
+        for relay in relays {
+            if let Some(b) = self.invite_get(relay, key).await {
+                return Some(b);
+            }
+        }
+        None
+    }
+
+    /// Park my request in my own slot on the inviter's relays, and again every week until they answer.
     async fn friend_invite_write_drops(self: &Arc<Self>) {
-        let pending: Vec<crate::store::AcceptedFriendInvite> = {
+        use haven_p2p::friend_invite as fi;
+        let now = friend_invite_now();
+        let due: Vec<crate::store::AcceptedFriendInvite> = {
             let p = self.prefs.lock();
-            p.friend_invites_accepted.iter().filter(|a| !a.drop_landed).cloned().collect()
+            p.friend_invites_accepted
+                .iter()
+                .filter(|a| !a.granted && (!a.drop_landed || now.saturating_sub(a.landed_at) >= FRIEND_RESEND_SECS))
+                .cloned()
+                .collect()
         };
-        for a in pending {
-            let Ok(t) = haven_p2p::friend_invite::FriendTicket::parse_text(&a.ticket) else { continue };
-            let Some(hello) = self.hello_payload(DEFAULT_CIRCLE) else { continue };
-            let blob = haven_p2p::friend_invite::invite_drop_wire(
-                &t,
-                t.issued_at + haven_p2p::friend_invite::DEFAULT_TTL_SECS,
-                &hello,
-            );
-            let key = t.drop_key();
+        for mut a in due {
+            let Ok(t) = fi::FriendTicket::parse_text(&a.ticket) else { continue };
+            let inviter = hex::encode(t.account_id);
+            // I have since removed or blocked them: take the request back instead of repeating it.
+            if self.is_removed_from_circle(DEFAULT_CIRCLE, &inviter)
+                || self.prefs.lock().blocked.iter().any(|b| b.eq_ignore_ascii_case(&inviter))
+            {
+                self.friend_invite_clear_slot(&t, &a.slot).await;
+                let mut p = self.prefs.lock();
+                p.friend_invites_accepted.retain(|x| x.ticket != a.ticket);
+                let _ = p.save(&self.paths);
+                continue;
+            }
+            let Some(hello) = self.invite_hello() else { continue };
+            // A request sent before slots existed gets one now: its shared key may have been
+            // overwritten by somebody else's since.
+            a.shared |= a.slot.is_empty() && a.drop_landed;
+            let slot = friend_invite_hex32(&a.slot).unwrap_or_else(fi::new_slot);
+            a.slot = hex::encode(slot);
+            {
+                let mut p = self.prefs.lock();
+                if let Some(e) = p.friend_invites_accepted.iter_mut().find(|x| x.ticket == a.ticket) {
+                    (e.slot, e.shared) = (a.slot.clone(), a.shared);   // before it leaves: a re-send reuses it
+                }
+                let _ = p.save(&self.paths);
+            }
+            let expires = fi::blob_expires(now);
+            let blob = fi::slot_drop_wire(&t, &slot, expires, &hello);
+            let key = t.for_slot(&slot).drop_key();
             let mut landed = false;
             for relay in &t.relays {
-                if let Some(c) = self.relay_client_for(relay).await {
-                    if c.put(key.clone(), blob.clone()).await.is_ok() {
-                        landed = true;
-                        log::info!("friend-invite: drop landed on {}", &relay[..8.min(relay.len())]);
-                    }
+                if !self.invite_put(relay, &key, &blob).await {
+                    continue;
+                }
+                landed = true;
+                log::info!("friend-invite: drop landed on {}", &relay[..8.min(relay.len())]);
+                // An inviter on an older Haven looks only at the link's shared key. Use it when it is
+                // free (or already mine), never over somebody else's request.
+                if a.shared || self.invite_get(relay, &t.drop_key()).await.is_none() {
+                    a.shared |= self.invite_put(relay, &t.drop_key(), &fi::invite_drop_wire(&t, expires, &hello)).await;
                 }
             }
             if landed {
-                let mut p = self.prefs.lock();
-                if let Some(e) = p.friend_invites_accepted.iter_mut().find(|x| x.ticket == a.ticket) {
-                    e.drop_landed = true;
+                {
+                    let mut p = self.prefs.lock();
+                    if let Some(e) = p.friend_invites_accepted.iter_mut().find(|x| x.ticket == a.ticket) {
+                        (e.drop_landed, e.landed_at, e.shared) = (true, now, a.shared);
+                    }
+                    let _ = p.save(&self.paths);
                 }
-                let _ = p.save(&self.paths);
+                // Wake the inviter (silent, no banner): if they can be woken, the request shows now.
+                self.push_wake(&inviter, None, None, true);
+            }
+        }
+    }
+
+    /// Empty my slot on their relays (request answered or taken back): nothing about me stays there,
+    /// and the relay's hourly sweep frees the room. Best effort — both blobs expire anyway.
+    async fn friend_invite_clear_slot(self: &Arc<Self>, t: &haven_p2p::friend_invite::FriendTicket, slot: &str) {
+        use haven_p2p::friend_invite as fi;
+        let Some(slot) = friend_invite_hex32(slot) else { return };
+        let mine = t.for_slot(&slot);
+        let soon = friend_invite_now() + 3600;
+        for relay in &t.relays {
+            self.invite_put(relay, &mine.drop_key(), &fi::slot_drop_wire(t, &slot, soon, b"")).await;
+            if self.invite_get(relay, &mine.grant_key()).await.is_some() {
+                self.invite_put(relay, &mine.grant_key(), &fi::invite_grant_wire(&mine, soon, b"")).await;
             }
         }
     }
@@ -16369,141 +16611,244 @@ impl Engine {
         };
         for a in pending {
             let Ok(t) = haven_p2p::friend_invite::FriendTicket::parse_text(&a.ticket) else { continue };
-            let key = t.grant_key();
-            for relay in &t.relays {
-                let Some(c) = self.relay_client_for(relay).await else { continue };
-                let Some(blob) = c.get(key.clone()).await else { continue };
-                if blob.is_empty() {
-                    continue;
-                }
-                let Ok(hello) = haven_p2p::friend_invite::open_invite_blob(&t, true, &blob, friend_invite_now()) else {
-                    log::info!("friend-invite: grant blob refused (tamper/expiry)");
-                    continue;
-                };
-                log::info!("friend-invite: grant received — completing friendship");
-                self.handle_hello_from(None, &hello);
-                self.adopt_friend_invite_relays(&t.relays).await;
-                {
-                    let mut p = self.prefs.lock();
-                    if let Some(e) = p.friend_invites_accepted.iter_mut().find(|x| x.ticket == a.ticket) {
-                        e.granted = true;
-                    }
-                    let _ = p.save(&self.paths);
-                }
-                self.sync_with_contacts();
-                break;
+            // My slot's answer; the shared key's only when my own request is the one standing there.
+            let mut asks = Vec::new();
+            if let Some(slot) = friend_invite_hex32(&a.slot) {
+                asks.push(t.for_slot(&slot));
             }
+            if a.shared || a.slot.is_empty() {
+                asks.push(t.clone());
+            }
+            let mut answer = None;
+            'found: for ask in &asks {
+                for relay in &t.relays {
+                    let Some(blob) = self.invite_get(relay, &ask.grant_key()).await else { continue };
+                    match haven_p2p::friend_invite::open_invite_blob(ask, true, &blob, friend_invite_now()) {
+                        // Whoever holds the link could write to the shared key: the answer must carry
+                        // the very identity the link promised.
+                        Ok(hello) if friend_invite_hello_bundle(&hello).is_some_and(|b| t.matches(&b)) => {
+                            answer = Some(hello);
+                            break 'found;
+                        }
+                        _ => log::info!("friend-invite: grant blob refused (tamper/expiry/identity)"),
+                    }
+                }
+            }
+            let Some(hello) = answer else { continue };
+            log::info!("friend-invite: grant received — completing friendship");
+            // What I scanned is remembered only while the app runs; the ticket says it again, or an
+            // approval arriving after a restart would come up as a request from THEM.
+            self.dyn_state.lock().initiated.insert(hex::encode(t.account_id), hex::encode(t.verification));
+            self.handle_hello_from(None, &hello);
+            self.adopt_friend_invite_relays(&t.relays).await;
+            {
+                let mut p = self.prefs.lock();
+                if let Some(e) = p.friend_invites_accepted.iter_mut().find(|x| x.ticket == a.ticket) {
+                    e.granted = true;
+                }
+                let _ = p.save(&self.paths);
+            }
+            self.friend_invite_clear_slot(&t, &a.slot).await;
+            self.sync_with_contacts();
         }
     }
 
     async fn friend_invite_poll_drops(self: &Arc<Self>) {
-        let pending: Vec<crate::store::IssuedFriendInvite> = {
+        use haven_p2p::friend_invite as fi;
+        let mut links: Vec<(crate::store::IssuedFriendInvite, fi::FriendTicket)> = {
             let p = self.prefs.lock();
             p.friend_invites_issued
                 .iter()
-                .filter(|i| i.consumed_at == 0 && friend_invite_live(i.issued_at))
-                .cloned()
+                .filter(|i| i.consumed_at == 0 && friend_invite_readable(i.issued_at))
+                .filter_map(|i| Some((i.clone(), fi::FriendTicket::parse_text(&i.ticket).ok()?)))
                 .collect()
         };
-        if pending.is_empty() {
-            return;
-        }
         let my_acct = self.social.my_node_hex().to_lowercase();
-        if my_acct.len() != 64 {
+        if links.is_empty() || my_acct.len() != 64 {
             return;
         }
         let prefix = format!("haven/invite/{my_acct}/");
-        let mut keys: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let relays = self.active_relay_hexes();
+        let mut keys: std::collections::BTreeSet<String> = Default::default();
         if let Some(h) = self.relay_host.lock().clone() {
             keys.extend(h.local_list(prefix.clone()));
         }
-        for relay in self.active_relay_hexes() {
-            if let Some(c) = self.relay_client_for(&relay).await {
-                if let Ok(listed) = c.list(prefix.clone()).await {
-                    keys.extend(listed);
-                }
-            }
+        for relay in &relays {
+            keys.extend(self.invite_list(relay, &prefix).await);
         }
-        if keys.is_empty() {
-            return;
-        }
-        for iss in pending {
-            let Ok(t) = haven_p2p::friend_invite::FriendTicket::parse_text(&iss.ticket) else { continue };
-            let drop_key = t.drop_key();
-            if !keys.contains(&drop_key) {
+        keys.retain(|k| !k.ends_with(".grant"));
+        let now = friend_invite_now();
+        // Newest link first: it is the one being shared.
+        links.reverse();
+        for key in keys {
+            let shared = links.iter().position(|(_, t)| t.drop_key() == key);
+            let known = links.iter().enumerate().find_map(|(l, (iss, t))| {
+                iss.guests
+                    .iter()
+                    .find(|g| friend_invite_hex32(&g.slot).is_some_and(|s| t.for_slot(&s).drop_key() == key))
+                    .map(|g| (l, g.clone()))
+            });
+            let on_screen = |hex: &str| {
+                self.dyn_state.lock().pending.iter().any(|p| p.id_hex.eq_ignore_ascii_case(hex))
+            };
+            // Approved already: look again once a day (a friend who was away longer than a relay keeps
+            // the answer asks again). The shared key, once read: every ten minutes, because the next
+            // friend on an older Haven writes over the last one's request there.
+            let settled = match (shared, &known) {
+                (Some(l), _) => links[l]
+                    .0
+                    .guests
+                    .iter()
+                    .any(|g| g.slot.is_empty() && (g.granted_at != 0 || on_screen(&g.acceptor_hex)))
+                    .then_some(600),
+                (None, Some((_, g))) => (g.granted_at != 0).then_some(24 * 3600),
+                _ => None,
+            };
+            // Still waiting for my answer on screen: nothing to learn from fetching it again.
+            if known.as_ref().is_some_and(|(_, g)| g.granted_at == 0 && on_screen(&g.acceptor_hex)) {
                 continue;
             }
-            let mut blob: Option<Vec<u8>> =
-                self.relay_host.lock().clone().and_then(|h| h.local_get(drop_key.clone()));
-            if blob.is_none() {
-                for relay in self.active_relay_hexes() {
-                    if let Some(c) = self.relay_client_for(&relay).await {
-                        if let Some(b) = c.get(drop_key.clone()).await {
-                            if !b.is_empty() {
-                                blob = Some(b);
-                                break;
-                            }
-                        }
+            {
+                let mut st = self.dyn_state.lock();
+                if st.invite_foreign.contains(&key) {
+                    continue;
+                }
+                if let Some(every) = settled {
+                    let last = st.invite_rechecked.get(&key).copied().unwrap_or(0);
+                    if now.saturating_sub(last) < every {
+                        continue;
                     }
+                    st.invite_rechecked.insert(key.clone(), now);
                 }
             }
-            let Some(blob) = blob else { continue };
-            let Ok(hello) = haven_p2p::friend_invite::open_invite_blob(&t, false, &blob, friend_invite_now()) else {
+            let Some(blob) = self.invite_get_any(&relays, &key).await else { continue };
+            let tickets: Vec<fi::FriendTicket> = links.iter().map(|(_, t)| t.clone()).collect();
+            let opened = fi::open_answer(&tickets, &key, &blob, now)
+                .map(|a| (a.link, a.slot.map(hex::encode).unwrap_or_default(), a.payload));
+            let Some((l, slot, hello)) = opened else {
+                if shared.is_none() && known.is_none() {
+                    let mut st = self.dyn_state.lock();
+                    if st.invite_foreign.len() < 4096 {
+                        st.invite_foreign.insert(key);
+                    }
+                }
                 continue;
             };
-            let acceptor = friend_invite_hello_sender(&hello).unwrap_or_default();
-            let already_contact = !acceptor.is_empty()
-                && self
-                    .prefs
-                    .lock()
-                    .contacts
-                    .iter()
-                    .any(|c| c.id_hex.eq_ignore_ascii_case(&acceptor));
-            {
-                let mut p = self.prefs.lock();
-                if let Some(e) = p.friend_invites_issued.iter_mut().find(|x| x.ticket == iss.ticket) {
-                    if e.acceptor_hex != acceptor {
-                        e.acceptor_hex = acceptor.clone();
-                        let _ = p.save(&self.paths);
-                    }
-                }
+            // An emptied slot (answered and collected, or taken back) carries no hello.
+            let Some(acceptor) = friend_invite_hello_sender(&hello) else { continue };
+            if acceptor == my_acct {
+                continue;
             }
-            log::info!(
-                "friend-invite: acceptance drop opened (from {}) — surfacing prompt",
-                &acceptor[..8.min(acceptor.len())]
-            );
-            self.handle_hello_from(None, &hello);
-            // Mutual-add race: we had already added them, so no approval tap is coming — the
-            // approval is implicit. Park the grant right now.
-            if already_contact && !acceptor.is_empty() {
-                self.friend_invite_note_approved(&acceptor).await;
+            let ticket = links[l].0.ticket.clone();
+            let guest = crate::store::InviteGuest { slot, acceptor_hex: acceptor, seen_at: now, granted_at: 0 };
+            self.friend_invite_answered(&ticket, links[l].0.issued_at, guest, &hello).await;
+            // Later keys in this pass see what was just recorded.
+            if let Some(i) = self.prefs.lock().friend_invites_issued.iter().find(|i| i.ticket == ticket) {
+                links[l].0 = i.clone();
             }
         }
     }
 
-    /// The user approved a connection request (or the mutual-add race made approval implicit).
-    /// Write the grant under every matching pending ticket and consume it.
+    /// Somebody answered one of my links: put their request on screen, or — when we are friends
+    /// already — answer it without asking.
+    async fn friend_invite_answered(
+        self: &Arc<Self>,
+        ticket: &str,
+        issued_at: u64,
+        guest: crate::store::InviteGuest,
+        hello: &[u8],
+    ) {
+        let acceptor = guest.acceptor_hex.clone();
+        {
+            let mut p = self.prefs.lock();
+            if p.blocked.iter().any(|b| b.eq_ignore_ascii_case(&acceptor)) {
+                return;
+            }
+            let Some(iss) = p.friend_invites_issued.iter_mut().find(|i| i.ticket == ticket) else { return };
+            if !iss.guests.iter().any(|g| g.slot == guest.slot && g.acceptor_hex == acceptor) {
+                if iss.guests.len() >= MAX_LINK_GUESTS {
+                    return;
+                }
+                iss.guests.push(guest.clone());
+                let _ = p.save(&self.paths);
+            }
+        }
+        let is_contact = self.prefs.lock().contacts.iter().any(|c| c.id_hex.eq_ignore_ascii_case(&acceptor));
+        let removed = self.is_removed_from_circle(DEFAULT_CIRCLE, &acceptor);
+        let granted = self.prefs.lock().friend_invites_issued.iter().any(|i| {
+            i.ticket == ticket && i.guests.iter().any(|g| g.slot == guest.slot && g.acceptor_hex == acceptor && g.granted_at != 0)
+        });
+        if granted {
+            // Approved before. Still friends: put the answer back where they can collect it. Removed
+            // since: the old request is spent, and asking again takes a new one.
+            if is_contact && !removed {
+                self.friend_invite_grant(&acceptor, true).await;
+            }
+            return;
+        }
+        // A link I made AFTER ignoring them is a fresh start.
+        if self.friend_request_ignored(&acceptor) {
+            let mut p = self.prefs.lock();
+            if p.friend_requests_ignored.get(&acceptor).is_some_and(|at| issued_at > *at) {
+                p.friend_requests_ignored.remove(&acceptor);
+            } else {
+                return;
+            }
+        }
+        log::info!("friend-invite: acceptance drop opened (from {}) — surfacing prompt", &acceptor[..8]);
+        if removed {
+            // They answered my link after I removed them: ask me, never re-add on their word (iOS and
+            // Android do the same; the handler below drops a removed member's hello).
+            if let Some(h) = wire::parse_hello(hello) {
+                if let Ok(verify_hex) = self.social.bundle_verification_hex(h.bundle.clone()) {
+                    let name = self
+                        .social
+                        .verify_profile(h.bundle.clone(), h.signed_profile.clone())
+                        .unwrap_or_else(|| "Someone".to_string());
+                    self.hold_friend_request(PendingRequest { id_hex: acceptor, name, verify_hex, bundle: h.bundle });
+                }
+            }
+            return;
+        }
+        self.handle_hello_from(None, hello);
+        // Friends already (we added each other): no approval tap is coming, so answer now.
+        if is_contact {
+            self.friend_invite_note_approved(&acceptor).await;
+        }
+    }
+
+    /// The user approved a connection request (or we were friends already): write the answer for
+    /// every link they used.
     pub async fn friend_invite_note_approved(self: &Arc<Self>, account_hex: &str) {
+        self.friend_invite_grant(account_hex, false).await;
+    }
+
+    /// `again`: also rewrite answers given before.
+    async fn friend_invite_grant(self: &Arc<Self>, account_hex: &str, again: bool) {
+        use haven_p2p::friend_invite as fi;
         let hex = account_hex.to_lowercase();
-        let matches: Vec<crate::store::IssuedFriendInvite> = {
+        let matches: Vec<(String, String)> = {
             let p = self.prefs.lock();
             p.friend_invites_issued
                 .iter()
-                .filter(|i| i.consumed_at == 0 && i.acceptor_hex.eq_ignore_ascii_case(&hex))
-                .cloned()
+                .flat_map(|i| i.guests.iter().map(move |g| (i, g)))
+                .filter(|(_, g)| g.acceptor_hex == hex && (again || g.granted_at == 0))
+                .map(|(i, g)| (i.ticket.clone(), g.slot.clone()))
                 .collect()
         };
         if matches.is_empty() {
             return;
         }
-        let Some(hello) = self.hello_payload(DEFAULT_CIRCLE) else { return };
-        for iss in matches {
-            let Ok(t) = haven_p2p::friend_invite::FriendTicket::parse_text(&iss.ticket) else { continue };
-            let blob = haven_p2p::friend_invite::invite_grant_wire(
-                &t,
-                t.issued_at + haven_p2p::friend_invite::DEFAULT_TTL_SECS,
-                &hello,
-            );
+        let Some(hello) = self.invite_hello() else { return };
+        let mut any = false;
+        for (ticket, slot) in matches {
+            let Ok(t) = fi::FriendTicket::parse_text(&ticket) else { continue };
+            let t = match friend_invite_hex32(&slot) {
+                Some(s) => t.for_slot(&s),
+                None => t,
+            };
+            let now = friend_invite_now();
+            let blob = fi::invite_grant_wire(&t, fi::blob_expires(now), &hello);
             let key = t.grant_key();
             let mut landed = self
                 .relay_host
@@ -16512,21 +16857,85 @@ impl Engine {
                 .map(|h| h.local_put(key.clone(), blob.clone()))
                 .unwrap_or(false);
             for relay in self.active_relay_hexes() {
-                if let Some(c) = self.relay_client_for(&relay).await {
-                    if c.put(key.clone(), blob.clone()).await.is_ok() {
-                        landed = true;
-                    }
-                }
+                landed |= self.invite_put(&relay, &key, &blob).await;
             }
             if landed {
+                any = true;
                 let mut p = self.prefs.lock();
-                if let Some(e) = p.friend_invites_issued.iter_mut().find(|x| x.ticket == iss.ticket) {
-                    e.consumed_at = friend_invite_now();
+                for i in p.friend_invites_issued.iter_mut().filter(|i| i.ticket == ticket) {
+                    for g in i.guests.iter_mut().filter(|g| g.slot == slot && g.acceptor_hex == hex) {
+                        g.granted_at = now;
+                    }
                 }
                 let _ = p.save(&self.paths);
-                log::info!("friend-invite: grant parked — ticket consumed");
+                log::info!("friend-invite: grant parked");
             }
         }
+        if any && !again {
+            self.push_wake(&hex, None, None, true); // their next poll completes the friendship now
+        }
+    }
+}
+
+/// An in-memory relay for the invite lane's tests, per test thread. It refuses what a real relay
+/// refuses (`verify_invite_blob_structure`), and an unknown relay id reads as unreachable.
+#[cfg(test)]
+pub(crate) mod invite_stub {
+    use std::cell::RefCell;
+    use std::collections::{BTreeMap, HashMap};
+
+    thread_local! {
+        static RELAYS: RefCell<HashMap<String, BTreeMap<String, Vec<u8>>>> = RefCell::new(HashMap::new());
+        static GETS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+        /// Seconds the lane's clock runs ahead of the real one.
+        pub static SKEW: RefCell<u64> = const { RefCell::new(0) };
+    }
+
+    pub fn open(relay: &str) {
+        RELAYS.with(|r| {
+            r.borrow_mut().entry(relay.to_string()).or_default();
+        });
+    }
+    pub fn unplug(relay: &str) -> BTreeMap<String, Vec<u8>> {
+        RELAYS.with(|r| r.borrow_mut().remove(relay)).unwrap_or_default()
+    }
+    pub fn plug(relay: &str, held: BTreeMap<String, Vec<u8>>) {
+        RELAYS.with(|r| r.borrow_mut().insert(relay.to_string(), held));
+    }
+    pub fn keys(relay: &str) -> Vec<String> {
+        RELAYS.with(|r| r.borrow().get(relay).map(|m| m.keys().cloned().collect()).unwrap_or_default())
+    }
+    pub fn take_gets() -> Vec<String> {
+        GETS.with(|g| std::mem::take(&mut *g.borrow_mut()))
+    }
+
+    pub fn put(relay: &str, key: &str, blob: &[u8]) -> Option<bool> {
+        let hex = |s: &str| super::friend_invite_hex32(s);
+        RELAYS.with(|r| {
+            let mut r = r.borrow_mut();
+            let store = r.get_mut(relay)?;
+            let mut it = key.strip_prefix("haven/invite/")?.split('/');
+            let (acct, last) = (hex(it.next()?)?, it.next()?);
+            let grant = last.ends_with(".grant");
+            let token = hex(last.trim_end_matches(".grant"))?;
+            let ok = haven_p2p::friend_invite::verify_invite_blob_structure(
+                blob, &acct, &token, grant, super::friend_invite_now());
+            if ok {
+                store.insert(key.to_string(), blob.to_vec());
+            }
+            Some(ok)
+        })
+    }
+    pub fn get(relay: &str, key: &str) -> Option<Option<Vec<u8>>> {
+        RELAYS.with(|r| {
+            let r = r.borrow();
+            let store = r.get(relay)?;
+            GETS.with(|g| g.borrow_mut().push(key.to_string()));
+            Some(store.get(key).cloned())
+        })
+    }
+    pub fn list(relay: &str, prefix: &str) -> Option<Vec<String>> {
+        RELAYS.with(|r| Some(r.borrow().get(relay)?.keys().filter(|k| k.starts_with(prefix)).cloned().collect()))
     }
 }
 

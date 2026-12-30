@@ -5,14 +5,14 @@ import Foundation
 /// window.
 ///
 /// Inviter: share links carry a `?t=` ticket (one-time secret + this device's relays + dial
-/// hints). The mailbox pass polls `haven/invite/<my-acct>/` on my relays; a parked acceptance
-/// opens against a pending ticket and feeds the NORMAL connection-request prompt (`handleHello`
-/// — the drop payload IS the acceptor's hello). Approving writes the reply hello under the
-/// ticket's grant key and consumes the ticket.
+/// hints). The mailbox pass polls `haven/invite/<my-acct>/` on my relays; every parked acceptance
+/// that answers one of my links feeds the NORMAL connection-request prompt (`handleHello`
+/// — the drop payload IS the acceptor's hello). Approving writes the reply hello under that
+/// friend's grant key; the link stays good for the next friend.
 ///
-/// Acceptor: accepting persists the ticket, parks my hello under its drop key on the INVITER's
-/// relays (retried until landed — relays come from the ticket, the exact field the plain link
-/// was missing), then polls the grant key; the grant is the inviter's hello, ingested through
+/// Acceptor: accepting persists the ticket and a SLOT of my own, parks my hello there on the
+/// INVITER's relays (retried until landed, repeated weekly — relays come from the ticket, the exact
+/// field the plain link was missing), then polls my grant key; the grant is the inviter's hello, ingested through
 /// the normal path, plus `adoptBootstrapRelays(ticket.relays)` so real sync (keys, history,
 /// relay entries) flows through the standard mailbox machinery from there.
 ///
@@ -70,7 +70,7 @@ final class FriendInviteStore: ObservableObject {
     /// and the plain live-only link still works.
     func currentTicketLinkValue() -> String? {
         prune()
-        if let live = FriendInviteRules.newestLive(issued, expirySecs: expirySecs, now: Self.now()) {
+        if let live = liveInvite() {
             if let v = Self.linkValue(live.ticket) { return v }
             HavenLog.net("friend-invite: live ticket has no haven-friend: prefix — minting a fresh one")
         }
@@ -80,6 +80,15 @@ final class FriendInviteStore: ObservableObject {
             return nil
         }
         return v
+    }
+
+    /// The link being shared — unless it names only relays I no longer use, which would send every
+    /// answer where I never look.
+    private func liveInvite() -> Issued? {
+        guard let live = FriendInviteRules.newestLive(issued, expirySecs: expirySecs, now: Self.now()) else { return nil }
+        let mine = Set(RelayMailboxStore.shared.allRelays().map { $0.lowercased() })
+        guard !mine.isEmpty, let t = Self.ticket(live.ticket) else { return live }
+        return t.relays.contains { mine.contains($0.lowercased()) } ? live : nil
     }
 
     /// Manually roll the invite link: retire every live, unconsumed ticket and mint a fresh one,
@@ -118,8 +127,7 @@ final class FriendInviteStore: ObservableObject {
         prune()
         // The invite link is on screen: someone may accept it any second.
         beginFirstContactFastPoll(seconds: 180)
-        if let live = FriendInviteRules.newestLive(issued, expirySecs: expirySecs, now: Self.now()),
-           let v = Self.linkValue(live.ticket) { return v }
+        if let live = liveInvite(), let v = Self.linkValue(live.ticket) { return v }
         guard let material = mintMaterial() else { return nil }
         let issuedAt = Self.now()
         let text = await Task.detached(priority: .userInitiated) { () -> String? in
@@ -197,7 +205,8 @@ final class FriendInviteStore: ObservableObject {
     func acceptTicket(linkValue: String) {
         guard let t = Self.ticket(fromLinkValue: linkValue),
               let text = try? friendTicketEncode(ticket: t) else { return }
-        guard FriendInviteRules.recordAccepted(&accepted, ticket: text, now: Self.now()) else { return }
+        guard FriendInviteRules.recordAccepted(&accepted, ticket: text, slot: Self.hexString(friendInviteNewSlot()),
+                                               now: Self.now()) else { return }
         save()
         HavenLog.net("friend-invite: accepted ticket (relays=\(t.relays.count)) — parking drop")
         // Adopt the inviter's relays NOW, into the default circle — not at grant time, and not only
@@ -263,87 +272,175 @@ final class FriendInviteStore: ObservableObject {
         await pollIncomingDrops()
     }
 
+    /// The per-friend ticket for a slot; the link's own ticket for an empty one.
+    private static func slotTicket(_ t: FriendTicketFfi, _ slotHex: String) -> FriendTicketFfi? {
+        try? friendInviteSlotTicket(ticket: t, slot: hexData(slotHex) ?? Data())
+    }
+
+    /// Relay I/O of the lane. The relay THIS device hosts is written and read directly —
+    /// RelayClients refuses self-dials (shared-relay circles, and the QA fleet's stub).
+    private static func put(_ relay: String, _ key: String, _ blob: Data) async -> Bool {
+        if RelayHost.shared.serving, relay == RelayHost.shared.nodeId { return RelayHost.shared.localPut(key, blob) }
+        guard let c = await RelayClients.client(relay) else { return false }
+        return (try? await c.put(key: key, data: blob)) != nil
+    }
+    private static func get(_ relay: String, _ key: String) async -> Data? {
+        if RelayHost.shared.serving, relay == RelayHost.shared.nodeId {
+            return RelayHost.shared.localGet(key).flatMap { $0.isEmpty ? nil : $0 }
+        }
+        guard let c = await RelayClients.client(relay), let b = await c.get(key: key), !b.isEmpty else { return nil }
+        return b
+    }
+
+    /// Park my request in my own slot on the inviter's relays, and again every week until they answer.
     private func writePendingDrops() async {
-        for (i, a) in accepted.enumerated() where !a.dropLanded {
+        for a in accepted where FriendInviteRules.dueToSend(a, now: Self.now()) {
             guard let t = Self.ticket(a.ticket) else { continue }
-            guard let hello = FeedStore.shared.inviteHelloBody() else { continue }
-            let expires = t.issuedAt + expirySecs
-            guard let key = try? friendInviteDropKey(ticket: t),
-                  let blob = try? friendInviteBuildDrop(ticket: t, expires: expires, payload: hello) else { continue }
-            // Every relay at once: one dead relay's timeout no longer delays the drop on the others.
-            let results = await SharedStore.fanOut(t.relays, limit: Self.relayFanOut) { relay -> Bool in
-                // The inviter's relay can be the relay THIS device hosts (shared-relay circles,
-                // and the QA fleet's stub) — RelayClients refuses self-dials, so store directly.
-                if RelayHost.shared.serving, relay == RelayHost.shared.nodeId {
-                    return RelayHost.shared.localPut(key, blob)
-                }
-                guard let c = await RelayClients.client(relay) else { return false }
-                if (try? await c.put(key: key, data: blob)) != nil {
-                    RelayHealth.shared.recordSuccess(relay)
-                    HavenLog.net("friend-invite: drop landed on \(relay.prefix(8))")
-                    return true
-                }
-                RelayHealth.shared.recordFailure(relay)
-                return false
-            }
-            if results.contains(true), accepted.indices.contains(i) {
-                accepted[i].dropLanded = true
+            let inviter = Self.hexString(t.accountId)
+            // I have since removed or blocked them: take the request back instead of repeating it.
+            if ConnectionsStore.shared.isBlocked(inviter) || ContactsStore.shared.isContactRemoved(inviter)
+                || ConnectionsStore.shared.isRemovedFromCircle(inviter, circleId: "default") {
+                await clearSlot(t, a.slot ?? "")
+                accepted.removeAll { $0.ticket == a.ticket }
                 save()
+                continue
+            }
+            guard let hello = FeedStore.shared.inviteHelloBody() else { continue }
+            var wasShared = a.shared ?? false
+            // A request sent before slots existed gets one now: its shared key may have been
+            // overwritten by somebody else's since. Saved before it leaves — a re-send must reuse it.
+            let slotHex: String
+            if let s = a.slot, !s.isEmpty { slotHex = s } else {
+                slotHex = Self.hexString(friendInviteNewSlot())
+                wasShared = wasShared || a.dropLanded
+                updateAccepted(a.ticket) { $0.slot = slotHex; $0.shared = wasShared }
+            }
+            let expires = friendInviteBlobExpires(now: Self.now())
+            guard let slot = Self.hexData(slotHex), let mine = Self.slotTicket(t, slotHex),
+                  let key = try? friendInviteDropKey(ticket: mine),
+                  let blob = try? friendInviteBuildSlotDrop(ticket: t, slot: slot, expires: expires, payload: hello),
+                  let sharedKey = try? friendInviteDropKey(ticket: t),
+                  let sharedBlob = try? friendInviteBuildDrop(ticket: t, expires: expires, payload: hello) else { continue }
+            let mayShare = wasShared
+            // Every relay at once: one dead relay's timeout no longer delays the drop on the others.
+            // 0 = refused or unreachable, 1 = landed, 2 = landed at the shared key too.
+            let results = await SharedStore.fanOut(t.relays, limit: Self.relayFanOut) { relay -> Int in
+                guard await Self.put(relay, key, blob) else {
+                    RelayHealth.shared.recordFailure(relay)
+                    return 0
+                }
+                RelayHealth.shared.recordSuccess(relay)
+                HavenLog.net("friend-invite: drop landed on \(relay.prefix(8))")
+                // An inviter on an older Haven looks only at the link's shared key. Use it when it is
+                // free (or already mine), never over somebody else's request.
+                if !mayShare, await Self.get(relay, sharedKey) != nil { return 1 }
+                return await Self.put(relay, sharedKey, sharedBlob) ? 2 : 1
+            }
+            if results.contains(where: { $0 > 0 }) {
+                updateAccepted(a.ticket) {
+                    $0.dropLanded = true
+                    $0.landedAt = Self.now()
+                    $0.shared = mayShare || results.contains(2)
+                }
                 // Wake the inviter (silent, no banner): their next poll opens the drop and shows the
                 // approval prompt now, not whenever their phone next happens to poll.
-                PushManager.shared.wake(Self.hexString(t.accountId), silent: true)
+                PushManager.shared.wake(inviter, silent: true)
             }
+        }
+    }
+
+    private func updateAccepted(_ ticket: String, _ change: (inout Accepted) -> Void) {
+        guard let i = accepted.firstIndex(where: { $0.ticket == ticket }) else { return }
+        change(&accepted[i])
+        save()
+    }
+
+    /// Empty my slot on their relays (request answered or taken back): nothing about me stays there,
+    /// and the relay's hourly sweep frees the room. Best effort — both blobs expire anyway.
+    private func clearSlot(_ t: FriendTicketFfi, _ slotHex: String) async {
+        let soon = Self.now() + 3600
+        guard !slotHex.isEmpty, let slot = Self.hexData(slotHex), let mine = Self.slotTicket(t, slotHex),
+              let dropKey = try? friendInviteDropKey(ticket: mine),
+              let grantKey = try? friendInviteGrantKey(ticket: mine),
+              let drop = try? friendInviteBuildSlotDrop(ticket: t, slot: slot, expires: soon, payload: Data()),
+              let grant = try? friendInviteBuildGrant(ticket: mine, expires: soon, payload: Data()) else { return }
+        _ = await SharedStore.fanOut(t.relays, limit: Self.relayFanOut) { relay -> Bool in
+            let cleared = await Self.put(relay, dropKey, drop)
+            if await Self.get(relay, grantKey) != nil { _ = await Self.put(relay, grantKey, grant) }
+            return cleared
         }
     }
 
     private func pollGrants() async {
-        for (i, a) in accepted.enumerated() where a.dropLanded && !a.granted {
-            guard let t = Self.ticket(a.ticket),
-                  let key = try? friendInviteGrantKey(ticket: t) else { continue }
-            // Ask every ticket relay at once; take the answers in relay order.
-            let fetchedAll = await SharedStore.fanOut(t.relays, limit: Self.relayFanOut) { relay -> Data? in
-                if RelayHost.shared.serving, relay == RelayHost.shared.nodeId {
-                    return RelayHost.shared.localGet(key)
-                }
-                guard let c = await RelayClients.client(relay) else { return nil }
-                return await c.get(key: key)
+        for a in accepted where a.dropLanded && !a.granted {
+            guard let t = Self.ticket(a.ticket) else { continue }
+            // My slot's answer; the shared key's only when my own request is the one standing there.
+            let slotHex = a.slot ?? ""
+            var asks: [FriendTicketFfi] = []
+            if !slotHex.isEmpty, let mine = Self.slotTicket(t, slotHex) { asks.append(mine) }
+            if slotHex.isEmpty || a.shared == true { asks.append(t) }
+            guard let hello = await firstGrant(asks, link: t) else { continue }
+            HavenLog.net("friend-invite: grant received — completing friendship")
+            // The inviter approved us: ingest their hello through the normal path (we added
+            // them as a contact at accept time, so the known-account branch consumes it),
+            // adopt the ticket relays as REAL relays, and let standard sync carry the rest
+            // (epoch keys, history, relay entries).
+            await FeedStore.shared.ingestInviteHello(hello)
+            RelayMailboxStore.shared.adoptFriendInviteRelays(t.relays)   // idempotent (also at accept)
+            // The inviter approved (and enrolled us on their relays): retry whatever their
+            // relays refused while we were pending, now rather than on a backoff.
+            RelayEnrollment.triggerNow(relays: t.relays, reason: "grant")
+            updateAccepted(a.ticket) { $0.granted = true }
+            await clearSlot(t, slotHex)
+            // The friendship is real now: un-gate their roster pull and dials, and keep polling
+            // fast while their key commit and first page of history land.
+            let inviter = Self.hexString(t.accountId)
+            SharedStore.clearRosterPullBackoff(inviter)
+            FeedStore.shared.forgiveDials(accountHex: inviter)
+            beginFirstContactFastPoll()
+            FeedStore.shared.syncWithContacts(force: true)
+            FeedStore.shared.pollMailboxNow()
+        }
+    }
+
+    /// The first genuine approval at any of these keys, asking every ticket relay at once.
+    private func firstGrant(_ asks: [FriendTicketFfi], link: FriendTicketFfi) async -> Data? {
+        for ask in asks {
+            guard let key = try? friendInviteGrantKey(ticket: ask) else { continue }
+            let fetched = await SharedStore.fanOut(link.relays, limit: Self.relayFanOut) { relay -> Data? in
+                await Self.get(relay, key)
             }
-            for (relay, fetched) in zip(t.relays, fetchedAll) {
-                guard let blob = fetched, !blob.isEmpty else { continue }
-                guard let hello = try? friendInviteOpenGrant(ticket: t, blob: blob, now: Self.now()) else {
-                    HavenLog.net("friend-invite: grant blob refused (tamper/expiry) from \(relay.prefix(8))")
-                    continue
-                }
-                HavenLog.net("friend-invite: grant received — completing friendship")
-                // The inviter approved us: ingest their hello through the normal path (we added
-                // them as a contact at accept time, so the known-account branch consumes it),
-                // adopt the ticket relays as REAL relays, and let standard sync carry the rest
-                // (epoch keys, history, relay entries).
-                await FeedStore.shared.ingestInviteHello(hello)
-                RelayMailboxStore.shared.adoptFriendInviteRelays(t.relays)   // idempotent (also at accept)
-                // The inviter approved (and enrolled us on their relays): retry whatever their
-                // relays refused while we were pending, now rather than on a backoff.
-                RelayEnrollment.triggerNow(relays: t.relays, reason: "grant")
-                if accepted.indices.contains(i) { accepted[i].granted = true }
-                save()
-                // The friendship is real now: un-gate their roster pull and dials, and keep polling
-                // fast while their key commit and first page of history land.
-                let inviter = Self.hexString(t.accountId)
-                SharedStore.clearRosterPullBackoff(inviter)
-                FeedStore.shared.forgiveDials(accountHex: inviter)
-                beginFirstContactFastPoll()
-                FeedStore.shared.syncWithContacts(force: true)
-                FeedStore.shared.pollMailboxNow()
-                break
+            for blob in fetched.compactMap({ $0 }) {
+                // Whoever holds the link could write to the shared key: the answer must carry the very
+                // identity the link promised.
+                if let hello = try? friendInviteOpenGrant(ticket: ask, blob: blob, now: Self.now()),
+                   let bundle = FeedStore.shared.helloSenderBundle(hello),
+                   (try? friendTicketMatches(ticket: link, accountBundle: bundle)) == true { return hello }
+                HavenLog.net("friend-invite: grant blob refused (tamper/expiry/identity)")
             }
         }
+        return nil
     }
 
     // MARK: - Inviter: incoming drops + grant on approval
 
+    /// Blobs under my invite prefix that answer none of the links THIS device made (another of my
+    /// devices made them, or they are junk): not fetched again while the app runs.
+    private var foreignKeys: Set<String> = []
+    /// Relay key → when it was last looked at again although its request is settled.
+    private var checkedAt: [String: UInt64] = [:]
+
+    private static func dropKey(_ ticketText: String, slot: String) -> String? {
+        guard let t = ticket(ticketText), let mine = slotTicket(t, slot) else { return nil }
+        return try? friendInviteDropKey(ticket: mine)
+    }
+
     private func pollIncomingDrops() async {
-        let pending = issued.filter { $0.consumedAt == nil && isLive($0.issuedAt) }
-        guard !pending.isEmpty else { return }
+        // Newest link first: it is the one being shared.
+        let links = Array(issued.filter {
+            $0.consumedAt == nil && FriendInviteRules.isReadable($0.issuedAt, expirySecs: expirySecs, now: Self.now())
+        }.reversed())
+        guard !links.isEmpty else { return }
         let myAcct = AccountStore.currentNodeHex().lowercased()
         guard myAcct.count == 64 else { return }
         let prefix = "haven/invite/\(myAcct)/"
@@ -358,81 +455,117 @@ final class FriendInviteStore: ObservableObject {
             return listed
         }
         for l in listings { keys.formUnion(l) }
+        keys = keys.filter { !$0.hasSuffix(".grant") && !foreignKeys.contains($0) }
         guard !keys.isEmpty else { return }
-        for p in pending {
-            guard let t = Self.ticket(p.ticket),
-                  let dropKey = try? friendInviteDropKey(ticket: t),
-                  keys.contains(dropKey) else { continue }
-            var blob: Data? = RelayHost.shared.serving ? RelayHost.shared.localGet(dropKey) : nil
-            if blob == nil {
+        // Which relay key belongs to which link, or to which friend already known to have used one.
+        var sharedKeys: [String: Issued] = [:]
+        var knownKeys: [String: FriendInviteGuest] = [:]
+        for l in links {
+            if let k = Self.dropKey(l.ticket, slot: "") { sharedKeys[k] = l }
+            for g in l.guests ?? [] where !g.slot.isEmpty {
+                if let k = Self.dropKey(l.ticket, slot: g.slot) { knownKeys[k] = g }
+            }
+        }
+        let tickets = links.map(\.ticket)
+        for key in keys.sorted() {
+            let recheck = FriendInviteRules.recheck(
+                sharedGuests: sharedKeys[key].map { $0.guests ?? [] }, known: knownKeys[key],
+                onScreen: { ConnectionsStore.shared.isPending($0) })
+            switch recheck {
+            case .no: continue
+            case .now: break
+            case .every(let secs):
+                let now = Self.now()
+                if now - min(checkedAt[key] ?? 0, now) < secs { continue }
+                checkedAt[key] = now
+            }
+            var blob: Data? = RelayHost.shared.serving ? RelayHost.shared.localGet(key) : nil
+            if blob?.isEmpty ?? true {
                 let got = await SharedStore.fanOut(relays, limit: Self.relayFanOut) { relay -> Data? in
-                    guard let c = await RelayClients.client(relay), let b = await c.get(key: dropKey), !b.isEmpty else { return nil }
-                    return b
+                    await Self.get(relay, key)
                 }
                 blob = got.lazy.compactMap { $0 }.first
             }
-            guard let blob, let hello = try? friendInviteOpenDrop(ticket: t, blob: blob, now: Self.now()) else { continue }
-            // The drop payload is the acceptor's hello. Feeding it through handleHello surfaces
-            // the EXISTING approval prompt (targeted, MAC already proved link possession — this
-            // is not a cold call) and holds it exactly like a held mailbox hello.
-            let acceptor = FeedStore.shared.helloSenderHex(hello)
-            if let idx = issued.firstIndex(where: { $0.ticket == p.ticket }), issued[idx].acceptorHex != acceptor {
-                issued[idx].acceptorHex = acceptor
-                save()
+            guard let blob else { continue }
+            guard let a = friendInviteOpenAnswer(tickets: tickets, key: key, blob: blob, now: Self.now()) else {
+                if sharedKeys[key] == nil, knownKeys[key] == nil, foreignKeys.count < 4096 { foreignKeys.insert(key) }
+                continue
             }
-            HavenLog.net("friend-invite: acceptance drop opened (from \(acceptor?.prefix(8) ?? "?")) — surfacing prompt")
-            beginFirstContactFastPoll()   // the acceptor is likely still looking at their screen
-            let consumed = await FeedStore.shared.ingestInviteHello(hello)
-            // Auto-consumed = we had ALREADY added them (mutual invite race): there will be no
-            // approval tap, so the approval IS implicit — park the grant right now, or an offline
-            // acceptor would wait on reply lanes that need them online (the exact bug this
-            // feature removes).
-            if consumed, let hex = acceptor {
-                noteApproved(accountHex: hex)
-            }
+            // An emptied slot (answered and collected, or taken back) carries no hello.
+            guard links.indices.contains(Int(a.link)),
+                  let acceptor = FeedStore.shared.helloSenderHex(a.payload)?.lowercased(), acceptor != myAcct else { continue }
+            await answered(links[Int(a.link)], slot: Self.hexString(a.slot), acceptor: acceptor, hello: a.payload)
         }
     }
 
-    /// The user approved a connection request. If it matches a pending ticket's acceptor, write
-    /// the grant (my reply hello) under the ticket's grant key and consume the ticket — the
-    /// acceptor's poll completes the friendship whenever they next come online.
-    func noteApproved(accountHex: String) {
+    /// Somebody answered one of my links: put their request on screen, or — when we are friends
+    /// already — answer it without asking.
+    private func answered(_ link: Issued, slot: String, acceptor: String, hello: Data) async {
+        guard !ConnectionsStore.shared.isBlocked(acceptor),
+              let guest = FriendInviteRules.noteGuest(&issued, ticket: link.ticket, slot: slot,
+                                                      acceptorHex: acceptor, now: Self.now()) else { return }
+        save()
+        if guest.grantedAt != nil {
+            // Approved before. Still friends: put the answer back where they can collect it. Removed
+            // since: the old request is spent, and asking again takes a new one.
+            if FeedStore.shared.isContact(acceptor), !ContactsStore.shared.isContactRemoved(acceptor),
+               !ConnectionsStore.shared.isRemovedFromCircle(acceptor, circleId: "default") {
+                noteApproved(accountHex: acceptor, again: true)
+            }
+            return
+        }
+        // Ignored — unless they are answering a link I made after that, which is a fresh start.
+        if let at = ConnectionsStore.shared.ignoredAt(acceptor) {
+            guard link.issuedAt > at else { return }
+            ConnectionsStore.shared.clearIgnored(acceptor)
+        }
+        // The drop payload is the acceptor's hello. Feeding it through handleHello surfaces
+        // the EXISTING approval prompt (targeted, MAC already proved link possession — this
+        // is not a cold call) and holds it exactly like a held mailbox hello.
+        HavenLog.net("friend-invite: acceptance drop opened (from \(acceptor.prefix(8))) — surfacing prompt")
+        beginFirstContactFastPoll()   // the acceptor is likely still looking at their screen
+        // Auto-consumed = we had ALREADY added them (mutual invite race): there will be no
+        // approval tap, so the approval IS implicit — park the grant right now, or an offline
+        // acceptor would wait on reply lanes that need them online (the exact bug this
+        // feature removes).
+        if await FeedStore.shared.ingestInviteHello(hello), FeedStore.shared.isContact(acceptor) {
+            noteApproved(accountHex: acceptor)
+        }
+    }
+
+    /// The user approved a connection request. For every link that friend answered, write the grant
+    /// (my reply hello) under their own grant key — their poll completes the friendship whenever they
+    /// next come online. The link itself stays good for the next friend. `again`: also rewrite grants
+    /// written before (a friend who was away longer than a relay keeps one).
+    func noteApproved(accountHex: String, again: Bool = false) {
         let hex = accountHex.lowercased()
-        let matches = FriendInviteRules.pendingAcceptances(issued, accountHex: hex)
+        let matches = FriendInviteRules.pendingAcceptances(issued, accountHex: hex, again: again)
         HavenLog.net("friend-invite: noteApproved(\(hex.prefix(8))) matches=\(matches.count)")
         guard !matches.isEmpty else { return }
         Task { [weak self] in
             guard let self else { return }
             guard let hello = FeedStore.shared.inviteHelloBody() else { return }
-            for (idx, p) in matches {
-                guard let t = Self.ticket(p.ticket),
-                      let key = try? friendInviteGrantKey(ticket: t) else { continue }
-                let expires = t.issuedAt + expirySecs
-                guard let blob = try? friendInviteBuildGrant(ticket: t, expires: expires, payload: hello) else { continue }
+            var any = false
+            for m in matches {
+                guard let link = Self.ticket(m.ticket), let t = Self.slotTicket(link, m.slot),
+                      let key = try? friendInviteGrantKey(ticket: t),
+                      let blob = try? friendInviteBuildGrant(ticket: t, expires: friendInviteBlobExpires(now: Self.now()),
+                                                             payload: hello) else { continue }
                 var landed = RelayHost.shared.serving && RelayHost.shared.localPut(key, blob)
                 let relays = RelayMailboxStore.shared.allRelays()
-                HavenLog.net("friend-invite: grant → relays=\(relays.count) serving=\(RelayHost.shared.serving)")
                 let puts = await SharedStore.fanOut(relays, limit: Self.relayFanOut) { relay -> Bool in
-                    guard let c = await RelayClients.client(relay) else {
-                        HavenLog.net("friend-invite: grant put — no client for \(relay.prefix(8))")
-                        return false
-                    }
-                    do { try await c.put(key: key, data: blob); return true }
-                    catch {
-                        HavenLog.net("friend-invite: grant put FAILED on \(relay.prefix(8)): \(error)")
-                        return false
-                    }
+                    await Self.put(relay, key, blob)
                 }
                 if puts.contains(true) { landed = true }
-                HavenLog.net("friend-invite: grant write landed=\(landed)")
-                if landed, self.issued.indices.contains(idx) {
-                    self.issued[idx].consumedAt = Self.now()
+                HavenLog.net("friend-invite: grant → relays=\(relays.count) landed=\(landed)")
+                if landed {
+                    any = true
+                    FriendInviteRules.noteGranted(&self.issued, ticket: m.ticket, slot: m.slot, acceptorHex: hex, now: Self.now())
                     self.save()
-                    HavenLog.net("friend-invite: grant parked — ticket consumed")
-                    // Wake the acceptor (silent): their grant poll completes the friendship now.
-                    PushManager.shared.wake(hex, silent: true)
                 }
             }
+            // Wake the acceptor (silent): their grant poll completes the friendship now.
+            if any, !again { PushManager.shared.wake(hex, silent: true) }
         }
     }
 

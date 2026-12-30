@@ -51,14 +51,15 @@ final class FriendInviteLedgerTests: XCTestCase {
     // MARK: Prune
 
     func testPruneDropsLapsedUnconsumedOnly() {
-        var iss = [issued("lapsed", at: now - 40 * day),
-                   issued("lapsedButConsumed", at: now - 40 * day, consumed: now - 39 * day),
+        var iss = [issued("lapsed", at: now - 61 * day),
+                   issued("lapsedLastMonth", at: now - 40 * day),
+                   issued("lapsedButConsumed", at: now - 61 * day, consumed: now - 39 * day),
                    issued("fresh", at: now - day)]
         var acc: [FriendInviteAccepted] = []
         let changed = R.prune(issued: &iss, accepted: &acc, expirySecs: 30 * day, now: now)
         XCTAssertTrue(changed)
-        XCTAssertEqual(iss.map(\.ticket), ["lapsedButConsumed", "fresh"],
-                       "a consumed ticket is history the QA dump and approvals still read")
+        XCTAssertEqual(iss.map(\.ticket), ["lapsedLastMonth", "lapsedButConsumed", "fresh"],
+                       "answers sent while a link was good are read for another month; a consumed one is history approvals still read")
     }
 
     func testPruneCapsLiveTicketsOldestFirst() {
@@ -83,7 +84,7 @@ final class FriendInviteLedgerTests: XCTestCase {
             FriendInviteAccepted(ticket: "pending", acceptedAt: now - 2 * day, dropLanded: true, granted: false),
             FriendInviteAccepted(ticket: "grantedRecent", acceptedAt: now - 3600, dropLanded: true, granted: true),
             FriendInviteAccepted(ticket: "grantedOld", acceptedAt: now - 2 * day, dropLanded: true, granted: true),
-            FriendInviteAccepted(ticket: "lapsed", acceptedAt: now - 40 * day, dropLanded: false, granted: false),
+            FriendInviteAccepted(ticket: "lapsed", acceptedAt: now - 91 * day, dropLanded: false, granted: false),
         ]
         let changed = R.prune(issued: &iss, accepted: &acc, expirySecs: 30 * day, now: now)
         XCTAssertFalse(changed, "only the issued list reports a change (it is what the store persists on)")
@@ -107,15 +108,80 @@ final class FriendInviteLedgerTests: XCTestCase {
         XCTAssertEqual(acc, [FriendInviteAccepted(ticket: "T", acceptedAt: 5, dropLanded: false, granted: false)])
     }
 
-    func testPendingAcceptancesMatchByLowercasedHexAndSkipConsumed() {
-        let iss = [issued("a", at: 1, acceptor: "abcd"),
-                   issued("b", at: 2, consumed: 9, acceptor: "abcd"),
-                   issued("c", at: 3, acceptor: "ffff"),
-                   issued("d", at: 4, acceptor: "abcd")]
-        let m = R.pendingAcceptances(iss, accountHex: "ABCD")
-        XCTAssertEqual(m.map { $0.offset }, [0, 3])
-        XCTAssertEqual(m.map { $0.element.ticket }, ["a", "d"])
-        XCTAssertTrue(R.pendingAcceptances(iss, accountHex: "0000").isEmpty)
+    func testOneLinkServesManyFriends() {
+        var iss = [issued("link", at: now), issued("other", at: now)]
+        let mum = String(repeating: "aa", count: 32), bo = String(repeating: "bb", count: 32)
+        XCTAssertNotNil(R.noteGuest(&iss, ticket: "link", slot: "s1", acceptorHex: mum.uppercased(), now: now))
+        XCTAssertNotNil(R.noteGuest(&iss, ticket: "link", slot: "s2", acceptorHex: bo, now: now))
+        XCTAssertNotNil(R.noteGuest(&iss, ticket: "link", slot: "", acceptorHex: mum, now: now), "an older version's shared key")
+        XCTAssertEqual(R.noteGuest(&iss, ticket: "link", slot: "s1", acceptorHex: mum, now: now + 9)?.seenAt, now, "seen again, recorded once")
+        XCTAssertNil(R.noteGuest(&iss, ticket: "gone", slot: "s1", acceptorHex: mum, now: now))
+        XCTAssertEqual(iss[0].guests?.count, 3)
+
+        // Approving one friend answers every place they used and nobody else.
+        XCTAssertEqual(R.pendingAcceptances(iss, accountHex: mum.uppercased()).map { $0.slot }, ["s1", ""])
+        R.noteGranted(&iss, ticket: "link", slot: "s1", acceptorHex: mum, now: now)
+        XCTAssertEqual(R.pendingAcceptances(iss, accountHex: mum).map { $0.slot }, [""])
+        XCTAssertEqual(R.pendingAcceptances(iss, accountHex: mum, again: true).map { $0.slot }, ["s1", ""])
+        XCTAssertEqual(R.pendingAcceptances(iss, accountHex: bo).map { $0.slot }, ["s2"])
+        XCTAssertNil(iss[0].consumedAt, "the link stays good for the next friend")
+        XCTAssertEqual(R.newestLive(iss.dropLast(), expirySecs: 30 * day, now: now)?.ticket, "link")
+
+        // Replacing the link does not strand a request that already arrived.
+        R.retireAll(&iss, now: now)
+        XCTAssertEqual(R.pendingAcceptances(iss, accountHex: bo).map { $0.ticket }, ["link"])
+    }
+
+    func testALinkTakesNoMoreGuestsThanARelayHolds() {
+        var iss = [issued("link", at: now)]
+        for i in 0..<R.maxGuests { XCTAssertNotNil(R.noteGuest(&iss, ticket: "link", slot: "\(i)", acceptorHex: "a", now: now)) }
+        XCTAssertNil(R.noteGuest(&iss, ticket: "link", slot: "one more", acceptorHex: "a", now: now))
+    }
+
+    func testAnOlderVersionsWaitingRequestIsCarriedOver() throws {
+        // Exactly what the previous version wrote: no guests, no slot.
+        let old = Data(#"[{"ticket":"t","issuedAt":\#(now),"acceptorHex":"AB"}]"#.utf8)
+        var iss = try JSONDecoder().decode([FriendInviteIssued].self, from: old)
+        var acc = try JSONDecoder().decode([FriendInviteAccepted].self, from:
+            Data(#"[{"ticket":"x","acceptedAt":\#(now),"dropLanded":true,"granted":false}]"#.utf8))
+        XCTAssertTrue(R.prune(issued: &iss, accepted: &acc, expirySecs: 30 * day, now: now))
+        XCTAssertEqual(iss[0].guests, [FriendInviteGuest(slot: "", acceptorHex: "ab", seenAt: now)])
+        XCTAssertFalse(R.prune(issued: &iss, accepted: &acc, expirySecs: 30 * day, now: now), "once")
+        XCTAssertTrue(R.dueToSend(acc[0], now: now), "sent before slots existed: goes out once more in its own")
+    }
+
+    func testALapsedLinkWaitsForTheRequestOnScreen() {
+        var i = issued("t", at: now - 200 * day)
+        XCTAssertFalse(R.keepsLink(i, expirySecs: 30 * day, now: now))
+        i.guests = [FriendInviteGuest(slot: "s", acceptorHex: "a", seenAt: now - 3 * day)]
+        XCTAssertTrue(R.keepsLink(i, expirySecs: 30 * day, now: now), "approving it needs the link's secret")
+        i.guests?[0].grantedAt = now
+        XCTAssertFalse(R.keepsLink(i, expirySecs: 30 * day, now: now))
+    }
+
+    func testARequestIsSentUntilItLandsThenWeeklyUntilAnswered() {
+        var a = FriendInviteAccepted(ticket: "t", acceptedAt: now, dropLanded: false, granted: false)
+        XCTAssertTrue(R.dueToSend(a, now: now))
+        a.dropLanded = true; a.landedAt = now - 6 * day
+        XCTAssertFalse(R.dueToSend(a, now: now))
+        a.landedAt = now - 7 * day
+        XCTAssertTrue(R.dueToSend(a, now: now))
+        a.granted = true
+        XCTAssertFalse(R.dueToSend(a, now: now))
+    }
+
+    func testOnlyWhatCanHaveChangedIsDownloaded() {
+        let waiting = FriendInviteGuest(slot: "s", acceptorHex: "a", seenAt: now)
+        let done = FriendInviteGuest(slot: "s", acceptorHex: "a", seenAt: now, grantedAt: now)
+        let old = FriendInviteGuest(slot: "", acceptorHex: "a", seenAt: now)
+        let nobody: (String) -> Bool = { _ in false }, onScreen: (String) -> Bool = { $0 == "a" }
+        XCTAssertEqual(R.recheck(sharedGuests: nil, known: nil, onScreen: nobody), .now, "a new key")
+        XCTAssertEqual(R.recheck(sharedGuests: nil, known: waiting, onScreen: onScreen), .no)
+        XCTAssertEqual(R.recheck(sharedGuests: nil, known: waiting, onScreen: nobody), .now, "its approval is still to be written")
+        XCTAssertEqual(R.recheck(sharedGuests: nil, known: done, onScreen: nobody), .every(day))
+        XCTAssertEqual(R.recheck(sharedGuests: [], known: nil, onScreen: nobody), .now)
+        XCTAssertEqual(R.recheck(sharedGuests: [old], known: nil, onScreen: onScreen), .every(600))
+        XCTAssertEqual(R.recheck(sharedGuests: [done], known: nil, onScreen: nobody), .now, "a slot's guest says nothing about the shared key")
     }
 
     // MARK: Link value + hex

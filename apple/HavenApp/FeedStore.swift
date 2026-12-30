@@ -181,6 +181,10 @@ final class FeedStore: ObservableObject {
     /// My signed profile card, minted by the boot pass, re-minted by every sync pass and by
     /// `rebroadcastProfile`. `helloPayload` builds hellos from it without touching the engine.
     private var cachedProfileCard = Data()
+    /// A photo past this many base64 characters also gets a card without it (`cachedPhotolessCard`).
+    nonisolated private static let largePhotoBase64 = 4_000
+    /// The same card without the photo, for `inviteHelloBody`. Empty unless the photo is a large one.
+    private var cachedPhotolessCard = Data()
     /// circle id → member ACCOUNT ids. Filled by every circles read (the boot pass, `reloadCircles`,
     /// the sync pass, the DM purge); a miss schedules one.
     private var circleMembersCache: [String: [String]] = [:]
@@ -192,6 +196,7 @@ final class FeedStore: ObservableObject {
     private var deviceIdsFillInFlight = false
     private func dropEngineCaches() {
         cachedAccountHex = ""; cachedDeviceHex = ""; cachedBundle = Data(); cachedProfileCard = Data()
+        cachedPhotolessCard = Data()
         circleMembersCache.removeAll(); deviceIdsCache.removeAll(); dialTargetsCache.removeAll()
         RelayDefaultScope.shared.reset()   // a new engine has learned no membership yet
         messagesCache.removeAll(); messagesStale.removeAll()
@@ -941,6 +946,7 @@ final class FeedStore: ObservableObject {
         var deviceHex = ""
         var bundle = Data()
         var profileCard = Data()
+        var photolessCard = Data()
         var circles: [CircleInfoFfi] = []
         var members: [String: [String]] = [:]
         var deviceIds: [String: [String]] = [:]
@@ -1058,6 +1064,10 @@ final class FeedStore: ObservableObject {
         out.bundle = s.myBundle()
         out.profileCard = s.mySignedProfile(name: i.profile.name, bio: i.profile.bio, link: i.profile.link,
                                             avatar: i.profile.avatar, emoji: i.profile.emoji)
+        if i.profile.avatar.utf8.count > largePhotoBase64 {
+            out.photolessCard = s.myPhotolessProfile(name: i.profile.name, bio: i.profile.bio, link: i.profile.link,
+                                                     emoji: i.profile.emoji)
+        }
         out.circles = s.circles()
         var accounts = Set(i.contactIds.map { $0.lowercased() })
         accounts.insert(me.lowercased())
@@ -1091,6 +1101,7 @@ final class FeedStore: ObservableObject {
             cachedDeviceHex = snapshot.deviceHex
             cachedBundle = snapshot.bundle
             cachedProfileCard = snapshot.profileCard
+            cachedPhotolessCard = snapshot.photolessCard
             HavenLog.net("configure\(seedless ? " SEEDLESS" : "") account=\(myNodeHex.prefix(10)) instance=\(myDeviceNodeHex.prefix(10))")
             if snapshot.createdDefaultCircle { CircleCreatorStore.markCreated("default") }
         }
@@ -4541,6 +4552,7 @@ final class FeedStore: ObservableObject {
             if !uri.isEmpty, let f = try? parseLink(s: uri) {
                 ContactsStore.shared.add(name: "Friend", idHex: f.idHex, verificationHex: f.verificationHex)
                 clearCircleRemovalEverywhere(idHex: f.idHex, circleId: "default")
+                ConnectionsStore.shared.clearIgnored(f.idHex)
                 recordDeviceHints(accountHex: f.idHex, deviceIds: InviteHints.extract(from: uri))
                 if let tv = InviteHints.queryValue(from: uri, name: "t") {
                     FriendInviteStore.shared.acceptTicket(linkValue: tv)
@@ -4949,7 +4961,9 @@ final class FeedStore: ObservableObject {
             "react_latency": Self.qaReactLatency,
             "friend_invites": [
                 "issued": FriendInviteStore.shared.issued.map {
-                    ["consumed": $0.consumedAt != nil, "has_acceptor": !($0.acceptorHex ?? "").isEmpty]
+                    // `consumed` = somebody who used it was approved (a link outlives its first friend).
+                    ["consumed": $0.consumedAt != nil || ($0.guests ?? []).contains { $0.grantedAt != nil },
+                     "has_acceptor": !($0.guests ?? []).isEmpty]
                 },
                 "accepted": FriendInviteStore.shared.accepted.map {
                     ["drop_landed": $0.dropLanded, "granted": $0.granted]
@@ -6121,6 +6135,7 @@ final class FeedStore: ObservableObject {
         var rosterWire = Data()
         var bundle = Data()
         var profileCard = Data()
+        var photolessCard = Data()
         var members: [String: [String]] = [:]      // circle id → member ACCOUNT ids
         var deviceIds: [String: [String]] = [:]    // lowercased account id → dial ids (roster, or [account])
     }
@@ -6132,6 +6147,10 @@ final class FeedStore: ObservableObject {
         r.bundle = social.myBundle()
         r.profileCard = social.mySignedProfile(name: profile.name, bio: profile.bio, link: profile.link,
                                                avatar: profile.avatar, emoji: profile.emoji)
+        if profile.avatar.utf8.count > largePhotoBase64 {
+            r.photolessCard = social.myPhotolessProfile(name: profile.name, bio: profile.bio, link: profile.link,
+                                                        emoji: profile.emoji)
+        }
         var accounts = Set(contactIds.map { $0.lowercased() })
         accounts.insert(mineAcct)
         for cid in circleIds {
@@ -6165,7 +6184,10 @@ final class FeedStore: ObservableObject {
             self.adoptMembers(reads.members)
             self.adoptDeviceIds(reads.deviceIds)
             if !reads.bundle.isEmpty { self.cachedBundle = reads.bundle }
-            if !reads.profileCard.isEmpty { self.cachedProfileCard = reads.profileCard }
+            if !reads.profileCard.isEmpty {
+                self.cachedProfileCard = reads.profileCard
+                self.cachedPhotolessCard = reads.photolessCard
+            }
             for cid in circleIds {
                 self.seedDialTargets(cid, members: reads.members[cid] ?? [], deviceIds: reads.deviceIds)
             }
@@ -6785,7 +6807,16 @@ final class FeedStore: ObservableObject {
     func myPublicBundle() -> Data? { cachedBundle.isEmpty ? nil : cachedBundle }
 
     /// The hello body an invite drop/grant carries — the exact frame-0 payload the live path sends.
-    func inviteHelloBody() -> Data? { helloPayload(circleId: "default", circleName: "Your circle") }
+    ///
+    /// A relay takes only a small body in that lane, and a detailed profile photo alone can pass it:
+    /// the request was then refused for good, with nothing on screen to say so. Past the limit the
+    /// hello goes without the photo, which arrives with the first ordinary hello.
+    func inviteHelloBody() -> Data? {
+        guard let full = helloPayload(circleId: "default", circleName: "Your circle") else { return nil }
+        guard full.count > Int(friendInviteMaxPayload()) else { return full }
+        // A linked device that can't sign has no such card: a request with no name still arrives.
+        return Data(full.dropLast(cachedProfileCard.count)) + cachedPhotolessCard
+    }
 
     /// Ingest a hello delivered via the invite lane, through the normal handler: a stranger's
     /// (ticket-verified) drop surfaces the connection-request prompt; the inviter's grant hello
@@ -6800,10 +6831,14 @@ final class FeedStore: ObservableObject {
     /// The sender account hex inside a hello body ([LP circleId][LP circleName][LP bundle][profile]).
     /// LP here is the HELLO wire's u16-LE prefix (`lpAppend`/`lpRead`) — NOT the enroll wire's u32.
     func helloSenderHex(_ body: Data) -> String? {
+        helloSenderBundle(body).flatMap { try? bundleNodeHex(bundleBytes: $0) }
+    }
+
+    /// The sender's full bundle inside a hello body.
+    func helloSenderBundle(_ body: Data) -> Data? {
         var off = 0
-        guard lpRead(body, &off) != nil, lpRead(body, &off) != nil,
-              let bundle = lpRead(body, &off) else { return nil }
-        return try? bundleNodeHex(bundleBytes: bundle)
+        guard lpRead(body, &off) != nil, lpRead(body, &off) != nil else { return nil }
+        return lpRead(body, &off)
     }
 
     /// A hello from the read model: my bundle (constant) + my signed profile card (minted by the
@@ -6840,9 +6875,13 @@ final class FeedStore: ObservableObject {
         let bio = ps.bio, link = ps.link, avatar = ps.avatarBase64, emoji = ps.emoji
         let circleSnap = circles.map { (id: $0.id, name: $0.name) }
         Task { @MainActor [weak self] in
-            let card = await engine.run { $0.mySignedProfile(name: name, bio: bio, link: link, avatar: avatar, emoji: emoji) }
+            let (card, photoless) = await engine.run { s -> (Data, Data) in
+                (s.mySignedProfile(name: name, bio: bio, link: link, avatar: avatar, emoji: emoji),
+                 avatar.utf8.count > Self.largePhotoBase64
+                    ? s.myPhotolessProfile(name: name, bio: bio, link: link, emoji: emoji) : Data())
+            }
             guard let self, self.engine === engine else { return }
-            if !card.isEmpty { self.cachedProfileCard = card }
+            if !card.isEmpty { self.cachedProfileCard = card; self.cachedPhotolessCard = photoless }
             for circle in circleSnap {
                 guard let hello = self.helloPayload(circleId: circle.id, circleName: circle.name) else { continue }
                 for hex in self.dialTargets(circle.id) { self.sendIroh(0, hello, to: hex) }
@@ -12181,7 +12220,7 @@ final class FeedStore: ObservableObject {
     }
 
     private func nodeHex(_ d: Data) -> String { d.map { String(format: "%02x", $0) }.joined() }
-    private func isContact(_ idHex: String) -> Bool {
+    func isContact(_ idHex: String) -> Bool {
         ContactsStore.shared.contacts.contains { $0.idHex == idHex }
     }
 
@@ -12291,6 +12330,8 @@ final class FeedStore: ObservableObject {
                 // (it did, repeatedly, for everyone nearby). Real new connections come from scanning an
                 // invite, which sends a TARGETED Hello over iroh/relay (viaNearby == false) — those still ask.
                 if viaNearby || old { return (true, "nearby-stranger") }
+                // I ignored this request: their app repeats its hello whenever it runs.
+                if ConnectionsStore.shared.isIgnored(idHex) { return (true, "ignored") }
                 let name = reads.name ?? "Someone"
                 let vhex = reads.vhex ?? ""
                 let display = name.isEmpty ? "Someone" : name
@@ -12328,6 +12369,7 @@ final class FeedStore: ObservableObject {
         // Proximity and DM hellos keep dropping: neither is a deliberate request.
         if ConnectionsStore.shared.isRemovedFromCircle(idHex, circleId: circleId) {
             if viaNearby || old || circleId.hasPrefix("dm:") { return (true, "removed-from-circle") }
+            if ConnectionsStore.shared.isIgnored(idHex) { return (true, "ignored") }
             let name = reads.name ?? "Someone"
             let vhex = reads.vhex ?? ""
             let display = name.isEmpty ? "Someone" : name

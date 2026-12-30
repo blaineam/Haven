@@ -300,8 +300,36 @@ pub struct IssuedFriendInvite {
     pub issued_at: u64,
     #[serde(default)]
     pub consumed_at: u64,   // 0 = still live
+    /// Written by versions whose links held ONE request; read once into [`Self::guests`].
     #[serde(default)]
-    pub acceptor_hex: String,   // set once their drop arrives; the approve→grant join key
+    pub acceptor_hex: String,
+    /// Everybody who has answered this link. A link is not used up by an answer: it ends when it
+    /// expires or is replaced (`consumed_at`).
+    #[serde(default)]
+    pub guests: Vec<InviteGuest>,
+}
+
+/// One friend's answer to one of my links.
+#[derive(Clone, Debug, Serialize, Deserialize, Default, PartialEq)]
+pub struct InviteGuest {
+    /// Their slot, 64 hex; empty = the key all of a link's older-version guests share.
+    #[serde(default)]
+    pub slot: String,
+    pub acceptor_hex: String,
+    #[serde(default)]
+    pub seen_at: u64,
+    #[serde(default)]
+    pub granted_at: u64,   // 0 = not approved (yet)
+}
+
+/// A connection request that has not been answered, kept so it is still there at the next start
+/// even when the relay that carried it cannot be reached.
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+pub struct SavedFriendRequest {
+    pub id_hex: String,
+    pub name: String,
+    pub verify_hex: String,
+    pub bundle_b64: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -312,6 +340,15 @@ pub struct AcceptedFriendInvite {
     pub drop_landed: bool,
     #[serde(default)]
     pub granted: bool,
+    /// My own slot on their link, 64 hex; empty = a request sent before slots existed.
+    #[serde(default)]
+    pub slot: String,
+    /// When the request last reached one of their relays (0 = never, or before this was kept).
+    #[serde(default)]
+    pub landed_at: u64,
+    /// The link's shared key also holds my request, for an inviter whose Haven predates slots.
+    #[serde(default)]
+    pub shared: bool,
 }
 
 /// Most relays one circle's pool may hold, as far as announces from members can grow it.
@@ -346,6 +383,13 @@ pub struct Prefs {
     /// iOS FriendInviteStore.accepted.
     #[serde(default)]
     pub friend_invites_accepted: Vec<AcceptedFriendInvite>,
+    /// Connection requests nobody has answered yet.
+    #[serde(default)]
+    pub friend_requests: Vec<SavedFriendRequest>,
+    /// Accounts whose request was ignored → unix seconds. They stay quiet for a month, or until
+    /// they answer a link made after that. Never sent anywhere.
+    #[serde(default)]
+    pub friend_requests_ignored: std::collections::HashMap<String, u64>,
     #[serde(default)]
     pub contacts: Vec<Contact>,
     #[serde(default)]

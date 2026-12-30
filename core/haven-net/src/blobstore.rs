@@ -5210,6 +5210,18 @@ mod tests {
         assert!(!verify_invite_put(&other.drop_key(), &drop, 100));
 
         // Key parsing corners.
+        // One friend's own slot on the link is the same shape under its own key: stored for a
+        // stranger, listed for the inviter, and refused at anybody else's key.
+        let slot = haven_p2p::friend_invite::new_slot();
+        let mine = t.for_slot(&slot);
+        let sd = haven_p2p::friend_invite::slot_drop_wire(&t, &slot, 5_000, &[7u8; 7_000]);
+        assert!(!blob_forbidden(&auth, &stranger, VERB_PUT, &mine.drop_key()));
+        assert!(verify_invite_put(&mine.drop_key(), &sd, 100));
+        assert!(verify_invite_put(&mine.grant_key(), &invite_grant_wire(&mine, 5_000, b"yes"), 100));
+        assert!(!verify_invite_put(&dk, &sd, 100));
+        assert!(!verify_invite_put(&mine.drop_key(), &drop, 100));
+        assert_eq!(invite_key(&mine.drop_key()).unwrap().0, acct_hex);
+
         assert!(invite_key(&dk).is_some_and(|(_, _, g)| !g));
         assert!(invite_key(&gk).is_some_and(|(_, _, g)| g));
         assert!(invite_key("haven/invite/AA/bb").is_none());

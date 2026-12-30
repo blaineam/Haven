@@ -20,6 +20,14 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   device; nothing about it reaches a relay or another person.
 
 ### Fixed
+- **A friend request always waits for the other person** (iPhone, iPad, Mac, Windows, Linux). A link made by someone with a relay already let you
+  ask while they were away, but only one request fit behind each link: when two people used the same link, the second took the first one's
+  place, and after the first approval the link stopped working for everyone else. Each person now gets a place of their own, which nobody
+  else holding the link can read, replace or answer. Requests you haven't answered are kept when Haven closes. One answered long after the
+  link was made is no longer refused by the relay, one a relay lost is sent again, and a large profile photo can't stop a request: it follows
+  once you're friends. Someone whose invite comes from a person with no relay still has to be online at the same time as them, once.
+- **Ignoring a friend request keeps it away.** On iPhone, iPad and Mac there was only Accept and Block; elsewhere an ignored request came
+  back within minutes. It now stays away for 30 days, or until that person answers a newer link of yours. They aren't told.
 - **Videos no longer go out at full camera size without a word** (iPhone, iPad, Mac). When compressing was cut short, for example by leaving
   Haven or locking the phone, the camera file was posted in its place, often twenty times as large. Haven now starts over when it is open again,
   and if a video really can't be made smaller it says so and lets you try again, send it at full size or leave it out.

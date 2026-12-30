@@ -102,6 +102,35 @@ with no acceptor running; approve with the acceptor still down; boot the accepto
 the friendship converges — full matrix with each side taking the offline role. Budgets:
 `BUDGET.text` per leg after the respective restart.
 
+## Addendum (2026-12-30): one slot per friend
+
+The first version had one drop key and one grant key per link, both sealed with a key every holder of
+the link has. Two friends using one link overwrote each other, and the first approval ended the link.
+
+- **Slot.** The acceptor picks 32 random bytes. `secret' = blake3_keyed(secret, "haven-invite-slot-v1" ‖ slot)`
+  stands in for the ticket secret, so that friend's drop key, grant key, MAC and seals are their own. The
+  drop's sealed field is `slot ‖ AEAD`: the inviter needs the slot to derive the rest, and a relay can't
+  use it without the link's secret. Another holder of the link can't find the key (it depends on the
+  slot, and only the inviter may LIST), so can't read, replace or answer someone else's request.
+- **Wire and relays: unchanged.** A slot blob has the same magic, header and size cap, and the relay's
+  checks are the same. No relay needs an update.
+- **Older apps.** The acceptor also writes the old shared key, only when it is empty, so an older
+  inviter still finds a request there. A newer inviter still reads the shared key from older acceptors.
+- **Expiry** is counted from when a blob is written (30 days), not from when the link was made. An
+  unanswered request is written again every 7 days, for up to 90 days. After a link lapses the inviter
+  reads answers to it for 30 more days. A replaced link takes no new requests, but those that had
+  arrived can still be approved.
+- **Checks on what comes back.** A grant must carry the identity the link promised (its verify hash). A
+  drop must open with a live link's secret, and blocked, removed and ignored people are dropped.
+- **Limits.** 64 friends per link on the inviter's side, 50 unanswered requests kept on disk, and the
+  relay's own 64 blobs per inviter, 16 KB each. A hello whose photo would pass 16 KB goes without it.
+- **What a relay sees:** the inviter's account in the path (as before), and how many answers an
+  account has waiting and when they were written. Not who sent them, a name, or whether they were approved
+  (a grant is one more sealed blob).
+- **Ignore** is local: 30 days, or until the person answers a link made after it. Nothing is sent.
+- **Still true:** an inviter with no relay has no ticket in the link, so both must be online once. A
+  request shows on the device that made the link, not on the inviter's other devices.
+
 ## Implementation order
 
 1. core: FriendTicket (enroll.rs sibling) + FFI; `blob_forbidden` invite lane + body

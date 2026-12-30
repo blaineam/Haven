@@ -990,15 +990,15 @@ async fn expired_and_surplus_tickets_are_pruned_but_consumed_ones_are_kept() {
         let mut p = a.prefs.lock();
         let ttl = haven_p2p::friend_invite::DEFAULT_TTL_SECS;
         let now = friend_invite_now();
-        let mk = |issued_at: u64, consumed_at: u64| crate::store::IssuedFriendInvite { ticket: format!("t{issued_at}-{consumed_at}"), issued_at, consumed_at, acceptor_hex: String::new() };
-        p.friend_invites_issued.push(mk(now - ttl - 10, 0));       // expired, unconsumed: dropped
+        let mk = |issued_at: u64, consumed_at: u64| crate::store::IssuedFriendInvite { ticket: format!("t{issued_at}-{consumed_at}"), issued_at, consumed_at, ..Default::default() };
+        p.friend_invites_issued.push(mk(now - 3 * ttl, 0));       // expired, unconsumed: dropped
         p.friend_invites_issued.push(mk(now - ttl - 10, now - 5)); // expired but consumed: kept (approve→grant join key)
         for i in 0..20 {
             p.friend_invites_issued.push(mk(now - i, 0));
         }
-        p.friend_invites_accepted.push(crate::store::AcceptedFriendInvite { ticket: "old".into(), accepted_at: now - ttl - 10, drop_landed: false, granted: false });
-        p.friend_invites_accepted.push(crate::store::AcceptedFriendInvite { ticket: "done".into(), accepted_at: now, drop_landed: true, granted: true });
-        p.friend_invites_accepted.push(crate::store::AcceptedFriendInvite { ticket: "live".into(), accepted_at: now, drop_landed: false, granted: false });
+        p.friend_invites_accepted.push(crate::store::AcceptedFriendInvite { ticket: "old".into(), accepted_at: now - FRIEND_ASK_SECS - 10, ..Default::default() });
+        p.friend_invites_accepted.push(crate::store::AcceptedFriendInvite { ticket: "done".into(), accepted_at: now, drop_landed: true, granted: true, ..Default::default() });
+        p.friend_invites_accepted.push(crate::store::AcceptedFriendInvite { ticket: "live".into(), accepted_at: now, ..Default::default() });
     }
     a.friend_invite_prune();
     let p = a.prefs.lock();

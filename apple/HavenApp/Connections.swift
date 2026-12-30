@@ -3,7 +3,7 @@ import SwiftUI
 /// A pending connection request — someone reached you through your invite. You approve
 /// (after checking the safety words match) or block them. This replaces the old
 /// "both must scan + silent auto-add" with: one person scans, the other gets asked.
-struct ConnectionRequest: Identifiable, Equatable {
+struct ConnectionRequest: Identifiable, Equatable, Codable {
     let idHex: String
     let name: String
     let bundle: Data
@@ -18,6 +18,8 @@ struct ConnectionRequest: Identifiable, Equatable {
 final class ConnectionsStore: ObservableObject {
     static let shared = ConnectionsStore()
 
+    /// Kept on disk too: a request nobody has answered is still there the next time the app opens,
+    /// even when the relay that carried it cannot be reached.
     @Published private(set) var pending: [ConnectionRequest] = []
     @Published private(set) var blocked: Set<String> = []
 
@@ -34,6 +36,10 @@ final class ConnectionsStore: ObservableObject {
 
     private let d = UserDefaults.standard
     private let blockedKey = "haven.blocked"
+    private let pendingKey = "haven.connectionRequests"
+    private let ignoredKey = "haven.connectionRequests.ignored"
+    /// Account hex → unix seconds I ignored its request. Never leaves this device.
+    private var ignored: [String: UInt64] = [:]
     private let removedAtKey = "haven.circleRemovedAt.v2"
     private let readdedAtKey = "haven.circleReaddedAt.v2"
     // Legacy (pre-LWW) sets, read once to migrate.
@@ -44,6 +50,10 @@ final class ConnectionsStore: ObservableObject {
 
     private init() {
         if let arr = d.array(forKey: blockedKey) as? [String] { blocked = Set(arr) }
+        ignored = (d.dictionary(forKey: ignoredKey) as? [String: NSNumber])?.mapValues { $0.uint64Value } ?? [:]
+        if let raw = d.data(forKey: pendingKey), let saved = try? JSONDecoder().decode([ConnectionRequest].self, from: raw) {
+            pending = saved.filter { !blocked.contains($0.idHex) }
+        }
         removedAt = (d.dictionary(forKey: removedAtKey) as? [String: NSNumber])?.mapValues { $0.uint64Value } ?? [:]
         readdedAt = (d.dictionary(forKey: readdedAtKey) as? [String: NSNumber])?.mapValues { $0.uint64Value } ?? [:]
         // One-time migration from the legacy bare sets → LWW timestamps. Old removals/clears carry no
@@ -68,8 +78,8 @@ final class ConnectionsStore: ObservableObject {
 
     /// Factory-reset this store — clear in-memory + persisted state.
     func wipe() {
-        pending = []; blocked = []; circleRemovals = []; removedAt = [:]; readdedAt = [:]
-        [blockedKey, removedAtKey, readdedAtKey, legacyRemovalsKey, legacyClearedKey].forEach { d.removeObject(forKey: $0) }
+        pending = []; blocked = []; circleRemovals = []; removedAt = [:]; readdedAt = [:]; ignored = [:]
+        [pendingKey, ignoredKey, blockedKey, removedAtKey, readdedAtKey, legacyRemovalsKey, legacyClearedKey].forEach { d.removeObject(forKey: $0) }
     }
 
     /// Mark a member as removed from a circle NOW (LWW — supersedes any older re-add).
@@ -115,7 +125,7 @@ final class ConnectionsStore: ObservableObject {
     func block(_ idHex: String) {
         blocked.insert(idHex)
         d.set(Array(blocked), forKey: blockedKey)
-        pending.removeAll { $0.idHex == idHex }
+        removePending(idHex)
         FeedStore.shared.publishPushSenders()   // a blocked person can no longer name themselves on a push
     }
     func unblock(_ idHex: String) {
@@ -125,10 +135,45 @@ final class ConnectionsStore: ObservableObject {
     }
 
     func addPending(_ req: ConnectionRequest) {
-        guard !isBlocked(req.idHex), !pending.contains(where: { $0.idHex == req.idHex }) else { return }
+        guard !isBlocked(req.idHex), !isIgnored(req.idHex), !isPending(req.idHex) else { return }
         pending.append(req)
+        savePending()
     }
-    func removePending(_ idHex: String) { pending.removeAll { $0.idHex == idHex } }
+    func removePending(_ idHex: String) {
+        guard pending.contains(where: { $0.idHex == idHex }) else { return }
+        pending.removeAll { $0.idHex == idHex }
+        savePending()
+    }
+    func isPending(_ idHex: String) -> Bool { pending.contains { $0.idHex == idHex } }
+
+    private func savePending() {
+        d.set(try? JSONEncoder().encode(Array(pending.prefix(50))), forKey: pendingKey)
+    }
+
+    // MARK: Ignoring a request
+
+    /// Put a request away without blocking. The other person is told nothing. Without the note it would
+    /// come straight back: the request is still parked on the relay, and their app says hello again
+    /// whenever it runs. They may ask again after a month, or by answering a link made after this.
+    func ignore(_ idHex: String) {
+        removePending(idHex)
+        let now = Self.nowSecs()
+        ignored = ignored.filter { now - min($0.value, now) < FriendInviteRules.ignoreSecs }
+        ignored[idHex.lowercased()] = now
+        saveIgnored()
+    }
+    func ignoredAt(_ idHex: String) -> UInt64? {
+        guard let at = ignored[idHex.lowercased()] else { return nil }
+        let now = Self.nowSecs()
+        return now - min(at, now) < FriendInviteRules.ignoreSecs ? at : nil
+    }
+    func isIgnored(_ idHex: String) -> Bool { ignoredAt(idHex) != nil }
+    func clearIgnored(_ idHex: String) {
+        guard ignored.removeValue(forKey: idHex.lowercased()) != nil else { return }
+        saveIgnored()
+    }
+    private func saveIgnored() { d.set(ignored.mapValues { NSNumber(value: $0) }, forKey: ignoredKey) }
+    private static func nowSecs() -> UInt64 { UInt64(Date().timeIntervalSince1970) }
 }
 
 /// Manage blocked people — unblock anyone you've blocked.
@@ -166,7 +211,7 @@ struct BlockedPeopleView: View {
     }
 }
 
-/// Review incoming requests: verify the safety words out-of-band, then Add or Block.
+/// Review incoming requests: verify the safety words out-of-band, then Add, Ignore or Block.
 struct ConnectionRequestsView: View {
     @ObservedObject private var connections = ConnectionsStore.shared
     @ObservedObject private var store = FeedStore.shared
@@ -244,6 +289,9 @@ struct ConnectionRequestsView: View {
                         .foregroundStyle(.white)   // white label+symbol on the filled pink, not a pink glyph
                 }
                 .buttonStyle(.borderedProminent).tint(HavenTheme.pink)
+                Button { connections.ignore(req.idHex) } label: { Text("Ignore") }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("ignoreRequest")
                 Button(role: .destructive) { store.blockConnection(req.idHex) } label: {
                     Label("Block", systemImage: "hand.raised.fill")
                         .foregroundStyle(.white)

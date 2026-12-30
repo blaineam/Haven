@@ -1,0 +1,37 @@
+today w br=2400 lim=1.1
+free24 w br=2400
+b0800 w br=800 lim=1.1
+b1600 w br=1600 lim=1.5 win=1
+b2400 w br=2400 lim=1.5 win=1
+b3500 w br=3500 lim=1.5 win=1
+b5000 w br=5000 lim=1.5 win=1
+b7000 w br=7000 lim=1.5 win=1
+b10000 w br=10000 lim=1.5 win=1
+s2400 w br=2400 lim=1.5 win=1 dim=1280
+s3500 w br=3500 lim=1.5 win=1 dim=1280
+s5000 w br=5000 lim=1.5 win=1 dim=1280
+m2400 w br=2400 lim=1.5 win=1 dim=1600
+m3500 w br=3500 lim=1.5 win=1 dim=1600
+m5000 w br=5000 lim=1.5 win=1 dim=1600
+q30 vt q=0.30
+q40 vt q=0.40
+q50 vt q=0.50
+q60 vt q=0.60
+q70 vt q=0.70
+q50w w q=0.50
+q50cap vt q=0.50 cap=6000 win=1
+q60cap vt q=0.60 cap=6000 win=1
+q50s vt q=0.50 dim=1280
+q60s vt q=0.60 dim=1280
+key150 w br=3500 lim=1.5 win=1 key=150
+nob w br=3500 lim=1.5 win=1 b=0
+multi w br=3500 lim=1.5 win=1 multi
+maxqp38 vt br=3500 lim=1.5 win=1 maxqp=38
+aq vt br=3500 lim=1.5 win=1 aq=1
+aqoff vt br=3500 lim=1.5 win=1 aq=0
+vbr vt vbr=3500 vbvmax=8000 vbvsec=3
+la vt br=3500 lim=1.5 win=1 la=40
+vt3500 vt br=3500 lim=1.5 win=1
+sw3500 vt br=3500 lim=1.5 win=1 sw
+hevc2400 w br=2400 lim=1.5 win=1 hevc
+hevc3500 w br=3500 lim=1.5 win=1 hevc

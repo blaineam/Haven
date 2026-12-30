@@ -1,204 +1,590 @@
 name: qa
 
-# 🦉 Soren — the release-candidate QA gate.
+# 🦉 Haven's whole release gate on GitHub's free runners, every group side by side, one run per release.
 #
-# Runs Haven's test suites across every platform via Soren (the QA counterpart to
-# Rocket). Rocket ships; Soren makes sure it's worth shipping.
+#   gh workflow run qa.yml --repo blaineam/Haven --ref <branch with this file> -f ref=<branch, tag or commit to test>
 #
-# ── WHEN THIS RUNS ───────────────────────────────────────────────────────────────
-#   • push of a release-candidate tag  →  vX.Y.Z-rc.N   (e.g. v1.0.7-rc.1)
-#   • manual workflow_dispatch
+# The suites are soren.config.mjs's own (`release.requireGreen`), run by soren from the public blaineam/ark. Which suite runs
+# in which job, and what only the Mac can run (`e2e`), is .github/qa/plan.mjs. A suite added to the gate later is picked up
+# by the two `extra` jobs until it gets a place of its own. docs/QA.md, "The gate on GitHub", has the rest.
 #
-# An rc tag is a PRE-RELEASE candidate: this QA pipeline runs, the release/android
-# workflows BUILD + verify but publish NOTHING to a production store, and — once the
-# board is green — you cut the clean `vX.Y.Z` tag for the official release. The exact
-# tag → action matrix is documented in docs/QA.md.
+# No secrets, on purpose: nothing here is signed, uploaded or published, so any branch can be tested.
 #
-# ── HOW SOREN IS OBTAINED (it lives in a SEPARATE repo) ──────────────────────────
-# Soren lives in the shared tools repo (github.com/blaineam/ark, the `_shared`
-# working copy locally), NOT in Haven. Haven's CI only checks out Haven, so each job
-# ALSO checks out the tools repo *alongside* Haven under $GITHUB_WORKSPACE:
-#     $GITHUB_WORKSPACE/Haven      ← this repo
-#     $GITHUB_WORKSPACE/_shared    ← the tools repo (contains soren/)
-# Then `node ../_shared/soren/soren.mjs` from inside Haven/ resolves exactly like the
-# local Apps/Haven ↔ Apps/_shared sibling layout. Soren is zero-dependency pure Node,
-# so there is nothing to install after checkout. If the tools repo is private, provide
-# a PAT as the SHARED_REPO_TOKEN secret; a public repo needs no token (github.token
-# for a *different* repo has no access, hence the fallback). See _shared/soren/docs/ci.md.
-
-# ── DISABLED ON rc TAGS (2026-07-20) ─────────────────────────────────────────────
-# The automatic rc-tag trigger is off. Soren lives in the PRIVATE blaineam/ark
-# repo, and without a SHARED_REPO_TOKEN secret the checkout above 404s on "Retrieving
-# the default branch name" — so every rc tag produced a red qa run that reported a
-# missing credential, not a failing test. A permanently-red gate teaches you to ignore
-# the gate. Re-enable the `push:` trigger below once SHARED_REPO_TOKEN is set (or the
-# tools repo goes public); until then this is still runnable by hand.
+# An account gets five macOS jobs at once, across its repositories: `ffi`, `logic` and `watch` start first, the others follow
+# when the Rust core for Apple is built.
 on:
   workflow_dispatch:
     inputs:
-      suites:
-        description: "Optional space-separated suite names (blank = all for the leg)"
+      ref:
+        description: "Branch, tag or commit to test (blank = the branch this runs on)"
         required: false
+        default: ""
+      groups:
+        description: "Only these groups, space-separated (blank = all). Names: .github/qa/plan.mjs"
+        required: false
+        default: ""
 
 permissions:
   contents: read
 
+concurrency:
+  group: qa-${{ inputs.ref || github.ref }}-${{ inputs.groups }}
+  cancel-in-progress: true
+
 env:
-  # Point every checkout of the tools repo at the same place. A public repo ignores
-  # the token; a private one needs a PAT in SHARED_REPO_TOKEN.
-  SHARED_REPO: blaineam/ark
+  ARK: 9e6802b8749f94459834165d8a4b6abea1adc63c
+  # The Rust core for the phone apps is only tested here, never shipped: skip the slow link-time optimisation.
+  CARGO_PROFILE_RELEASE_LTO: "off"
+  CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
 
 jobs:
-  # ── Apple: iOS + macOS simulator/host tests on a macOS runner ─────────────────────
-  apple:
-    runs-on: macos-latest
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      sha: ${{ steps.ref.outputs.sha }}
+      extra: ${{ steps.plan.outputs.extra }}
+      extra_apple: ${{ steps.plan.outputs.extra_apple }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { path: Haven }
+        with: { path: qa, persist-credentials: false }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: ${{ env.SHARED_REPO }}
-          path: _shared
-          token: ${{ secrets.SHARED_REPO_TOKEN || github.token }}
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: 1.100.1
-      - name: Generate the Xcode project (XcodeGen)
-        working-directory: Haven/apple
-        run: |
-          # Pinned, checksum-verified XcodeGen (never `brew install`).
-          XG="$(../Scripts/install-xcodegen.sh | tail -1)" && export PATH="$XG:$PATH" || echo "::warning::pinned xcodegen install failed"
-          xcodegen generate || echo "::warning::xcodegen generate failed — the ios/macos suites will report skipped"
-      - name: Soren — apple suites
-        working-directory: Haven
-        env:
-          SUITES: ${{ github.event.inputs.suites }}
-        run: |
-          set -euo pipefail
-          # Suite names are passed as words; anything else is refused rather than run.
-          [[ "${SUITES:-}" =~ ^[A-Za-z0-9\ _-]*$ ]] || { echo "::error::invalid suite names"; exit 1; }
-          [ -n "${SUITES// /}" ] || SUITES="ios macos"
-          read -r -a suites <<< "$SUITES"
-          node ../_shared/soren/soren.mjs ci Haven "${suites[@]}" --junit soren-apple.xml
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with: { name: soren-junit-apple, path: Haven/soren-apple.xml, if-no-files-found: warn, retention-days: 3 }
+        with: { ref: "${{ inputs.ref || github.sha }}", path: Haven, persist-credentials: false }
+      # Every group tests this one commit, also when the branch moves on meanwhile.
+      - id: ref
+        run: echo "sha=$(git -C Haven rev-parse HEAD)" | tee -a "$GITHUB_OUTPUT"
+      - id: plan
+        run: node qa/.github/qa/plan.mjs plan Haven
 
-  # ── Core: the Rust workspace (haven-p2p + haven_ffi incl. the migration harness) ──
+  # ── Linux ──────────────────────────────────────────────────────────────────────────────
+
   core:
+    needs: [plan]
+    if: ${{ (inputs.groups == '' || contains(format(' {0} ', inputs.groups), ' core ')) }}
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { path: Haven }
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: qa, persist-credentials: false }
+      - uses: ./qa/.github/actions/qa-setup
         with:
-          repository: ${{ env.SHARED_REPO }}
-          path: _shared
-          token: ${{ secrets.SHARED_REPO_TOKEN || github.token }}
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: 1.100.1
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with: { workspaces: Haven/core }
-      - name: Soren — core suite (incl. migration harness)
-        working-directory: Haven
-        env:
-          SUITES: ${{ github.event.inputs.suites }}
-        run: |
-          set -euo pipefail
-          # Suite names are passed as words; anything else is refused rather than run.
-          [[ "${SUITES:-}" =~ ^[A-Za-z0-9\ _-]*$ ]] || { echo "::error::invalid suite names"; exit 1; }
-          [ -n "${SUITES// /}" ] || SUITES="core"
-          read -r -a suites <<< "$SUITES"
-          node ../_shared/soren/soren.mjs ci Haven "${suites[@]}" --junit soren-core.xml
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with: { name: soren-junit-core, path: Haven/soren-core.xml, if-no-files-found: warn, retention-days: 3 }
-
-  # ── Desktop: the Tauri Rust side + the web-UI syntax gate ─────────────────────────
-  desktop:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { path: Haven }
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: ${{ env.SHARED_REPO }}
-          path: _shared
-          token: ${{ secrets.SHARED_REPO_TOKEN || github.token }}
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: 1.100.1
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with: { workspaces: Haven/desktop/src-tauri }
-      - name: Linux (Tauri) build deps
+          sha: ${{ needs.plan.outputs.sha }}
+          ark: ${{ env.ARK }}
+          rust-cache: core
+      - name: System libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
-            libayatana-appindicator3-dev librsvg2-dev patchelf file
-      - name: Soren — desktop suites
+          sudo apt-get install -y nasm pkg-config libdbus-1-dev
+      - name: Soren
         working-directory: Haven
-        env:
-          SUITES: ${{ github.event.inputs.suites }}
-        run: |
-          set -euo pipefail
-          # Suite names are passed as words; anything else is refused rather than run.
-          [[ "${SUITES:-}" =~ ^[A-Za-z0-9\ _-]*$ ]] || { echo "::error::invalid suite names"; exit 1; }
-          [ -n "${SUITES// /}" ] || SUITES="desktop desktop-ui"
-          read -r -a suites <<< "$SUITES"
-          node ../_shared/soren/soren.mjs ci Haven "${suites[@]}" --junit soren-desktop.xml
+        run: node ../_shared/soren/soren.mjs ci Haven core fabric
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
-        with: { name: soren-junit-desktop, path: Haven/soren-desktop.xml, if-no-files-found: warn, retention-days: 3 }
+        with: { name: soren-results-core, path: "${{ runner.temp }}/soren/", if-no-files-found: ignore, overwrite: true, retention-days: 14 }
 
-  # ── Android: JVM unit tests (connected/instrumented tests need an emulator and are
-  #    gracefully skipped by Soren when none is running). Needs the Rust core .so + the
-  #    UniFFI Kotlin bindings that android/build-rust.sh produces. ─────────────────────
-  android:
+  desktop:
+    needs: [plan]
+    if: ${{ (inputs.groups == '' || contains(format(' {0} ', inputs.groups), ' desktop ')) }}
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { path: Haven }
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: qa, persist-credentials: false }
+      - uses: ./qa/.github/actions/qa-setup
         with:
-          repository: ${{ env.SHARED_REPO }}
-          path: _shared
-          token: ${{ secrets.SHARED_REPO_TOKEN || github.token }}
+          sha: ${{ needs.plan.outputs.sha }}
+          ark: ${{ env.ARK }}
+          rust-cache: desktop/src-tauri
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nasm pkg-config libdbus-1-dev libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libayatana-appindicator3-dev librsvg2-dev patchelf file
+      - name: The pinned cloudflared the app bundles
+        run: cd Haven && tools/fetch-cloudflared.sh --force
+      - name: Soren
+        working-directory: Haven
+        run: node ../_shared/soren/soren.mjs ci Haven desktop
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: soren-results-desktop, path: "${{ runner.temp }}/soren/", if-no-files-found: ignore, overwrite: true, retention-days: 14 }
+
+  desktop-app:
+    needs: [plan]
+    if: ${{ (inputs.groups == '' || contains(format(' {0} ', inputs.groups), ' desktop-app ')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: qa, persist-credentials: false }
+      - uses: ./qa/.github/actions/qa-setup
+        with:
+          sha: ${{ needs.plan.outputs.sha }}
+          ark: ${{ env.ARK }}
+          rust-cache: desktop/src-tauri
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nasm pkg-config libdbus-1-dev libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libayatana-appindicator3-dev librsvg2-dev patchelf file
+      - name: The pinned cloudflared the app bundles
+        run: cd Haven && tools/fetch-cloudflared.sh --force
+      - name: Soren
+        working-directory: Haven
+        run: node ../_shared/soren/soren.mjs ci Haven desktop-build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: soren-results-desktop-app, path: "${{ runner.temp }}/soren/", if-no-files-found: ignore, overwrite: true, retention-days: 14 }
+
+  scripts:
+    needs: [plan]
+    if: ${{ (inputs.groups == '' || contains(format(' {0} ', inputs.groups), ' scripts ')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: qa, persist-credentials: false }
+      - uses: ./qa/.github/actions/qa-setup
+        with:
+          sha: ${{ needs.plan.outputs.sha }}
+          ark: ${{ env.ARK }}
+      - name: Soren
+        working-directory: Haven
+        run: node ../_shared/soren/soren.mjs ci Haven desktop-ui desktop-ui-test push-worker web qa-harness web-push-sw paid-tier
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: soren-results-scripts, path: "${{ runner.temp }}/soren/", if-no-files-found: ignore, overwrite: true, retention-days: 14 }
+
+  browser:
+    needs: [plan]
+    if: ${{ (inputs.groups == '' || contains(format(' {0} ', inputs.groups), ' browser ')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CC_wasm32_unknown_unknown: clang
+      AR_wasm32_unknown_unknown: llvm-ar
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: qa, persist-credentials: false }
+      - uses: ./qa/.github/actions/qa-setup
+        with:
+          sha: ${{ needs.plan.outputs.sha }}
+          ark: ${{ env.ARK }}
+          rust-cache: core
+          rust-targets: wasm32-unknown-unknown
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nasm pkg-config libdbus-1-dev clang llvm binaryen
+      - name: Wasm tools and the browser, at the versions the repository pins
+        run: |
+          set -euo pipefail
+          cd Haven
+          want=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/version = |"/, ""); print; exit }' core/Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$want" --locked
+          npm ci --ignore-scripts --no-audit --no-fund --prefix tools/ci-node/playwright
+          tools/ci-node/playwright/node_modules/.bin/playwright install --with-deps chromium
+          mkdir -p "$HOME/.cache/haven-qa"
+          ln -sfn "$PWD/tools/ci-node/playwright/node_modules" "$HOME/.cache/haven-qa/node_modules"
+      - name: Soren
+        working-directory: Haven
+        run: node ../_shared/soren/soren.mjs ci Haven web-client-browser
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: soren-results-browser, path: "${{ runner.temp }}/soren/", if-no-files-found: ignore, overwrite: true, retention-days: 14 }
+
+  android-native:
+    needs: [plan]
+    if: ${{ inputs.groups == '' || contains(inputs.groups, 'android') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      ABIS: arm64-v8a x86_64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: qa, persist-credentials: false }
+      - uses: ./qa/.github/actions/qa-setup
+        with:
+          sha: ${{ needs.plan.outputs.sha }}
+          ark: ${{ env.ARK }}
+          rust-cache: core
+          rust-targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with: { distribution: temurin, java-version: "17" }
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
-        with: { packages: platform-tools }   # the default's `tools` no longer exists — see android.yml
-      - name: Install NDK + platform + build-tools
+        with: { packages: platform-tools }
+      - name: NDK and cargo-ndk
         run: |
-          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.1.12297006"
-          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.1.12297006" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: 1.100.1
-          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with: { workspaces: Haven/core }
-      - name: Install cargo-ndk
-        run: cargo install cargo-ndk --version 4.1.2 --locked
-      - name: Build Rust core (.so per ABI) + UniFFI Kotlin bindings
+          sdkmanager --install "ndk;27.1.12297006" >/dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.1.12297006" >> "$GITHUB_ENV"
+          cargo install cargo-ndk --version 4.1.2 --locked
+      - name: Soren
         working-directory: Haven
-        env:
-          ABIS: "arm64-v8a armeabi-v7a x86_64 x86"
-        run: ./android/build-rust.sh
-      - name: Soren — android suite (unit; connected auto-skips with no emulator)
-        working-directory: Haven
-        # setup-java exports JAVA_HOME; Soren's config javaHome points at a local macOS
-        # path that doesn't exist here, so the runner keeps the CI JAVA_HOME. It runs
-        # testDebugUnitTest and skips connectedDebugAndroidTest (no emulator on the runner).
-        env:
-          SUITES: ${{ github.event.inputs.suites }}
-        run: |
-          set -euo pipefail
-          # Suite names are passed as words; anything else is refused rather than run.
-          [[ "${SUITES:-}" =~ ^[A-Za-z0-9\ _-]*$ ]] || { echo "::error::invalid suite names"; exit 1; }
-          [ -n "${SUITES// /}" ] || SUITES="android"
-          read -r -a suites <<< "$SUITES"
-          node ../_shared/soren/soren.mjs ci Haven "${suites[@]}" --junit soren-android.xml
+        run: node ../_shared/soren/soren.mjs ci Haven android-native
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
-        with: { name: soren-junit-android, path: Haven/soren-android.xml, if-no-files-found: warn, retention-days: 3 }
+        with: { name: soren-results-android-native, path: "${{ runner.temp }}/soren/", if-no-files-found: ignore, overwrite: true, retention-days: 14 }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-native
+          path: |
+            Haven/android/app/src/main/jniLibs
+            Haven/android/app/src/main/java/uniffi
+          if-no-files-found: error
+          retention-days: 3
+
+  android:
+    needs: [plan, android-native]
+    if: ${{ (inputs.groups == '' || contains(format(' {0} ', inputs.groups), ' android ')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: qa, persist-credentials: false }
+      - uses: ./qa/.github/actions/qa-setup
+        with:
+          sha: ${{ needs.plan.outputs.sha }}
+          ark: ${{ env.ARK }}
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with: { distribution: temurin, java-version: "17" }
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with: { packages: platform-tools }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: android-native, path: Haven/android/app/src/main }
+      - name: Emulator
+        run: qa/.github/qa/android-emulator.sh
+      - name: Soren
+        working-directory: Haven
+        run: node ../_shared/soren/soren.mjs ci Haven android
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: soren-results-android, path: "${{ runner.temp }}/soren/", if-no-files-found: ignore, overwrite: true, retention-days: 14 }
+
+  android-release:
+    needs: [plan, android-native]
+    if: ${{ (inputs.groups == '' || contains(format(' {0} ', inputs.groups), ' android-release ')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: qa, persist-credentials: false }
+      - uses: ./qa/.github/actions/qa-setup
+        with:
+          sha: ${{ needs.plan.outputs.sha }}
+          ark: ${{ env.ARK }}
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with: { distribution: temurin, java-version: "17" }
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with: { packages: platform-tools }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: android-native, path: Haven/android/app/src/main }
+      - name: Emulator
+        run: qa/.github/qa/android-emulator.sh
+      - name: Soren
+        working-directory: Haven
+        run: node ../_shared/soren/soren.mjs ci Haven android-minified
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: soren-results-android-release, path: "${{ runner.temp }}/soren/", if-no-files-found: ignore, overwrite: true, retention-days: 14 }
+
+  # ── macOS ──────────────────────────────────────────────────────────────────────────────
+
+  ffi:
+    needs: [plan]
+    if: ${{ inputs.groups == '' || contains(inputs.groups, 'mac-') || contains(inputs.groups, 'phone') || contains(inputs.groups, 'ipad') }}
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: qa, persist-credentials: false }
+      - uses: ./qa/.github/actions/qa-setup
+        with:
+          sha: ${{ needs.plan.outputs.sha }}
+          ark: ${{ env.ARK }}
+          apple: 'true'
+          rust-cache: core
+          rust-targets: aarch64-apple-ios,aarch64-apple-ios-sim,aarch64-apple-ios-macabi,aarch64-apple-darwin
+      - name: The Rust core as HavenFFI.xcframework, with its Swift bindings
+        working-directory: Haven
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/Haven/core/target
+        run: |
+          set -euo pipefail
+          export RUSTUP="$(command -v rustup)" CARGO="$(rustup which cargo)" RUSTC="$(rustup which rustc)"
+          rm -rf apple/Generated
+          bash apple/build-rust-xcframework.sh
+          tar -C apple -czf "$RUNNER_TEMP/ffi.tgz" HavenFFI.xcframework Generated
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: apple-ffi, path: "${{ runner.temp }}/ffi.tgz", if-no-files-found: error, retention-days: 3 }
+
+  logic:
+    needs: [plan]
+    if: ${{ (inputs.groups == '' || contains(format(' {0} ', inputs.groups), ' logic ')) }}
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: qa, persist-credentials: false }
+      - uses: ./qa/.github/actions/qa-setup
+        with:
+          sha: ${{ needs.plan.outputs.sha }}
+          ark: ${{ env.ARK }}
+          apple: 'true'
+      - name: Soren
+        working-directory: Haven
+        run: node ../_shared/soren/soren.mjs ci Haven apple-logic
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: soren-results-logic, path: "${{ runner.temp }}/soren/", if-no-files-found: ignore, overwrite: true, retention-days: 14 }
+
+  watch:
+    needs: [plan]
+    if: ${{ (inputs.groups == '' || contains(format(' {0} ', inputs.groups), ' watch ')) }}
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: qa, persist-credentials: false }
+      - uses: ./qa/.github/actions/qa-setup
+        with:
+          sha: ${{ needs.plan.outputs.sha }}
+          ark: ${{ env.ARK }}
+          apple: 'true'
+      - name: Simulator
+        run: |
+          id="$(qa/.github/qa/simulator.sh watchOS com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-11-46mm 'Haven UI Watch (46mm)' | tail -1)"
+          # The suite names the Mac's own watch simulator by id; here that is this one.
+          sed -i '' -E "s/(watchOS Simulator,)id=[0-9A-F-]{36}/\\1id=$id/" Haven/soren.config.mjs
+          grep -n "watchOS Simulator,id=$id" Haven/soren.config.mjs
+      - name: Soren
+        working-directory: Haven
+        run: node ../_shared/soren/soren.mjs ci Haven ui-watch watch-build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: soren-results-watch, path: "${{ runner.temp }}/soren/", if-no-files-found: ignore, overwrite: true, retention-days: 14 }
+
+  mac-unit:
+    needs: [plan, ffi]
+    if: ${{ (inputs.groups == '' || contains(format(' {0} ', inputs.groups), ' mac-unit ')) }}
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: qa, persist-credentials: false }
+      - uses: ./qa/.github/actions/qa-setup
+        with:
+          sha: ${{ needs.plan.outputs.sha }}
+          ark: ${{ env.ARK }}
+          apple: 'true'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: apple-ffi, path: "${{ runner.temp }}/ffi" }
+      - run: rm -rf Haven/apple/Generated && tar -C Haven/apple -xzf "$RUNNER_TEMP/ffi/ffi.tgz"
+      - name: No signing identity here
+        run: |
+          echo "$PWD/qa/.github/qa" >> "$GITHUB_PATH"
+          # Without entitlements there is no data-protection keychain, so the test host uses this throwaway machine's login keychain.
+          sed -i '' -e 's/kSecUseDataProtectionKeychain as String: true/kSecUseDataProtectionKeychain as String: false/' \
+            -e 's/kSecUseDataProtectionKeychain as String\] = true/kSecUseDataProtectionKeychain as String] = false/' Haven/apple/HavenApp/*.swift
+      - name: Soren
+        working-directory: Haven
+        run: node ../_shared/soren/soren.mjs ci Haven apple-unit
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: soren-results-mac-unit, path: "${{ runner.temp }}/soren/", if-no-files-found: ignore, overwrite: true, retention-days: 14 }
+
+  mac-ui:
+    needs: [plan, ffi]
+    if: ${{ (inputs.groups == '' || contains(format(' {0} ', inputs.groups), ' mac-ui ')) }}
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: qa, persist-credentials: false }
+      - uses: ./qa/.github/actions/qa-setup
+        with:
+          sha: ${{ needs.plan.outputs.sha }}
+          ark: ${{ env.ARK }}
+          apple: 'true'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: apple-ffi, path: "${{ runner.temp }}/ffi" }
+      - run: rm -rf Haven/apple/Generated && tar -C Haven/apple -xzf "$RUNNER_TEMP/ffi/ffi.tgz"
+      - name: No signing identity here
+        run: |
+          echo "$PWD/qa/.github/qa" >> "$GITHUB_PATH"
+          # Without entitlements there is no data-protection keychain, so the test host uses this throwaway machine's login keychain.
+          sed -i '' -e 's/kSecUseDataProtectionKeychain as String: true/kSecUseDataProtectionKeychain as String: false/' \
+            -e 's/kSecUseDataProtectionKeychain as String\] = true/kSecUseDataProtectionKeychain as String] = false/' Haven/apple/HavenApp/*.swift
+      - name: Soren
+        working-directory: Haven
+        run: node ../_shared/soren/soren.mjs ci Haven ui-mac macos
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: soren-results-mac-ui, path: "${{ runner.temp }}/soren/", if-no-files-found: ignore, overwrite: true, retention-days: 14 }
+
+  ios-build:
+    needs: [plan, ffi]
+    if: ${{ inputs.groups == '' || contains(inputs.groups, 'phone') || contains(inputs.groups, 'ipad') }}
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: qa, persist-credentials: false }
+      - uses: ./qa/.github/actions/qa-setup
+        with:
+          sha: ${{ needs.plan.outputs.sha }}
+          ark: ${{ env.ARK }}
+          apple: 'true'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: apple-ffi, path: "${{ runner.temp }}/ffi" }
+      - run: rm -rf Haven/apple/Generated && tar -C Haven/apple -xzf "$RUNNER_TEMP/ffi/ffi.tgz"
+      - name: Simulator
+        run: qa/.github/qa/simulator.sh "iOS" "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro" "Haven UI iPhone 17 Pro"
+      - name: Compile the iPhone and iPad app with its tests, once for both
+        working-directory: Haven
+        env:
+          SOREN_BUILD_ONLY: "1"
+        run: |
+          set -euo pipefail
+          node ../_shared/soren/soren.mjs ci Haven ios
+          cd /tmp && tar -czf "$RUNNER_TEMP/ios.tgz" soren-dd-haven-ios*/Build/Products
+          ls -la "$RUNNER_TEMP/ios.tgz"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: ios-build, path: "${{ runner.temp }}/ios.tgz", if-no-files-found: error, retention-days: 3 }
+
+  iphone:
+    needs: [plan, ios-build]
+    if: ${{ (inputs.groups == '' || contains(format(' {0} ', inputs.groups), ' iphone ')) }}
+    runs-on: xcode-27
+    timeout-minutes: 120
+    env:
+      SOREN_PREBUILT: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: qa, persist-credentials: false }
+      - uses: ./qa/.github/actions/qa-setup
+        with:
+          sha: ${{ needs.plan.outputs.sha }}
+          ark: ${{ env.ARK }}
+          apple: 'true'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: apple-ffi, path: "${{ runner.temp }}/ffi" }
+      - run: rm -rf Haven/apple/Generated && tar -C Haven/apple -xzf "$RUNNER_TEMP/ffi/ffi.tgz"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: ios-build, path: "${{ runner.temp }}/ios" }
+      - run: umask 077 && tar -C /tmp -xzf "$RUNNER_TEMP/ios/ios.tgz" && chmod 700 /tmp/soren-dd-haven-ios*
+      - name: Simulator
+        run: qa/.github/qa/simulator.sh "iOS" "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro" "Haven UI iPhone 17 Pro"
+      - name: Soren
+        working-directory: Haven
+        run: node ../_shared/soren/soren.mjs ci Haven ios
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: soren-results-iphone, path: "${{ runner.temp }}/soren/", if-no-files-found: ignore, overwrite: true, retention-days: 14 }
+
+  ipad:
+    needs: [plan, ios-build]
+    if: ${{ (inputs.groups == '' || contains(format(' {0} ', inputs.groups), ' ipad ')) }}
+    runs-on: xcode-27
+    timeout-minutes: 120
+    env:
+      SOREN_PREBUILT: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: qa, persist-credentials: false }
+      - uses: ./qa/.github/actions/qa-setup
+        with:
+          sha: ${{ needs.plan.outputs.sha }}
+          ark: ${{ env.ARK }}
+          apple: 'true'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: apple-ffi, path: "${{ runner.temp }}/ffi" }
+      - run: rm -rf Haven/apple/Generated && tar -C Haven/apple -xzf "$RUNNER_TEMP/ffi/ffi.tgz"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: ios-build, path: "${{ runner.temp }}/ios" }
+      - run: umask 077 && tar -C /tmp -xzf "$RUNNER_TEMP/ios/ios.tgz" && chmod 700 /tmp/soren-dd-haven-ios*
+      - name: Simulator
+        run: qa/.github/qa/simulator.sh "iOS" "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB" "Haven UI iPad Pro 13-inch (M5)"
+      - name: Soren
+        working-directory: Haven
+        run: node ../_shared/soren/soren.mjs ci Haven ui-ipad
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: soren-results-ipad, path: "${{ runner.temp }}/soren/", if-no-files-found: ignore, overwrite: true, retention-days: 14 }
+
+  # ── Suites added to the gate since the groups above were written ─────────────────────────
+
+  extra:
+    needs: [plan]
+    if: ${{ inputs.groups == '' && needs.plan.outputs.extra != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: qa, persist-credentials: false }
+      - uses: ./qa/.github/actions/qa-setup
+        with:
+          sha: ${{ needs.plan.outputs.sha }}
+          ark: ${{ env.ARK }}
+          rust-cache: core
+          rust-targets: wasm32-unknown-unknown
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nasm pkg-config libdbus-1-dev libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libayatana-appindicator3-dev librsvg2-dev patchelf file clang llvm binaryen
+      - name: Wasm tools and the browser, at the versions the repository pins
+        run: |
+          set -euo pipefail
+          cd Haven
+          want=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/version = |"/, ""); print; exit }' core/Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$want" --locked
+          npm ci --ignore-scripts --no-audit --no-fund --prefix tools/ci-node/playwright
+          tools/ci-node/playwright/node_modules/.bin/playwright install --with-deps chromium
+          mkdir -p "$HOME/.cache/haven-qa"
+          ln -sfn "$PWD/tools/ci-node/playwright/node_modules" "$HOME/.cache/haven-qa/node_modules"
+      - name: Soren
+        working-directory: Haven
+        env:
+          SUITES: ${{ needs.plan.outputs.extra }}
+        run: node ../_shared/soren/soren.mjs ci Haven $SUITES
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: soren-results-extra, path: "${{ runner.temp }}/soren/", if-no-files-found: ignore, overwrite: true, retention-days: 14 }
+
+  extra-apple:
+    needs: [plan, ffi]
+    if: ${{ inputs.groups == '' && needs.plan.outputs.extra_apple != '' }}
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: qa, persist-credentials: false }
+      - uses: ./qa/.github/actions/qa-setup
+        with:
+          sha: ${{ needs.plan.outputs.sha }}
+          ark: ${{ env.ARK }}
+          apple: 'true'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: apple-ffi, path: "${{ runner.temp }}/ffi" }
+      - run: rm -rf Haven/apple/Generated && tar -C Haven/apple -xzf "$RUNNER_TEMP/ffi/ffi.tgz"
+      - name: Soren
+        working-directory: Haven
+        env:
+          SUITES: ${{ needs.plan.outputs.extra_apple }}
+        run: node ../_shared/soren/soren.mjs ci Haven $SUITES
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: soren-results-extra-apple, path: "${{ runner.temp }}/soren/", if-no-files-found: ignore, overwrite: true, retention-days: 14 }
+
+  # One table, and the run is only green when every suite of the gate passed (`e2e` runs on the Mac).
+  summary:
+    needs: [plan, core, desktop, desktop-app, scripts, browser, android-native, android, android-release, ffi, logic, watch, mac-unit, mac-ui, ios-build, iphone, ipad, extra, extra-apple]
+    if: ${{ always() && inputs.groups == '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: qa, persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: "${{ needs.plan.outputs.sha }}", path: Haven, persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { pattern: soren-results-*, path: results }
+      - run: node qa/.github/qa/plan.mjs summary Haven results

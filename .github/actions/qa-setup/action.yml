@@ -1,0 +1,54 @@
+name: qa-setup
+description: The code under test, soren beside it, and what one QA group needs. Used by qa.yml only.
+inputs:
+  sha: { required: true, description: Commit of Haven to test }
+  ark: { required: true, description: Commit of blaineam/ark to take soren from }
+  rust-targets: { default: '', description: Extra Rust targets }
+  rust-cache: { default: '', description: 'Rust workspace to cache, relative to Haven (empty: no Rust)' }
+  apple: { default: 'false', description: 'Select Xcode, install XcodeGen, write placeholder FFI bindings' }
+runs:
+  using: composite
+  steps:
+    # Side by side, as on the Mac: <Apps>/Haven and <Apps>/_shared.
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ inputs.sha }}
+        path: Haven
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        repository: blaineam/ark
+        ref: ${{ inputs.ark }}
+        path: _shared
+        persist-credentials: false
+    - if: inputs.rust-cache != ''
+      uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      with:
+        toolchain: 1.100.1
+        targets: ${{ inputs.rust-targets }}
+    - if: inputs.rust-cache != ''
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        workspaces: Haven/${{ inputs.rust-cache }}
+        cache-on-failure: true
+    - if: inputs.apple == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        sudo mdutil -a -i off >/dev/null || true
+        xcodebuild -version; sw_vers -productVersion
+        # The suites name /Applications/Xcode.app; the image calls the same Xcode by its version.
+        [ -d /Applications/Xcode.app ] || sudo ln -s "$(dirname "$(dirname "$(xcode-select -p)")")" /Applications/Xcode.app
+        cd Haven && Scripts/install-xcodegen.sh
+        # XcodeGen checks every target's files, also of targets this group never compiles (see apple-tests.yml).
+        mkdir -p apple/Generated
+        [ -f apple/Generated/haven_ffi.swift ] || echo '// Placeholder for XcodeGen, replaced by the real bindings' > apple/Generated/haven_ffi.swift
+    - shell: bash
+      run: |
+        mkdir -p "$RUNNER_TEMP/soren"
+        {
+          echo "SOREN_JSON=$RUNNER_TEMP/soren/soren-results.json"
+          echo "SOREN_JUNIT=$RUNNER_TEMP/soren/soren-junit.xml"
+          echo "SOREN_NO_REMOTE=1"; echo "SOREN_NO_HANK=1"
+          echo "SOREN_VM=0"; echo "SOREN_ADHOC_SIGN=1"; echo "SOREN_BUILD_FIRST=1"
+        } >> "$GITHUB_ENV"

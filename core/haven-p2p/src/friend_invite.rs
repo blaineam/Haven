@@ -24,6 +24,18 @@
 //! by the parties ([`open_invite_blob`]). Domain-separated keys mean a drop can never replay as
 //! a grant. Everything here is pure (no clock, no I/O; the only RNG is the explicit CSPRNG in
 //! [`FriendTicket::issue`]) so it is deterministic and testable on every platform.
+//!
+//! ## Slots: one link, many friends
+//!
+//! The two keys above are ONE pair per link, so a second friend's drop replaced the first one's and
+//! the first approval ended the link for everybody else. Each acceptance therefore gets a SLOT: 32
+//! random bytes the acceptor picks ([`new_slot`]), from which a per-friend ticket is derived
+//! ([`FriendTicket::for_slot`]) with its own secret, drop key, grant key, MAC and seals. The slot
+//! rides in the clear at the front of the drop's sealed field ([`slot_drop_wire`]), so the inviter
+//! can derive the same ticket from the link secret it kept ([`open_slot_drop`]). To a relay it is one
+//! more invite blob of exactly the same shape: no relay has to change. Another holder of the same
+//! link knows neither the slot nor the key, and only the inviter may LIST the prefix, so friends
+//! sharing a link can neither read nor replace each other's requests.
 
 use rand_core::OsRng;
 use rand_core::RngCore;
@@ -55,7 +67,11 @@ const MAC_DOMAIN: &[u8] = b"haven-invite-mac-v1";
 const SEAL_DROP_DOMAIN: &[u8] = b"haven-invite-seal-drop-v1";
 const SEAL_GRANT_DOMAIN: &[u8] = b"haven-invite-seal-grant-v1";
 
+/// Derives the per-friend secret from the link secret and the acceptor's slot.
+const SLOT_DOMAIN: &[u8] = b"haven-invite-slot-v1";
+
 const MAC_LEN: usize = 32;
+const SLOT_LEN: usize = 32;
 
 /// Default ticket lifetime: 30 days. Device-linking tickets live 10 minutes because both ends
 /// are the same person mid-task; a friend invite waits for someone ELSE to get around to it.
@@ -64,6 +80,12 @@ pub const DEFAULT_TTL_SECS: u64 = 30 * 24 * 3600;
 /// Relay-side size cap for one invite blob (drop or grant). A contact bundle + roster + relay
 /// list is ~4-5 KB sealed; 16 KB leaves headroom without opening a storage funnel.
 pub const MAX_INVITE_BLOB: usize = 16 * 1024;
+
+/// Largest payload that still fits [`MAX_INVITE_BLOB`] in either blob shape, with room to spare. A
+/// hello carries the sender's profile photo, and a detailed one took it past the cap: every relay
+/// refused the request, for good, with nothing on screen to say so. Past this, the apps send the
+/// hello without the photo — it arrives with the first ordinary hello once the two are friends.
+pub const MAX_INVITE_PAYLOAD: usize = MAX_INVITE_BLOB - 256;
 
 // ── Ticket ───────────────────────────────────────────────────────────────────────────────────
 
@@ -132,6 +154,15 @@ impl FriendTicket {
     /// Relay key for the approval grant — a SIBLING of the drop key (see the module doc).
     pub fn grant_key(&self) -> String {
         format!("{}.grant", self.drop_key())
+    }
+
+    /// The per-friend ticket for `slot`: same inviter, same relays, its own secret — so every key,
+    /// MAC and seal derived from it is that friend's alone.
+    pub fn for_slot(&self, slot: &[u8; 32]) -> FriendTicket {
+        let mut h = blake3::Hasher::new_keyed(&self.secret);
+        h.update(SLOT_DOMAIN);
+        h.update(slot);
+        FriendTicket { secret: *h.finalize().as_bytes(), ..self.clone() }
     }
 
     /// Does the full bundle (fetched via the grant) match what this ticket promised?
@@ -235,9 +266,12 @@ fn blob_mac(secret: &[u8; 32], kind: u8, account: &[u8; 32], token: &[u8; 32], e
 /// lp(sealed) ‖ mac(32)` where `sealed = AES-256-GCM(derive(secret, kind-domain), payload)`
 /// and the MAC is keyed by `derive(secret, mac-domain)` over everything between them.
 fn blob_wire(ticket_secret: &[u8; 32], kind: u8, account: &[u8; 32], expires: u64, payload: &[u8]) -> Vec<u8> {
-    let token = derive32(ticket_secret, ID_DOMAIN);
     let seal_key = derive32(ticket_secret, seal_domain(kind));
-    let sealed = crypto::seal(&seal_key, payload);
+    wire_from_sealed(ticket_secret, kind, account, expires, &crypto::seal(&seal_key, payload))
+}
+
+fn wire_from_sealed(ticket_secret: &[u8; 32], kind: u8, account: &[u8; 32], expires: u64, sealed: &[u8]) -> Vec<u8> {
+    let token = derive32(ticket_secret, ID_DOMAIN);
     let mut v = Vec::with_capacity(4 + 1 + 1 + 32 + 32 + 8 + 4 + sealed.len() + MAC_LEN);
     v.extend_from_slice(BLOB_MAGIC);
     v.push(BLOB_VERSION);
@@ -245,8 +279,8 @@ fn blob_wire(ticket_secret: &[u8; 32], kind: u8, account: &[u8; 32], expires: u6
     v.extend_from_slice(account);
     v.extend_from_slice(&token);
     v.extend_from_slice(&expires.to_le_bytes());
-    lp(&mut v, &sealed);
-    v.extend_from_slice(blob_mac(ticket_secret, kind, account, &token, expires, &sealed).as_bytes());
+    lp(&mut v, sealed);
+    v.extend_from_slice(blob_mac(ticket_secret, kind, account, &token, expires, sealed).as_bytes());
     v
 }
 
@@ -260,6 +294,68 @@ pub fn invite_drop_wire(ticket: &FriendTicket, expires: u64, payload: &[u8]) -> 
 /// for the ticket's grant key.
 pub fn invite_grant_wire(ticket: &FriendTicket, expires: u64, payload: &[u8]) -> Vec<u8> {
     blob_wire(&ticket.secret, KIND_GRANT, &ticket.account_id, expires, payload)
+}
+
+/// A fresh random slot for one acceptance. The acceptor keeps it: re-sending the same request must
+/// land on the same key.
+pub fn new_slot() -> [u8; 32] {
+    let mut s = [0u8; 32];
+    OsRng.fill_bytes(&mut s);
+    s
+}
+
+/// How long a drop or grant written `now` stays valid: the default lifetime counted from the moment
+/// it is WRITTEN. It used to be counted from the day the link was made, with the WRITER's own
+/// lifetime setting — so a request answering a link older than 30 days was born expired and every
+/// relay refused it, although the inviter had set the link to live for a year. Whether a link is
+/// still good is the inviter's call ([`FriendTicket::is_expired`]), not the blob's.
+pub fn blob_expires(now: u64) -> u64 {
+    now.saturating_add(DEFAULT_TTL_SECS)
+}
+
+/// The acceptance drop for one friend's slot, stored at `ticket.for_slot(slot).drop_key()`:
+/// an ordinary drop of the per-friend ticket whose sealed field is `slot(32) ‖ AEAD`.
+pub fn slot_drop_wire(ticket: &FriendTicket, slot: &[u8; 32], expires: u64, payload: &[u8]) -> Vec<u8> {
+    let t = ticket.for_slot(slot);
+    let mut sealed = slot.to_vec();
+    sealed.extend_from_slice(&crypto::seal(&derive32(&t.secret, SEAL_DROP_DOMAIN), payload));
+    wire_from_sealed(&t.secret, KIND_DROP, &t.account_id, expires, &sealed)
+}
+
+/// Inviter: open a blob found under its own prefix as a slot drop for `ticket`. Errors when it
+/// belongs to another link, is a grant, is expired, or was altered.
+pub fn open_slot_drop(ticket: &FriendTicket, b: &[u8], now: u64) -> Result<([u8; 32], Vec<u8>)> {
+    let h = parse_header(b)?;
+    let slot: [u8; 32] = h
+        .sealed
+        .get(..SLOT_LEN)
+        .and_then(|s| s.try_into().ok())
+        .ok_or(CoreError::Encoding("invite blob: no slot"))?;
+    let t = ticket.for_slot(&slot);
+    let sealed = open_header(&t, false, &h, now)?;
+    Ok((slot, crypto::open(&derive32(&t.secret, SEAL_DROP_DOMAIN), &sealed[SLOT_LEN..])?))
+}
+
+/// One request found under the inviter's prefix, matched to the link it answers.
+pub struct Answer {
+    /// Index into the links given to [`open_answer`].
+    pub link: usize,
+    /// The friend's slot; `None` = the key a link's older-version friends share.
+    pub slot: Option<[u8; 32]>,
+    /// Their hello. Empty when the slot was cleared (answered and collected, or taken back).
+    pub payload: Vec<u8>,
+}
+
+/// Inviter: which of my links does the blob stored at `key` answer, and what does it say? `None`
+/// for a blob that answers none of them, sits at a key it does not belong to, is expired or altered.
+pub fn open_answer(links: &[FriendTicket], key: &str, blob: &[u8], now: u64) -> Option<Answer> {
+    links.iter().enumerate().find_map(|(link, t)| {
+        if t.drop_key() == key {
+            return open_invite_blob(t, false, blob, now).ok().map(|payload| Answer { link, slot: None, payload });
+        }
+        let (slot, payload) = open_slot_drop(t, blob, now).ok()?;
+        (t.for_slot(&slot).drop_key() == key).then_some(Answer { link, slot: Some(slot), payload })
+    })
 }
 
 /// Parsed-but-unopened header fields (no secret required).
@@ -325,6 +421,12 @@ pub fn verify_invite_blob_structure(
 /// the grant can never be fed its own drop back.
 pub fn open_invite_blob(ticket: &FriendTicket, expect_grant: bool, b: &[u8], now: u64) -> Result<Vec<u8>> {
     let h = parse_header(b)?;
+    let sealed = open_header(ticket, expect_grant, &h, now)?;
+    crypto::open(&derive32(&ticket.secret, seal_domain(h.kind)), sealed)
+}
+
+/// Every check of [`open_invite_blob`] short of the AEAD; returns the authenticated sealed field.
+fn open_header<'a>(ticket: &FriendTicket, expect_grant: bool, h: &BlobHeader<'a>, now: u64) -> Result<&'a [u8]> {
     if (h.kind == KIND_GRANT) != expect_grant {
         return Err(CoreError::Crypto("invite blob: wrong direction"));
     }
@@ -343,8 +445,7 @@ pub fn open_invite_blob(ticket: &FriendTicket, expect_grant: bool, b: &[u8], now
     if expect != blake3::Hash::from(mac) {
         return Err(CoreError::Crypto("invite blob: MAC mismatch"));
     }
-    let seal_key = derive32(&ticket.secret, seal_domain(h.kind));
-    crypto::open(&seal_key, h.sealed)
+    Ok(h.sealed)
 }
 
 /// Lowercase hex for 32-byte ids — the relay key form used across the mailbox.
@@ -474,6 +575,106 @@ mod tests {
         assert!(!verify_invite_blob_structure(b"HVI1garbage", &t.account_id, &tok, false, 100));
         let grant = invite_grant_wire(&t, 5_000, b"payload");
         assert!(verify_invite_blob_structure(&grant, &t.account_id, &tok, true, 100));
+    }
+
+    #[test]
+    fn two_friends_on_one_link_get_their_own_slot_and_cannot_reach_each_others() {
+        let t = ticket();
+        let (s1, s2) = (new_slot(), new_slot());
+        assert_ne!(s1, s2);
+        let (t1, t2) = (t.for_slot(&s1), t.for_slot(&s2));
+        // Distinct keys, and none of them the link's own (shared) one.
+        assert_ne!(t1.drop_key(), t2.drop_key());
+        assert_ne!(t1.drop_key(), t.drop_key());
+        assert!(t1.drop_key().starts_with(&t.drop_key()[..13 + 64 + 1]), "still under the inviter's prefix");
+        assert_eq!(t.for_slot(&s1).drop_key(), t1.drop_key(), "a re-send lands on the same key");
+        // The inviter opens both with nothing but the link it made.
+        let d1 = slot_drop_wire(&t, &s1, 5_000, b"one");
+        let d2 = slot_drop_wire(&t, &s2, 5_000, b"two");
+        assert_eq!(open_slot_drop(&t, &d1, 100).unwrap(), (s1, b"one".to_vec()));
+        assert_eq!(open_slot_drop(&t, &d2, 100).unwrap(), (s2, b"two".to_vec()));
+        // Each grant opens for its own friend and for nobody else holding the link.
+        let g1 = invite_grant_wire(&t1, 5_000, b"yes");
+        assert_eq!(open_invite_blob(&t1, true, &g1, 100).unwrap(), b"yes");
+        assert!(open_invite_blob(&t2, true, &g1, 100).is_err());
+        assert!(open_invite_blob(&t, true, &g1, 100).is_err());
+    }
+
+    #[test]
+    fn slot_drops_pass_the_unchanged_relay_check() {
+        let t = ticket();
+        let slot = new_slot();
+        let st = t.for_slot(&slot);
+        let d = slot_drop_wire(&t, &slot, 5_000, &[7u8; 6_000]);
+        assert!(verify_invite_blob_structure(&d, &st.account_id, &st.token_id(), false, 100));
+        assert!(!verify_invite_blob_structure(&d, &t.account_id, &t.token_id(), false, 100), "not at the shared key");
+        assert!(!d.windows(32).any(|w| w == t.secret || w == st.secret), "no secret rides in the clear");
+    }
+
+    #[test]
+    fn the_largest_payload_fits_every_blob_and_the_relays_cap() {
+        let t = ticket();
+        let slot = new_slot();
+        let st = t.for_slot(&slot);
+        let body = vec![9u8; MAX_INVITE_PAYLOAD];
+        assert!(verify_invite_blob_structure(&slot_drop_wire(&t, &slot, 5_000, &body), &st.account_id, &st.token_id(), false, 100));
+        assert!(verify_invite_blob_structure(&invite_grant_wire(&st, 5_000, &body), &st.account_id, &st.token_id(), true, 100));
+        let over = vec![9u8; MAX_INVITE_BLOB];
+        assert!(!verify_invite_blob_structure(&slot_drop_wire(&t, &slot, 5_000, &over), &st.account_id, &st.token_id(), false, 100));
+    }
+
+    #[test]
+    fn slot_drops_refuse_forgery_replay_elsewhere_and_expiry() {
+        let t = ticket();
+        let slot = new_slot();
+        let d = slot_drop_wire(&t, &slot, 5_000, b"hello");
+        assert!(open_slot_drop(&t, &d, 5_000).is_err(), "expired");
+        let mut other = ticket();
+        other.secret = [43u8; 32];
+        assert!(open_slot_drop(&other, &d, 100).is_err(), "another link's request");
+        // Any altered byte is refused: header, slot, body, MAC — and so is a later expiry.
+        for i in 0..d.len() {
+            let mut b = d.clone();
+            b[i] ^= 1;
+            assert!(open_slot_drop(&t, &b, 100).is_err(), "byte {i}");
+        }
+        assert!(open_slot_drop(&t, &d[..d.len() - 1], 100).is_err());
+        assert!(open_slot_drop(&t, b"HVI1", 100).is_err());
+        // The two drop shapes and the grant never open as one another.
+        assert!(open_slot_drop(&t, &invite_drop_wire(&t, 5_000, &[1u8; 64]), 100).is_err());
+        assert!(open_slot_drop(&t, &invite_grant_wire(&t.for_slot(&slot), 5_000, &[1u8; 64]), 100).is_err());
+        assert!(open_invite_blob(&t, false, &d, 100).is_err());
+        assert!(open_slot_drop(&t, &invite_drop_wire(&t, 5_000, b""), 100).is_err(), "shorter than a slot");
+    }
+
+    #[test]
+    fn an_answer_is_matched_to_its_link_and_its_key() {
+        let mut second = ticket();
+        second.secret = [77u8; 32];
+        let links = [ticket(), second];
+        let slot = new_slot();
+        let (key, d) = (links[1].for_slot(&slot).drop_key(), slot_drop_wire(&links[1], &slot, 5_000, b"hi"));
+        let a = open_answer(&links, &key, &d, 100).unwrap();
+        assert_eq!((a.link, a.slot, a.payload), (1, Some(slot), b"hi".to_vec()));
+        let old = invite_drop_wire(&links[0], 5_000, b"old app");
+        let a = open_answer(&links, &links[0].drop_key(), &old, 100).unwrap();
+        assert_eq!((a.link, a.slot, a.payload), (0, None, b"old app".to_vec()));
+        // A copy moved to another key is not a second request; an unknown link's is none at all.
+        assert!(open_answer(&links, &links[1].for_slot(&new_slot()).drop_key(), &d, 100).is_none());
+        assert!(open_answer(&links, &links[1].drop_key(), &d, 100).is_none());
+        assert!(open_answer(&links[..1], &key, &d, 100).is_none());
+        assert!(open_answer(&links, &key, &d, 5_000).is_none());
+        assert!(open_answer(&[], &key, &d, 100).is_none());
+    }
+
+    #[test]
+    fn a_request_answering_an_old_link_is_not_born_expired() {
+        let t = ticket();
+        let now = t.issued_at + 200 * 24 * 3600; // a link set to live for a year, used after 200 days
+        let d = slot_drop_wire(&t, &new_slot(), blob_expires(now), b"hi");
+        assert!(open_slot_drop(&t, &d, now + 29 * 24 * 3600).is_ok());
+        assert!(open_slot_drop(&t, &d, now + 31 * 24 * 3600).is_err());
+        assert_eq!(blob_expires(u64::MAX), u64::MAX);
     }
 
     #[test]

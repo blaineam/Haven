@@ -9,10 +9,23 @@ import Foundation
 struct FriendInviteIssued: Codable, Equatable {
     let ticket: String
     let issuedAt: UInt64
+    /// Set when the link was replaced by hand (or, before slots, when its one request was approved).
     var consumedAt: UInt64?
-    /// The acceptor's account hex once their drop arrived — the join key `noteApproved` uses
-    /// to find which ticket's grant to write when the user taps Approve.
+    /// Written by versions whose links held ONE request; `prune` moves it into `guests`.
     var acceptorHex: String?
+    /// Everybody who has answered this link. A link is not used up by an answer: it ends when it
+    /// lapses or is replaced. Optional so state saved by an older version still decodes.
+    var guests: [FriendInviteGuest]? = nil
+}
+
+/// One friend's answer to one of my links.
+struct FriendInviteGuest: Codable, Equatable {
+    /// Their slot, 64 hex; empty = the key a link's older-version friends share.
+    let slot: String
+    let acceptorHex: String
+    let seenAt: UInt64
+    /// When their approval was written to a relay (nil = not approved yet).
+    var grantedAt: UInt64? = nil
 }
 
 /// A ticket this device accepted (scanned/pasted) from someone else's link.
@@ -21,6 +34,12 @@ struct FriendInviteAccepted: Codable, Equatable {
     let acceptedAt: UInt64
     var dropLanded: Bool
     var granted: Bool
+    /// My own slot on their link, 64 hex (nil = a request sent before slots existed).
+    var slot: String? = nil
+    /// When the request last reached one of their relays.
+    var landedAt: UInt64? = nil
+    /// The link's shared key also holds my request, for an inviter whose Haven predates slots.
+    var shared: Bool? = nil
 }
 
 enum FriendInviteRules {
@@ -32,6 +51,18 @@ enum FriendInviteRules {
     /// Completed acceptances linger for a day instead of vanishing on the next tick: a re-scan of
     /// the same ticket then de-dups (the friendship is already made) instead of parking a fresh drop.
     static let grantedLinger: UInt64 = 24 * 3600
+
+    private static let day: UInt64 = 24 * 3600
+    /// How long an ignored request stays quiet — and how long after a link lapses its answers are
+    /// still read: a friend may have answered on its last day, while I was away.
+    static let ignoreSecs: UInt64 = 30 * day
+    /// A waiting request is sent again after this: a relay keeps one for 30 days at most, and the
+    /// person it is for may be away for longer.
+    static let resendSecs: UInt64 = 7 * day
+    /// How long I keep asking somebody who never answers.
+    static let askSecs: UInt64 = 90 * day
+    /// Requests one link accepts (a relay holds at most 64 blobs for one inviter).
+    static let maxGuests = 64
 
     static let linkPrefix = "haven-friend:"
 
@@ -63,17 +94,58 @@ enum FriendInviteRules {
     @discardableResult
     static func prune(issued: inout [FriendInviteIssued], accepted: inout [FriendInviteAccepted],
                       expirySecs: UInt64, now: UInt64) -> Bool {
-        let before = issued.count
-        issued.removeAll { $0.consumedAt == nil && !isLive($0.issuedAt, expirySecs: expirySecs, now: now) }
+        let before = issued
+        for i in issued.indices {
+            // A link from before slots: its one unanswered request sits at the shared key.
+            if issued[i].consumedAt == nil, issued[i].guests == nil, let hex = issued[i].acceptorHex, !hex.isEmpty {
+                issued[i].guests = [FriendInviteGuest(slot: "", acceptorHex: hex.lowercased(), seenAt: now)]
+                issued[i].acceptorHex = nil
+            }
+        }
+        issued.removeAll { $0.consumedAt == nil && !keepsLink($0, expirySecs: expirySecs, now: now) }
         while issued.filter({ $0.consumedAt == nil }).count > maxLive,
               let idx = issued.firstIndex(where: { $0.consumedAt == nil }) {
             issued.remove(at: idx)
         }
         accepted.removeAll {
             ($0.granted && now - min($0.acceptedAt, now) > grantedLinger)
-                || !isLive($0.acceptedAt, expirySecs: expirySecs, now: now)
+                || now - min($0.acceptedAt, now) > askSecs
         }
-        return issued.count != before
+        return issued != before
+    }
+
+    /// Are answers to this link still read? For a month after it lapses. (Replacing it ends it at once.)
+    static func isReadable(_ issuedAt: UInt64, expirySecs: UInt64, now: UInt64) -> Bool {
+        isLive(issuedAt, expirySecs: expirySecs, now: now)
+            || now - min(issuedAt, now) <= expirySecs + ignoreSecs
+    }
+
+    /// Approving a request needs its link's secret, so a link outlives its reading time while one waits.
+    static func keepsLink(_ i: FriendInviteIssued, expirySecs: UInt64, now: UInt64) -> Bool {
+        isReadable(i.issuedAt, expirySecs: expirySecs, now: now)
+            || (i.guests ?? []).contains { $0.grantedAt == nil && now - min($0.seenAt, now) < ignoreSecs }
+    }
+
+    static func dueToSend(_ a: FriendInviteAccepted, now: UInt64) -> Bool {
+        guard !a.granted else { return false }
+        return !a.dropLanded || now - min(a.landedAt ?? 0, now) >= resendSecs
+    }
+
+    enum Recheck: Equatable { case no, now, every(UInt64) }
+
+    /// May the blob at a key be downloaded now? `.no` while its request is on screen. An approved
+    /// slot: daily (a friend who was away longer than a relay keeps the answer asks again). The shared
+    /// key, once read: every ten minutes, because the next friend on an older Haven writes over the
+    /// last one's request there. `sharedGuests` = the guests of the link whose shared key this is.
+    static func recheck(sharedGuests: [FriendInviteGuest]?, known: FriendInviteGuest?,
+                        onScreen: (String) -> Bool) -> Recheck {
+        if let sharedGuests {
+            return sharedGuests.contains { $0.slot.isEmpty && ($0.grantedAt != nil || onScreen($0.acceptorHex)) }
+                ? .every(600) : .now
+        }
+        guard let known else { return .now }
+        if known.grantedAt != nil { return .every(day) }
+        return onScreen(known.acceptorHex) ? .no : .now
     }
 
     /// Retire every live, unconsumed ticket so the shared link changes on demand.
@@ -81,18 +153,44 @@ enum FriendInviteRules {
         for i in issued.indices where issued[i].consumedAt == nil { issued[i].consumedAt = now }
     }
 
-    /// The tickets whose acceptor's drop has arrived for `accountHex` and which are not yet granted.
-    static func pendingAcceptances(_ issued: [FriendInviteIssued], accountHex: String)
-        -> [(offset: Int, element: FriendInviteIssued)] {
+    /// Every answer `accountHex` gave to one of my links that still needs its approval written —
+    /// `again`: also those written before. A replaced link's earlier answers count: they arrived
+    /// while it was good.
+    static func pendingAcceptances(_ issued: [FriendInviteIssued], accountHex: String, again: Bool = false)
+        -> [(ticket: String, slot: String)] {
         let hex = accountHex.lowercased()
-        return issued.enumerated().filter { $0.element.consumedAt == nil && $0.element.acceptorHex == hex }
+        return issued.flatMap { i in
+            (i.guests ?? []).filter { $0.acceptorHex == hex && (again || $0.grantedAt == nil) }
+                .map { (ticket: i.ticket, slot: $0.slot) }
+        }
+    }
+
+    /// Record who answered a link. Nil when it is full; otherwise the entry (new or known).
+    static func noteGuest(_ issued: inout [FriendInviteIssued], ticket: String, slot: String,
+                          acceptorHex: String, now: UInt64) -> FriendInviteGuest? {
+        guard let i = issued.firstIndex(where: { $0.ticket == ticket }) else { return nil }
+        let hex = acceptorHex.lowercased()
+        let guests = issued[i].guests ?? []
+        if let g = guests.first(where: { $0.slot == slot && $0.acceptorHex == hex }) { return g }
+        guard guests.count < maxGuests else { return nil }
+        let g = FriendInviteGuest(slot: slot, acceptorHex: hex, seenAt: now)
+        issued[i].guests = guests + [g]
+        return g
+    }
+
+    static func noteGranted(_ issued: inout [FriendInviteIssued], ticket: String, slot: String,
+                            acceptorHex: String, now: UInt64) {
+        guard let i = issued.firstIndex(where: { $0.ticket == ticket }),
+              let g = issued[i].guests?.firstIndex(where: { $0.slot == slot && $0.acceptorHex == acceptorHex.lowercased() })
+        else { return }
+        issued[i].guests?[g].grantedAt = now
     }
 
     /// Record an acceptance. False when this exact ticket was already accepted (a re-scan).
     @discardableResult
-    static func recordAccepted(_ accepted: inout [FriendInviteAccepted], ticket: String, now: UInt64) -> Bool {
+    static func recordAccepted(_ accepted: inout [FriendInviteAccepted], ticket: String, slot: String? = nil, now: UInt64) -> Bool {
         guard !accepted.contains(where: { $0.ticket == ticket }) else { return false }
-        accepted.append(FriendInviteAccepted(ticket: ticket, acceptedAt: now, dropLanded: false, granted: false))
+        accepted.append(FriendInviteAccepted(ticket: ticket, acceptedAt: now, dropLanded: false, granted: false, slot: slot))
         return true
     }
 

@@ -38,6 +38,14 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   keychain place and not in iCloud, so a Suite bought in an app that keeps it elsewhere, or on another device, was not found. It now reads and
   writes the standard places every Suite app uses, including the Apple-signed purchase record in your own private iCloud. No Haven data goes
   there, and Haven's own keys stay where they are. The note on the Plus sheet now says the app keeps working either way.
+- **A friend request always waits for the other person** (iPhone, iPad, Mac, Windows, Linux). A link made by someone with a relay already let you
+  ask while they were away, but only one request fit behind each link: when two people used the same link, the second took the first one's
+  place, and after the first approval the link stopped working for everyone else. Each person now gets a place of their own, which nobody
+  else holding the link can read, replace or answer. Requests you haven't answered are kept when Haven closes. One answered long after the
+  link was made is no longer refused by the relay, one a relay lost is sent again, and a large profile photo can't stop a request: it follows
+  once you're friends. Someone whose invite comes from a person with no relay still has to be online at the same time as them, once.
+- **Ignoring a friend request keeps it away.** On iPhone, iPad and Mac there was only Accept and Block; elsewhere an ignored request came
+  back within minutes. It now stays away for 30 days, or until that person answers a newer link of yours. They aren't told.
 - **A post with several videos uploads without standing still** (iPhone, iPad, Mac). A post could sit at "Uploading" for an hour on the relay's own
   Wi-Fi. A file now counts as uploaded once one relay friends can reach has it, and the other relays get their copies afterwards; before, every
   file went to every relay in turn before the next could start. While no relay answers, Haven asks again every 3 to 30 seconds and holds it

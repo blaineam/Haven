@@ -295,6 +295,7 @@ struct ConnectView: View {
                 // Scanning an invite is a DELIBERATE add: clear any old removal tombstone, or
                 // their hellos stay dropped and self-sync re-severs them (re-add never sticks).
                 FeedStore.shared.clearCircleRemovalEverywhere(idHex: f.idHex, circleId: "default")  // client + engine tombstone
+                ConnectionsStore.shared.clearIgnored(f.idHex)   // …and an ignored request of theirs is ignored no longer
                 // Store the invite's device-id hints BEFORE the hello, so the very first dial
                 // can reach their device (their account id resolves to no node post-device-seed).
                 FeedStore.shared.recordDeviceHints(accountHex: f.idHex, deviceIds: foundHints)
@@ -307,7 +308,9 @@ struct ConnectView: View {
                 withAnimation(HavenTheme.bouncy) { addedName = name }
             }
             .buttonStyle(BrandButtonStyle())
-            Text("You'll be connected the moment you're both online.")
+            // A link with a ticket waits on the inviter's relay; one without needs both online once.
+            Text(foundTicket != nil ? "Your request will be waiting the next time they open Haven."
+                                    : "You'll be connected the moment you're both online.")
                 .font(.caption2).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
         }
@@ -319,7 +322,8 @@ struct ConnectView: View {
                 .font(.system(size: 54)).foregroundStyle(.green)
             Text("\(name) is in your circle")
                 .font(.title3.bold()).multilineTextAlignment(.center)
-            Text("They'll show up once you're both online.")
+            Text(foundTicket != nil ? "Your request will be waiting the next time they open Haven."
+                                    : "They'll show up once you're both online.")
                 .font(.subheadline).foregroundStyle(.secondary)
             Button("Done") { dismiss() }
                 .buttonStyle(BrandButtonStyle())

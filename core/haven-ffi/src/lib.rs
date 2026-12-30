@@ -8264,16 +8264,18 @@ impl HavenSocial {
         // a relay. An older client ignores the unknown JSON keys (proven in the field by `sd` shipping
         // the same way), so both are strictly additive; a missing marker always means "legacy," never
         // "downgraded."
-        let payload = serde_json::json!({ "n": name, "b": bio, "l": link, "a": avatar, "e": emoji, "sd": SEED_DROP_VERSION, "ml": mls_version_advertised(), "cw": COMPACT_WIRE_VERSION }).to_string();
-        // Domain-separate so a profile signature can never be confused with another signed object
-        // (audit H3). The tag is part of the SIGNED bytes; the wire blob still carries only `payload`.
-        let sig = me.sign(&profile_signing_bytes(payload.as_bytes()));
-        let mut out = (sig.len() as u32).to_le_bytes().to_vec();
-        out.extend_from_slice(&sig);
-        out.extend_from_slice(payload.as_bytes());
+        let out = sign_profile_card(me, name, bio, link, avatar, emoji);
         // Cache my own card too, so it rides `export_state` and a seedless sibling can adopt it verbatim.
         st.cached_profile = Some(out.clone());
         out
+    }
+
+    /// My card without the photo, for a friend request whose photo would take it past what a relay
+    /// accepts. NOT cached: the cached card is the one my linked devices adopt and serve, and it must
+    /// keep the photo. Empty on a device that holds no account key.
+    pub fn my_photoless_profile(&self, name: String, bio: String, link: String, emoji: String) -> Vec<u8> {
+        let st = self.state.lock().unwrap();
+        st.me_secret.as_ref().map(|me| sign_profile_card(me, name, bio, link, String::new(), emoji)).unwrap_or_default()
     }
 
     /// Verify a contact's signed profile and return the authoritative **name** only (for
@@ -11944,6 +11946,21 @@ fn profile_signed_by_authorized_device(st: &NetState, account: &HavenId, signed_
         Some(cd) => cd.authorized_bundles().iter().any(|dev| dev.verify(signed_bytes, sig).is_ok()),
         None => false,
     }
+}
+
+/// The signed business card: `[sig_len u32 LE][signature][JSON payload]`.
+///
+/// `sd` is the seed-drop capability version (S0) and `ml` the MLS/TreeKEM capability version (M0), both
+/// INSIDE the account-signed payload — see `my_signed_profile`.
+fn sign_profile_card(me: &Identity, name: String, bio: String, link: String, avatar: String, emoji: String) -> Vec<u8> {
+    let payload = serde_json::json!({ "n": name, "b": bio, "l": link, "a": avatar, "e": emoji, "sd": SEED_DROP_VERSION, "ml": mls_version_advertised(), "cw": COMPACT_WIRE_VERSION }).to_string();
+    // Domain-separate so a profile signature can never be confused with another signed object
+    // (audit H3). The tag is part of the SIGNED bytes; the wire blob still carries only `payload`.
+    let sig = me.sign(&profile_signing_bytes(payload.as_bytes()));
+    let mut out = (sig.len() as u32).to_le_bytes().to_vec();
+    out.extend_from_slice(&sig);
+    out.extend_from_slice(payload.as_bytes());
+    out
 }
 
 /// Domain-separated bytes for a profile-card signature (audit H3): a purpose tag prefixed to the JSON

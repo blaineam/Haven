@@ -615,11 +615,7 @@ struct PostMediaView: View {
             ProgressView().tint(.white)
         }
         .aspectRatio(aspect, contentMode: .fit)
-        .task(id: ref) {
-            try? await Task.sleep(nanoseconds: 300_000_000)   // after the placeholder has let go of it
-            if !Task.isCancelled, !MediaStore.shared.hasLocalFile(ref) { feed.setOnScreen(ref, true) }
-        }
-        .onDisappear { feed.setOnScreen(ref, false) }
+        .modifier(LoadsFirst(ref: ref))
     }
 
     /// nil only when neither the file nor its beginning is here.

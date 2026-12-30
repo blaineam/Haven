@@ -1993,6 +1993,7 @@ struct PostMasonryTile: View {
     let ref: String
     let height: CGFloat
     @Binding var zoomTarget: ZoomTarget?
+    @State private var viewID = UUID()
     @ObservedObject private var transfer = MediaTransferState.shared   // the download badge's source of truth
     /// Re-check `hasLocalFile` when media lands — the tile swaps from placeholder to image then.
     @ObservedObject private var arrivals = MediaArrivals.shared
@@ -2076,8 +2077,8 @@ struct PostMasonryTile: View {
             // Over the play button too: what is blurred is not opened by a tap.
             .sensitiveContentGuard(ref: still ?? ref, circleId: FeedStore.shared.activeCircleId, scan: !item.isMe && still != nil)
             .sensitiveContentGuard(ref: ref, circleId: FeedStore.shared.activeCircleId, scan: false)
-            .onAppear { FeedStore.shared.setOnScreen(ref, true); VideoStreams.shared.watch(ref, in: item.media) }
-            .onDisappear { FeedStore.shared.setOnScreen(ref, false) }
+            .onAppear { FeedStore.shared.setOnScreen(ref, true, by: viewID); VideoStreams.shared.watch(ref, in: item.media) }
+            .onDisappear { FeedStore.shared.setOnScreen(ref, false, by: viewID) }
         }
     }
 }

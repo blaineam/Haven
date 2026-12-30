@@ -47,8 +47,12 @@ final class RecoverDetails: ObservableObject {
         let at = file ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("haven-recover.json")
         self.file = at
         ledger = (try? Data(contentsOf: at)).flatMap { try? JSONDecoder().decode(RecoverLedger.self, from: $0) } ?? RecoverLedger()
+        ledger.use(settings: Self.settings)
         asking = ledger.asking
     }
+
+    /// Changes whenever new photos or videos are compressed differently.
+    static let settings = "\(VideoEncoderTargets.videoBitrate) \(VideoEncoderTargets.overallCeiling) \(MediaOptimizationTarget.imageMaxDimension) \(MediaOptimizationTarget.imageQuality)"
 
     private func change(_ edit: @MainActor (inout RecoverLedger) -> Void) {
         var next = ledger
@@ -66,6 +70,7 @@ final class RecoverDetails: ObservableObject {
     func wipe() {
         stopping = true
         ledger = RecoverLedger()
+        ledger.use(settings: Self.settings)
         asking = [:]; steps = [:]; order = []; offered = nil
         try? FileManager.default.removeItem(at: file)
     }

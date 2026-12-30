@@ -177,6 +177,16 @@ final class RecoverFlowTests: XCTestCase {
 
     // MARK: the ledger
 
+    func testAfterTheSettingsImproveWhatGainedNothingIsOfferedAgain() {
+        var l = RecoverLedger()
+        l.use(settings: "2.4")
+        l.settled = ["a": .noGain, "b": .fine, "c": .recovered, "d": .left]
+        l.use(settings: "2.4")
+        XCTAssertEqual(l.settled.count, 4)
+        l.use(settings: "8")
+        XCTAssertEqual(l.settled, ["b": .fine, "c": .recovered, "d": .left])
+    }
+
     func testTheLedgerSurvivesQuitting() throws {
         var l = RecoverLedger()
         l.queue = ["a", "b"]; l.asking["a"] = camera; l.made["b"] = .init(ref: "c", poster: nil, bytes: 1, from: "d")

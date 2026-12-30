@@ -38,7 +38,17 @@ struct RecoverLedger: Codable, Equatable, Sendable {
     /// Smaller copy → what took its place. The smaller one stays until friends have the new one.
     var replaced: [String: String] = [:]
 
+    /// The compression settings that "a new copy would look no better" was found with.
+    var settings = ""
+
     init() {}
+
+    /// With other settings a new copy may well look better: ask again.
+    mutating func use(settings now: String) {
+        guard settings != now else { return }
+        settings = now
+        settled = settled.filter { $0.value != .noGain }
+    }
 
     static let limit = 2000
     mutating func trim() {

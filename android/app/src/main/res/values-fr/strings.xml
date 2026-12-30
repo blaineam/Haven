@@ -72,6 +72,8 @@
     <string name="nudge_banner_title">Ajouter un Relay à ce cercle</string>
     <string name="nudge_banner_body">Vous êtes maintenant plusieurs ici — un Relay conserve vos publications scellées pour que personne n\'ait besoin d\'être en ligne en même temps.</string>
     <string name="nudge_dismiss">Ignorer</string>
+    <string name="photo_nudge_title">Ajoutez votre photo</string>
+    <string name="photo_nudge_body">Vos amis la voient à côté de vos publications, stories et messages.</string>
     <string name="nudge_walkthrough_title">Configurer un Relay</string>
     <string name="nudge_p1_title">Personne n\'a besoin d\'être en ligne en même temps</string>
     <string name="nudge_p1_body">Les publications sont envoyées scellées ; vos proches les récupèrent à leur prochaine ouverture de Haven.</string>

@@ -90,6 +90,8 @@
     <string name="nudge_banner_title">Give this circle a relay</string>
     <string name="nudge_banner_body">A few of you are here now — a relay holds your sealed posts so nobody has to be online at the same time.</string>
     <string name="nudge_dismiss">Dismiss</string>
+    <string name="photo_nudge_title">Add your photo</string>
+    <string name="photo_nudge_body">Friends see it next to your posts, stories and messages.</string>
     <string name="nudge_walkthrough_title">Set up a relay</string>
     <string name="nudge_p1_title">Nobody has to be online at once</string>
     <string name="nudge_p1_body">Posts upload sealed; friends pick them up next time they open Haven.</string>

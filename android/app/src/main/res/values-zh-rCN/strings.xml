@@ -72,6 +72,8 @@
     <string name="nudge_banner_title">给这个圈子配一个 Relay</string>
     <string name="nudge_banner_body">圈子里已经有几个人了——Relay 会替你们保存封存加密的帖子，大家不必同时在线。</string>
     <string name="nudge_dismiss">忽略</string>
+    <string name="photo_nudge_title">添加你的照片</string>
+    <string name="photo_nudge_body">好友会在你的帖子、快拍和消息旁看到它。</string>
     <string name="nudge_walkthrough_title">设置 Relay</string>
     <string name="nudge_p1_title">不用大家同时在线</string>
     <string name="nudge_p1_body">帖子会封存加密后上传，朋友下次打开 Haven 时就能收到。</string>

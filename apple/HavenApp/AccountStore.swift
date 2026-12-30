@@ -923,6 +923,7 @@ final class AccountStore: ObservableObject {
         ContactsStore.shared.wipe()
         CircleSettingsStore.shared.wipe()
         RelayNudgeStore.shared.wipe()
+        PhotoNudgeStore.shared.wipe()
         HiddenStore.shared.wipe()
         DMReadStore.shared.wipe()
         EmojiStore.shared.wipe()

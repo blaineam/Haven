@@ -432,6 +432,7 @@ struct FeedView: View {
                         HistoryHandoffBanner()
                         CircleUpgradeBanner(circleId: store.activeCircleId)
                         RelayNudgeBanner(circleId: store.activeCircleId)
+                        PhotoNudgeBanner(circleId: store.activeCircleId)
                         storiesTray
                         if store.feedItems.isEmpty {
                             emptyState

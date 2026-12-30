@@ -72,6 +72,8 @@
     <string name="nudge_banner_title">Dale un relay a este círculo</string>
     <string name="nudge_banner_body">Ya hay unos cuantos por aquí: un relay guarda las publicaciones selladas para que nadie tenga que estar conectado a la vez.</string>
     <string name="nudge_dismiss">Descartar</string>
+    <string name="photo_nudge_title">Añade tu foto</string>
+    <string name="photo_nudge_body">Tus amigos la ven junto a tus publicaciones, historias y mensajes.</string>
     <string name="nudge_walkthrough_title">Configurar un relay</string>
     <string name="nudge_p1_title">Nadie tiene que estar conectado a la vez</string>
     <string name="nudge_p1_body">Las publicaciones se suben selladas; tus amigos las recogen la próxima vez que abran Haven.</string>

@@ -72,6 +72,8 @@
     <string name="nudge_banner_title">このサークルに Relay を用意しましょう</string>
     <string name="nudge_banner_body">何人か集まってきましたね。Relay が封をしたままの投稿を預かるので、みんなが同時にオンラインでいる必要はありません。</string>
     <string name="nudge_dismiss">閉じる</string>
+    <string name="photo_nudge_title">自分の写真を追加</string>
+    <string name="photo_nudge_body">投稿、ストーリー、メッセージの横に表示され、友だちに見えます。</string>
     <string name="nudge_walkthrough_title">Relay を設定する</string>
     <string name="nudge_p1_title">同時にオンラインでいる必要はなし</string>
     <string name="nudge_p1_body">投稿は封をしたままアップロードされ、友だちが次に Haven を開いたときに受け取れます。</string>

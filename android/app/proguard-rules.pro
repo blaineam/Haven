@@ -99,6 +99,7 @@
 -keepnames class com.blaineam.haven.core.MediaLimits
 -keepnames class com.blaineam.haven.core.QaDriver
 -keepnames class com.blaineam.haven.core.RelayNudge
+-keepnames class com.blaineam.haven.core.PhotoNudge
 -keepnames class com.blaineam.haven.core.PinnedMediaStore
 -keepnames class com.blaineam.haven.core.ScheduledStore
 -keepnames class com.blaineam.haven.core.ShareInbox

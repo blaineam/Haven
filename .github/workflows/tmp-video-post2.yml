@@ -35,6 +35,13 @@ jobs:
         working-directory: apple
         shell: bash
         run: |
+          # The hosted Xcode has no iOS 27 SDK: leave out the one call that needs it.
+          python3 - <<'P'
+          p='HavenApp/MyGifs.swift'; t=open(p).read()
+          i=t.index('            if #available(iOS 27.0, macOS 13.0, *) {'); j=t.index('            } else {', i); k=t.index('            }\n', j+5)
+          t=t[:i]+'            content\n'+t[k+len('            }\n'):]
+          open(p,'w').write(t)
+          P
           xcodebuild -scheme Haven -configuration Debug -destination 'generic/platform=iOS' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/i.txt" 2>&1 || F=1
           grep -E "error:|BUILD |(UploadLane|PreparationProgress|SharedStore|VideoEncoder|MediaPicker|HeldPosts|BackupDetail).swift.*warning" "$RUNNER_TEMP/i.txt" | sort -u | cut -c1-400 | head -60; [ -z "$F" ]
       - name: Mac tests
@@ -43,4 +50,4 @@ jobs:
         shell: bash
         run: |
           xcodebuild test CODE_SIGN_ENTITLEMENTS= ENABLE_HARDENED_RUNTIME=NO -scheme HavenMacUnitTests -destination 'platform=macOS,arch=arm64' ARCHS=arm64 CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= > "$RUNNER_TEMP/o.txt" 2>&1 || F=1
-          grep -E "\.swift:[0-9]+:([0-9]+:)? error|Test Case.*(failed|skipped)|Executed|TEST " "$RUNNER_TEMP/o.txt" | cut -c1-700 | sort -u | head -120; [ -z "$F" ]
+          grep -E "\.swift:[0-9]+:([0-9]+:)? error|Test Case.*(failed|skipped)|Executed|TEST " "$RUNNER_TEMP/o.txt" | cut -c1-700 | sort -u | head -120; grep -nE "error:|Undefined|ld: |linker" "$RUNNER_TEMP/o.txt" | cut -c1-300 | head -30; [ -z "$F" ]

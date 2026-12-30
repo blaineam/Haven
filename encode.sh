@@ -9,4 +9,6 @@ for f in "$I"/*.mov; do n=$(basename "$f" .mov); echo "== $n"; $T/lab about "$f"
   $T/lab ref "$f" $T/r30.mov > /dev/null 2>&1; $T/lab ref "$f" $T/r60.mov fps=60 > /dev/null 2>&1
   $T/v/bin/python "$B/measure.py" "$F" $T/r30.mov "$O/$n-old.mp4" "$O/$n-free.mp4" 2>&1 | grep "^M\|Error"; $T/v/bin/python "$B/measure.py" "$F" $T/r60.mov "$O/$n-high.mp4" "$O/$n-free.mp4" 2>&1 | grep "^M\|Error" | sed 's/^/60 /'
   $T/lab sheet "$O/$n-sheet.jpg" $T/r30.mov 1.5 420 old "$O/$n-old.mp4" free "$O/$n-free.mp4" high "$O/$n-high.mp4"
-  for v in old free high; do "$F" -hide_banner -i "$O/$n-$v.mp4" 2>&1 | grep Video: | cut -c1-200; done; done 2>&1 | tee "$O/numbers.txt"; ls -la "$O"
+  "$F" -hide_banner -loglevel error -y -i $T/r60.mov -c:v libx264 -preset slow -crf 17 -pix_fmt yuv420p -movflags +faststart -an "$O/$n-original.mp4"
+  $T/lab ref "$O/$n-high.mp4" $T/h30.mov > /dev/null 2>&1; $T/v/bin/python "$B/measure.py" "$F" $T/r30.mov $T/h30.mov 2>&1 | grep "^M" | sed "s/^/high at 30 /"
+  for v in old free high; do "$F" -hide_banner -i "$O/$n-$v.mp4" 2>&1 | grep Video: | cut -c1-200; done; done 2>&1 | tee "$O/numbers.txt"; rm -f "$O"/*.sb-*; ls -la "$O"

@@ -205,14 +205,24 @@ final class HavenSuiteSharingSetupTests: XCTestCase {
         return try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any], path)
     }
 
+    /// The names the app will derive, from the identifier its own Info.plist carries (this test bundle has none).
+    private func suite() throws -> SuiteSharing.Identifiers {
+        let ios = try XCTUnwrap(SuiteSharing.Identifiers(base: try plist("HavenApp/Info.plist")[SuiteSharing.identifierInfoKey]))
+        XCTAssertEqual(ios.base, "com.blainemiller.suite")
+        XCTAssertEqual(SuiteSharing.Identifiers(base: try plist("HavenApp/Info.macOS.plist")[SuiteSharing.identifierInfoKey]), ios,
+                       "the Mac app needs it too")
+        return ios
+    }
+
     /// Haven saves its keys without naming a group, so they live in the FIRST one. Moving it locks people out of their accounts.
     func testHavensOwnKeychainGroupStaysFirstAndTheSuiteGroupsFollow() throws {
+        let suite = try suite()
         for file in ["Haven.entitlements", "Haven.Debug.entitlements", "Haven.macOS.entitlements", "Haven.macOS.Debug.entitlements"] {
             let e = try plist("HavenApp/\(file)")
             XCTAssertEqual(e["keychain-access-groups"] as? [String], [
                 "$(AppIdentifierPrefix)com.blaineam.kith", "$(AppIdentifierPrefix)com.blaineam.kith.shared",
-                "$(AppIdentifierPrefix)\(SuiteSharing.keychainGroup)", "$(AppIdentifierPrefix)\(SuiteSharing.legacyKeychainGroup)"], file)
-            XCTAssertEqual(e["com.apple.developer.icloud-container-identifiers"] as? [String], [SuiteSharing.cloudContainer], file)
+                "$(AppIdentifierPrefix)\(suite.keychainGroup)", "$(AppIdentifierPrefix)\(suite.legacyKeychainGroup)"], file)
+            XCTAssertEqual(e["com.apple.developer.icloud-container-identifiers"] as? [String], [suite.cloudContainer], file)
             XCTAssertEqual(e["com.apple.developer.icloud-services"] as? [String], ["CloudKit"], file)
         }
     }
@@ -221,6 +231,8 @@ final class HavenSuiteSharingSetupTests: XCTestCase {
     func testTheIOSAppSaysItHasICloud() throws {
         XCTAssertEqual(try plist("HavenApp/Info.plist")[SuiteSharing.cloudInfoKey] as? Bool, true)
         let project = try String(contentsOf: apple.appendingPathComponent("project.yml"), encoding: .utf8)
+        let identifier = "\(SuiteSharing.identifierInfoKey): \(try suite().base)"
+        XCTAssertEqual(project.components(separatedBy: identifier).count, 3, "both app targets")
         XCTAssertTrue(project.contains("\(SuiteSharing.cloudInfoKey): true"), "xcodegen rewrites Info.plist from project.yml")
     }
 }

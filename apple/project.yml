@@ -98,6 +98,8 @@ targets:
         CFBundleDisplayName: Haven
         # Turns on the Miller Suite's iCloud copy. Goes with the iCloud entitlement in Haven*.entitlements, never without it.
         MillerSuiteCloudKit: true
+        # The Suite's shared identifier; MillerSuite derives the keychain groups and iCloud container from it.
+        MillerSuiteIdentifier: com.blainemiller.suite
         # Klipy app key (empty = no GIF search UI; received Klipy cards still work). Never committed: set HAVEN_KLIPY_APP_KEY in the environment or a gitignored xcconfig.
         HavenKlipyAppKey: "$(HAVEN_KLIPY_APP_KEY)"
         # Track the build settings (a managed Info.plist won't do this automatically).
@@ -233,6 +235,8 @@ targets:
       path: HavenApp/Info.macOS.plist
       properties:
         CFBundleDisplayName: Haven
+        # The Suite's shared identifier (see the iOS target).
+        MillerSuiteIdentifier: com.blainemiller.suite
         # Klipy app key (empty = no GIF search UI; received Klipy cards still work). Never committed: set HAVEN_KLIPY_APP_KEY in the environment or a gitignored xcconfig.
         HavenKlipyAppKey: "$(HAVEN_KLIPY_APP_KEY)"
         CFBundleIconName: AppIcon

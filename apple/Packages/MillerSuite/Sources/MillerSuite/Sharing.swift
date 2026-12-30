@@ -5,14 +5,38 @@ import Security
 /// groups, service names or containers themselves: two apps that pick differently never see each other's purchases.
 /// Entitlements each app needs are listed in `ADOPTING-SHARING.md`.
 public enum SuiteSharing {
-    /// Keychain group, without the team prefix.
-    public static let keychainGroup = "com.blainemiller.suite"
-    public static let keychainService = "com.blainemiller.suite.entitlement"
-    /// The group and service some apps shipped with first. Still read (earlier buyers) and still written
-    /// (copies of those apps that have not updated yet only look here).
-    public static let legacyKeychainGroup = "com.blainemiller.suite.entitlement"
-    public static let legacyKeychainService = "suite"
-    public static let cloudContainer = "iCloud.com.blainemiller.suite"
+    /// Info.plist key holding the base identifier shared by the apps, set in every target that uses the suite, on every
+    /// platform. The public package carries no identifiers of its own.
+    public static let identifierInfoKey = "MillerSuiteIdentifier"
+
+    /// Everything derived from the base identifier.
+    public struct Identifiers: Equatable, Sendable {
+        public let base: String
+        /// nil for a missing or empty value, or a build setting that was never filled in.
+        public init?(base value: Any?) {
+            guard let text = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !text.isEmpty, !text.contains("$(") else { return nil }
+            base = text
+        }
+        /// Keychain group, without the team prefix.
+        public var keychainGroup: String { base }
+        public var keychainService: String { base + ".entitlement" }
+        /// The group and service some apps shipped with first. Still read (earlier buyers) and still written
+        /// (copies of those apps that have not updated yet only look here).
+        public var legacyKeychainGroup: String { base + ".entitlement" }
+        public var legacyKeychainService: String { "suite" }
+        public var cloudContainer: String { "iCloud." + base }
+    }
+
+    /// The running app's, or nil when its Info.plist does not say.
+    public static var identifiers: Identifiers? { Identifiers(base: Bundle.main.object(forInfoDictionaryKey: identifierInfoKey)) }
+
+    // The running app's values; empty when its Info.plist has no `MillerSuiteIdentifier`.
+    public static var keychainGroup: String { identifiers?.keychainGroup ?? "" }
+    public static var keychainService: String { identifiers?.keychainService ?? "" }
+    public static var legacyKeychainGroup: String { identifiers?.legacyKeychainGroup ?? "" }
+    public static var legacyKeychainService: String { identifiers?.legacyKeychainService ?? "" }
+    public static var cloudContainer: String { identifiers?.cloudContainer ?? "" }
     /// Info.plist key, set to YES together with the iCloud entitlement. iOS, tvOS, watchOS and visionOS have no public way to
     /// read an entitlement, and `CKContainer` traps without it. Macs read the signed binary instead and ignore this.
     public static let cloudInfoKey = "MillerSuiteCloudKit"
@@ -28,7 +52,7 @@ public enum SuiteSharing {
             KeychainEntitlementStore(accessGroup: $0.accessGroup, service: $0.service, dataProtection: true, name: $0.name)
         }
         #if canImport(CloudKit)
-        if plan.cloud { stores.append(CloudKitEntitlementStore(containerID: cloudContainer)) }
+        if let container = plan.container { stores.append(CloudKitEntitlementStore(containerID: container)) }
         #endif
         stores += plan.missing.map { UnavailableEntitlementStore(name: $0.store, reason: $0.reason) }
         return stores
@@ -45,7 +69,9 @@ public enum SuiteSharing {
                                         kSecUseDataProtectionKeychain as String: true]
             return SecItemCopyMatching(query as CFDictionary, nil) == errSecMissingEntitlement
         }
-        return plan.problems + refused.map { "keychain-access-groups does not allow \($0.accessGroup)" }
+        var problems: [String] = []
+        for problem in plan.problems where !problems.contains(problem) { problems.append(problem) }
+        return problems + refused.map { "keychain-access-groups does not allow \($0.accessGroup)" }
     }
 
     // MARK: - The decision, separate from the system so it can be tested
@@ -54,15 +80,23 @@ public enum SuiteSharing {
     struct Missing: Equatable { var store: String; var reason: String }
     struct Plan: Equatable {
         var keychains: [Keychain] = []
-        var cloud = false
+        /// The iCloud container to use, or nil to leave iCloud out.
+        var container: String?
+        var cloud: Bool { container != nil }
         var missing: [Missing] = []
         var problems: [String] { missing.map(\.reason) }
     }
 
     /// `declaredCloud` is the Info.plist flag, or nil where the entitlements themselves are the answer (macOS).
-    static func plan(entitlement: (String) -> EntitlementValue, teamPrefix: () -> String?, declaredCloud: Bool?,
-                     cloudRequested: Bool, isSimulator: Bool) -> Plan {
+    static func plan(identifiers: Identifiers?, entitlement: (String) -> EntitlementValue, teamPrefix: () -> String?,
+                     declaredCloud: Bool?, cloudRequested: Bool, isSimulator: Bool) -> Plan {
         var plan = Plan()
+        guard let identifiers else {
+            var stores = ["keychain", "keychain-legacy"]
+            if cloudRequested, !isSimulator { stores.append("cloudkit") }
+            plan.missing = stores.map { Missing(store: $0, reason: "Info.plist \(identifierInfoKey) is missing, so nothing is shared") }
+            return plan
+        }
         func read(_ key: String) -> EntitlementValue { isSimulator ? .unreadable : entitlement(key) }
         let groups = read("keychain-access-groups")
         var probed: String??
@@ -70,8 +104,8 @@ public enum SuiteSharing {
             if probed == nil { probed = .some(teamPrefix()) }
             return probed ?? nil
         }
-        for (name, suffix, service) in [("keychain", keychainGroup, keychainService),
-                                        ("keychain-legacy", legacyKeychainGroup, legacyKeychainService)] {
+        for (name, suffix, service) in [("keychain", identifiers.keychainGroup, identifiers.keychainService),
+                                        ("keychain-legacy", identifiers.legacyKeychainGroup, identifiers.legacyKeychainService)] {
             // The signed group carries the team prefix, so the app never has to know its team id.
             if case .strings(let signed) = groups {
                 if let group = signed.first(where: { $0.hasSuffix("." + suffix) }) {
@@ -86,19 +120,21 @@ public enum SuiteSharing {
             }
         }
         guard cloudRequested, !isSimulator else { return plan }
+        let container = identifiers.cloudContainer
         // Fails closed: CKContainer traps in a build that lacks the entitlement.
         if let declaredCloud {
-            plan.cloud = declaredCloud
+            if declaredCloud { plan.container = container }
             if !declaredCloud {
                 plan.missing.append(Missing(store: "cloudkit", reason: "Info.plist \(cloudInfoKey) is not YES, so iCloud is off"))
             }
         } else {
             let containers = read("com.apple.developer.icloud-container-identifiers")
             let services = read("com.apple.developer.icloud-services")
-            plan.cloud = containers.contains { $0 == cloudContainer } && services.contains { $0 == "*" || $0.hasPrefix("CloudKit") }
-            if !plan.cloud {
+            if containers.contains(where: { $0 == container }), services.contains(where: { $0 == "*" || $0.hasPrefix("CloudKit") }) {
+                plan.container = container
+            } else {
                 plan.missing.append(Missing(store: "cloudkit",
-                                            reason: "iCloud (CloudKit) entitlement for \(cloudContainer) is missing or unreadable"))
+                                            reason: "iCloud (CloudKit) entitlement for \(container) is missing or unreadable"))
             }
         }
         return plan
@@ -115,7 +151,7 @@ public enum SuiteSharing {
         #else
         let declared: Bool? = flag(Bundle.main.object(forInfoDictionaryKey: cloudInfoKey))
         #endif
-        return plan(entitlement: EntitlementValue.ofThisProcess, teamPrefix: probeTeamPrefix, declaredCloud: declared,
+        return plan(identifiers: identifiers, entitlement: EntitlementValue.ofThisProcess, teamPrefix: probeTeamPrefix, declaredCloud: declared,
                     cloudRequested: cloud, isSimulator: EntitlementValue.isSimulator)
     }
 

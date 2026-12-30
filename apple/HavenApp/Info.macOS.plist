@@ -67,5 +67,8 @@
 	<string>Haven can save photos and videos you share or receive to your Photos library, so they're ready when you open Photos.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Haven lets you pick photos and videos from your library to share privately with your circle.</string>
+	<!-- The Suite's shared identifier; MillerSuite derives the keychain groups and iCloud container from it. -->
+	<key>MillerSuiteIdentifier</key>
+	<string>com.blainemiller.suite</string>
 </dict>
 </plist>

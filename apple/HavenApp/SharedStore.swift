@@ -2332,6 +2332,9 @@ enum SharedStore {
         let fp = manifestFingerprint(head)
         let temp = restorePartURL(ref)
         var have = loadRestorePart(ref, chunks: chunkCount, fp: fp)
+        // Windows go into the file as they arrive, so its end may be part of one that never finished.
+        let sizes = VideoFront.sizes(manifest: head.dropFirst(manifestMagic.count))
+        if let sizes { have = VideoFront.resume(sizes: sizes, whole: have, fileBytes: await fileBytes(temp)).windows }
         if have == 0 {
             // No partial, or one built from DIFFERENT bytes — start fresh either way.
             try? FileManager.default.removeItem(at: temp)
@@ -2344,16 +2347,46 @@ enum SharedStore {
             HavenLog.relay("media restore \(ref.prefix(12)): temp-open FAIL"); return nil
         }
         var ok = true
-        do { try handle.seekToEnd() } catch { ok = false }
+        var at = (sizes ?? []).prefix(have).reduce(0, +)
+        do { if sizes != nil { try handle.truncate(atOffset: UInt64(at)) }; try handle.seekToEnd() } catch { ok = false }
+        // For whoever plays it meanwhile: the end holds the key. Without `Range` that takes the whole last window,
+        // which is then kept for its turn.
+        let last = LastWindow()
+        let tail: @MainActor () async -> Data? = { await sealedTail(ref, source: source, chunks: chunkCount, keep: last) }
+        func tell(_ bytes: Int) { VideoStreams.shared.arrived(ref, Int64(bytes), part: temp, seal: fp, tail: tail) }
+        if have > 0, sizes != nil { tell(at) }
         if ok {
             for i in have..<chunkCount {
                 if stopWanted.contains(ref) { ok = false; break }
-                guard let part = await fetch(source, chunkKey(ref, i)), !part.isEmpty else { ok = false; break }
+                if let sizes, case .http(let base, let token, _) = source {
+                    let from = at
+                    guard await httpGetWindow(base, token, chunkKey(ref, i), bytes: sizes[i], into: handle, arrived: { n in
+                        Task { @MainActor in tell(from + n) }
+                    }) else {
+                        // What came of this window is dropped; the whole ones before it are kept.
+                        try? handle.truncate(atOffset: UInt64(from))
+                        VideoStreams.shared.cut(ref, to: Int64(from))
+                        ok = false; break
+                    }
+                    at += sizes[i]
+                    tell(at)
+                    await noteRestorePart(ref, chunks: chunkCount, got: i + 1, fp: fp)
+                    have = i + 1
+                    if have == chunkCount { servedTail = true }
+                    FeedStore.shared.noteRestoreProgress(ref, done: have, total: chunkCount)
+                    continue
+                }
+                let kept = i == chunkCount - 1 ? last.data : nil
+                var next = kept
+                if next == nil { next = await fetch(source, chunkKey(ref, i)) }
+                guard let part = next, !part.isEmpty else { ok = false; break }
                 // The 8 MB write + sidecar happen OFF the main actor (this enum is @MainActor).
                 guard await appendRestoreChunk(handle, part, ref: ref, chunks: chunkCount, got: i + 1, fp: fp) else {
                     ok = false; break
                 }
                 have = i + 1
+                at += part.count
+                if sizes != nil { tell(at) }
                 if have == chunkCount { servedTail = true }
                 // Honest progress for the placeholder: i/n while a chunked blob reassembles.
                 FeedStore.shared.noteRestoreProgress(ref, done: have, total: chunkCount)
@@ -2370,6 +2403,26 @@ enum SharedStore {
         }
         FeedStore.shared.clearRestoreProgress(ref)
         return temp
+    }
+
+    private final class LastWindow { var data: Data? }
+    /// The end of a chunked file, from the source its windows come from.
+    private static func sealedTail(_ ref: String, source: MediaSource, chunks: Int, keep: LastWindow) async -> Data? {
+        func end(_ i: Int) async -> Data? {
+            guard case .http(let base, let token, _) = source else { return await fetch(source, chunkKey(ref, i)) }
+            guard case .success(let got) = await httpGetTail(base, token, chunkKey(ref, i)) else { return nil }
+            return got?.data
+        }
+        guard let last = await end(chunks - 1) else { return nil }
+        if case .http = source {} else { keep.data = last }
+        let before = last.count < HistoryHandoffWire.keyTailBytes && chunks > 1 ? await end(chunks - 2) : nil
+        return Data(HistoryHandoffWire.joinTail(before: before, last: last).suffix(HistoryHandoffWire.keyTailBytes * 4))
+    }
+    nonisolated private static func fileBytes(_ url: URL) async -> Int {
+        (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+    }
+    nonisolated private static func noteRestorePart(_ ref: String, chunks: Int, got: Int, fp: String) async {
+        saveRestorePart(ref, chunks: chunks, got: got, fp: fp)
     }
 
     /// One reassembled window onto the .part file plus its resume sidecar — off the main actor
@@ -2610,6 +2663,25 @@ enum SharedStore {
             default: qaCount(base, "getFail"); return .failure(URLError(.badServerResponse))
             }
         } catch { qaCount(base, "getFail"); return .failure(error) }
+    }
+
+    /// GET one window of a chunked file straight onto the end of `file`, telling `arrived` how much of it is there.
+    /// On a slow link a window takes many seconds, and a video can play from its first second of bytes. False: it did not
+    /// come whole, and some of it may be in the file.
+    private static func httpGetWindow(_ base: String, _ token: String, _ key: String, bytes: Int, into file: FileHandle,
+                                      arrived: @escaping @Sendable (Int) -> Void) async -> Bool {
+        guard !HavenNet.httpOffline, !(await relayNameRefused(base)), let url = httpKeyURL(base, key),
+              let auth = httpAuth(token, "GET", key, Data()) else { return false }
+        var req = URLRequest(url: url, timeoutInterval: 20)
+        req.setValue(auth, forHTTPHeaderField: "Authorization")
+        let got = await WindowDownload(bytes: bytes, file: file, arrived: arrived).run(req)
+        switch got.status {
+        case 200...299: qaCount(base, got.whole ? "getOk" : "getFail")
+        case 404: qaCount(base, "getMiss")
+        case 401, 403: qaCount(base, "getRefused"); if got.status == 401 { noteUnverified(base) }
+        default: qaCount(base, "getFail")
+        }
+        return got.whole
     }
 
     /// One signed GET of a store key for callers outside this type (relay emoji packs). Nil on a
@@ -3370,6 +3442,7 @@ enum SharedStore {
             await dropRestorePart(ref)
             if !ok { try? FileManager.default.removeItem(at: out) }
             opened = ok ? .file(out) : nil
+            VideoStreams.shared.ended(ref, whole: ok)
         }
         if let opened {
             HavenLog.relay("media restore \(ref.prefix(12)): OK via \(src), \(sealedBytes)B sealed")

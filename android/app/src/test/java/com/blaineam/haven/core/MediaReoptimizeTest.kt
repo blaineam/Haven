@@ -87,7 +87,7 @@ class MediaReoptimizeTest {
     @Test fun framesAreDroppedDownToThirtyASecondAndNoneBelow() {
         fun kept(fps: Double, seconds: Int = 10, jitterUs: Int = 0): List<Long> {
             val gate = FrameGate(30); val r = java.util.Random(4)
-            return (0 until (fps * seconds).toInt()).map { (it * 1_000_000 / fps).toLong() + (if (jitterUs > 0) r.nextInt(jitterUs) else 0) }.filter { gate.takes(it) }
+            return (0 until (fps * seconds).toInt()).map { (it * 1_000_000.0 / fps).toLong() + (if (jitterUs > 0) r.nextInt(jitterUs) else 0) }.filter { gate.takes(it) }
         }
         for (fps in listOf(24.0, 25.0, 29.97, 30.0)) assertEquals("$fps", (fps * 10).toInt(), kept(fps, jitterUs = 3000).size)
         for (fps in listOf(50.0, 59.94, 60.0, 120.0, 240.0)) {

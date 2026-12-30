@@ -47,7 +47,7 @@ try? FileManager.default.removeItem(at: dst)
 var o = Opt(); for a in args.dropFirst(4) { let k = a.split(separator: "=", maxSplits: 1); o.d[String(k[0])] = k.count > 1 ? String(k[1]) : "1" }
 switch args[1] {
 case "ref": try await throughWriter(src, dst, o, prores: true)
-case "app": if await VideoEncoder.encode(src, to: dst, progress: { d, p in if d >= 1 { print("  whole clip, pass \(p) done") } }) == nil { say("FAILED app"); exit(3) }
+case "app": if await VideoEncoder.encode(src, to: dst, look: o.has("high") ? .high : .standard, progress: { d, p in if d >= 1 { print("  whole clip, pass \(p) done") } }) == nil { say("FAILED app"); exit(3) }
 case "w": try await throughWriter(src, dst, o)
 default: try await throughVT(src, dst, o)
 }

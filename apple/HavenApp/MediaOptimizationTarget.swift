@@ -53,8 +53,9 @@ enum MediaOptimizationTarget {
     //
     // Our own fresh output must never read as "above target", or the button would offer the same clip for ever,
     // re-encoding it on every run. What a video may measure depends on its length (`VideoEncoderTargets.ceiling`); 25%
-    // over that is where a rewrite starts to be worth it.
-    static func videoBitrateCeiling(seconds: Double) -> Int { Int(Double(VideoEncoderTargets.ceiling(seconds: seconds)) * 1.25) }
+    // over that is where a rewrite starts to be worth it. Measured against the HIGH look: a file doesn't say which one it
+    // was made for, and a video someone paid to send finer must not be offered for shrinking.
+    static func videoBitrateCeiling(seconds: Double) -> Int { Int(Double(VideoEncoderTargets.ceiling(seconds: seconds, look: .high)) * 1.25) }
     /// Same idea for stills: JPEG q0.62 at 1600px measures well under 0.40 bytes per pixel.
     static let imageBytesPerPixelCeiling: Double = 0.40
     static let audioBitrateCeiling = Int(Double(VideoEncoderTargets.standaloneAudioBitrate) * 1.60)

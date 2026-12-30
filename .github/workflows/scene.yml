@@ -1,19 +1,19 @@
 # Temporary: draws a made-up scene and puts it through Haven's own video encoder, for the comparison in the app and on the site. Never merged.
-name: tmp-plans-compare-scene
-on: { push: { branches: [tmp/plans-compare-scene] } }
+name: tmp-plans-compare-night
+on: { push: { branches: [tmp/plans-compare-night] } }
 permissions: { contents: read }
-concurrency: { group: tmp-plans-compare-scene, cancel-in-progress: true }
+concurrency: { group: tmp-plans-compare-night, cancel-in-progress: true }
 jobs:
   draw:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    strategy: { fail-fast: true, matrix: { part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] } }
+    timeout-minutes: 100
+    strategy: { fail-fast: true, matrix: { part: [0, 1, 2, 3, 4, 5, 6, 7] } }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: { persist-credentials: false }
-      - run: curl -LsSf https://astral.sh/uv/install.sh | sh > /dev/null 2>&1; ~/.local/bin/uv venv -q --python 3.13 /tmp/v && ~/.local/bin/uv pip install -q --python /tmp/v/bin/python bpy==5.3.1 numpy; sudo apt-get install -qq -y libsm6 libxi6 libxkbcommon0 libgl1 libegl1 libxxf86vm1 libxfixes3 > /dev/null; mkdir -p f; /tmp/v/bin/python meadow.py $PWD/f $(( ${{ matrix.part }} * 20 )) $(( ${{ matrix.part }} * 20 + 20 )) 1 1080 720 16 | grep -c Saved
+      - run: curl -LsSf https://astral.sh/uv/install.sh | sh > /dev/null 2>&1; ~/.local/bin/uv venv -q --python 3.13 /tmp/v && ~/.local/bin/uv pip install -q --python /tmp/v/bin/python bpy==5.3.1 numpy; sudo apt-get install -qq -y libsm6 libxi6 libxkbcommon0 libgl1 libegl1 libxxf86vm1 libxfixes3 > /dev/null; mkdir -p f; /tmp/v/bin/python night.py $PWD/f $(( ${{ matrix.part }} * 30 )) $(( ${{ matrix.part }} * 30 + 30 )) 1 1920 1080 16 | grep -c Saved
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with: { name: "f-${{ matrix.part }}", path: f, retention-days: 2 }
+        with: { name: "n-${{ matrix.part }}", path: f, retention-days: 2 }
   pack:
     needs: draw
     runs-on: ubuntu-latest
@@ -21,8 +21,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: { persist-credentials: false }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with: { pattern: "f-*", merge-multiple: true, path: f }
-      - run: pip -q install imageio-ffmpeg --break-system-packages; mkdir -p o; ls f | wc -l; bash pack.sh "$(python3 -c 'import imageio_ffmpeg as i;print(i.get_ffmpeg_exe())')" f o/meadow.mov; ls -la o
+        with: { pattern: "n-*", merge-multiple: true, path: f }
+      - run: pip -q install imageio-ffmpeg --break-system-packages; mkdir -p o; ls f | wc -l; bash pack.sh "$(python3 -c 'import imageio_ffmpeg as i;print(i.get_ffmpeg_exe())')" f o/night.mov; ls -la o
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with: { name: originals, path: o, retention-days: 5 }
   encode:
@@ -36,5 +36,5 @@ jobs:
         with: { name: originals, path: o }
       - run: bash encode.sh o out
       - run: |
-          cd out; git init -q -b tmp/plans-compare-out; git add -A; git -c user.name=Claude -c user.email=noreply@anthropic.com commit -qm "Made-up scene through Haven's encoder (temporary, never merged)"
-          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" tmp/plans-compare-out
+          cd out; git init -q -b tmp/plans-compare-out-night; git add -A; git -c user.name=Claude -c user.email=noreply@anthropic.com commit -qm "Made-up scene through Haven's encoder (temporary, never merged)"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" tmp/plans-compare-out-night

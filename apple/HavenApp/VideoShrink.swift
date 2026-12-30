@@ -31,11 +31,11 @@ enum VideoShrink {
     }
 
     /// May the camera file go as it is without a word? A few megabytes load at once anywhere, and a file that is
-    /// already as lean as ours has nothing to lose.
+    /// already as lean as ours has nothing to lose. (As ours at its finest: a high quality video is no camera file.)
     static func fineAsItIs(bytes: Int, seconds: Double) -> Bool {
         if bytes <= 8 * 1_048_576 { return true }
         guard seconds.isFinite, seconds > 0 else { return false }
-        return Double(bytes) * 8 / seconds <= Double(VideoEncoderTargets.ceiling(seconds: seconds)) * 1.3
+        return Double(bytes) * 8 / seconds <= Double(VideoEncoderTargets.ceiling(seconds: seconds, look: .high)) * 1.3
     }
 
     // MARK: videos that already went out at full size

@@ -1008,5 +1008,5 @@ Se configura para arrancar en cada reinicio y luego muestra un id de nodo. Añá
     <string name="klipy_settings_toggle">GIF de Klipy</string>
     <string name="klipy_settings_footer">Busca GIF en Klipy y carga los GIF que se enviaron como enlaces de Klipy. Klipy ve tu dirección IP y lo que buscas y ves; Haven no. El GIF que eliges se envía como el propio GIF. Los enlaces se cargan al aparecer en pantalla si «Reproducir GIF» está en Automáticamente; si no, cuando los tocas.</string>
     <string name="klipy_settings_where">Para enviar uno, abre el menú de adjuntar en una publicación, respuesta o mensaje y elige Buscar GIF (Klipy).</string>
-    <string name="circle_high_quality_cd">Fotos de mayor calidad para esta publicación</string>
+    <string name="circle_high_quality_cd">Fotos y vídeos de mayor calidad para esta publicación</string>
 </resources>

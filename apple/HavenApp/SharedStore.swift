@@ -2433,7 +2433,20 @@ enum SharedStore {
     /// Skip a base URL briefly after transport failure. Free trycloudflare DNS flaps hard on some
     /// networks (system NXDOMAIN while DoH works) — a 120s skip made the iPhone UI thrash
     /// unreachable→reachable every couple of minutes and blocked mailbox poll for linked devices.
+    /// When a relay's address last answered anything, and whether the last failure there was a wait that ran out.
+    private static var doorAnswered: [String: Date] = [:]
+    private static var doorRanOut = Set<String>()
+    private static func answered(_ base: String) { doorAnswered[base] = Date(); doorRanOut.remove(base) }
+    private static func failed(_ base: String, _ error: Error) {
+        if (error as? URLError)?.code == .timedOut { doorRanOut.insert(base) } else { doorRanOut.remove(base) }
+    }
+    /// One file that never comes is not a relay that is away: while it hung, the same address handed out others. Skipping
+    /// the relay for it stopped every other download for a minute, on exactly the slow connections where a wait runs out.
+    private static func onlyOneFileHung(_ base: String) -> Bool {
+        doorRanOut.contains(base) && Date().timeIntervalSince(doorAnswered[base] ?? .distantPast) < 15
+    }
     private static func markHttpUrlBad(_ base: String) {
+        guard !onlyOneFileHung(base) else { return }
         let cool: TimeInterval = base.contains("trycloudflare.com") ? 25 : 60
         httpUrlBadUntil[base] = Date().addingTimeInterval(cool)
     }
@@ -2543,6 +2556,7 @@ enum SharedStore {
         if let digest, !digest.isEmpty { req.setValue(digest, forHTTPHeaderField: "X-Haven-List-Digest") }
         do {
             let (data, resp) = try await HavenHTTP.session.data(for: req)
+            answered(base)
             let http = resp as? HTTPURLResponse
             let respDigest = http?.value(forHTTPHeaderField: "X-Haven-List-Digest")
             let code = http?.statusCode ?? 0
@@ -2563,7 +2577,7 @@ enum SharedStore {
             case 401, 403: return .failure(RelayForbidden())
             default: return .failure(URLError(.badServerResponse))
             }
-        } catch { qaCount(base, "listFail"); return .failure(error) }
+        } catch { failed(base, error); qaCount(base, "listFail"); return .failure(error) }
     }
 
     /// Last-seen LIST digest per (relay, circle prefix). Only committed once a listing's GET batch
@@ -2600,6 +2614,7 @@ enum SharedStore {
         req.setValue(auth, forHTTPHeaderField: "Authorization")
         do {
             let (data, resp) = try await HavenHTTP.session.data(for: req)
+            answered(base)
             switch (resp as? HTTPURLResponse)?.statusCode ?? 0 {
             case 200...299: qaCount(base, "getOk"); return .success(data)
             case 404: qaCount(base, "getMiss"); return .success(nil)
@@ -2609,7 +2624,7 @@ enum SharedStore {
                 return .failure(RelayForbidden())
             default: qaCount(base, "getFail"); return .failure(URLError(.badServerResponse))
             }
-        } catch { qaCount(base, "getFail"); return .failure(error) }
+        } catch { failed(base, error); qaCount(base, "getFail"); return .failure(error) }
     }
 
     /// One signed GET of a store key for callers outside this type (relay emoji packs). Nil on a
@@ -2632,6 +2647,7 @@ enum SharedStore {
         req.setValue("bytes=-\(HistoryHandoffWire.keyTailBytes)", forHTTPHeaderField: "Range")
         do {
             let (data, resp) = try await HavenHTTP.session.data(for: req)
+            answered(base)
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             switch code {
             case 200...299: qaCount(base, "getOk"); return .success((data, code == 206))
@@ -2642,7 +2658,7 @@ enum SharedStore {
                 return .failure(RelayForbidden())
             default: qaCount(base, "getFail"); return .failure(URLError(.badServerResponse))
             }
-        } catch { qaCount(base, "getFail"); return .failure(error) }
+        } catch { failed(base, error); qaCount(base, "getFail"); return .failure(error) }
     }
 
     // MARK: - Per-item media keys (DECISIONS D27)
@@ -2756,6 +2772,7 @@ enum SharedStore {
         req.setValue(auth, forHTTPHeaderField: "Authorization")
         do {
             let (_, resp) = try await HavenHTTP.session.data(for: req)
+            answered(base)
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             switch code {
             case 200...299: qaCount(base, "headOk"); return .present
@@ -2767,7 +2784,7 @@ enum SharedStore {
             case 400, 405, 501: qaCount(base, "headUnsupported"); return .unsupported
             default: qaCount(base, "headFail"); return .unreachable
             }
-        } catch { qaCount(base, "headFail"); return .unreachable }
+        } catch { failed(base, error); qaCount(base, "headFail"); return .unreachable }
     }
 
     /// Plain existence of one key (a chunk window), HEAD-first; GET only where HEAD is unsupported.
@@ -2876,6 +2893,7 @@ enum SharedStore {
         req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         do {
             let (_, resp) = try await HavenHTTP.session.upload(for: req, from: body)
+            answered(base)
             switch (resp as? HTTPURLResponse)?.statusCode ?? 0 {
             case 200...299: qaCount(base, "putOk"); return .success(())
             case 401, 403:
@@ -2887,7 +2905,7 @@ enum SharedStore {
                 if let t = UploadTrouble.answer(status: code) { return .failure(UploadRefused(trouble: t)) }
                 return .failure(URLError(.badServerResponse))
             }
-        } catch { qaCount(base, "putFail"); return .failure(error) }
+        } catch { failed(base, error); qaCount(base, "putFail"); return .failure(error) }
     }
 
     /// The relay could not VERIFY our request (401) — as opposed to verifying it and refusing us as a
@@ -3190,6 +3208,7 @@ enum SharedStore {
                             noteRefused(node, "media fetch \(ref.prefix(10))")
                             continue
                         case .failure:
+                            if onlyOneFileHung(base) { nodeFailedAll = false }   // nor is it a mark against the relay
                             markHttpUrlBad(base)
                             noteRestore(ref, unreachable: true)
                             continue

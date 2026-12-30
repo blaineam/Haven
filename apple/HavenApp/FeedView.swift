@@ -324,7 +324,7 @@ struct FeedView: View {
     @State private var showFilesImporter = false   // pick media from the Files app (iOS/iPadOS)
     @State private var showFilePicker = false      // macOS file browser (NSOpenPanel)
     @State private var showMediaPicker = false
-    @State private var highQuality = false          // Plus: per-post higher-quality photos (resets after send)
+    @State private var highQuality = false          // Plus: per-post higher-quality photos and videos (resets after send)
     @State private var showMediaFull = false
     @State private var showMyGifs = false
     @State private var showKlipy = false
@@ -853,7 +853,7 @@ struct FeedView: View {
                         Button {
                             if highQuality { highQuality = false } else if PlusStore.shared.allowHighQuality() { highQuality = true }
                         } label: {
-                            Label(highQuality ? "Higher quality photos: on" : "Higher quality photos",
+                            Label(highQuality ? "Higher quality photos and videos: on" : "Higher quality photos and videos",
                                   systemImage: highQuality ? "checkmark.circle.fill" : (PlusStore.shared.entitled ? "sparkles" : "lock.fill"))
                         }
                         .accessibilityIdentifier("attach.highQuality")
@@ -966,7 +966,7 @@ struct FeedView: View {
                     let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("drop_\(UUID().uuidString).\(ext)")
                     try? FileManager.default.copyItem(at: url, to: tmp)
                     Task { @MainActor in
-                        let bundle = await MediaStore.shared.prepareVideo(url: tmp)
+                        let bundle = await MediaStore.shared.prepareVideo(url: tmp, highQuality: highQuality)
                         TempSweep.discardIfTemp(tmp)   // the dropped copy is consumed
                         // prepareVideo returns empty mediaRefs when it REFUSES the clip (over the
                         // 15-minute limit). Appending nothing is correct — never attach an empty ref.

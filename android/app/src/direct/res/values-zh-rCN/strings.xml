@@ -24,7 +24,7 @@
     <string name="plus_title">Haven Plus</string>
     <string name="plus_feature_content">发送自定义表情和 GIF（付费；如果你之前已用过则仍免费）</string>
     <string name="plus_feature_post_media">每个帖子最多 30 张照片和视频；免费版为 10（付费）</string>
-    <string name="plus_feature_quality">按帖子选择更高画质，并可发送原图（付费）</string>
+    <string name="plus_feature_quality">按帖子选择更高画质的照片和视频，并可发送原图（付费）</string>
     <string name="plus_feature_calls">超过 3 人的通话；免费版最多 3 人（付费）</string>
     <string name="plus_buy_heading">获取 Haven Plus</string>
     <string name="plus_buy_yearly">按年付费</string>

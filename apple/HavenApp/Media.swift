@@ -1083,7 +1083,8 @@ final class MediaStore: ObservableObject {
     /// Encode + poster + optional original for a freshly attached video. See `addVideo` for the
     /// encoder ladder; this is the compose-time entry point that returns everything the post needs.
     /// `quiet`: nobody asked for this one just now, so no composer says that it is preparing a video.
-    func prepareVideo(url src: URL, forceOptimize: Bool = false,
+    /// `highQuality`: Haven Plus's finer look, chosen for this post (never read on receive).
+    func prepareVideo(url src: URL, forceOptimize: Bool = false, highQuality: Bool = false,
                       alsoOriginal: Bool? = nil, quiet: Bool = false) async -> PreparedVideo {
         let empty = PreparedVideo(videoRef: "", posterRef: nil, originalRef: nil, mediaRefs: [])
         // Transcode into scratch first: the ref is the digest of the FINAL bytes, so it can only be
@@ -1132,13 +1133,14 @@ final class MediaStore: ObservableObject {
         let seconds = (try? await AVURLAsset(url: src).load(.duration).seconds) ?? 0
         var encoded: VideoEncoder.Encoded?
         var chosen = false
+        let look: VideoEncoderTargets.Look = highQuality && PlusTier.highQualityAllowed(entitled: PlusStore.entitledSnapshot) ? .high : .standard
         shrinking: while true {
             await PreparationTurn.video.take(first: !forceOptimize)
             if !quiet { MediaProcessing.shared.started(turn) }
             ok = await VideoShrink.untilSmall(interruptions: { AppPresence.shared.timesLeft },
                                               untilOpen: { await AppPresence.shared.untilOpen() }) {
                 encoded = nil
-                return await self.shrink(src, to: scratch, turn: turn, keep: { encoded = $0 })
+                return await self.shrink(src, to: scratch, look: look, turn: turn, keep: { encoded = $0 })
             }
             await PreparationTurn.video.give()
             // Re-optimizing and imports have a file that is already shared, or nobody watching: as before.
@@ -1230,17 +1232,17 @@ final class MediaStore: ObservableObject {
     #endif
 
     /// One go at making `src` small: at our own bitrate, then the two system exports.
-    private func shrink(_ src: URL, to scratch: URL, turn: UUID, keep: (VideoEncoder.Encoded?) -> Void) async -> Bool {
+    private func shrink(_ src: URL, to scratch: URL, look: VideoEncoderTargets.Look, turn: UUID, keep: (VideoEncoder.Encoded?) -> Void) async -> Bool {
         #if DEBUG
         if let gate = Self.testEncoder, await !gate() { return false }
         #endif
         try? FileManager.default.removeItem(at: scratch)
-        let done = await VideoEncoder.encode(src, to: scratch) { done, pass in
+        let done = await VideoEncoder.encode(src, to: scratch, look: look) { done, pass in
             Task { @MainActor in MediaProcessing.shared.report(done, pass: pass, of: turn) }
         }
         if let done {
             keep(done)
-            HavenLog.sync("video add: encoded, SDR H.264")
+            HavenLog.sync("video add: encoded, SDR H.264, \(look)")
             return true
         }
         HavenLog.sync("video add: bitrate encode FAILED — falling back to the preset export")

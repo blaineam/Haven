@@ -29,7 +29,7 @@ use rand_core::OsRng;
 use rand_core::RngCore;
 use serde::{Deserialize, Serialize};
 
-use crate::crypto::{decapsulate, encapsulate_to, open, open_in_place, seal, Encapsulation};
+use crate::crypto::{decapsulate, encapsulate_to, open, open_in_place, seal, Encapsulation, SealBuffer};
 use crate::identity::{Identity, HavenId};
 use crate::{CoreError, Result};
 
@@ -289,6 +289,18 @@ impl SealedEnvelope {
         out
     }
 
+    /// The same bytes as [`Self::to_bytes`], written out without a second and third copy of the ciphertext: postcard
+    /// puts a struct's fields one after another, and a byte list as its length and the bytes.
+    pub fn write_to(&self, out: &mut impl std::io::Write) -> std::io::Result<()> {
+        fn field(v: &impl Serialize) -> Vec<u8> { postcard::to_allocvec(v).expect("envelope serializes") }
+        out.write_all(ENVELOPE_MAGIC)?;
+        out.write_all(&field(&self.sender))?;
+        out.write_all(&field(&self.ciphertext.len()))?;
+        out.write_all(&self.ciphertext)?;
+        out.write_all(&field(&self.recipients))?;
+        out.write_all(&field(&self.signature))
+    }
+
     /// Parse from transport / storage — binary if tagged, else legacy JSON.
     ///
     /// Every blob already written is JSON and stays readable forever: content-addressed media is
@@ -429,9 +441,30 @@ pub fn seal_bytes_with_epochs(
     extra_epoch_keys: &[[u8; 32]],
     bytes: &[u8],
 ) -> Result<SealedEnvelope> {
+    seal_with_epochs(sender, group, epoch_key, extra_epoch_keys, |key| seal(key, bytes))
+}
+
+/// [`seal_bytes_with_epochs`] for a large file: sealed where it lies, so it is in memory once.
+pub fn seal_buffer_with_epochs(
+    sender: &Identity,
+    group: &Group,
+    epoch_key: &[u8; 32],
+    extra_epoch_keys: &[[u8; 32]],
+    buffer: SealBuffer,
+) -> Result<SealedEnvelope> {
+    seal_with_epochs(sender, group, epoch_key, extra_epoch_keys, |key| buffer.seal(key))
+}
+
+fn seal_with_epochs(
+    sender: &Identity,
+    group: &Group,
+    epoch_key: &[u8; 32],
+    extra_epoch_keys: &[[u8; 32]],
+    encrypt: impl FnOnce(&[u8; 32]) -> Vec<u8>,
+) -> Result<SealedEnvelope> {
     let mut content_key = [0u8; 32];
     OsRng.fill_bytes(&mut content_key);
-    let ciphertext = seal(&content_key, bytes);
+    let ciphertext = encrypt(&content_key);
 
     let mut recipients = Vec::with_capacity(group.members.len() + 1 + extra_epoch_keys.len());
     for member in &group.members {
@@ -670,9 +703,18 @@ pub fn open_item_key_grant(device: &Identity, account: &HavenId, grant: &[u8]) -
 /// can open it. Used by the shared circle store so a volunteered bucket holds blobs
 /// that are opaque to its host yet readable by the whole circle.
 pub fn seal_bytes(sender: &Identity, group: &Group, bytes: &[u8]) -> Result<SealedEnvelope> {
+    seal_to_members(sender, group, |key| seal(key, bytes))
+}
+
+/// [`seal_bytes`] for a large file: sealed where it lies, so it is in memory once.
+pub fn seal_buffer(sender: &Identity, group: &Group, buffer: SealBuffer) -> Result<SealedEnvelope> {
+    seal_to_members(sender, group, |key| buffer.seal(key))
+}
+
+fn seal_to_members(sender: &Identity, group: &Group, encrypt: impl FnOnce(&[u8; 32]) -> Vec<u8>) -> Result<SealedEnvelope> {
     let mut content_key = [0u8; 32];
     OsRng.fill_bytes(&mut content_key);
-    let ciphertext = seal(&content_key, bytes);
+    let ciphertext = encrypt(&content_key);
 
     let mut recipients = Vec::with_capacity(group.members.len());
     for member in &group.members {
@@ -1518,6 +1560,35 @@ mod envelope_container_tests {
             assert!(SealedEnvelope::from_bytes(&json).is_err(), "json, {} bytes", sender.len());
         }
         assert!(SealedEnvelope::from_bytes(&sealed().to_bytes()).is_ok());
+    }
+
+    /// A large file is sealed where it lies and written without a copy: the same envelope to every reader.
+    #[test]
+    fn a_file_sealed_in_place_is_the_same_envelope() {
+        let (a, b) = (Identity::from_seed(&[7u8; 32]), Identity::from_seed(&[9u8; 32]));
+        let group = Group::new("default".to_string(), vec![a.public(), b.public()]);
+        let epoch = [5u8; 32];
+        for len in [0usize, 1, 15, 16, 127, 128, 70_000] {
+            let plain: Vec<u8> = (0..len).map(|i| (i * 31) as u8).collect();
+            for hint in [0, len, len + 9] {
+                let buffer = || SealBuffer::read(&mut &plain[..], hint).unwrap();
+                for env in [seal_buffer(&a, &group, buffer()).unwrap(), seal_buffer_with_epochs(&a, &group, &epoch, &[[6u8; 32]], buffer()).unwrap()] {
+                    let mut written = Vec::new();
+                    env.write_to(&mut written).unwrap();
+                    assert_eq!(written, env.to_bytes(), "{len} bytes");
+                    let back = SealedEnvelope::from_bytes(&written).unwrap();
+                    assert!(back.is_signed_by(&a.public()));
+                    assert_eq!(open_bytes(&b, &a.public(), &back).unwrap(), plain, "{len} bytes");
+                    if env.recipients.len() > 2 {
+                        assert_eq!(open_bytes_with_epoch(&epoch, &back).unwrap(), plain);
+                        assert_eq!(open_bytes_with_epoch(&[6u8; 32], &back).unwrap(), plain);
+                    }
+                }
+            }
+        }
+        // Never the same nonce or key twice.
+        let seal = || seal_buffer(&a, &group, SealBuffer::read(&mut &b"same"[..], 4).unwrap()).unwrap().ciphertext;
+        assert_ne!(seal()[..12], seal()[..12]);
     }
 
     /// The new container is binary and TAGGED, and round-trips.

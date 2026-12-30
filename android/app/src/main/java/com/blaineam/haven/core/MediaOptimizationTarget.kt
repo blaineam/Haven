@@ -51,8 +51,9 @@ object MediaOptimizationTarget {
     /**
      * Overall bits/second above which a video of this length is worth rewriting: 25% over what the encoder may produce
      * ([MediaTargets.videoCeiling]), so our own output never reads as too large and the scan ends.
+     * Measured against the finer look: a file doesn't say which one it was made for.
      */
-    fun videoBitrateCeiling(seconds: Double): Int = (MediaTargets.videoCeiling(seconds) * 1.25).toInt()
+    fun videoBitrateCeiling(seconds: Double): Int = (MediaTargets.videoCeiling(seconds, VideoLook.HIGH) * 1.25).toInt()
 
     /** JPEG q62 at 1600px measures well under this. A denser still came in at a higher quality. */
     const val IMAGE_BYTES_PER_PIXEL_CEILING: Double = 0.40

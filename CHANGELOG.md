@@ -25,6 +25,12 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   and if a video really can't be made smaller it says so and lets you try again, send it at full size or leave it out.
   When a video is made smaller after posting, friends keep the old copy until the smaller one is on the relay, nothing is replaced by an
   incomplete video, and the larger file stays on your device until you clean up unused media yourself; the weekly clean-up used to delete it.
+- **Videos look much better, and still stay small** (iPhone, iPad, Mac; also Android, Windows and Linux). Clips with a lot going on, such as night
+  lights, a crowd or slow camera moves, came out blocky: every video got the same few bits a second, and 60 or 120 frames a second shared them.
+  A video now gets the size its picture needs: calm ones stay as small as before, busy ones get more, at 30 frames a second. Five minutes are
+  never more than 200 MB, and the longest video never more than 300 MB.
+- **One file that hangs no longer stops everything else for a minute** (iPhone, iPad, Mac). When a photo or video did not come within 20 seconds, Haven
+  took the whole relay for unreachable and asked it for nothing for a minute, although it was sending other files the whole time.
 - **Friends' posts show and load sooner** (iPhone, iPad, Mac). A video on its way shows its still instead of a gray box. What is on screen loads first,
   then the newest posts, and it also loads during a call or in Low Power Mode, when it used to wait without saying so. A full-size original loads
   only when someone picks "Show original", and a large video its author has made smaller since is no longer downloaded to the end.

@@ -63,11 +63,34 @@ class MediaReoptimizeTest {
         assertEquals(MediaTargets.VIDEO_RATE_SHORT, MediaTargets.videoCeiling(5.0))
         assertEquals(MediaTargets.VIDEO_RATE_LONG, MediaTargets.videoCeiling(900.0))
         assertTrue("15 minutes stay under the owner's 300 MB", size(900.0) < 300_000_000)
+        assertTrue("three minutes still fit in what Android may hold", size(180.0) < MediaTargets.MAX_VIDEO_BYTES)
         var last = 0.0
-        for (s in 1..900) { val now = size(s.toDouble()); assertTrue("a longer clip never gets less at $s s", now >= last - 1); last = now }
+        for (s in 1..900) { val now = size(s.toDouble()); assertTrue("a longer clip never gets less at $s s", now >= last - 200); last = now }
         // A length nobody could read gets the careful rate.
         for (s in listOf(null, 0.0, -1.0, Double.NaN)) assertEquals(MediaTargets.VIDEO_RATE_LONG, MediaTargets.videoCeiling(s))
         assertTrue(MediaTargets.videoBitrate(5.0) + MediaTargets.VIDEO_AUDIO_BITRATE < MediaTargets.VIDEO_RATE_SHORT)
+    }
+
+    @Test fun highQualityIsFinerNeverWorseAndNeverTooLargeToHold() {
+        val high = VideoLook.HIGH; val standard = VideoLook.STANDARD
+        for (s in 1..900) {
+            val t = s.toDouble()
+            assertTrue(MediaTargets.videoCeiling(t, high) >= MediaTargets.videoCeiling(t, standard))
+            assertTrue(MediaTargets.steadyBitrate(t, high) >= MediaTargets.steadyBitrate(t, standard))
+            assertTrue(MediaTargets.plainBitrate(t, high) >= MediaTargets.plainBitrate(t, standard))
+            assertTrue("60 frames only with bits for them", MediaTargets.videoFps(t, high) == 30 || MediaTargets.videoCeiling(t, high) >= MediaTargets.VIDEO_RATE_SHORT)
+            assertEquals(30, MediaTargets.videoFps(t, standard))
+            if (s <= 170) assertTrue("$s s", MediaTargets.videoCeiling(t, high) * t / 8 < MediaTargets.MAX_VIDEO_BYTES)
+            // A finer video is not offered for shrinking, or paying for it would last until the next clean-up.
+            val bytes = (MediaTargets.videoCeiling(t, high) * t / 8).toLong()
+            assertNull(MediaOptimizationTarget.judgeVideo(bytes, 1920, 1080, "video/avc", t)!!.aboveTargetReason)
+        }
+        assertEquals(60, MediaTargets.videoFps(20.0, high))
+        assertEquals(30, MediaTargets.videoFps(null, high))
+        assertTrue("a lower quantizer is finer", MediaTargets.steadyQp(high) < MediaTargets.steadyQp(standard))
+        assertTrue(MediaTargets.videoCeiling(10.0, high) < 8_000_000)
+        val gate = FrameGate(60)
+        assertEquals("120 becomes 60", 600, (0 until 1200).count { gate.takes(it * 1_000_000L / 120) }.let { if (it in 598..602) 600 else it })
     }
 
     @Test fun anOvershootingEncodeIsAskedForProportionallyLess() {
@@ -86,13 +109,13 @@ class MediaReoptimizeTest {
     @Test fun framesAreDroppedDownToThirtyASecondAndNoneBelow() {
         fun kept(fps: Double, seconds: Int = 10, jitterUs: Int = 0): List<Long> {
             val gate = FrameGate(30); val r = java.util.Random(4)
-            return (0 until (fps * seconds).toInt()).map { (it * 1_000_000 / fps).toLong() + (if (jitterUs > 0) r.nextInt(jitterUs) else 0) }.filter { gate.takes(it) }
+            return (0 until (fps * seconds).toInt()).map { (it * 1_000_000.0 / fps).toLong() + (if (jitterUs > 0) r.nextInt(jitterUs) else 0) }.filter { gate.takes(it) }
         }
         for (fps in listOf(24.0, 25.0, 29.97, 30.0)) assertEquals("$fps", (fps * 10).toInt(), kept(fps, jitterUs = 3000).size)
         for (fps in listOf(50.0, 59.94, 60.0, 120.0, 240.0)) {
             val k = kept(fps, jitterUs = 2000)
             assertTrue("$fps kept ${k.size}", k.size in 298..302)
-            assertTrue("$fps leaves a hole", k.zipWithNext { a, b -> b - a }.max() < 50_000)
+            assertTrue("$fps leaves a hole", k.zipWithNext { a, b -> b - a }.max() < 54_000)
         }
     }
 

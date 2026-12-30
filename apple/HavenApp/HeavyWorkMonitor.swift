@@ -55,6 +55,7 @@ final class HeavyWorkMonitor: NSObject {
         #if DEBUG
         if ThermalPolicy.testPinned { c.heat = .nominal; c.lowPower = false }   // hosted unit tests only
         c.forced = qaForcedReason
+        if qaOnCall { c.systemCall = true }
         #endif
         return c
     }
@@ -66,6 +67,12 @@ final class HeavyWorkMonitor: NSObject {
         qaForcedReason = suspend ? (reason.isEmpty ? "qa" : reason) : ""
         refresh()
     }
+    #endif
+
+    #if DEBUG
+    /// Hosted tests: as if a phone call were going on.
+    private var qaOnCall = false
+    func qaCall(_ on: Bool) { qaOnCall = on; refresh() }
     #endif
 
     /// Wi-Fi came or went. Before `start` there is nobody to tell.

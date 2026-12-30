@@ -2114,8 +2114,8 @@ struct PostCarouselDots: View {
     // Full bytes not here yet, but the tiny thumb companion may be — same aspect as the
     // original, so the placeholder reserves the REAL shape and the layout doesn't jump when
     // the full-size media lands.
-    if let t = MediaVariants.thumb(for: ref, in: media),
-       let sz = MediaStore.shared.pixelSize(t), sz.width > 0, sz.height > 0 {
+    for t in MediaVariants.stills(for: ref, in: media) {
+        guard let sz = MediaStore.shared.pixelSize(t), sz.width > 0, sz.height > 0 else { continue }
         MediaAspectStore.shared.record(ref, aspect: sz.width / sz.height)
         return sz.width / sz.height
     }

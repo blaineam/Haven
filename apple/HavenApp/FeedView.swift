@@ -324,7 +324,7 @@ struct FeedView: View {
     @State private var showFilesImporter = false   // pick media from the Files app (iOS/iPadOS)
     @State private var showFilePicker = false      // macOS file browser (NSOpenPanel)
     @State private var showMediaPicker = false
-    @State private var highQuality = false          // Plus: per-post higher-quality photos (resets after send)
+    @State private var highQuality = false          // Plus: per-post higher-quality photos and videos (resets after send)
     @State private var showMediaFull = false
     @State private var showMyGifs = false
     @State private var showKlipy = false
@@ -857,7 +857,7 @@ struct FeedView: View {
                         Button {
                             if highQuality { highQuality = false } else if PlusStore.shared.allowHighQuality() { highQuality = true }
                         } label: {
-                            Label(highQuality ? "Higher quality photos: on" : "Higher quality photos",
+                            Label(highQuality ? "Higher quality photos and videos: on" : "Higher quality photos and videos",
                                   systemImage: highQuality ? "checkmark.circle.fill" : (PlusStore.shared.entitled ? "sparkles" : "lock.fill"))
                         }
                         .accessibilityIdentifier("attach.highQuality")
@@ -960,7 +960,7 @@ struct FeedView: View {
         for p in providers {
             if p.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
                 handled = true
-                let draft = $attachedMedia
+                let draft = $attachedMedia, finer = highQuality
                 let token = DraftLanding.reserve(1, in: &attachedMedia)[0]
                 p.loadFileRepresentation(forTypeIdentifier: UTType.movie.identifier) { url, _ in
                     // The provided URL is a short-lived temp; copy it before the closure returns.
@@ -968,7 +968,7 @@ struct FeedView: View {
                     Task { @MainActor in
                         // Empty mediaRefs when the clip was REFUSED (over the 15-minute limit): its place just goes.
                         var refs: [String] = []
-                        if let kept { refs = await MediaStore.shared.prepareVideo(url: kept, work: PostingFiles.work(token)).mediaRefs }
+                        if let kept { refs = await MediaStore.shared.prepareVideo(url: kept, highQuality: finer, work: PostingFiles.work(token)).mediaRefs }
                         DraftLanding.settle(token, with: refs, in: draft)
                     }
                 }

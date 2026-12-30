@@ -19,13 +19,13 @@ final class FrameTurner {
     private let rotate: VTPixelRotationSession?
     private let scaled: CVPixelBufferPool
     private let upright: CVPixelBufferPool?
-    private let capped: Bool
+    private let cap: Int?
     private var lastSlot = Int64.min
 
     /// nil when the clip is turned in a way that is neither upright, on its side nor upside down.
-    init?(transform t: CGAffineTransform, width: Int, height: Int, hdr: Bool, capped: Bool) {
+    init?(transform t: CGAffineTransform, width: Int, height: Int, hdr: Bool, cap: Int?) {
         guard let turn = Self.turn(t) else { return nil }
-        self.capped = capped
+        self.cap = cap
         // Ten bits as long as it is HDR; the step to eight is taken together with the one to SDR.
         sourceFormat = hdr ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         var s: VTPixelTransferSession?
@@ -66,10 +66,10 @@ final class FrameTurner {
             || v == (kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ as String)
     }
 
-    /// At most `maxFrameRate`: of two frames in the same thirtieth the first goes.
+    /// At most `cap` a second: of two frames in the same thirtieth the first goes.
     func wants(_ at: CMTime) -> Bool {
-        guard capped else { return true }
-        let slot = Int64((at.seconds * Double(VideoEncoderTargets.maxFrameRate) + 0.02).rounded(.down))
+        guard let cap else { return true }
+        let slot = Int64((at.seconds * Double(cap) + 0.02).rounded(.down))
         guard slot > lastSlot else { return false }
         lastSlot = slot
         return true
@@ -123,7 +123,7 @@ extension VideoEncoder {
     /// the same folder goes on from there. nil: not finished (yet).
     ///
     /// `route` is asked before every piece, because Haven can leave the screen or come back in the middle of a video.
-    static func encodeInPieces(_ src: URL, to dst: URL, work: URL, maxDimension: CGFloat = 1920,
+    static func encodeInPieces(_ src: URL, to dst: URL, work: URL, look: VideoEncoderTargets.Look = .standard, maxDimension: CGFloat = 1920,
                                route: @escaping @Sendable () async -> EncodingRoute?,
                                progress: @escaping @Sendable (Double, Int) -> Void = { _, _ in }) async -> Encoded? {
         let fm = FileManager.default
@@ -133,34 +133,35 @@ extension VideoEncoder {
         let note = work.appendingPathComponent("pieces.json")
         func piece(_ i: Int) -> URL { work.appendingPathComponent("piece-\(i).mp4") }
         func save(_ p: VideoPieces) { if let d = try? JSONEncoder().encode(p) { try? d.write(to: note, options: .atomic) } }
-        func start(_ aim: VideoEncoderTargets.Aim) -> VideoPieces {
+        let ceiling = VideoEncoderTargets.ceiling(seconds: seconds, sourceBytes: bytes, look: look)
+        func start(_ aim: VideoEncoderTargets.Aim, pass: Int) -> VideoPieces {
             for f in (try? fm.contentsOfDirectory(at: work, includingPropertiesForKeys: nil)) ?? []
             where f.lastPathComponent.hasPrefix("piece-") { try? fm.removeItem(at: f) }
-            let p = VideoPieces(sourceBytes: bytes, seconds: seconds, aim: aim)
+            let p = VideoPieces(sourceBytes: bytes, seconds: seconds, aim: aim, high: look == .high, pass: pass)
             save(p)
             return p
         }
 
         var plan: VideoPieces
         if let d = try? Data(contentsOf: note), var kept = try? JSONDecoder().decode(VideoPieces.self, from: d),
-           kept.fits(sourceBytes: bytes, seconds: seconds) {
+           kept.fits(sourceBytes: bytes, seconds: seconds, high: look == .high) {
             kept.finished = kept.finished.filter { fm.fileExists(atPath: piece($0).path) }
             plan = kept
         } else {
             guard let r = await route(),
-                  let aim = await tryOut(src, near: dst, seconds: seconds,
-                                         from: .init(bitrate: videoBitrate, maxDimension: Double(maxDimension)), route: r) else { return nil }
-            plan = start(aim)
+                  let aim = await tryOut(src, near: dst, look: look, seconds: seconds, ceiling: ceiling,
+                                         maxDimension: Double(maxDimension), route: r) else { return nil }
+            plan = start(aim, pass: 1)
         }
 
         while true {
-            let pass = min(4, plan.step + 1)
+            let pass = plan.pass
             while let i = plan.next {
                 guard let r = await route() else { return nil }
                 let cut = plan.cuts[i], sofar = plan
                 let raw = work.appendingPathComponent("making-\(UUID().uuidString).mp4")
                 defer { try? fm.removeItem(at: raw) }
-                guard let made = await encodeOnce(src, to: raw, aim: plan.aim, seconds: seconds, only: cut, still: i == 0, route: r,
+                guard let made = await encodeOnce(src, to: raw, aim: plan.aim, look: look, seconds: seconds, only: cut, still: i == 0, route: r,
                                                   progress: { progress(sofar.progress($0) * 0.98, pass) }) else { return nil }
                 try? fm.removeItem(at: piece(i))
                 guard (try? fm.moveItem(at: raw, to: piece(i))) != nil else { return nil }
@@ -170,14 +171,14 @@ extension VideoEncoder {
             }
             guard await join(plan.cuts.indices.map { (piece($0), plan.cuts[$0].start) }, sound: src, to: dst) else {
                 // Pieces that don't go together are not worth keeping. Next time from the start.
-                if fm.fileExists(atPath: piece(0).path), !stopDirect.isSet { _ = start(plan.aim) }
+                if fm.fileExists(atPath: piece(0).path), !stopDirect.isSet { _ = start(plan.aim, pass: plan.pass) }
                 return nil
             }
             let got = overall(dst, seconds: seconds)
-            guard got > VideoEncoderTargets.overallCeiling, plan.step < VideoEncoderTargets.maxSteps + 1 else { break }
-            plan = start(plan.aim.lowered(got: got))
+            guard got > ceiling, plan.pass < VideoEncoderTargets.maxPasses else { break }
+            plan = start(plan.aim.lowered(got: got, ceiling: ceiling, look: look), pass: plan.pass + 1)
         }
-        progress(1, 4)
+        progress(1, VideoEncoderTargets.maxPasses)
         return Encoded(poster: savedStill(in: work))
     }
 

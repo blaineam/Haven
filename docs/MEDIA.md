@@ -34,10 +34,12 @@ Each platform keeps **one** constants block, so the three can be diffed at a gla
 | Target | Value | Apple | Android | Desktop |
 | --- | --- | --- | --- | --- |
 | Video long edge | 1920 | ✅ | ✅ | ✅ |
-| Video bitrate | **2.4 Mbps, explicit** (15 min ≈ 285 MB with audio; 300 MB is the ceiling the owner set) | ✅ | ✅ | ✅ |
-| Video frame rate | the source's, at most 30 | ✅ | the source's | the source's |
+| Video quality | **a steady look, within a size** (see below) | ✅ constant quality 0.47 (quantizer 34) | ✅ Android 12+, where the encoder takes a quantizer limit (34); else 2.5 Mbps | ❌ 2.5 Mbps |
+| The same, high quality (Haven Plus, chosen per post) | 60 frames a second where the camera had them, finer picture; at most 7 Mbps overall, **15 min = 388 MB** (owner's figure 400) | ✅ 0.55 (quantizer 31) | ✅ up to a minute; after that its 60 MB limit leaves it as standard | ⚠️ 5.2 Mbps, 30 fps: it records in real time |
+| Video size, overall, standard | at most 5.2 Mbps up to 5 min (**5 min = 195 MB**, owner's limit 200), then what keeps it at 195 MB, never under 2.65 Mbps (15 min = 298 MB, owner's limit 300) | ✅ | ✅ but at 57 MB, not 195: a finished video is held in memory there | ✅ |
+| Video frame rate | the source's, at most 30 | ✅ | ✅ (`FrameGate`) | ✅ the canvas is captured at 30 |
 | Dynamic range | **SDR, Rec. 709** (HDR sources are tone-mapped) | ✅ composition + tags | ✅ decoder request, Android 12+ | ✅ canvas is SDR |
-| Size guarantee | measured after encoding; over 2.65 Mbps overall is encoded again, lower | ✅ clips over 16 s find their bitrate on three 2-second samples first (`VideoEncoderTargets.sampleStarts`), so the whole clip is normally encoded once | ✅ up to two retries, the last at 720p (`transcodeVideoToTarget`) | ❌ aims only |
+| Size guarantee | measured after encoding; over the size for its length is encoded again, lower | ✅ clips over 16 s find out what they need on three 2-second samples first (`VideoEncoderTargets.sampleStarts`), so the whole clip is normally encoded once | ✅ up to two retries, the last at 720p (`transcodeVideoToTarget`) | ❌ aims only |
 | Video codec | H.264 | ✅ | ✅ | ❌ VP8/9 (WebM) |
 | Faststart (`moov` first) | required | ✅ | ✅ (muxer already does it) | ❌ n/a to WebM |
 | Rotation | upright on arrival | ✅ baked into pixels | ✅ MP4 display matrix | decoder-handled |
@@ -53,7 +55,25 @@ let the encoder choose its own rate — ~8 Mbps at 1080p. Apple got that from
 appearance only. That is why a real device was holding 53 items / 1.3 GB with single videos at
 320 MB. Dimensions alone do not target a size; a bitrate does.
 
-Measured after the rewrite — Apple, real library videos: 305.7 MB → 37.7, 191.5 → 47.0, 179.9 → 22.4.
+**Why the rate depends on the length (Dec 30, 2026).** One rate for every clip, 2.4 Mbps, was chosen so 15 minutes stay
+under 300 MB. It gave ten seconds of a thousand little lights as few bits as fifteen minutes of someone talking, and until
+the cap at 30 frames a 120 fps clip had a quarter of that for each frame: blocks everywhere. Now:
+
+- **Apple** encodes at a constant quality (`VideoEncoderTargets.quality`), so a calm clip stays small (ordinary
+  scenes: 1.3 to 2.4 Mbps) and a busy one gets what it needs (a night walk through thousands of lights: 5). `kVTCompressionPropertyKey_Quality` works through `AVAssetWriter` on
+  its own; next to `DataRateLimits` it is silently ignored, so an encode uses one or the other.
+- A clip that would come out over the size for its length is encoded at a rate that fits (`Aim.within`), and in a smaller
+  picture (1600, then 1280) when it needs about twice as much or more: too few bits for the pixels is what makes blocks.
+- `DataRateLimits` is 1.5 × the rate in any second. The earlier 10% in three seconds left no room for a burst, and the
+  encoder ended a fifth under what it was asked for.
+- 5.2 Mbps overall stays below what an ordinary connection carries, so a video can play while it loads.
+
+60 fps takes 30 to 65% more for the same picture, which is why only the high look has it.
+
+Tried and left out: HEVC (30 to 50% smaller, but friends on Linux, some Windows computers and some browsers could not
+play it), two-pass, look-ahead and longer key frame intervals (no gain).
+
+Measured after the earlier rewrite, at 2.4 Mbps — Apple, real library videos: 305.7 MB → 37.7, 191.5 → 47.0, 179.9 → 22.4.
 Android, `VideoTranscodeTargetTest` on a 1080p fixture: **5.80 MB / 12,170 kbps → 2.30 MB /
 4,822 kbps (40%)**, H.264, duration and rotation intact.
 
@@ -79,7 +99,7 @@ Android, `VideoTranscodeTargetTest` on a 1080p fixture: **5.80 MB / 12,170 kbps 
 
 ### Never inflate
 
-`VIDEO_BITRATE` is a target, not a ceiling on the source. A clip already leaner than 2.4 Mbps — a
+The rate is a target, not a ceiling on the source. A clip already leaner than that — a
 screen recording, something re-shared, anything a sender already compressed — would otherwise be
 re-encoded *up* to the target, paying bytes **and** a generation of quality. Android compares the
 transcoded output against the source and falls through to the lossless strip-remux when the
@@ -117,9 +137,9 @@ Avatars: 192px JPEG q0.70 (rides the signed profile card) — Apple `Profile.ava
 
 | | optimize ON | optimize OFF |
 | --- | --- | --- |
-| **Apple** (`MediaStore.addVideo` → `VideoEncoder.encode`) | ≤1080p SDR H.264 @ 2.4 Mbps + AAC 128k, faststart, rotation baked | passthrough remux (same codec/quality), faststart |
-| **Android** (`readVideoBytes` → `transcodeVideo`) | ≤1080p SDR H.264 @ 2.4 Mbps + copied audio, faststart, rotation as display matrix | passthrough remux (same codec/quality) |
-| **Desktop** (`handleFiles` → `optimizeVideoStrippingMetadata`) | ≤1080p @ 2.4 Mbps via canvas+MediaRecorder (VP8/9 WebM) | (same — no "off") |
+| **Apple** (`MediaStore.addVideo` → `VideoEncoder.encode`) | ≤1080p30 SDR H.264, constant quality within the size for its length, + AAC 128k, faststart, rotation baked | passthrough remux (same codec/quality), faststart |
+| **Android** (`readVideoBytes` → `transcodeVideo`) | ≤1080p30 SDR H.264 at the rate for its length + copied audio, faststart, rotation as display matrix | passthrough remux (same codec/quality) |
+| **Desktop** (`handleFiles` → `optimizeVideoStrippingMetadata`) | ≤1080p at the rate for its length via canvas+MediaRecorder (VP8/9 WebM) | (same — no "off") |
 
 Apple prepares one video at a time (`PreparationTurn`): several at once share one hardware encoder and finish no sooner,
 and each kept a decoder and its frames in memory.
@@ -162,7 +182,7 @@ Metadata handling (GPS) is **always** applied, in every mode:
   to the encoder's configured (downscaled) size via the BufferQueue — no GL. Audio track copied through
   verbatim.
 - Target size: fit within 1920×1080 (long×short edge), preserve aspect, never upscale, even dims.
-- Target bitrate: an **explicit** `MediaTargets.VIDEO_BITRATE` (2.4 Mbps), never above the source's
+- Target bitrate: an **explicit** `MediaTargets.videoBitrate(seconds)`, never above the source's
   declared bitrate, and never producing output larger than the source (see "Never inflate" above).
 - Faststart: `Mp4Faststart.relocate` moves `moov` ahead of `mdat` and fixes the `stco`/`co64` chunk
   offsets. Measured on API 35, `MediaMuxer` already emits `ftyp moov free mdat`, so this is a no-op
@@ -186,7 +206,7 @@ Stories/trim/mute/filter video exports on Apple all go through `AVAssetExportSes
   desktop refuses in `sanitizeMediaFile` with a toast. A refusal must never become a ref with no
   bytes behind it.
 - Android picked video: 60 MB, applied after transcode/remux (`readVideoBytes`).
-- Cross-device transfer: blobs > 256 MB move as 8 MB chunks (`HVCHUNK1` manifest); see the chunked-media
+- Cross-device transfer: anything over 8 MB moves as 8 MB chunks (`HVCHUNK1` manifest); see the chunked-media
   notes.
 
 ## "Recover details" (Apple)

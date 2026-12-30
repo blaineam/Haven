@@ -41,7 +41,7 @@ class MediaReoptimizeTest {
         // scan re-offers what the last run just produced. Taken from [MediaTargets], not a literal,
         // so the guard follows the target: a hard-coded 4.7 Mbps here outlived the 4.5 Mbps target.
         val seconds = 60.0
-        val overall = ((MediaTargets.VIDEO_BITRATE + MediaTargets.VIDEO_AUDIO_BITRATE) * 1.10).toLong()
+        val overall = ((MediaTargets.videoBitrate(seconds) + MediaTargets.VIDEO_AUDIO_BITRATE) * 1.10).toLong()
         val bytes = (overall * seconds / 8).toLong()
         val s = MediaOptimizationTarget.judgeVideo(bytes, 1920, 1080, "video/avc", seconds)
         assertNotNull(s)
@@ -49,32 +49,79 @@ class MediaReoptimizeTest {
         assertFalse(s.aboveTarget)
     }
 
-    @Test fun anEncodeAtTheOverallCeilingReadsAtTarget() {
-        // The transcode stops retrying once it is under VIDEO_OVERALL_CEILING, so that figure must
-        // itself judge as at target — or a clip the encoder accepted is offered again.
-        val seconds = 60.0
-        val bytes = (MediaTargets.VIDEO_OVERALL_CEILING * seconds / 8).toLong()
-        val s = MediaOptimizationTarget.judgeVideo(bytes, 1920, 1080, "video/avc", seconds)
-        assertNull(s!!.aboveTargetReason)
-        assertTrue(MediaTargets.VIDEO_OVERALL_CEILING < MediaOptimizationTarget.videoBitrateCeiling)
+    @Test fun anEncodeAtTheCeilingReadsAtTargetWhateverItsLength() {
+        // The transcode stops retrying once it is under the ceiling, so that figure must itself judge as at target, or a
+        // clip the encoder accepted is offered again.
+        for (seconds in listOf(4.0, 30.0, 75.0, 200.0, 900.0)) {
+            val bytes = (MediaTargets.videoCeiling(seconds) * seconds / 8).toLong()
+            assertNull(MediaOptimizationTarget.judgeVideo(bytes, 1920, 1080, "video/avc", seconds)!!.aboveTargetReason)
+        }
+    }
+
+    @Test fun aShortClipMayUseMoreBitsAndALongOneStaysSmall() {
+        fun size(seconds: Double) = MediaTargets.videoCeiling(seconds) * seconds / 8
+        assertEquals(MediaTargets.VIDEO_RATE_SHORT, MediaTargets.videoCeiling(5.0))
+        assertEquals(MediaTargets.VIDEO_RATE_LONG, MediaTargets.videoCeiling(900.0))
+        assertTrue("15 minutes stay under the owner's 300 MB", size(900.0) < 300_000_000)
+        assertTrue("three minutes still fit in what Android may hold", size(180.0) < MediaTargets.MAX_VIDEO_BYTES)
+        var last = 0.0
+        for (s in 1..900) { val now = size(s.toDouble()); assertTrue("a longer clip never gets less at $s s", now >= last - 200); last = now }
+        // A length nobody could read gets the careful rate.
+        for (s in listOf(null, 0.0, -1.0, Double.NaN)) assertEquals(MediaTargets.VIDEO_RATE_LONG, MediaTargets.videoCeiling(s))
+        assertTrue(MediaTargets.videoBitrate(5.0) + MediaTargets.VIDEO_AUDIO_BITRATE < MediaTargets.VIDEO_RATE_SHORT)
+    }
+
+    @Test fun highQualityIsFinerNeverWorseAndNeverTooLargeToHold() {
+        val high = VideoLook.HIGH; val standard = VideoLook.STANDARD
+        for (s in 1..900) {
+            val t = s.toDouble()
+            assertTrue(MediaTargets.videoCeiling(t, high) >= MediaTargets.videoCeiling(t, standard))
+            assertTrue(MediaTargets.steadyBitrate(t, high) >= MediaTargets.steadyBitrate(t, standard))
+            assertTrue(MediaTargets.plainBitrate(t, high) >= MediaTargets.plainBitrate(t, standard))
+            assertTrue("60 frames only with bits for them", MediaTargets.videoFps(t, high) == 30 || MediaTargets.videoCeiling(t, high) >= MediaTargets.VIDEO_RATE_SHORT)
+            assertEquals(30, MediaTargets.videoFps(t, standard))
+            if (s <= 170) assertTrue("$s s", MediaTargets.videoCeiling(t, high) * t / 8 < MediaTargets.MAX_VIDEO_BYTES)
+            // A finer video is not offered for shrinking, or paying for it would last until the next clean-up.
+            val bytes = (MediaTargets.videoCeiling(t, high) * t / 8).toLong()
+            assertNull(MediaOptimizationTarget.judgeVideo(bytes, 1920, 1080, "video/avc", t)!!.aboveTargetReason)
+        }
+        assertEquals(60, MediaTargets.videoFps(20.0, high))
+        assertEquals(30, MediaTargets.videoFps(null, high))
+        assertTrue("a lower quantizer is finer", MediaTargets.steadyQp(high) < MediaTargets.steadyQp(standard))
+        assertTrue(MediaTargets.videoCeiling(10.0, high) < 8_000_000)
+        val gate = FrameGate(60)
+        assertEquals("120 becomes 60", 600, (0 until 1200).count { gate.takes(it * 1_000_000L / 120) }.let { if (it in 598..602) 600 else it })
     }
 
     @Test fun anOvershootingEncodeIsAskedForProportionallyLess() {
         // Measured on the emulator's encoder: asked 2.4 Mbps, produced 3.956 Mbps overall.
-        val next = nextVideoBitrateAsk(MediaTargets.VIDEO_BITRATE, 3_956_000.0)
-        assertTrue("must ask for less, was $next", next < MediaTargets.VIDEO_BITRATE)
+        val ceiling = MediaTargets.VIDEO_RATE_LONG
+        val next = nextVideoBitrateAsk(2_400_000, 3_956_000.0, ceiling)
+        assertTrue("must ask for less, was $next", next < 2_400_000)
         // An encoder that overshoots by the same ratio again lands under the ceiling.
-        val again = next * (3_956_000.0 / MediaTargets.VIDEO_BITRATE)
-        assertTrue("the retry should land under the ceiling, would be $again", again <= MediaTargets.VIDEO_OVERALL_CEILING)
+        val again = next * (3_956_000.0 / 2_400_000)
+        assertTrue("the retry should land under the ceiling, would be $again", again <= ceiling)
         // Under the ceiling: nothing changes. Hopelessly over: never below the floor.
-        assertEquals(MediaTargets.VIDEO_BITRATE, nextVideoBitrateAsk(MediaTargets.VIDEO_BITRATE, 2_500_000.0))
-        assertEquals(MediaTargets.VIDEO_BITRATE_FLOOR, nextVideoBitrateAsk(MediaTargets.VIDEO_BITRATE, 90_000_000.0))
+        assertEquals(2_400_000, nextVideoBitrateAsk(2_400_000, 2_500_000.0, ceiling))
+        assertEquals(MediaTargets.VIDEO_BITRATE_FLOOR, nextVideoBitrateAsk(2_400_000, 90_000_000.0, ceiling))
     }
 
-    @Test fun theOldEightMbpsAndroidPathIsAboveTarget() {
-        // The exact disease MediaTargets was written to cure: the old "4 bits/pixel clamped to 2–8
-        // Mbps" formula pinned every optimized 1080p clip to its 8 Mbps ceiling.
-        val seconds = 60.0
+    @Test fun framesAreDroppedDownToThirtyASecondAndNoneBelow() {
+        fun kept(fps: Double, seconds: Int = 10, jitterUs: Int = 0): List<Long> {
+            val gate = FrameGate(30); val r = java.util.Random(4)
+            return (0 until (fps * seconds).toInt()).map { (it * 1_000_000.0 / fps).toLong() + (if (jitterUs > 0) r.nextInt(jitterUs) else 0) }.filter { gate.takes(it) }
+        }
+        for (fps in listOf(24.0, 25.0, 29.97, 30.0)) assertEquals("$fps", (fps * 10).toInt(), kept(fps, jitterUs = 3000).size)
+        for (fps in listOf(50.0, 59.94, 60.0, 120.0, 240.0)) {
+            val k = kept(fps, jitterUs = 2000)
+            assertTrue("$fps kept ${k.size}", k.size in 298..302)
+            assertTrue("$fps leaves a hole", k.zipWithNext { a, b -> b - a }.max() < 54_000)
+        }
+    }
+
+    @Test fun theOldEightMbpsAndroidPathIsAboveTargetForALongClip() {
+        // The old "4 bits/pixel clamped to 2–8 Mbps" formula pinned every optimized 1080p clip to its 8 Mbps ceiling.
+        val seconds = 300.0
         val bytes = (8_000_000L * seconds / 8).toLong()
         val s = MediaOptimizationTarget.judgeVideo(bytes, 1920, 1080, "video/avc", seconds)!!
         assertTrue(s.aboveTarget)
@@ -93,7 +140,7 @@ class MediaReoptimizeTest {
         // 1920x1088 is what several encoders emit for "1080p" (macroblock rounding). The 2% slack
         // exists so our own output is not perpetually flagged on a rounding artifact.
         val seconds = 60.0
-        val bytes = (MediaTargets.VIDEO_BITRATE.toLong() * seconds / 8).toLong()
+        val bytes = (MediaTargets.videoBitrate(seconds).toLong() * seconds / 8).toLong()
         val s = MediaOptimizationTarget.judgeVideo(bytes, 1920, 1088, "video/avc", seconds)!!
         assertFalse("1088px is inside the rounding slack: ${s.aboveTargetReason}", s.aboveTarget)
     }
@@ -156,7 +203,7 @@ class MediaReoptimizeTest {
 
     @Test fun inflationIsRejected() {
         // The real Android regression: a 720p fixture went 0.48 MB in, 0.59 MB out, because
-        // VIDEO_BITRATE is a target and not a ceiling on the source.
+        // The bitrate is a target and not a ceiling on the source.
         assertFalse(MediaOptimizationTarget.keepsNewEncode(503_316, 618_659))
     }
 

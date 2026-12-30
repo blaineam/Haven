@@ -894,6 +894,8 @@ object LocalMedia {
         }
         // Too big for the managed heap — decrypt to a scratch file off-heap instead of guessing.
         val probe = plainCacheFile(ref, "probe") ?: return null
+        // Without room for the copy it would fail for every circle, and a full phone would read as a broken video.
+        if ((probe.parentFile?.usableSpace ?: 0L) < f.length() + 32L * 1024 * 1024) return null
         try {
             for (c in circles) {
                 val ok = runCatching {
@@ -1205,12 +1207,13 @@ object LocalMedia {
         forceOptimize: Boolean = false,
         alsoOriginal: Boolean? = null,
         maxSeconds: Int = MediaTargets.MAX_VIDEO_SECONDS,
+        look: VideoLook = VideoLook.STANDARD,
         onProgress: (VideoProgress?) -> Unit = {},
     ): PreparedVideo {
         val empty = PreparedVideo("", null, null, emptyList())
         val optimize = forceOptimize ||
             runCatching { CircleSettings.optimize(circleId) }.getOrDefault(true)
-        val optimized = readVideoBytes(context, uri, forceOptimize = forceOptimize, maxSeconds = maxSeconds, onProgress = onProgress)
+        val optimized = readVideoBytes(context, uri, forceOptimize = forceOptimize, maxSeconds = maxSeconds, look = look, onProgress = onProgress)
             ?: return empty
         val videoRef = store(circleId, optimized, isVideo = true)
 
@@ -1410,7 +1413,7 @@ object LocalMedia {
  *  1. **Compression (optimize on — the default).** When the active circle's optimize setting is on,
  *     the clip is TRANSCODED to ≤1080p H.264 + copied audio via [transcodeVideo] (Android has no
  *     one-liner — it's a MediaCodec decode→encoder-input-surface pipeline). This matches Apple's
- *     `VideoEncoder`: 1080p H.264 at an EXPLICIT [MediaTargets.VIDEO_BITRATE] with the `moov` atom
+ *     `VideoEncoder`: 1080p H.264 at an EXPLICIT [MediaTargets.videoBitrate] with the `moov` atom
  *     moved to the front ([Mp4Faststart]) — a full-HD re-encode, so a
  *     4K/200 MB original lands well under the cap and every recipient can decode it. Because the
  *     transcode writes a brand-new container via [MediaMuxer], it ALSO drops all identifying
@@ -1443,6 +1446,7 @@ fun readVideoBytes(
     forceOptimize: Boolean = false,
     // Send-side ceiling in seconds (Haven Plus: free 180, paid 900). Never below receive-side behavior.
     maxSeconds: Int = MediaTargets.MAX_VIDEO_SECONDS,
+    look: VideoLook = VideoLook.STANDARD,
     // Encode progress; a final null says this video's encoding is over (or never started).
     onProgress: (VideoProgress?) -> Unit = {},
 ): ByteArray? {
@@ -1480,12 +1484,12 @@ fun readVideoBytes(
         // large 4K original that would blow the cap is shrunk first, then checked against it. On any
         // failure it returns null and we fall through to the always-on metadata strip.
         val transcoded = try {
-            transcodeVideoToTarget(context, uri, maxBytes, seconds, onProgress)
+            transcodeVideoToTarget(context, uri, maxBytes, seconds, look, onProgress)
         } finally {
             onProgress(null)
         }
         transcoded?.let { encoded ->
-            // "Optimize" must never make a file BIGGER. [MediaTargets.VIDEO_BITRATE] is a target,
+            // "Optimize" must never make a file BIGGER. [MediaTargets.videoBitrate] is a target,
             // not a ceiling on the source: a clip that was already leaner than 4.5 Mbps — a short
             // screen recording, a 720p clip someone else already compressed, anything re-shared —
             // gets re-encoded UP to the target and grows, while also losing a generation of quality.
@@ -1532,7 +1536,7 @@ fun readVideoBytes(
 /**
  * [transcodeVideo], held to a size. `KEY_BIT_RATE` is a wish: the encoder averages towards it and
  * may overshoot by half again (hardware and software encoders differ). So the result is MEASURED —
- * bytes over the clip's length — and when it is over [MediaTargets.VIDEO_OVERALL_CEILING] the clip
+ * bytes over the clip's length — and when it is over [MediaTargets.videoCeiling] the clip
  * is encoded again asking for proportionally less, and the third and last time at 720p as well.
  * The smallest result is kept. This is what makes
  * "a 15-minute video is under 300 MB" true on Android rather than hoped for, and what lets
@@ -1541,9 +1545,12 @@ fun readVideoBytes(
  *
  * A clip whose length cannot be read is encoded once, as before: there is nothing to measure against.
  */
-private fun transcodeVideoToTarget(context: Context, uri: Uri, maxBytes: Int, seconds: Double?,
+private fun transcodeVideoToTarget(context: Context, uri: Uri, maxBytes: Int, seconds: Double?, look: VideoLook,
                                    onProgress: (VideoProgress) -> Unit = {}): ByteArray? {
-    var ask = MediaTargets.VIDEO_BITRATE
+    val ceiling = MediaTargets.videoCeiling(seconds, look)
+    val steady = encoderTakesQpLimit()
+    var ask = if (steady) MediaTargets.steadyBitrate(seconds, look) else MediaTargets.plainBitrate(seconds, look)
+    android.util.Log.i("LocalMedia", "video transcode: $look, ${if (steady) "steady look, quantizer at most ${MediaTargets.steadyQp(look)}" else "at a rate"}")
     var best: ByteArray? = null
     for (attempt in 1..MediaTargets.VIDEO_ENCODE_ATTEMPTS) {
         // The last attempt also shrinks the frame — see [MediaTargets.VIDEO_LAST_RESORT_LONG_EDGE].
@@ -1551,21 +1558,48 @@ private fun transcodeVideoToTarget(context: Context, uri: Uri, maxBytes: Int, se
         val encoded = transcodeVideo(context, uri, maxBytes, ask,
             if (last) MediaTargets.VIDEO_LAST_RESORT_LONG_EDGE else MediaTargets.VIDEO_LONG_EDGE,
             if (last) MediaTargets.VIDEO_LAST_RESORT_SHORT_EDGE else MediaTargets.VIDEO_SHORT_EDGE,
-            seconds, attempt, onProgress) ?: break
+            seconds, attempt, MediaTargets.videoFps(seconds, look),
+            if (steady && attempt == 1) MediaTargets.steadyQp(look) else null, onProgress) ?: break
         if (best == null || encoded.size < best.size) best = encoded
         if (seconds == null || seconds <= 0.0) break
         val overall = encoded.size * 8.0 / seconds
-        if (overall <= MediaTargets.VIDEO_OVERALL_CEILING) break
-        val next = nextVideoBitrateAsk(ask, overall)
+        if (overall <= ceiling) break
+        // A clip that needs more than it may have: from here on at the rate that fits, whatever it was asked for first.
+        val next = if (steady && attempt == 1) MediaTargets.videoBitrate(seconds, look) else nextVideoBitrateAsk(ask, overall, ceiling)
         android.util.Log.i("LocalMedia",
             "video transcode: attempt $attempt came out at ${(overall / 1000).toInt()} kbps overall " +
-                "(asked ${ask / 1000}); ceiling ${MediaTargets.VIDEO_OVERALL_CEILING / 1000}" +
+                "(asked ${ask / 1000}); ceiling ${ceiling / 1000}" +
                 if (attempt < MediaTargets.VIDEO_ENCODE_ATTEMPTS) ", asking ${next / 1000}" + (if (attempt + 1 == MediaTargets.VIDEO_ENCODE_ATTEMPTS) " at 720p" else "") else ", keeping the smallest")
         // At the floor already: asking again changes nothing, but the smaller frame still can.
-        if (next >= ask && attempt + 1 < MediaTargets.VIDEO_ENCODE_ATTEMPTS) continue
+        if (next == ask && attempt + 1 < MediaTargets.VIDEO_ENCODE_ATTEMPTS) continue
         ask = next
     }
     return best
+}
+
+/** Can this phone's H.264 encoder be told how coarse it may get ([MediaTargets.steadyQp])? */
+private fun encoderTakesQpLimit(): Boolean = android.os.Build.VERSION.SDK_INT >= 31 && runCatching {
+    val codec = android.media.MediaCodec.createEncoderByType("video/avc")
+    try {
+        codec.codecInfo.getCapabilitiesForType("video/avc")
+            .isFeatureSupported(android.media.MediaCodecInfo.CodecCapabilities.FEATURE_QpBounds)
+    } finally { codec.release() }
+}.getOrDefault(false)
+
+/**
+ * Lets through at most [fps] frames a second. A camera set to 60 or 120 gives every frame of the clip a half or a quarter
+ * of the bits, for something nobody sees in a feed. A clip at or under the cap loses nothing: each frame may come up to a
+ * third of a frame early. Pure, so it is tested on the JVM.
+ */
+internal class FrameGate(fps: Int) {
+    private val step = 1_000_000L / fps
+    private var due = Long.MIN_VALUE
+    fun takes(atUs: Long): Boolean {
+        if (due == Long.MIN_VALUE) { due = atUs + step; return true }
+        if (atUs < due - step / 3) return false
+        due = maxOf(due + step, atUs + step / 2)
+        return true
+    }
 }
 
 /**
@@ -1573,19 +1607,21 @@ private fun transcodeVideoToTarget(context: Context, uri: Uri, maxBytes: Int, se
  * scaled by how far over the ceiling it landed, less 5% so the next try lands under rather than on
  * it, never below [MediaTargets.VIDEO_BITRATE_FLOOR]. Pure, so the arithmetic is tested on the JVM.
  */
-internal fun nextVideoBitrateAsk(askedBps: Int, overallBps: Double): Int {
-    if (overallBps <= MediaTargets.VIDEO_OVERALL_CEILING) return askedBps
-    val scaled = askedBps * (MediaTargets.VIDEO_OVERALL_CEILING / overallBps) * 0.95
+internal fun nextVideoBitrateAsk(askedBps: Int, overallBps: Double, ceiling: Int): Int {
+    if (overallBps <= ceiling) return askedBps
+    val scaled = askedBps * (ceiling / overallBps) * 0.95
     return scaled.toInt().coerceIn(MediaTargets.VIDEO_BITRATE_FLOOR.coerceAtMost(askedBps), askedBps)
 }
 
 private fun transcodeVideo(
     context: Context, uri: Uri, maxBytes: Int,
-    videoBitrate: Int = MediaTargets.VIDEO_BITRATE,
+    videoBitrate: Int = MediaTargets.videoBitrate(null),
     longEdge: Int = MediaTargets.VIDEO_LONG_EDGE,
     shortEdge: Int = MediaTargets.VIDEO_SHORT_EDGE,
     seconds: Double? = null,
     pass: Int = 1,
+    maxFps: Int = MediaTargets.VIDEO_FPS_MAX,
+    qpMax: Int? = null,
     onProgress: (VideoProgress) -> Unit = {},
 ): ByteArray? {
     val out = File.createTempFile("xcode", ".mp4", context.cacheDir)
@@ -1626,7 +1662,7 @@ private fun transcodeVideo(
         val dstW = even((srcW * scale).toInt())
         val dstH = even((srcH * scale).toInt())
 
-        // An EXPLICIT target rate — see [MediaTargets.VIDEO_BITRATE].
+        // An EXPLICIT target rate — see [MediaTargets.videoBitrate].
         //
         // This used to be "≈4 bits/pixel clamped to 2–8 Mbps", which reads adaptive and was not: at
         // 1920×1080 the formula yields 8.3 Mbps and clamps to the 8 Mbps ceiling, so every optimized
@@ -1636,8 +1672,14 @@ private fun transcodeVideo(
         // 1 Mbps clip up to the target would spend bytes to lose quality.
         val srcBitrate = if (srcFormat.containsKey(MediaFormat.KEY_BIT_RATE)) srcFormat.getInteger(MediaFormat.KEY_BIT_RATE) else Int.MAX_VALUE
         val bitrate = videoBitrate.coerceAtMost(srcBitrate)
+        encoder = MediaCodec.createEncoderByType("video/avc")
+        val able = runCatching { encoder.codecInfo.getCapabilitiesForType("video/avc") }.getOrNull()
+        // More than 30 frames a second only from an encoder that says it can, at this size.
+        val fpsCap = if (maxFps > MediaTargets.VIDEO_FPS_MAX &&
+            runCatching { able?.videoCapabilities?.areSizeAndRateSupported(dstW, dstH, maxFps.toDouble()) }.getOrNull() != true)
+            MediaTargets.VIDEO_FPS_MAX else maxFps
         val fps = if (srcFormat.containsKey(MediaFormat.KEY_FRAME_RATE))
-            srcFormat.getInteger(MediaFormat.KEY_FRAME_RATE).coerceIn(MediaTargets.VIDEO_FPS_MIN, MediaTargets.VIDEO_FPS_MAX)
+            srcFormat.getInteger(MediaFormat.KEY_FRAME_RATE).coerceIn(MediaTargets.VIDEO_FPS_MIN, fpsCap)
         else MediaTargets.VIDEO_FPS_DEFAULT
 
         val outFormat = MediaFormat.createVideoFormat("video/avc", dstW, dstH).apply {
@@ -1649,8 +1691,12 @@ private fun transcodeVideo(
             setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
             setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
             setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
+            if (qpMax != null && android.os.Build.VERSION.SDK_INT >= 31) {
+                setInteger(MediaFormat.KEY_VIDEO_QP_MAX, qpMax)
+                if (able?.encoderCapabilities?.isBitrateModeSupported(android.media.MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR) == true)
+                    setInteger(MediaFormat.KEY_BITRATE_MODE, android.media.MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
+            }
         }
-        encoder = MediaCodec.createEncoderByType("video/avc")
         encoder.configure(outFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         inputSurface = encoder.createInputSurface()
         encoder.start()
@@ -1693,6 +1739,7 @@ private fun transcodeVideo(
         val info = MediaCodec.BufferInfo()
         var inputDone = false
         var decodeDone = false
+        val gate = FrameGate(fpsCap)
         var encodeDone = false
         var muxerStarted = false
         var videoOut = -1
@@ -1723,7 +1770,7 @@ private fun transcodeVideo(
             if (!decodeDone) {
                 val outIdx = decoder.dequeueOutputBuffer(info, TIMEOUT)
                 if (outIdx >= 0) {
-                    decoder.releaseOutputBuffer(outIdx, info.size > 0)   // render=true pushes to the surface
+                    decoder.releaseOutputBuffer(outIdx, info.size > 0 && gate.takes(info.presentationTimeUs))   // true pushes to the surface
                     if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
                         decodeDone = true
                         encoder.signalEndOfInputStream()

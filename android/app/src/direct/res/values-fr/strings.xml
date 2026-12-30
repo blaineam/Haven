@@ -24,7 +24,7 @@
     <string name="plus_title">Haven Plus</string>
     <string name="plus_feature_content">Envoyer des emoji personnalisés et des GIF (payant ; gratuit si vous les utilisiez déjà)</string>
     <string name="plus_feature_post_media">Jusqu’à 30 photos et vidéos par publication ; 10 en gratuit (payant)</string>
-    <string name="plus_feature_quality">Photos en meilleure qualité par publication et envoi de l’original (payant)</string>
+    <string name="plus_feature_quality">Photos et vidéos en meilleure qualité par publication et envoi de l’original (payant)</string>
     <string name="plus_feature_calls">Appels de plus de 3 personnes ; jusqu’à 3 en gratuit (payant)</string>
     <string name="plus_buy_heading">Obtenir Haven Plus</string>
     <string name="plus_buy_yearly">Payer chaque année</string>

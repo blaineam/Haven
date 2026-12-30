@@ -52,7 +52,7 @@ final class RecoverDetails: ObservableObject {
     }
 
     /// Changes whenever new photos or videos are compressed differently.
-    static let settings = "\(VideoEncoderTargets.dataRateLimits(for: 1_000_000)) \(MediaOptimizationTarget.imageMaxDimension) \(MediaOptimizationTarget.imageQuality)"
+    static let settings = "\(VideoEncoderTargets.quality(.standard)) \(VideoEncoderTargets.limits(.standard).short) \(MediaOptimizationTarget.imageMaxDimension) \(MediaOptimizationTarget.imageQuality)"
 
     private func change(_ edit: @MainActor (inout RecoverLedger) -> Void) {
         var next = ledger

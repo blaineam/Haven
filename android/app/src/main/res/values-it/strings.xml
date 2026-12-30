@@ -1002,5 +1002,5 @@
     <string name="klipy_settings_toggle">GIF di Klipy</string>
     <string name="klipy_settings_footer">Cerca GIF su Klipy e carica le GIF inviate come link di Klipy. Klipy vede il tuo indirizzo IP e ciò che cerchi e guardi; Haven no. La GIF che scegli viene inviata come GIF vera e propria. I link si caricano quando appaiono sullo schermo se la riproduzione delle GIF è su Automaticamente, altrimenti quando li tocchi.</string>
     <string name="klipy_settings_where">Per inviarne una, apri il menu degli allegati in un post, una risposta o un messaggio e scegli Cerca GIF (Klipy).</string>
-    <string name="circle_high_quality_cd">Foto di qualità superiore per questo post</string>
+    <string name="circle_high_quality_cd">Foto e video di qualità superiore per questo post</string>
 </resources>

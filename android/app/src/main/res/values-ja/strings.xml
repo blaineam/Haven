@@ -1002,5 +1002,5 @@
     <string name="klipy_settings_toggle">Klipy GIF</string>
     <string name="klipy_settings_footer">KlipyでGIFを検索し、Klipyのリンクとして送られたGIFを読み込みます。KlipyにはあなたのIPアドレスと検索・表示した内容が見えますが、Havenには見えません。選んだGIFはGIFそのものとして送られます。リンクは、GIFの再生が「自動」のときは画面に表示されると読み込まれ、それ以外のときはタップすると読み込まれます。</string>
     <string name="klipy_settings_where">送るには、投稿・返信・メッセージの添付メニューを開いて「GIF検索（Klipy）」を選びます。</string>
-    <string name="circle_high_quality_cd">この投稿の写真を高画質にする</string>
+    <string name="circle_high_quality_cd">この投稿の写真とビデオを高画質にする</string>
 </resources>

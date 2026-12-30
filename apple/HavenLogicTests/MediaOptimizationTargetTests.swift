@@ -29,9 +29,10 @@ final class MediaOptimizationTargetTests: XCTestCase {
         XCTAssertEqual(T.imageMaxDimension, 1600)
         XCTAssertEqual(T.imageQuality, 0.62, accuracy: 0.0001)
         XCTAssertEqual(T.videoMaxDimension, 1920)
-        XCTAssertEqual(T.videoBitrateCeiling, Int(Double(VideoEncoderTargets.videoBitrate + VideoEncoderTargets.audioBitrate) * 1.30))
-        XCTAssertGreaterThan(T.videoBitrateCeiling, VideoEncoderTargets.videoBitrate + VideoEncoderTargets.audioBitrate,
-                             "headroom is what makes a second pass a no-op")
+        for seconds in [3.0, 20, 60, 200, 900] {
+            XCTAssertGreaterThan(T.videoBitrateCeiling(seconds: seconds), VideoEncoderTargets.ceiling(seconds: seconds, look: .high) * 11 / 10,
+                                 "headroom is what makes a second pass a no-op")
+        }
         XCTAssertGreaterThan(T.audioBitrateCeiling, VideoEncoderTargets.standaloneAudioBitrate)
         XCTAssertLessThan(T.requiredShrinkFactor, 1)
     }

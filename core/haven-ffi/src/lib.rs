@@ -14,7 +14,7 @@ use haven_net::Node;
 use haven_net::blobstore::BlobClient;
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
-use haven_p2p::crypto::{decapsulate, encapsulate_to, open, seal, Encapsulation};
+use haven_p2p::crypto::{decapsulate, encapsulate_to, open, seal, Encapsulation, SealBuffer};
 use haven_p2p::device::{
     admin_closure, circle_fully_compact_wire_capable, circle_fully_mls_capable,
     circle_fully_seed_drop_capable, circle_id_binds_creator,
@@ -31,7 +31,7 @@ use haven_p2p::identity::{Identity, HavenId};
 use haven_p2p::link::HavenLink;
 use haven_p2p::social::{
     content_key_from_tail, open_bytes_with_content_key, open_item_key_grant, seal_item_key_grant, sealed_blob_id,
-    open_bytes_with_epoch, seal_bytes_with_epochs,
+    open_bytes_with_epoch, seal_buffer, seal_buffer_with_epochs, seal_bytes_with_epochs,
     build_activity, build_feed, is_expired, open_bytes, open_event, seal_bytes, seal_event, Event,
     EventKind, FeedPoll, Group, SealedEnvelope, SealedParts, TrackRef,
 };
@@ -9744,12 +9744,18 @@ impl HavenSocial {
     /// [`Self::seal_circle_media_file`] for a post shared to several circles — see
     /// [`Self::seal_circle_media_multi`]. Same off-heap, atomic `.part`-rename behaviour.
     pub fn seal_circle_media_file_multi(&self, circle_ids: Vec<String>, in_path: String, out_path: String) -> bool {
-        let Ok(data) = std::fs::read(&in_path) else { return false };
-        let sealed: Option<Vec<u8>> = self.media_seal_plan(&circle_ids).and_then(|plan| plan.seal(&data).ok());
-        drop(data); // free the plaintext before allocating no further large buffers
-        let Some(sealed) = sealed else { return false };
+        // The file is in memory ONCE: encrypted where it lies and written from there. It was there four times over
+        // (the file, its ciphertext, the envelope, the envelope with its tag), 1.6 GB for a 400 MB video.
+        let Some(plan) = self.media_seal_plan(&circle_ids) else { return false };
+        let read = || -> std::io::Result<SealBuffer> {
+            let mut file = std::fs::File::open(&in_path)?;
+            let len = file.metadata()?.len() as usize;
+            SealBuffer::read(&mut file, len)
+        };
+        let Some(env) = read().ok().and_then(|buffer| plan.seal_buffer(buffer).ok()) else { return false };
         let tmp = format!("{out_path}.part");
-        let ok = std::fs::write(&tmp, &sealed)
+        let ok = std::fs::File::create(&tmp)
+            .and_then(|mut f| env.write_to(&mut f))
             .and_then(|_| std::fs::rename(&tmp, &out_path))
             .is_ok();
         if !ok {
@@ -11642,6 +11648,14 @@ impl MediaSealPlan {
         }
         .map(|env| env.to_bytes())
     }
+
+    fn seal_buffer(&self, data: SealBuffer) -> haven_p2p::Result<SealedEnvelope> {
+        let signer = Identity::from_seed(&self.signer_seed);
+        match self.epoch_key {
+            Some(key) => seal_buffer_with_epochs(&signer, &self.group, &key, &self.extra_epoch_keys, data),
+            None => seal_buffer(&signer, &self.group, data),
+        }
+    }
 }
 
 impl HavenSocial {
@@ -12508,6 +12522,14 @@ mod net_tests {
             assert!(alice.open_circle_media_file(cid.clone(), src.display().to_string(), out.display().to_string()));
         });
         println!("opening a 100 MB video: {copying} MB before, {in_place} MB in place");
+        let copying = rise(|| {
+            let data = std::fs::read(&out).unwrap();
+            std::fs::write(&src, alice.media_seal_plan(&[cid.clone()]).unwrap().seal(&data).unwrap()).unwrap();
+        });
+        let in_place = rise(|| {
+            assert!(alice.seal_circle_media_file(cid.clone(), out.display().to_string(), src.display().to_string()));
+        });
+        println!("sealing a 100 MB video: {copying} MB before, {in_place} MB in place");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -35,6 +35,14 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   the same by themselves once your iPhone has updated. Android and desktop still wait for the whole video.
 
 ### Fixed
+- **Videos look much better, and still stay small** (iPhone, iPad, Mac; also Android, Windows and Linux). Clips with a lot going on, such as night
+  lights, a crowd or a fast camera move, came out blocky: every video got the same few bits a second, and 60 or 120 frames a second shared them.
+  A video now gets the size its picture needs, at 30 frames a second: calm ones are as small as before, busy ones get more. Five minutes are
+  never more than 200 MB, and the longest video never more than 300 MB.
+- **"Higher quality" covers videos too** (Haven Plus). For the posts you choose, videos keep up to 60 frames a second and get a finer picture; 15
+  minutes stay under 400 MB. On Android that holds for clips up to a minute; Windows and Linux keep 30 frames a second.
+- **Posting a large video no longer needs four times its size in memory**, and naming the song in it no longer reads all of it. In the browser, a
+  video over 64 MB is no longer thrown away as damaged. A full Android phone no longer takes a large video for a broken one.
 - **Videos no longer go out at full camera size without a word** (iPhone, iPad, Mac). When compressing was cut short, for example by leaving
   Haven or locking the phone, the camera file was posted in its place, often twenty times as large. Haven now starts over when it is open again,
   and if a video really can't be made smaller it says so and lets you try again, send it at full size or leave it out.

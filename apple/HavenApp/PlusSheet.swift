@@ -40,7 +40,7 @@ struct PlusSheet: View {
         case .customEmoji: return "Sending custom emoji is part of Haven Plus"
         case .gif: return "Sending GIFs is part of Haven Plus"
         case .mediaCount: return "Posts with more than 10 photos and videos are part of Haven Plus"
-        case .quality: return "Higher quality photos are part of Haven Plus"
+        case .quality: return "Higher quality photos and videos are part of Haven Plus"
         case .callSize: return "Calls with more than 3 people are part of Haven Plus"
         }
     }
@@ -442,7 +442,7 @@ private struct PlusBenefits: View {
             card(.mediaCount, "More in every post", "Up to 30 photos and videos per post. Free is up to 10.") {
                 HStack(spacing: 3) { ForEach(0..<4, id: \.self) { _ in RoundedRectangle(cornerRadius: 3).fill(PlusStyle.gradient).frame(width: 14, height: 14) } }
             }
-            card(.quality, "Higher quality photos", "Choose a higher quality for any post, and send the original too.") {
+            card(.quality, "Higher quality photos and videos", "Sharper photos, and smoother videos at 60 frames a second, for any post. Send the original too.") {
                 Image(systemName: "sparkles").font(.title3).foregroundStyle(PlusStyle.gradient)
             }
             card(.callSize, "Bigger group calls", "Calls with more than 3 people. Free calls are up to 3.") {

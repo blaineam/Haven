@@ -37,6 +37,9 @@ package com.blaineam.haven.core
  *   a second decode/encode pair plus a class of interleaving bug for a few hundred KB. Named here
  *   so it is a decision, not an oversight.
  */
+/** What a video is made for: what everyone sends, or the finer look a paid sender chooses for a post. */
+enum class VideoLook { STANDARD, HIGH }
+
 object MediaTargets {
 
     // ---- Video ------------------------------------------------------------------------------
@@ -45,26 +48,54 @@ object MediaTargets {
     const val VIDEO_SHORT_EDGE = 1080
 
     /**
-     * The whole point of this file: an EXPLICIT rate, not a quality preset and not a
-     * pixels-times-a-constant formula that pins itself to its own ceiling.
+     * The most a clip may cost overall (video + audio + container), in bits per second. It depends on the LENGTH: what
+     * matters is what a clip weighs, and one rate for all gave a ten-second clip of a thousand little lights as few bits
+     * as fifteen minutes of someone talking, which is where the blocks came from (Dec 30, 2026).
      *
-     * 1080p SDR at 2.4 Mbps. With the audio that is about 2.5 Mbps overall, so the longest clip
-     * allowed (15 minutes) comes to roughly 285 MB, under the 300 MB the owner set as the most a
-     * video may cost a circle. It was 4.5 Mbps (520 MB for the same clip) until 2.2.2; before
-     * that, the old path's 8 Mbps.
+     * [VIDEO_RATE_SHORT] while the clip stays under [VIDEO_SHARE_BYTES], then as much as keeps it there, but never less
+     * than [VIDEO_RATE_LONG]: at that rate the longest clip allowed (15 minutes) is 298 MB, under the 300 MB the owner
+     * set. The rates are Apple's (`VideoEncoderTargets`). The share is smaller, because Android holds the finished video
+     * in memory and refuses one over [MAX_VIDEO_BYTES]: a clip of two or three minutes must stay under that, as before.
      */
-    const val VIDEO_BITRATE = 2_400_000
+    fun videoCeiling(seconds: Double?, look: VideoLook = VideoLook.STANDARD): Int {
+        if (seconds == null || !seconds.isFinite() || seconds <= 0.0) return VIDEO_RATE_LONG
+        val short = if (look == VideoLook.HIGH) VIDEO_RATE_SHORT_HIGH else VIDEO_RATE_SHORT
+        return (VIDEO_SHARE_BYTES * 8.0 / seconds).coerceIn(VIDEO_RATE_LONG.toDouble(), short.toDouble()).toInt()
+    }
+    const val VIDEO_RATE_SHORT = 5_200_000
+    /** The finer look. Under 8 Mbps, so it plays on an ordinary connection. Past a minute the 60 MB limit decides. */
+    const val VIDEO_RATE_SHORT_HIGH = 7_000_000
+    const val VIDEO_RATE_LONG = 2_650_000
+    const val VIDEO_SHARE_BYTES = 57_000_000
 
     /**
-     * The most a finished clip may cost overall (video + audio + container), in bits per second.
-     * [VIDEO_BITRATE] is what the encoder is ASKED for; `MediaCodec` averages towards it and some
-     * encoders land well over (measured: 3.96 Mbps out of a 2.4 Mbps ask on the emulator's
-     * encoder). The transcode measures what it produced and encodes again, asking for less, until
-     * the result is under this. Same figure as Apple's `VideoEncoderTargets.overallCeiling`.
+     * What the encoder is ASKED for: an EXPLICIT rate, with room under the ceiling for the sound and for an encoder that
+     * runs over. `MediaCodec` averages towards it and some encoders land well over (measured: 3.96 Mbps out of a 2.4 Mbps
+     * ask on the emulator's encoder), so the transcode measures what it produced and encodes again, asking for less,
+     * until the result is under the ceiling.
      */
-    const val VIDEO_OVERALL_CEILING = 2_650_000
+    fun videoBitrate(seconds: Double?, look: VideoLook = VideoLook.STANDARD): Int =
+        ((videoCeiling(seconds, look) - VIDEO_AUDIO_BITRATE) / 1.05).toInt()
 
-    /** Encodes one clip may take to get under [VIDEO_OVERALL_CEILING]: the first and two retries. */
+    /**
+     * A steady look, as on Apple: the encoder is asked for few bits ([steadyBitrate]) but may not go coarser than this
+     * (H.264's quantizer, 0 to 51, higher is coarser). A calm clip stays small, a busy one goes over the ask by as much
+     * as it needs, and only one that ends up over [videoCeiling] is encoded at a rate instead. Android 12 and an encoder
+     * that takes the limit; on others [plainBitrate].
+     */
+    fun steadyQp(look: VideoLook): Int = if (look == VideoLook.HIGH) 31 else 34
+    fun steadyBitrate(seconds: Double?, look: VideoLook): Int =
+        minOf(videoBitrate(seconds, look), if (look == VideoLook.HIGH) 3_300_000 else 1_650_000)
+
+    /** Without a limit on coarseness: one rate for everything, in between. */
+    fun plainBitrate(seconds: Double?, look: VideoLook): Int =
+        minOf(videoBitrate(seconds, look), if (look == VideoLook.HIGH) Int.MAX_VALUE else 2_500_000)
+
+    /** 60 frames a second only for the finer look, and only while the clip may have the bits for them. */
+    fun videoFps(seconds: Double?, look: VideoLook): Int =
+        if (look == VideoLook.HIGH && videoCeiling(seconds, look) >= VIDEO_RATE_SHORT) 60 else VIDEO_FPS_MAX
+
+    /** Encodes one clip may take to get under [videoCeiling]: the first and two retries. */
     const val VIDEO_ENCODE_ATTEMPTS = 3
 
     /**
@@ -82,7 +113,8 @@ object MediaTargets {
     const val VIDEO_I_FRAME_INTERVAL_SEC = 2
     const val VIDEO_FPS_DEFAULT = 30
     const val VIDEO_FPS_MIN = 1
-    const val VIDEO_FPS_MAX = 60
+    /** What a phone screen needs. 60 or 120 frames a second leave each one a half or a quarter of the bits. As on Apple. */
+    const val VIDEO_FPS_MAX = 30
 
     /** Audio bitrate Apple uses for the track inside a video. See the divergence note above. */
     const val VIDEO_AUDIO_BITRATE = 128_000

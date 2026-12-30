@@ -101,7 +101,7 @@ final class PostingPlanTests: XCTestCase {
 
     // MARK: pieces of a long video
 
-    private let aim = VideoEncoderTargets.Aim(bitrate: 3_000_000, maxDimension: 1920, step: 0)
+    private let aim = VideoEncoderTargets.Aim(bitrate: nil, maxDimension: 1920)
 
     func testPiecesCoverTheVideoWithoutGapOrOverlap() {
         for s in [0.4, 9.9, 10, 12.9, 13, 60, 61.5, 899.97] {
@@ -126,6 +126,7 @@ final class PostingPlanTests: XCTestCase {
         var p = VideoPieces(sourceBytes: 9, seconds: 40, aim: aim)
         XCTAssertTrue(p.fits(sourceBytes: 9, seconds: 40))
         XCTAssertFalse(p.fits(sourceBytes: 10, seconds: 40)); XCTAssertFalse(p.fits(sourceBytes: 9, seconds: 41))
+        XCTAssertFalse(p.fits(sourceBytes: 9, seconds: 40, high: true), "nor those of the other quality")
         p.finished = [7]
         XCTAssertFalse(p.fits(sourceBytes: 9, seconds: 40))
     }

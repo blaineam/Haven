@@ -262,6 +262,8 @@ fun CircleScreen(onAddFriend: () -> Unit) {
                         // Full poster + optional original companions (iOS prepareVideo parity).
                         LocalMedia.prepareVideo(context, uri, cid,
                             maxSeconds = com.blaineam.haven.core.PlusPolicy.videoLimitSeconds(com.blaineam.haven.core.Entitlement.tier),
+                            look = if (highQuality && com.blaineam.haven.core.Entitlement.canUseHighQuality())
+                                com.blaineam.haven.core.VideoLook.HIGH else com.blaineam.haven.core.VideoLook.STANDARD,
                             onProgress = com.blaineam.haven.core.MediaProcessing::report).mediaRefs
                     } else {
                         (if (highQuality && com.blaineam.haven.core.Entitlement.canUseHighQuality())

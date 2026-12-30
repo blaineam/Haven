@@ -35,8 +35,9 @@ Each platform keeps **one** constants block, so the three can be diffed at a gla
 | --- | --- | --- | --- | --- |
 | Video long edge | 1920 | ✅ | ✅ | ✅ |
 | Video bitrate | **2.4 Mbps, explicit** (15 min ≈ 285 MB with audio; 300 MB is the ceiling the owner set) | ✅ | ✅ | ✅ |
+| Video frame rate | the source's, at most 30 | ✅ | the source's | the source's |
 | Dynamic range | **SDR, Rec. 709** (HDR sources are tone-mapped) | ✅ composition + tags | ✅ decoder request, Android 12+ | ✅ canvas is SDR |
-| Size guarantee | measured after encoding; over 2.65 Mbps overall is encoded again, lower | ✅ | ✅ up to two retries, the last at 720p (`transcodeVideoToTarget`) | ❌ aims only |
+| Size guarantee | measured after encoding; over 2.65 Mbps overall is encoded again, lower | ✅ clips over 16 s find their bitrate on three 2-second samples first (`VideoEncoderTargets.sampleStarts`), so the whole clip is normally encoded once | ✅ up to two retries, the last at 720p (`transcodeVideoToTarget`) | ❌ aims only |
 | Video codec | H.264 | ✅ | ✅ | ❌ VP8/9 (WebM) |
 | Faststart (`moov` first) | required | ✅ | ✅ (muxer already does it) | ❌ n/a to WebM |
 | Rotation | upright on arrival | ✅ baked into pixels | ✅ MP4 display matrix | decoder-handled |
@@ -119,6 +120,9 @@ Avatars: 192px JPEG q0.70 (rides the signed profile card) — Apple `Profile.ava
 | **Apple** (`MediaStore.addVideo` → `VideoEncoder.encode`) | ≤1080p SDR H.264 @ 2.4 Mbps + AAC 128k, faststart, rotation baked | passthrough remux (same codec/quality), faststart |
 | **Android** (`readVideoBytes` → `transcodeVideo`) | ≤1080p SDR H.264 @ 2.4 Mbps + copied audio, faststart, rotation as display matrix | passthrough remux (same codec/quality) |
 | **Desktop** (`handleFiles` → `optimizeVideoStrippingMetadata`) | ≤1080p @ 2.4 Mbps via canvas+MediaRecorder (VP8/9 WebM) | (same — no "off") |
+
+Apple prepares one video at a time (`PreparationTurn`): several at once share one hardware encoder and finish no sooner,
+and each kept a decoder and its frames in memory.
 
 Apple's ladder falls back preset-export → passthrough remux if the bitrate encode fails, so a clip
 it cannot handle is still shareable rather than lost. Android's falls back to the strip-remux, which

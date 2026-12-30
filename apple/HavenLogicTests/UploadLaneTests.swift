@@ -67,12 +67,13 @@ final class UploadLaneTests: XCTestCase {
     }
 
     @MainActor func testASlowTryThatMovesIsLeftAlone() async {
-        var parts = 0
+        @MainActor final class Parts { var there = 0 }
+        let parts = Parts()
         let slow = Task { @MainActor () -> String in
-            for _ in 0..<15 { try? await Task.sleep(nanoseconds: 20_000_000); parts += 1 }
+            for _ in 0..<15 { try? await Task.sleep(nanoseconds: 20_000_000); parts.there += 1 }
             return "there"
         }
-        let r = await UploadPatience.unlessSilent(for: 150, every: 10, work: slow, silent: "let go") { parts }
+        let r = await UploadPatience.unlessSilent(for: 150, every: 10, work: slow, silent: "let go") { parts.there }
         XCTAssertEqual(r, "there", "300 ms of work, never 150 ms without a part")
     }
 

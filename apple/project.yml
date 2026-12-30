@@ -148,7 +148,7 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         NSCameraUsageDescription: "Haven uses the camera so you can capture photos and videos to share with your circle. Nothing is uploaded — media is encrypted on your device first."
         NSMicrophoneUsageDescription: "Haven uses the microphone to record sound with your videos."
-        NSPhotoLibraryUsageDescription: "Haven lets you pick photos and videos from your library to share privately with your circle."
+        NSPhotoLibraryUsageDescription: "Haven lets you pick photos and videos from your library to share privately with your circle. When you use Recover details, it looks for the originals of what you shared. This happens on your device."
         NSPhotoLibraryAddUsageDescription: "Haven can save photos and videos you share or receive to your Photos library, so they're ready when you open Photos."
         NSAppleMusicUsageDescription: "Haven lets you add a song to a post; it plays through your own Apple Music."
         NSLocalNetworkUsageDescription: "Haven finds people in your circle who are nearby so it can share posts directly over Wi-Fi and Bluetooth — even with no internet."
@@ -251,7 +251,7 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         NSCameraUsageDescription: "Haven uses the camera so you can capture photos and videos to share with your circle. Nothing is uploaded — media is encrypted on your device first."
         NSMicrophoneUsageDescription: "Haven uses the microphone to record sound with your videos."
-        NSPhotoLibraryUsageDescription: "Haven lets you pick photos and videos from your library to share privately with your circle."
+        NSPhotoLibraryUsageDescription: "Haven lets you pick photos and videos from your library to share privately with your circle. When you use Recover details, it looks for the originals of what you shared. This happens on your device."
         NSPhotoLibraryAddUsageDescription: "Haven can save photos and videos you share or receive to your Photos library, so they're ready when you open Photos."
         NSAppleMusicUsageDescription: "Haven lets you add a song to a post; it plays through your own Apple Music."
         NSLocalNetworkUsageDescription: "Haven finds people in your circle who are nearby so it can share posts directly over Wi-Fi and Bluetooth — even with no internet."
@@ -610,6 +610,9 @@ targets:
       - path: HavenApp/VideoShrink.swift
       # Playing a video while it loads: window arithmetic, where its index stands — pure.
       - path: HavenApp/VideoFront.swift
+      # Recover details: finding the original of a posted photo or video, and the order of the steps. Foundation only.
+      - path: HavenApp/RecoverMatch.swift
+      - path: HavenApp/RecoverFlow.swift
       # Byte-identical device-roster re-deliveries (receive() reports a known roster as applied).
       - path: HavenApp/RosterEcho.swift
       # Own-relay poll plan + which received envelopes fan out / push (the /notify storm).

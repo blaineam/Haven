@@ -336,6 +336,16 @@ enum MediaVariants {
         return out
     }
 
+    /// Small stills name the picture they stand for. Once that picture is out of the list they are of no use to anyone.
+    static func withoutStrayStills(_ media: [String]) -> [String] {
+        let named = Set(media)
+        return media.filter { m in
+            if let t = parseThumb(m) { return named.contains(t.content) }
+            if let v = parsePreview(m) { return named.contains(v.content) }
+            return true
+        }
+    }
+
     // MARK: - Re-optimize rewrite
 
     /// Rewrite a post's media array after re-optimize.

@@ -918,6 +918,7 @@ final class AccountStore: ObservableObject {
         ConnectionsStore.shared.wipe()
         HeldPostStore.shared.wipe()
         PostOutbox.shared.wipe()
+        RecoverDetails.shared.wipe()
         HeldAlertStore.shared.wipe()
         ScheduledStore.shared.wipe()
         ActivityStore.shared.wipe()

@@ -1129,6 +1129,7 @@ struct FeedView: View {
     }
 
     private func replaceAttached(_ old: String, with new: String) {
+        RecoverDetails.carryOver(from: old, to: new)
         if let i = attachedMedia.firstIndex(of: old) { attachedMedia[i] = new }
     }
 
@@ -1561,6 +1562,7 @@ struct PostHeader: View {
     let storyableMedia: [String]
     let onUnsend: () -> Void
     @Binding var showEdit: Bool
+    var showRecover: Binding<Bool> = .constant(false)
     @Binding var showReport: Bool
     @Binding var storyShare: StoryShareTarget?
     @ObservedObject private var pinned = PinnedMediaStore.shared
@@ -1699,6 +1701,11 @@ struct PostHeader: View {
                     }
                     if item.isMe {
                         Button { showEdit = true } label: { Label("Edit", systemImage: "pencil") }
+                        // Needs a post that stays: a story is gone in a day.
+                        if !item.story, !RecoverDetails.refs(in: item.media).isEmpty {
+                            Button { showRecover.wrappedValue = true } label: { Label("Recover details", systemImage: "wand.and.stars") }
+                                .accessibilityIdentifier("post.recoverDetails")
+                        }
                         Button(role: .destructive) { onUnsend() } label: { Label("Unsend", systemImage: "arrow.uturn.backward") }
                     }
                     // "Show original" only when the author actually sent an uncompressed companion.
@@ -2311,6 +2318,7 @@ struct PostCard: View {
     /// instead of shrinking to a narrow sliver), but fits the WHOLE image within a shorter cap on wider
     /// layouts (iPad / landscape / macOS) so you can see all of it at once.
     @State private var showEdit = false
+    @State private var showRecover = false
     @State private var showReport = false
     @State private var linkCopied = false
     /// Set when the backup indicator is tapped — "which relays actually hold this?"
@@ -2458,6 +2466,7 @@ struct PostCard: View {
         }
         .havenCard()
         .sheet(isPresented: $showEdit) { EditPostSheet(item: item) }
+        .sheet(isPresented: $showRecover) { RecoverDetailsSheet(refs: RecoverDetails.refs(in: item.media)) }
         .sheet(isPresented: $showReport) { ReportSheet(item: item, authorName: authorName) }
         // pausesPostAudio: false — the viewer KEEPS this post's song playing (it is the same post,
         // bigger), and takes the audio over itself via enterMediaViewer. Every other cover still
@@ -2628,7 +2637,7 @@ struct PostCard: View {
     private var header: some View {
         PostHeader(item: item, friendName: friendName, authorName: authorName,
                    storyableMedia: storyableMedia, onUnsend: onUnsend,
-                   showEdit: $showEdit, showReport: $showReport, storyShare: $storyShare)
+                   showEdit: $showEdit, showRecover: $showRecover, showReport: $showReport, storyShare: $storyShare)
     }
 
     // Show only the most-reacted few chips so a post with many distinct emoji can't flood the row and

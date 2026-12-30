@@ -1,0 +1,199 @@
+import XCTest
+@testable import HavenLogicTests
+
+/// "Recover details", step by step: whatever is missing, unclear or cut short, the post never loses the copy it has.
+@MainActor
+final class RecoverFlowTests: XCTestCase {
+    private typealias Facts = RecoverMatch.Facts
+    private struct Stop: Error {}
+
+    /// A phone: its files, its photo library, its posts, and the ledger as it stands on disk.
+    private final class Phone {
+        var files: Set<String> = ["vid_small"]
+        var posts: [String: [String]] = ["post": ["vid_small", "img_other"]]
+        var ledger = RecoverLedger()
+        var own: RecoverSource?
+        var photos: RecoverFlow.Lookup = .nothing
+        var opens: RecoverFlow.File = .here(URL(fileURLWithPath: "/original.mov"))
+        var details: [String: Double] = ["vid_small": 0.82, "vid_new": 0.97]
+        var makes: RecoverFlow.Encoded = .made(.init(ref: "vid_new", poster: "img_still", bytes: 9_000_000))
+        var applies = true
+        var log: [String] = []
+        /// Haven is closed right after this step: nothing later happens, and what is on disk stays as it was then.
+        var closesAfter: String?
+        var closed = false
+        func did(_ step: String) { if !closed { log.append(step) }; if closesAfter == step { closed = true } }
+
+        @MainActor func flow() -> RecoverFlow {
+            RecoverFlow(
+                posted: { ref in self.files.contains(ref) ? .init(facts: Facts(video: true, seconds: 12, width: 1080, height: 1920, bitrate: 2_400_000), bytes: 3_600_000) : nil },
+                own: { _, _ in self.own },
+                photos: { _, _ in self.did("photos"); return self.photos },
+                open: { _, _ in self.opens },
+                detail: { ref, _ in self.details[ref] },
+                encode: { _, _, _ in
+                    if case .made(let m) = self.makes, !self.closed { self.files.insert(m.ref) }
+                    self.did("encode")
+                    return self.makes
+                },
+                discard: { m in self.files.remove(m.ref); self.did("discard") },
+                has: { self.files.contains($0) },
+                apply: { old, made in
+                    guard self.applies, !self.closed else { return nil }
+                    for (id, media) in self.posts where media.contains(old) { self.posts[id] = media.map { $0 == old ? made.ref : $0 } }
+                    self.did("apply")
+                    return self.posts.values.filter { $0.contains(made.ref) }.count
+                },
+                load: { self.ledger },
+                change: { edit in if !self.closed { edit(&self.ledger) } })
+        }
+    }
+    private let camera = RecoverSource(place: .photos(id: "A", edited: true), facts: .init(video: true, seconds: 12, width: 2160, height: 3840, bitrate: 50_000_000))
+
+    func testAnExactMatchIsMadeAgainAndTakesThePlaceInTheSamePost() async {
+        let p = Phone(); p.photos = .found(camera)
+        let r = await p.flow().recover("vid_small")
+        XCTAssertEqual(r, .better(from: 3_600_000, to: 9_000_000))
+        XCTAssertEqual(p.posts, ["post": ["vid_new", "img_other"]], "the same post, in the same place")
+        XCTAssertTrue(p.files.contains("vid_small"), "friends may still need the small copy")
+        XCTAssertEqual(p.ledger.neededFiles(waiting: ["vid_new"]), ["vid_small"], "kept while friends can't fetch the new one")
+        XCTAssertEqual(p.ledger.neededFiles(waiting: []), [], "then an ordinary unused file")
+        XCTAssertEqual(p.ledger.settled["vid_new"], .recovered, "the new one isn't offered again")
+    }
+
+    func testANearMatchIsNeverSwappedInWithoutThePersonSayingSo() async {
+        let p = Phone(); p.photos = .maybe(camera)
+        let r = await p.flow().recover("vid_small")
+        XCTAssertEqual(r, .ask(camera))
+        XCTAssertEqual(p.posts["post"], ["vid_small", "img_other"])
+        XCTAssertFalse(p.log.contains("encode"))
+        XCTAssertEqual(p.ledger.asking["vid_small"], camera, "asked again after quitting Haven")
+
+        let yes = await p.flow().recover("vid_small", approved: camera)
+        XCTAssertEqual(yes, .better(from: 3_600_000, to: 9_000_000))
+        XCTAssertNil(p.ledger.asking["vid_small"])
+    }
+
+    func testAMissingOriginalLeavesThePostAsItIs() async {
+        let p = Phone()
+        let gone = await p.flow().recover("vid_small")
+        XCTAssertEqual(gone, .gone)
+        p.photos = .noAccess
+        let closed = await p.flow().recover("vid_small")
+        XCTAssertEqual(closed, .noAccess)
+        p.photos = .found(camera); p.opens = .gone          // deleted between finding it and opening it
+        let deleted = await p.flow().recover("vid_small")
+        XCTAssertEqual(deleted, .gone)
+        p.opens = .later(.cloud)
+        let cloud = await p.flow().recover("vid_small")
+        XCTAssertEqual(cloud, .later(.cloud), "iCloud didn't answer: that isn't gone")
+        XCTAssertEqual(p.posts["post"], ["vid_small", "img_other"])
+        XCTAssertTrue(p.ledger.settled.isEmpty, "it can be tried again")
+        let nothing = await p.flow().recover("vid_never")
+        XCTAssertEqual(nothing, .notHere)
+    }
+
+    func testClosingHavenAtAnyStepEndsWithTheBetterCopyInThePost() async {
+        for step in ["photos", "encode", "apply"] {
+            let p = Phone(); p.photos = .found(camera); p.closesAfter = step
+            _ = await p.flow().recover("vid_small")
+            XCTAssertTrue(p.files.contains("vid_small"), step)
+            let shown = p.posts["post"]![0]
+            XCTAssertTrue(p.files.contains(shown), "\(step): the post never names a file that isn't there")
+
+            p.closed = false; p.closesAfter = nil                              // opened again
+            let again = await p.flow().recover("vid_small")
+            XCTAssertEqual(again, .better(from: 3_600_000, to: 9_000_000), step)
+            XCTAssertEqual(p.posts["post"], ["vid_new", "img_other"], step)
+            XCTAssertTrue(p.ledger.made.isEmpty, step)
+            XCTAssertEqual(p.ledger.replaced["vid_small"], "vid_new", "\(step): the small one stays until friends have the new one")
+        }
+    }
+
+    func testWhatIsMadeIsNotMadeTwiceWhenThePostCouldNotBeChangedYet() async {
+        let p = Phone(); p.photos = .found(camera); p.applies = false
+        let first = await p.flow().recover("vid_small")
+        XCTAssertEqual(first, .later(.interrupted))
+        XCTAssertEqual(p.ledger.neededFiles(waiting: []), ["vid_new", "img_still"], "no clean-up takes it meanwhile")
+        p.applies = true
+        let second = await p.flow().recover("vid_small")
+        XCTAssertEqual(second, .better(from: 3_600_000, to: 9_000_000))
+        XCTAssertEqual(p.log.filter { $0 == "encode" }.count, 1)
+    }
+
+    func testAPostTakenBackMeanwhileIsLeftAlone() async {
+        let p = Phone(); p.photos = .found(camera); p.applies = false
+        _ = await p.flow().recover("vid_small")
+        p.posts = [:]; p.applies = true
+        let r = await p.flow().recover("vid_small")
+        XCTAssertEqual(r, .unused)
+        XCTAssertTrue(p.ledger.made.isEmpty)
+        XCTAssertNil(p.ledger.replaced["vid_small"])
+    }
+
+    func testANewCopyThatIsNoBetterIsThrownAway() async {
+        let p = Phone(); p.photos = .found(camera); p.details["vid_new"] = 0.83
+        let r = await p.flow().recover("vid_small")
+        XCTAssertEqual(r, .noGain)
+        XCTAssertFalse(p.files.contains("vid_new"))
+        XCTAssertEqual(p.posts["post"], ["vid_small", "img_other"])
+        XCTAssertEqual(p.ledger.settled["vid_small"], .noGain)
+    }
+
+    func testOneThatAlreadyLooksLikeTheOriginalIsNotTouched() async {
+        let p = Phone(); p.photos = .found(camera); p.details["vid_small"] = 0.991
+        let r = await p.flow().recover("vid_small")
+        XCTAssertEqual(r, .fine)
+        XCTAssertFalse(p.log.contains("encode"))
+    }
+
+    // MARK: Haven's own larger copies
+
+    private func mine(_ longest: Int, _ bitrate: Int) -> RecoverSource {
+        .init(place: .haven("vid_large"), facts: .init(video: true, seconds: 12, width: longest * 9 / 16, height: longest, bitrate: bitrate))
+    }
+
+    func testHavensOwnGoodCopyComesFirstAndPhotosIsNotEvenAsked() async {
+        let p = Phone(); p.own = mine(3840, 45_000_000); p.photos = .noAccess
+        let r = await p.flow().recover("vid_small")
+        XCTAssertEqual(r, .better(from: 3_600_000, to: 9_000_000))
+        XCTAssertFalse(p.log.contains("photos"))
+    }
+
+    func testTheBetterOfTheTwoIsUsed() async {
+        for (own, wins) in [(mine(1920, 8_000_000), camera), (mine(1920, 60_000_000), camera)] {
+            let p = Phone(); p.own = own; p.photos = .found(wins)
+            var used: RecoverSource?
+            var flow = p.flow()
+            let open = flow.open
+            flow.open = { s, posted in used = s; return await open(s, posted) }
+            _ = await flow.recover("vid_small")
+            XCTAssertEqual(used, RecoverMatch.isPlenty(own.facts) ? own : wins)
+        }
+        let p = Phone(); p.own = mine(1920, 8_000_000); p.photos = .maybe(camera)
+        let r = await p.flow().recover("vid_small")
+        XCTAssertEqual(r, .better(from: 3_600_000, to: 9_000_000), "nobody is asked while there is a sure one")
+    }
+
+    // MARK: the ledger
+
+    func testAfterTheSettingsImproveWhatGainedNothingIsOfferedAgain() {
+        var l = RecoverLedger()
+        l.use(settings: "2.4")
+        l.settled = ["a": .noGain, "b": .fine, "c": .recovered, "d": .left]
+        l.use(settings: "2.4")
+        XCTAssertEqual(l.settled.count, 4)
+        l.use(settings: "8")
+        XCTAssertEqual(l.settled, ["b": .fine, "c": .recovered, "d": .left])
+    }
+
+    func testTheLedgerSurvivesQuitting() throws {
+        var l = RecoverLedger()
+        l.queue = ["a", "b"]; l.asking["a"] = camera; l.made["b"] = .init(ref: "c", poster: nil, bytes: 1, from: "d")
+        l.settled["x"] = .noGain; l.replaced["y"] = "z"
+        XCTAssertEqual(try JSONDecoder().decode(RecoverLedger.self, from: JSONEncoder().encode(l)), l)
+        for i in 0..<3000 { l.settled["\(i)"] = .fine }
+        l.trim()
+        XCTAssertLessThanOrEqual(l.settled.count, RecoverLedger.limit)
+    }
+}

@@ -1,0 +1,249 @@
+import XCTest
+import SwiftUI
+import AVFoundation
+@testable import HavenUITestHost
+
+/// "Recover details" with real files, the real encoder and the real feed; only the photo library is made up.
+@MainActor
+final class RecoverDetailsTests: XCTestCase {
+    private var scratch: [URL] = []
+    private var refs: [String] = []
+
+    override func tearDown() async throws {
+        ViewBench.reset()
+        for u in scratch { try? FileManager.default.removeItem(at: u) }
+        for r in refs { MediaStore.shared.delete(r) }
+        scratch = []; refs = []
+    }
+
+    private final class Library: RecoverLibrary {
+        struct Item { var url: URL; var facts: RecoverMatch.Facts; var created: Date }
+        var items: [String: Item] = [:]
+        var allowed = RecoverAccess.all
+        var opened: [String] = []
+        func access(asking: Bool) async -> RecoverAccess { allowed }
+        func candidate(_ id: String) -> RecoverMatch.Candidate? { items[id].map { .init(id: id, facts: $0.facts, created: $0.created) } }
+        func candidates(like posted: RecoverMatch.Facts, postedAt: Date) async -> [RecoverMatch.Candidate] { items.keys.sorted().compactMap(candidate) }
+        func thumbnail(_ id: String) async -> CGImage? { items[id].flatMap { $0.facts.video ? nil : RecoverFrames.photo($0.url, longest: 360) } }
+        func wasEdited(_ id: String) -> Bool { false }
+        func file(_ id: String, edited: Bool, mayDownload: Bool, progress: @escaping @MainActor (Double) -> Void) async -> RecoverFlow.File {
+            guard let i = items[id] else { return .gone }
+            opened.append(id)
+            let to = RecoverFrames.scratch(i.url.pathExtension)
+            try? FileManager.default.copyItem(at: i.url, to: to)
+            return .here(to)
+        }
+    }
+
+    /// Fine texture and a bright square that wanders: enough for hard compression to spoil. `from`: seconds into the scene.
+    private func clip(scene: Int, seconds: Double, bitrate: Int, from: Double = 0) async throws -> URL {
+        let w = 640, h = 360, fps = 30.0
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("recover-test-\(UUID().uuidString).mp4")
+        scratch.append(url)
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: w, AVVideoHeightKey: h,
+            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: bitrate]])
+        input.expectsMediaDataInRealTime = false
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: w, kCVPixelBufferHeightKey as String: h])
+        writer.add(input)
+        XCTAssertTrue(writer.startWriting())
+        writer.startSession(atSourceTime: .zero)
+        for i in 0..<Int(seconds * fps) {
+            while !input.isReadyForMoreMediaData { await Task.yield() }
+            var pb: CVPixelBuffer?
+            CVPixelBufferCreate(kCFAllocatorDefault, w, h, kCVPixelFormatType_32BGRA, nil, &pb)
+            let buf = try XCTUnwrap(pb)
+            let t = from + Double(i) / fps
+            Self.paint(buf, scene: scene, t: t)
+            adaptor.append(buf, withPresentationTime: CMTime(value: CMTimeValue(i), timescale: 30))
+        }
+        input.markAsFinished()
+        await writer.finishWriting()
+        XCTAssertEqual(writer.status, .completed)
+        return url
+    }
+
+    private nonisolated static func paint(_ buf: CVPixelBuffer, scene: Int, t: Double) {
+        CVPixelBufferLockBaseAddress(buf, [])
+        defer { CVPixelBufferUnlockBaseAddress(buf, []) }
+        guard let base = CVPixelBufferGetBaseAddress(buf) else { return }
+        let w = CVPixelBufferGetWidth(buf), h = CVPixelBufferGetHeight(buf), row = CVPixelBufferGetBytesPerRow(buf)
+        let shift = Int(t * 40), cx = 320 + Int(220 * sin(t * 1.7 + Double(scene))), cy = 180 + Int(110 * cos(t * 1.1))
+        for y in 0..<h {
+            let p = base.advanced(by: y * row).assumingMemoryBound(to: UInt8.self)
+            for x in 0..<w {
+                let big = ((x + shift) / (60 + scene * 17) + y / (45 + scene * 11)) % 2 == 0 ? 60 : 130
+                let fine = ((x + shift) * 73 ^ y * 151 ^ scene * 977) % 50
+                var v = big + fine
+                if abs(x - cx) < 45, abs(y - cy) < 45 { v += 70 }
+                let c = UInt8(min(255, v))
+                p[x * 4] = c; p[x * 4 + 1] = c; p[x * 4 + 2] = c; p[x * 4 + 3] = 255
+            }
+        }
+    }
+
+    private func recover() -> (RecoverDetails, Library) {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("recover-ledger-\(UUID().uuidString).json")
+        scratch.append(file)
+        let r = RecoverDetails(file: file), l = Library()
+        r.library = l
+        return (r, l)
+    }
+
+    /// A post of mine whose video came out far too small.
+    private func post(scene: Int = 1, seconds: Double = 3, from: Double = 0) async throws -> (store: FeedStore, id: String, ref: String) {
+        let store = await Harness.feed()
+        store.setActiveCircle("default")
+        let small = try await clip(scene: scene, seconds: seconds, bitrate: 120_000, from: from)
+        let ref = MediaStore.shared.importTrimmed(small)
+        refs.append(ref)
+        let posted = await store.postNow("blocky \(scene)", media: [ref])
+        let id = try XCTUnwrap(posted)
+        await Harness.until(store, "the post is in my feed") { store.feedItems.contains { $0.id == id } }
+        return (store, id, ref)
+    }
+
+    private func finish(_ r: RecoverDetails, _ store: FeedStore, _ ref: String) async -> RecoverFlow.Result? {
+        await r.start([ref], one: true)
+        await Harness.until(store, timeout: 120, "it is through") { !r.running }
+        if case .finished(let result) = r.steps[ref] { return result }
+        return nil
+    }
+
+    func testTheOriginalIsFoundAndTheSamePostGetsTheBetterCopy() async throws {
+        let (store, id, ref) = try await post()
+        let before = try XCTUnwrap(store.feedItems.first { $0.id == id })
+        let (r, library) = recover()
+        let camera = try await clip(scene: 1, seconds: 3, bitrate: 25_000_000), other = try await clip(scene: 4, seconds: 3, bitrate: 25_000_000)
+        library.items = ["other": .init(url: other, facts: .init(video: true, seconds: 3, width: 640, height: 360), created: Date()),
+                         "camera": .init(url: camera, facts: .init(video: true, seconds: 3, width: 640, height: 360), created: Date().addingTimeInterval(-3600))]
+
+        let result = await finish(r, store, ref)
+        guard case .better(let from, let to) = result else { return XCTFail("\(String(describing: result))") }
+        XCTAssertGreaterThan(to, from)
+        await Harness.until(store, "the post shows the new copy") { store.feedItems.first { $0.id == id }?.media.contains(ref) == false }
+        let after = try XCTUnwrap(store.feedItems.first { $0.id == id })
+        refs += after.media.filter { !MediaStore.isSynthetic($0) }
+        XCTAssertEqual(after.body, before.body)
+        XCTAssertEqual(after.createdAt, before.createdAt, "same date, same place in the feed")
+        XCTAssertEqual(MediaVariants.displayRefs(after.media).count, 1)
+        XCTAssertTrue(MediaStore.shared.hasLocalFile(ref), "the copy friends have stays for now")
+        await ViewBench.renderDrawn(RecoverDetailsView(post: [ref]).frame(width: 480, height: 500), height: 500)
+
+        // Asked for once more: it is done.
+        let new = try XCTUnwrap(MediaVariants.displayRefs(after.media).first)
+        XCTAssertTrue(r.isRecovered(new))
+    }
+
+    func testATrimmedPostIsMadeFromThatPartOfTheOriginal() async throws {
+        let (store, id, ref) = try await post(scene: 2, seconds: 3, from: 4)
+        let (r, library) = recover()
+        let camera = try await clip(scene: 2, seconds: 10, bitrate: 25_000_000)
+        library.items = ["camera": .init(url: camera, facts: .init(video: true, seconds: 10, width: 640, height: 360), created: Date())]
+        let result = await finish(r, store, ref)
+        guard case .better = result else { return XCTFail("\(String(describing: result))") }
+        await Harness.until(store, "the post shows the new copy") { store.feedItems.first { $0.id == id }?.media.contains(ref) == false }
+        let new = try XCTUnwrap(MediaVariants.displayRefs(try XCTUnwrap(store.feedItems.first { $0.id == id }).media).first)
+        refs.append(new)
+        let made = await RecoverFrames.measure(try XCTUnwrap(MediaStore.shared.storagePath(for: new)), video: true)
+        XCTAssertEqual(try XCTUnwrap(made).facts.seconds, 3, accuracy: 0.3, "only the part that was posted")
+    }
+
+    func testWithoutTheOriginalNothingChanges() async throws {
+        let (store, id, ref) = try await post(scene: 3)
+        let (r, library) = recover()
+        let other = try await clip(scene: 5, seconds: 3, bitrate: 25_000_000)
+        library.items = ["other": .init(url: other, facts: .init(video: true, seconds: 3, width: 640, height: 360), created: Date())]
+        let gone = await finish(r, store, ref)
+        XCTAssertEqual(gone, .gone)
+        library.allowed = .closed
+        let closed = await finish(r, store, ref)
+        XCTAssertEqual(closed, .noAccess)
+        XCTAssertEqual(store.feedItems.first { $0.id == id }?.media.contains(ref), true)
+        XCTAssertTrue(MediaStore.shared.hasLocalFile(ref))
+        await ViewBench.renderDrawn(RecoverDetailsView(post: [ref]).frame(width: 480, height: 500), height: 500)
+        XCTAssertTrue((try? FileManager.default.contentsOfDirectory(atPath: FileManager.default.temporaryDirectory.path))?
+            .contains { $0.hasPrefix(RecoverFlow.scratch) } == false, "nothing fetched is left behind")
+    }
+
+    private func photo(scene: Int, width: Int, quality: CGFloat) throws -> URL {
+        var pb: CVPixelBuffer?
+        CVPixelBufferCreate(kCFAllocatorDefault, 640, 360, kCVPixelFormatType_32BGRA, nil, &pb)
+        let buf = try XCTUnwrap(pb)
+        Self.paint(buf, scene: scene, t: 1)
+        let ci = CIImage(cvPixelBuffer: buf), k = CGFloat(width) / 640
+        let cg = try XCTUnwrap(CIContext().createCGImage(ci.transformed(by: .init(scaleX: k, y: k)), from: CGRect(x: 0, y: 0, width: width, height: width * 9 / 16)))
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("recover-test-\(UUID().uuidString).jpg")
+        scratch.append(url)
+        try XCTUnwrap(MediaStore.encodeJPEG(cg, quality: quality)).write(to: url)
+        return url
+    }
+
+    func testAPhotoIsMadeAgainFromTheLargerOne() async throws {
+        let store = await Harness.feed()
+        store.setActiveCircle("default")
+        let ref = MediaStore.shared.adopt(try XCTUnwrap(MediaStore.prepareImage(fileURL: try photo(scene: 1, width: 320, quality: 0.2), optimize: true)))
+        refs.append(ref)
+        let posted = await store.postNow("a small photo", media: [ref])
+        let id = try XCTUnwrap(posted)
+        await Harness.until(store, "the post is in my feed") { store.feedItems.contains { $0.id == id } }
+        let (r, library) = recover()
+        let old = Date().addingTimeInterval(-3600)
+        library.items = ["other": .init(url: try photo(scene: 5, width: 2560, quality: 0.95), facts: .init(video: false, width: 2560, height: 1440), created: old),
+                         "camera": .init(url: try photo(scene: 1, width: 2560, quality: 0.95), facts: .init(video: false, width: 2560, height: 1440), created: old)]
+        let result = await finish(r, store, ref)
+        guard case .better = result else { return XCTFail("\(String(describing: result))") }
+        await Harness.until(store, "the post shows the new copy") { store.feedItems.first { $0.id == id }?.media.contains(ref) == false }
+        let media = try XCTUnwrap(store.feedItems.first { $0.id == id }).media
+        let new = try XCTUnwrap(MediaVariants.displayRefs(media).first)
+        refs.append(new)
+        XCTAssertEqual(MediaVariants.displayRefs(media).count, 1)
+        XCTAssertFalse(media.contains { $0.contains(ref) }, "nothing is left that names the old one")
+        let made = await RecoverFrames.measure(try XCTUnwrap(MediaStore.shared.storagePath(for: new)), video: false)
+        XCTAssertEqual(try XCTUnwrap(made).facts.longest, Int(MediaOptimizationTarget.imageMaxDimension))
+        XCTAssertEqual(library.opened, ["camera"], "the other one isn't even opened")
+    }
+
+    /// The larger file that re-optimizing replaced is still here: no photo library needed.
+    func testHavensOwnLargerCopyIsUsedFirst() async throws {
+        let (store, id, ref) = try await post(scene: 6)
+        let large = MediaStore.shared.importTrimmed(try await clip(scene: 6, seconds: 3, bitrate: 25_000_000))
+        refs.append(large)
+        let (r, library) = recover()
+        library.allowed = .closed
+        let result = await finish(r, store, ref)
+        guard case .better = result else { return XCTFail("\(String(describing: result))") }
+        await Harness.until(store, "the post shows the new copy") { store.feedItems.first { $0.id == id }?.media.contains(ref) == false }
+        let new = try XCTUnwrap(MediaVariants.displayRefs(try XCTUnwrap(store.feedItems.first { $0.id == id }).media).first)
+        refs.append(new)
+        XCTAssertNotEqual(new, large)
+        XCTAssertTrue(MediaStore.shared.hasLocalFile(large), "the better copy is never deleted")
+        XCTAssertEqual(ReplacedMedia.all()[large], new)
+    }
+
+    /// Haven was closed after the copy was made and before the post was changed.
+    func testAnInterruptedOneIsFinishedAfterOpeningHavenAgain() async throws {
+        let (store, id, ref) = try await post(scene: 7)
+        let made = MediaStore.shared.importTrimmed(try await clip(scene: 7, seconds: 3, bitrate: 6_000_000))
+        refs.append(made)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("recover-ledger-\(UUID().uuidString).json")
+        scratch.append(file)
+        var ledger = RecoverLedger()
+        ledger.made[ref] = .init(ref: made, poster: nil, bytes: 2_000_000)
+        try JSONEncoder().encode(ledger).write(to: file)
+
+        let r = RecoverDetails(file: file), library = Library()
+        r.library = library
+        XCTAssertTrue(r.neededStems().contains(made), "no clean-up takes it")
+        r.carryOn()
+        await Harness.until(store, timeout: 60, "the post shows it") { store.feedItems.first { $0.id == id }?.media.contains(made) == true }
+        await Harness.until(store, "it is through") { !r.running }
+        XCTAssertTrue(library.opened.isEmpty, "nothing is made twice")
+        let left = try JSONDecoder().decode(RecoverLedger.self, from: Data(contentsOf: file))
+        XCTAssertTrue(left.made.isEmpty)
+        XCTAssertEqual(left.replaced[ref], made)
+    }
+}

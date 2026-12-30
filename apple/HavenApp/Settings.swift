@@ -553,6 +553,8 @@ struct SettingsView: View {
                         Text("Haven lost its saved history on this device. Photos and videos it calls unused may belong to posts that can still come back.")
                     }
                     ReoptimizeMediaRow(onFinished: { await measureStorage() })
+                    NavigationLink { RecoverDetailsView() } label: { Label("Recover details", systemImage: "wand.and.stars") }
+                        .accessibilityIdentifier("settings.recoverDetails")
                 } header: { Text("Storage") }
                 footer: {
                     Text("**Clean up** frees space on this device only. **Re-optimize** re-shares smaller copies for everyone. Kept items are never removed; evicted posts re-download on demand.")

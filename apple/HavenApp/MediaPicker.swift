@@ -22,7 +22,7 @@ struct MediaPicker: UIViewControllerRepresentable {
     @Environment(\.dismiss) private var dismiss
 
     func makeUIViewController(context: Context) -> PHPickerViewController {
-        var config = PHPickerConfiguration()
+        var config = PHPickerConfiguration(photoLibrary: .shared())   // names the item picked; asks for no permission
         config.filter = .any(of: [.images, .videos])
         config.selectionLimit = max(1, limit)
         config.preferredAssetRepresentationMode = .current
@@ -61,9 +61,12 @@ struct MediaPicker: UIViewControllerRepresentable {
             // decode queue rather than hopping back for every item.
             let optimize = CircleSettingsStore.shared.autoOptimize(FeedStore.shared.activeCircleId)
             let draft = parent.$media
-            for (token, provider) in zip(tokens, providers) {
-                Coordinator.loadRefs(from: provider, token: token, optimize: optimize, highQuality: parent.highQuality) { refs in
-                    DispatchQueue.main.async { DraftLanding.settle(token, with: refs, in: draft) }
+            for (token, result) in zip(tokens, results) {
+                Coordinator.loadRefs(from: result.itemProvider, token: token, optimize: optimize, highQuality: parent.highQuality) { refs in
+                    DispatchQueue.main.async {
+                        RecoverDetails.remember(refs, from: result.assetIdentifier)
+                        DraftLanding.settle(token, with: refs, in: draft)
+                    }
                 }
             }
             parent.dismiss()
@@ -205,8 +208,9 @@ struct MediaPicker: NSViewControllerRepresentable {
             // READ before dismissing — the item providers stop vending data once the picker is torn down, so
             // dismissing first attaches nothing. Compressing a video needs only its copy, so that comes after.
             Task { @MainActor [weak self] in
-                var clips: [(token: String, file: URL)] = []
-                for (token, provider) in zip(tokens, providers) {
+                var clips: [(token: String, file: URL, asset: String?)] = []
+                for (token, result) in zip(tokens, results) {
+                    let provider = result.itemProvider
                     if provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
                         let dest: URL? = await withCheckedContinuation { cont in
                             provider.loadFileRepresentation(forTypeIdentifier: UTType.movie.identifier) { url, _ in
@@ -214,7 +218,7 @@ struct MediaPicker: NSViewControllerRepresentable {
                                 cont.resume(returning: PostingFiles.place(url, for: token))
                             }
                         }
-                        if let dest { clips.append((token, dest)) } else {
+                        if let dest { clips.append((token, dest, result.assetIdentifier)) } else {
                             MediaProcessing.shared.withdraw()
                             DraftLanding.settle(token, with: [], in: draft)
                         }
@@ -225,12 +229,15 @@ struct MediaPicker: NSViewControllerRepresentable {
                                 provider.loadObject(ofClass: PlatformImage.self) { obj, _ in cont.resume(returning: obj as? PlatformImage) }
                             }
                         }
-                        DraftLanding.settle(token, with: img.map { [MediaStore.shared.addImage($0)] } ?? [], in: draft)
+                        let refs = img.map { [MediaStore.shared.addImage($0)] } ?? []
+                        RecoverDetails.remember(refs, from: result.assetIdentifier)
+                        DraftLanding.settle(token, with: refs, in: draft)
                     }
                 }
                 self?.parent.dismiss()
                 for clip in clips {
                     let bundle = await MediaStore.shared.prepareVideo(url: clip.file, work: PostingFiles.work(clip.token))
+                    RecoverDetails.remember(bundle.mediaRefs, from: clip.asset)
                     DraftLanding.settle(clip.token, with: bundle.mediaRefs, in: draft)
                 }
             }

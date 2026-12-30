@@ -186,7 +186,7 @@ final class MediaReoptimizer: ObservableObject {
                 }
             }
         }
-        let skipSnap = skipped
+        let skipSnap = skipped.union(firstShared.keys.filter { RecoverDetails.shared.isRecovered($0) })
         // Only refs whose bytes are actually here.
         let probeList: [(ref: String, url: URL, kind: MediaKind, since: UInt64, wantPoster: Bool)] =
             firstShared.compactMap { ref, ms in
@@ -262,7 +262,7 @@ final class MediaReoptimizer: ObservableObject {
         }
         let skip = skipped, kept = VideoShrink.keptFullSize, asOriginals = originals, notOptimized = unoptimized
         let here = since.compactMap { ref, ms -> (String, URL, UInt64)? in
-            guard !skip.contains(ref), let url = MediaStore.shared.storagePath(for: ref),
+            guard !skip.contains(ref), !RecoverDetails.shared.isRecovered(ref), let url = MediaStore.shared.storagePath(for: ref),
                   FileManager.default.fileExists(atPath: url.path) else { return nil }
             return (ref, url, ms)
         }

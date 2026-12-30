@@ -189,6 +189,20 @@ Stories/trim/mute/filter video exports on Apple all go through `AVAssetExportSes
 - Cross-device transfer: blobs > 256 MB move as 8 MB chunks (`HVCHUNK1` manifest); see the chunked-media
   notes.
 
+## "Recover details" (Apple)
+
+The other way round from re-optimizing: a post whose photo or video lost too much gets a better copy, made from the original.
+`RecoverMatch.swift` has the rules (which library item is the original, and is the new copy better), `RecoverFlow.swift` the order of the
+steps and what survives quitting, `RecoverDetails.swift` does the work, `RecoverPhotos.swift` reads frames and Photos.
+
+- **Source**: Haven's own larger file first (`orig:` companion, `ReplacedMedia`, large videos no post names), then the photo library: the item
+  noted when it was picked (`haven.media.photoSources`, on this device only), else length and shape, then the pictures.
+- **Match**: seven moments as 48 by 48 grey pictures, compared whatever their brightness. Sure enough: swapped. Nearly: both are shown
+  and the person decides. A colour difference (a filter) always asks. A trimmed clip is searched for inside longer videos.
+- **Worth it**: detail kept in 8 by 8 squares, old and new copy against the original. Nothing is sent unless a fifth of the loss is won back.
+- **Settings**: `MediaStore.prepareVideo` / `prepareImage`, the same as a new attachment. This feature has none of its own.
+- **Swap**: `FeedStore.applyReoptimized`, the silent edit held until the new file is on a relay. The old file stays until then.
+
 ## Shipped: "Re-optimize media I already shared" (Apple, Android)
 
 Settings ▸ Storage. Everything above only ever applied to the *next* thing you post; this is the

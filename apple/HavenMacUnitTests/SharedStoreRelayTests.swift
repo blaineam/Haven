@@ -284,9 +284,18 @@ final class SharedStoreRelayTests: XCTestCase {
         }
         XCTAssertEqual(MediaBackupQueue.shared.freshPending(swapped, circleId: "default"), Set(new), "what is there already isn't sent again")
 
+        // Made smaller once more meanwhile: only the newest swap waits.
+        let again = blob(70_000, .video)
+        XCTAssertTrue(MediaStore.shared.store(again.ref, again.data))
+        defer { MediaStore.shared.delete(again.ref) }
+        let once = await store.reoptimizeTargets()
+        let current = try XCTUnwrap(once.first { $0.eventId == id })
+        _ = await store.applyReoptimized(current, media: MediaVariants.rewriteMedia(current.media, swap: [new[1]: again.ref], posters: [:]))
+        XCTAssertEqual(HeldPostStore.shared.items.filter(\.isSwap).count, 1)
+
         wire.unreachable = false
-        await until("they go up, call or not, with nobody touching anything", timeout: 60) { self.holds(new) }
-        await until("now friends get the smaller ones") { !HeldPostStore.shared.isHeld(edit.eventId) }
+        await until("they go up, call or not, with nobody touching anything", timeout: 60) { self.holds([new[0], again.ref]) }
+        await until("now friends get the smaller ones") { !HeldPostStore.shared.items.contains { $0.isSwap } }
         XCTAssertTrue(holds(videos), "nothing old was taken off the relay")
         XCTAssertNil(BackgroundUploader.shared.progress.mediaUploaded("default"))
     }

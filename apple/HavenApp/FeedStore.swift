@@ -2819,7 +2819,10 @@ final class FeedStore: ObservableObject {
         }
         let media = withPreviewMarkers(withThumbMarkers(media))
         let old = Set(authoredMediaRefs(target.media))
-        let new = authoredMediaRefs(media).filter { !old.contains($0) }
+        // The new files, and any earlier one that friends still can't fetch.
+        let new = authoredMediaRefs(media).filter {
+            !old.contains($0) || (!MediaStore.isSynthetic($0) && MediaStore.shared.has($0) && !friendsCanWatch([$0], circleId: target.circleId))
+        }
         let ts = now()
         guard let a = await authorEvent(engine, circleId: target.circleId, createdAt: ts, { s in
             try s.edit(circleId: target.circleId, target: target.eventId,
@@ -2836,13 +2839,13 @@ final class FeedStore: ObservableObject {
         if let id = a.eventId, !DemoEnv.isDemo, !friendsCanWatch(new, circleId: target.circleId) {
             HeldPostStore.shared.nowNeeds(target.eventId, media: media)
             HeldPostStore.shared.add(HeldPost(eventId: id, circleId: target.circleId, env: a.env, members: a.members,
-                                              body: target.body, media: media, story: false, needs: new))
+                                              body: target.body, media: media, story: false, needs: new, target: target.eventId))
             syncHeldEvents()
             broadcastEvent(target.circleId, a, silent: true, reach: .mineOnly)
         } else {
             broadcastEvent(target.circleId, a, silent: true)
         }
-        for ref in authoredMediaRefs(media) where new.contains(ref) || !friendsCanWatch([ref], circleId: target.circleId) {
+        for ref in new {
             MediaBackupQueue.shared.enqueue(ref, circleId: target.circleId, engine: engine, priority: true, media: media)
         }
         // The large files that still waited to go up are not needed any more.
@@ -5983,7 +5986,8 @@ final class FeedStore: ObservableObject {
 
     /// Something of mine was taken back: whatever still waited to announce or upload it stops waiting.
     private func tookBack(_ id: String, media: [String], circleId: String) {
-        if HeldPostStore.shared.take(id) != nil { syncHeldEvents() }
+        let held = HeldPostStore.shared.take(id) != nil, swap = HeldPostStore.shared.dropSwaps(of: id)
+        if held || swap { syncHeldEvents() }
         HeldAlertStore.shared.drop(eventId: id)
         let refs = Set(authoredMediaRefs(media))
         guard !refs.isEmpty else { return }
@@ -7622,27 +7626,27 @@ final class FeedStore: ObservableObject {
         //
         // Each relay's share is ingested as it arrives, one after another, and a relay that is away holds up neither
         // the others' posts nor the other circles.
-        let line = SerialLine()
-        var total = 0
+        let line = SerialLine(), total = PullTotal()
         if backlogPasses == 0 { syncSelfSent = [:] }
         await SharedStore.pollMailbox(circleIds: LaunchOrder.mailboxPhases(ids, active: activeCircleId).flatMap { $0 }) { msgs in
             await line.run {
                 guard self.engine === engine else { return }
                 QaLaunch.ingested(circles: Set(msgs.filter { !$0.1.contains("/__") }.map(\.0)))
-                total += await self.ingestMailboxBatch(msgs, engine: engine)
+                total.n += await self.ingestMailboxBatch(msgs, engine: engine)
             }
         }
         // More is waiting than one pass takes: go on at once while someone is looking. A friend who had been away for a
         // few days, or a new one, got 200 files, waited 45 seconds, and got the next 200.
-        if MailboxIngest.goesOn(ingested: total, backlog: SharedStore.anyOutstandingBacklog(), open: appIsForeground,
+        if MailboxIngest.goesOn(ingested: total.n, backlog: SharedStore.anyOutstandingBacklog(), open: appIsForeground,
                                 hosting: RelayHost.shared.serving, hot: ThermalPolicy.isSeriousOrWorse, passes: backlogPasses) {
             backlogPasses += 1
             pullMailboxQueued = true
         } else {
             backlogPasses = 0
         }
-        return total
+        return total.n
     }
+    @MainActor private final class PullTotal { var n = 0 }
     /// Passes in a row that followed the one before without a pause.
     private var backlogPasses = 0
     /// Silent pushes to my other devices, per circle: counted over all shares of a pass and the passes that follow it.

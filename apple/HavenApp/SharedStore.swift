@@ -4290,10 +4290,11 @@ enum SharedStore {
     /// single-flight, and nothing here marks a key seen (the ingest does, after the bytes are in
     /// hand and the engine state is saved) — both mailbox invariants are untouched.
     static func pollMailbox(circleIds: [String]) async -> [(String, String, Data)] {
-        var all: [(String, String, Data)] = []
-        await pollMailbox(circleIds: circleIds) { all += $0 }
-        return all
+        let all = Gathered()
+        await pollMailbox(circleIds: circleIds) { all.parts += $0 }
+        return all.parts
     }
+    private final class Gathered { var parts: [(String, String, Data)] = [] }
 
     /// The same pass, handing over what each relay brings as it comes, `mailboxSlice` envelopes at a time. A pass used
     /// to hand everything over at its end: one relay that was away kept every post off the screen until its requests

@@ -141,6 +141,115 @@ final class SharedStoreRelayTests: XCTestCase {
         XCTAssertTrue(MediaBackupLedger.has(relayB, ref))
     }
 
+    // MARK: a post with several videos (Dec 29, 2026)
+
+    private func blob(_ bytes: Int, _ kind: MediaKind) -> (ref: String, data: Data) {
+        var d = Data(count: bytes)
+        d.withUnsafeMutableBytes { _ = SecRandomCopyBytes(kSecRandomDefault, $0.count, $0.baseAddress!) }
+        return (MediaStore.contentRef(kind, d), d)
+    }
+    /// Three videos (one in several parts) picked before two photos.
+    private func severalVideos() -> (media: [String], videos: [String], photos: [String]) {
+        let videos = [blob(9 * 1024 * 1024, .video), blob(300_000, .video), blob(200_000, .video)]
+        let photos = [jpeg("p1"), jpeg("p2")]
+        for f in videos + photos { XCTAssertTrue(MediaStore.shared.store(f.ref, f.data)) }
+        return ((videos + photos).map(\.ref), videos.map(\.ref), photos.map(\.ref))
+    }
+    private func holds(_ refs: [String], _ host: String = FakeWire.relayHost) -> Bool { refs.allSatisfy { hold($0, host: host) } }
+    private func post(_ media: [String]) async throws -> String {
+        FeedStore.shared.setActiveCircle("default")
+        let id = await FeedStore.shared.postNow("several videos \(UUID().uuidString.prefix(6))", media: media)
+        return try XCTUnwrap(id)
+    }
+
+    /// One relay is dead. It used to be asked for every file before the next could start, and each file it failed took
+    /// a wait of its own. The post is through as soon as ONE relay has it, photos first, and all counts agree on the way.
+    func testAPostWithSeveralVideosIsThroughOnceOneRelayHasItAndTheCountsAgree() async throws {
+        let (media, videos, photos) = severalVideos()
+        defer { for r in media { MediaStore.shared.delete(r) } }
+        wire.unreachable2 = true
+        var seen: [Int] = [], disagreed: [String] = []
+        let watch = BackgroundUploader.shared.$progress.sink { p in
+            MainActor.assumeIsolated {
+                guard let pill = p.mediaUploaded("default"), pill.total == media.count else { return }
+                seen.append(pill.done)
+                let waiting = MediaBackupQueue.shared.freshPending(media, circleId: "default")
+                let page = BackupDetailView.have(media, waiting: waiting) { MediaBackupLedger.destinations(for: $0).contains(self.relayA) }
+                let notice = HeldPostNotice.progress(media, waiting: waiting, uploading: nil, part: 0)
+                if page != pill.done || notice.done != pill.done || notice.total != pill.total {
+                    disagreed.append("pill \(pill) page \(page) notice \(notice)")
+                }
+            }
+        }
+        defer { watch.cancel() }
+        let id = try await post(media)
+        await until("one relay has all of it") { self.holds(media) && MediaBackupQueue.shared.freshPending(media, circleId: "default").isEmpty }
+        await until("friends are told") { !HeldPostStore.shared.isHeld(id) }
+        XCTAssertNil(BackgroundUploader.shared.progress.mediaUploaded("default"), "nothing of it is waiting any more")
+        XCTAssertEqual(disagreed, [])
+        XCTAssertGreaterThanOrEqual(seen.count, 2)
+        XCTAssertEqual(seen, seen.sorted(), "the count only goes up")
+
+        let puts = wire.requests(method: "PUT", host: FakeWire.relayHost).map(\.path)
+        func at(_ ref: String) -> Int { puts.firstIndex { $0 == "/k/haven/media/\(ref)" } ?? .max }
+        XCTAssertLessThan(photos.map(at).max()!, videos.map(at).min()!, "a photo doesn't stand behind the videos")
+
+        // The other relay comes back: it still gets its copies, without the post waiting for them.
+        XCTAssertFalse(holds([videos[0]], FakeWire.relay2Host))
+        wire.unreachable2 = false
+        SharedStore.clearAllHttpUrlBad(); RelayHealth.shared.resetBackoffs()
+        for r in media {
+            _ = await SharedStore.backup(ref: r, circleId: "default", engine: try XCTUnwrap(FeedStore.shared.engineForUploads))
+        }
+        XCTAssertTrue(holds(media, FakeWire.relay2Host))
+    }
+
+    /// A hiccup in the middle of a video sends that part again. It used to close the relay's address for a minute and
+    /// fail every file behind it.
+    func testAHiccupInsideAVideoFailsNothing() async throws {
+        let (media, _, _) = severalVideos()
+        defer { for r in media { MediaStore.shared.delete(r) } }
+        wire.unreachable2 = true
+        wire.stumble = 2
+        _ = try await post(media)
+        await until("all of it is there") { self.holds(media) }
+        XCTAssertEqual(wire.stumble, 0)
+        XCTAssertFalse(SharedStore.httpUrlBad(FakeWire.relayBase), "the address stays open")
+        for r in media { XCTAssertFalse(MediaBackupBackoff.isStalled(r)) }
+    }
+
+    /// No relay at all for a while: the files wait together, none is marked down, the pill says so, and they
+    /// go as soon as there is a reason to try.
+    func testWhileNoRelayAnswersNoFileIsMarkedDownAndAllGoWhenItIsBack() async throws {
+        let (media, _, _) = severalVideos()
+        defer { for r in media { MediaStore.shared.delete(r) } }
+        wire.unreachable = true; wire.unreachable2 = true
+        let id = try await post(media)
+        await until("the pill says it is trying again") { BackgroundUploader.shared.progress.retryingCircles.contains("default") }
+        XCTAssertEqual(MediaBackupQueue.shared.freshPending(media, circleId: "default").count, media.count)
+        for r in media { XCTAssertFalse(MediaBackupBackoff.shouldSkip(r), "a relay that is away is not this file's fault") }
+        XCTAssertTrue(HeldPostStore.shared.isHeld(id), "friends are not told about a video they can't play")
+        wire.unreachable = false
+        MediaBackupQueue.shared.tryAgainNow(engine: try XCTUnwrap(FeedStore.shared.engineForUploads))
+        await until("all of it is there", timeout: 20) { self.holds(media) }
+        await until("friends are told") { !HeldPostStore.shared.isHeld(id) }
+        XCTAssertFalse(BackgroundUploader.shared.progress.retryingCircles.contains("default"))
+    }
+
+    /// One failed try is one strike. It was two, so the short waits were skipped: 20 s, 4 min, 16 min, an hour.
+    func testAFailedTryCountsOnce() async throws {
+        let (ref, data) = jpeg("once")
+        XCTAssertTrue(MediaStore.shared.store(ref, data))
+        defer { MediaStore.shared.delete(ref); MediaBackupBackoff.recordLanded(ref) }
+        wire.unreachable = true; wire.unreachable2 = true
+        let ok = await SharedStore.backup(ref: ref, circleId: "default", engine: try XCTUnwrap(FeedStore.shared.engineForUploads))
+        XCTAssertFalse(ok)
+        let due = try XCTUnwrap(MediaBackupBackoff.earliestDue([ref]))
+        XCTAssertLessThanOrEqual(due, UInt64(Date().timeIntervalSince1970 * 1000) + 5_000)
+        MediaBackupBackoff.forgive([ref])
+        XCTAssertFalse(MediaBackupBackoff.shouldSkip(ref))
+    }
+
     func testAChunkedBlobIsReassembledFromTheRelayBitForBit() async throws {
         var big = Data(count: 17 * 1024 * 1024)
         big.withUnsafeMutableBytes { _ = SecRandomCopyBytes(kSecRandomDefault, $0.count, $0.baseAddress!) }

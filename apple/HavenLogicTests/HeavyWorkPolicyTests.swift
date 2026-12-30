@@ -231,6 +231,28 @@ final class HeavyWorkPolicyTests: XCTestCase {
         XCTAssertEqual(HeavyWorkPolicy.uploadBudget(base: 5, C(heat: .critical)), .init(priority: 0, backfill: 0, mirror: 0))
     }
 
+    /// Dec 29, 2026: a post with several videos crept along at one file every two seconds because Low Power Mode was on,
+    /// on the relay's own Wi-Fi. Turning it off sent nearly everything at once.
+    func testLowPowerModeOnWiFiUploadsANewPostAtFullSpeed() {
+        XCTAssertEqual(HeavyWorkPolicy.uploadBudget(base: 5, C(lowPower: true, onWiFi: true)),
+                       .init(priority: 5, backfill: 0, mirror: 0), "older backups and mirroring still wait")
+        XCTAssertEqual(HeavyWorkPolicy.uploadBudget(base: 5, C(lowPower: true, onWiFi: false)),
+                       .init(priority: 1, backfill: 0, mirror: 0), "off Wi-Fi nothing changes")
+        // A call or a hot phone keeps its limit, on Wi-Fi and in Low Power Mode too.
+        for c in [C(havenCall: true, lowPower: true, onWiFi: true), C(systemCall: true, lowPower: true, onWiFi: true),
+                  C(havenCall: true, onWiFi: true), C(heat: .serious, lowPower: true, onWiFi: true), C(heat: .serious, onWiFi: true)] {
+            XCTAssertEqual(HeavyWorkPolicy.uploadBudget(base: 5, c), .init(priority: 1, backfill: 0, mirror: 0))
+        }
+        XCTAssertEqual(HeavyWorkPolicy.uploadBudget(base: 5, C(heat: .critical, lowPower: true, onWiFi: true)),
+                       .init(priority: 0, backfill: 0, mirror: 0))
+        XCTAssertEqual(HeavyWorkPolicy.uploadBudget(base: 5, C(heat: .fair, lowPower: true, onWiFi: true)).priority, 5)
+        // Everything else Low Power Mode holds back stays held back on Wi-Fi.
+        let c = C(lowPower: true, onWiFi: true)
+        XCTAssertTrue(c.suspendHeavyIO); XCTAssertFalse(c.peerServingAllowedForFriends)
+        XCTAssertFalse(c.backgroundMirrorAllowed); XCTAssertFalse(HeavyWorkPolicy.prefetchAllowed(small: false, c))
+        XCTAssertNotEqual(HeavyWorkPolicy.decideServe(friend(relay: false), c), .stream)
+    }
+
     /// rc.3 field report: a warm iPhone kept mirroring a just-recovered history. Mirroring media this
     /// device is not the only holder of is background work — it stops at `.fair`, not `.serious`.
     func testMirroringStopsAlreadyWhenWarm() {

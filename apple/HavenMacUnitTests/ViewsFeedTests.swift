@@ -150,6 +150,13 @@ final class ViewsFeedTests: XCTestCase {
         SyncMetrics.shared.nbMediaOut = 3; SyncMetrics.shared.nbMediaIn = 5; SyncMetrics.shared.nbMediaPending = 2
         defer { SyncMetrics.shared.nbMediaOut = 0; SyncMetrics.shared.nbMediaIn = 0; SyncMetrics.shared.nbMediaPending = 0 }
         await ViewBench.renderDrawn(SyncDetailView(), width: 320, height: 300)
+        BackgroundUploader.shared.setAuthoredMediaPending(["default": 5], totals: ["default": 8])
+        await ViewBench.renderDrawn(SyncDetailView(circleId: "default"), width: 320, height: 330)
+        BackgroundUploader.shared.setAuthoredMediaPending(["default": 5], totals: ["default": 8], retrying: ["default"])
+        await ViewBench.renderDrawn(SyncDetailView(circleId: "default"), width: 320, height: 330)
+        BackgroundUploader.shared.setAuthoredMediaPending([:])
+        XCTAssertEqual(SyncDetailView.fraction((done: 3, total: 8), part: 0.5), 3.5 / 8, accuracy: 0.001)
+        XCTAssertEqual(SyncDetailView.fraction((done: 0, total: 0), part: 1), 0)
         await ViewBench.render(SyncStatusBadge(circleId: "default").padding(8), height: 100)
         await ViewBench.render(SyncStatusBadge(circleId: "dm:nobody").padding(8), height: 100)
     }

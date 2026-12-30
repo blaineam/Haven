@@ -1,0 +1,171 @@
+import Foundation
+
+// Pure decisions behind uploading what someone just posted, and how that is counted. Foundation only,
+// so HavenLogicTests covers them on the host Mac.
+//
+// Field report (Dec 29, 2026): a post with several videos sat at "Uploading" for 43 minutes on the
+// relay's own Wi-Fi while a photo post went through at once. What the old queue did:
+//
+//   • One file was copied to EVERY relay the phone knows, one after another, before it counted as
+//     uploaded and before the next file started. A video to a slow or half-reachable relay takes
+//     minutes; a photo hides it. Now the first copy a friend can fetch finishes the job
+//     (`UploadDestinations`), and the other copies are made afterwards, beside newer uploads.
+//   • When the relay could not be reached, every waiting file was given its own growing wait, twice
+//     per try: 20 seconds, 4 minutes, 16 minutes, an hour. A relay that is away is not each file's
+//     fault: now the whole lane waits briefly and one file asks again (`UploadOutage`).
+//   • Files went in post order, so photos stood behind the videos picked before them.
+//   • Every number on screen counted something else (`UploadTally`).
+
+/// The wait of the whole just-posted lane while no relay can be reached.
+struct UploadOutage: Equatable, Sendable {
+    static let gapsMs: [UInt64] = [3_000, 5_000, 10_000, 20_000, 30_000]
+    private(set) var tries = 0
+    private(set) var until: UInt64 = 0
+
+    var active: Bool { tries > 0 }
+    /// Milliseconds until the next try; 0 = go now.
+    func wait(nowMs: UInt64) -> UInt64 {
+        // A clock set back must not turn a short wait into a long one.
+        until > nowMs ? min(until - nowMs, Self.gapsMs.last ?? 0) : 0
+    }
+    /// No relay answered. Returns how long to wait.
+    mutating func noAnswer(nowMs: UInt64) -> UInt64 {
+        let gap = Self.gapsMs[min(tries, Self.gapsMs.count - 1)]
+        tries += 1
+        until = nowMs &+ gap
+        return gap
+    }
+    /// A relay answered, or there is a new reason to think one will (the network changed, the app was opened).
+    mutating func clear() { self = UploadOutage() }
+}
+
+/// What one try at a just-posted file came to.
+enum FreshCopy: Equatable, Sendable {
+    /// Somewhere a friend can fetch it. `more`: other relays should still get a copy.
+    case landed(more: Bool)
+    /// A relay answered and this file still did not get across: the file's own problem.
+    case failed
+    /// Nothing answered: nobody's fault but the connection's.
+    case unreachable
+}
+
+/// Where the first copy of a just-posted file goes.
+enum UploadDestinations {
+    struct Relay: Equatable, Sendable {
+        var id: String
+        /// Serves the circle, so its members look there.
+        var servesCircle: Bool
+        /// It has an address on the network we are on, and that address is not in its pause.
+        var near = false
+        /// It has a public address that is not in its pause.
+        var publicAddress = false
+        /// It failed a moment ago and is being left alone.
+        var pausing = false
+    }
+
+    /// Fastest first: the relay on this network, then one with a public address, then the rest; a pausing one
+    /// last. Relays that don't serve the circle come after all that do: they are only a fallback.
+    static func order(_ relays: [Relay]) -> [String] {
+        func rank(_ r: Relay) -> Int {
+            (r.servesCircle ? 0 : 10) + (r.pausing ? 3 : r.near ? 0 : r.publicAddress ? 1 : 2)
+        }
+        return relays.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element.id)
+    }
+
+    /// Try the destinations in order until one holds a copy.
+    /// `copy` answers whether the file is there now, and whether the destination answered at all.
+    static func firstCopy(to order: [String],
+                          copy: (String) async -> (landed: Bool, answered: Bool)) async -> (at: String?, answered: Bool) {
+        var answered = false
+        for dest in order {
+            let r = await copy(dest)
+            answered = answered || r.answered
+            if r.landed { return (dest, true) }
+        }
+        return (nil, answered)
+    }
+}
+
+/// How long an HTTP upload of `bytes` may go without an answer. A flat two minutes meant that an address on the
+/// home network, asked from anywhere else, held the queue for two minutes over a one-byte marker.
+enum UploadPatience {
+    static func seconds(bytes: Int) -> TimeInterval { min(120, 10 + Double(max(0, bytes)) / 65_536) }
+    /// Pauses before a part of a file is sent again. One dropped packet on Wi-Fi used to shut the relay's
+    /// address for a minute and fail everything waiting behind it.
+    static let partRetryGapsMs: [UInt64] = [400, 1_500]
+    /// A connection that dropped, yes. Not one that hung (it took its time already), that does not exist, or a
+    /// relay that said no.
+    static func worthAnotherTry(_ error: Error) -> Bool {
+        guard let e = error as? URLError else { return false }
+        return [.networkConnectionLost, .badServerResponse, .cannotParseResponse, .secureConnectionFailed].contains(e.code)
+    }
+    /// Between two just-posted files: next to nothing, unless uploading has to make room
+    /// (`HeavyWorkPolicy.Conditions.slowFreshUploads`).
+    static func restMs(_ c: HeavyWorkPolicy.Conditions) -> UInt64 { c.slowFreshUploads ? 2_000 : 30 }
+}
+
+/// Counting uploads the way a person counts them: photos and videos, never the previews, stills and
+/// markers that travel with each. The pill said "49" for a post of about fifteen, while the page behind it and the
+/// relay page each counted something else.
+enum UploadTally {
+    /// The photo or video that `ref` belongs to (itself, when it is one).
+    static func item(of ref: String, in media: [String]) -> String {
+        for m in media {
+            if let p = MediaVariants.parsePoster(m), p.poster == ref { return p.video }
+            if let t = MediaVariants.parseThumb(m), t.thumb == ref { return t.content }
+            if let v = MediaVariants.parsePreview(m), v.preview == ref { return v.content }
+            if let o = MediaVariants.parseOriginal(m), o.original == ref { return o.optimized }
+        }
+        return ref
+    }
+
+    /// Order of upload: what fills the placeholders, then photos, then videos, then originals. A photo must not
+    /// stand behind the video picked before it.
+    static func rank(of ref: String, in media: [String]) -> Int {
+        switch MediaVariants.role(of: ref, in: media) {
+        case .preview, .thumb, .poster: return 0
+        case .original: return 3
+        case .content, nil: return ref.hasPrefix("vid_") ? 2 : 1
+        }
+    }
+
+    /// Photos, videos and files of a post or message, in its order.
+    static func items(in media: [String]) -> [String] {
+        var seen = Set<String>()
+        return MediaVariants.displayRefs(media).filter { !isMarker($0) && seen.insert($0).inserted }
+    }
+
+    /// Everything `media` names that carries bytes: the listed blobs and those named only inside a marker.
+    static func blobs(in media: [String]) -> [String] {
+        var seen = Set<String>()
+        return (MediaVariants.allPreviews(in: media) + MediaVariants.allThumbs(in: media)
+                + MediaVariants.uploadOrder(media)).filter { seen.insert($0).inserted }
+    }
+
+    /// How many of its photos and videos are there whole. `there` answers for one blob.
+    static func count(_ media: [String], there: (String) -> Bool) -> (done: Int, total: Int) {
+        let all = items(in: media)
+        var missing = Set<String>()
+        for b in blobs(in: media) where !there(b) { missing.insert(item(of: b, in: media)) }
+        return (all.filter { !missing.contains($0) }.count, all.count)
+    }
+
+    private static func isMarker(_ ref: String) -> Bool {
+        guard let i = ref.firstIndex(of: ":") else { return false }
+        return ref.distance(from: ref.startIndex, to: i) > 1
+    }
+}
+
+/// "3 of 14", per circle: the photos and videos of the uploads under way, until all of them are done.
+struct UploadBatch: Equatable, Sendable {
+    private var items: [String: Set<String>] = [:]
+
+    /// `waiting`: what is still to upload now, per circle.
+    mutating func update(waiting: [String: Set<String>]) {
+        items = waiting.filter { !$0.value.isEmpty }.reduce(into: [:]) { out, e in
+            out[e.key] = (items[e.key] ?? []).union(e.value)
+        }
+    }
+    func total(_ circleId: String) -> Int { items[circleId]?.count ?? 0 }
+    var totals: [String: Int] { items.mapValues(\.count) }
+}

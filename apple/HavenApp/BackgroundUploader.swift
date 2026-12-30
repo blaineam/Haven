@@ -57,16 +57,22 @@ final class BackgroundUploader: ObservableObject {
         p.flushDoneByCircle = flushing ? passDone : [:]
         // Stays set through the retry pass itself: flipping to "Sending 0 of 1" for every attempt and
         // back to "Retrying" between them read as noise. A pass that lands everything clears it.
-        p.retryingCircles = lastPassFailed.intersection(p.pendingByCircle.keys)
+        p.retryingCircles = lastPassFailed.intersection(p.pendingByCircle.keys).union(authoredMediaRetrying)
         p.mediaPendingByCircle = authoredMediaPending
+        p.mediaTotalByCircle = authoredMediaTotal
         if p != progress { progress = p }
     }
     /// Fresh-post media still headed for a relay, per circle — reported by `MediaBackupQueue`, which
     /// owns those uploads; folded in here so the pill has ONE source of truth.
     private var authoredMediaPending: [String: Int] = [:]
-    func setAuthoredMediaPending(_ byCircle: [String: Int]) {
-        guard byCircle != authoredMediaPending else { return }
+    private var authoredMediaTotal: [String: Int] = [:]
+    /// Circles whose fresh media waits because no relay answers.
+    private var authoredMediaRetrying: Set<String> = []
+    func setAuthoredMediaPending(_ byCircle: [String: Int], totals: [String: Int] = [:], retrying: Set<String> = []) {
+        guard byCircle != authoredMediaPending || totals != authoredMediaTotal || retrying != authoredMediaRetrying else { return }
         authoredMediaPending = byCircle
+        authoredMediaTotal = totals
+        authoredMediaRetrying = retrying
         publishProgress()
     }
 

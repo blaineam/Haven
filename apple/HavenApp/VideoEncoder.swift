@@ -19,62 +19,92 @@ enum VideoEncoder {
     /// Transparent for speech, and usually far leaner than the camera's original track.
     static let audioBitrate = VideoEncoderTargets.audioBitrate
 
-    /// Encode `src` to `dst`. Returns false on any failure — callers must keep a fallback path, so a
+    /// A finished video. `poster`: a still from it, taken as it went by; nil when it had no picture.
+    struct Encoded: @unchecked Sendable {
+        let poster: CGImage?
+    }
+
+    /// Encode `src` to `dst`. Returns nil on any failure — callers must keep a fallback path, so a
     /// video this cannot handle is still shareable rather than lost.
     ///
     /// THE SIZE IS A PROMISE, NOT A REQUEST. An encoder treats its bitrate as something to aim
     /// for, and on busy footage it misses by a wide margin (measured: 9.9 Mbps against 2.4 on six
-    /// seconds of moving 4K HDR; 6.2 with the rate limit set). So the result is MEASURED, and a
-    /// file over `VideoEncoderTargets.overallCeiling` is encoded again with the aim lowered by as
-    /// much as it overshot, and at 720p if that is still not enough. What comes back is under the
-    /// ceiling, or is the smallest of the attempts.
-    static func encode(_ src: URL, to dst: URL, maxDimension: CGFloat = 1920) async -> Bool {
+    /// seconds of moving 4K HDR; 6.2 with the rate limit set). So a longer clip is first tried on a few
+    /// two-second stretches, lowering the aim until they fit, and then encoded ONCE. The result is still
+    /// MEASURED, and a file over `VideoEncoderTargets.overallCeiling` is encoded again. What comes back is
+    /// under the ceiling, or is the smallest of the attempts.
+    ///
+    /// `progress`: 0…1 through the encode under way, and which one it is.
+    static func encode(_ src: URL, to dst: URL, maxDimension: CGFloat = 1920,
+                       progress: @escaping @Sendable (Double, Int) -> Void = { _, _ in }) async -> Encoded? {
         let seconds = (try? await AVURLAsset(url: src).load(.duration).seconds) ?? 0
-        func overall(_ url: URL) -> Int {
-            let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-            return seconds > 0 ? Int(Double(bytes) * 8 / seconds) : 0
-        }
-        defer { Task { @MainActor in MediaProcessing.shared.report(nil) } }
-        guard await encodeOnce(src, to: dst, maxDimension: maxDimension, bitrate: videoBitrate, seconds: seconds, pass: 1) else { return false }
-        var aim = videoBitrate
-        var dimension = maxDimension
-        for attempt in 1...3 {
-            let got = overall(dst)
-            guard got > VideoEncoderTargets.overallCeiling else { break }
-            // Lower the aim in proportion to the miss, with a little to spare; the last attempt
-            // also gives up resolution, which is what a clip this busy actually needs.
-            aim = max(300_000, Int(Double(aim) * Double(videoBitrate) / Double(got) * 0.9))
-            if attempt == 3 { dimension = min(dimension, 1280) }
+        var aim = VideoEncoderTargets.Aim(bitrate: videoBitrate, maxDimension: Double(maxDimension))
+        aim = await tryOut(src, near: dst, seconds: seconds, from: aim)
+        guard var done = await encodeOnce(src, to: dst, aim: aim, seconds: seconds, progress: { progress($0, 1) }) else { return nil }
+        for pass in 2...4 {
+            let got = overall(dst, seconds: seconds)
+            guard got > VideoEncoderTargets.overallCeiling, aim.step < VideoEncoderTargets.maxSteps + 1 else { break }
+            aim = aim.lowered(got: got)
             let retry = dst.deletingLastPathComponent().appendingPathComponent("retry-\(UUID().uuidString).mp4")
             defer { try? FileManager.default.removeItem(at: retry) }
-            let poster = lastPoster
-            guard await encodeOnce(src, to: retry, maxDimension: dimension, bitrate: aim, seconds: seconds, pass: attempt + 1),
-                  overall(retry) < got else {
-                lastPoster = poster
-                break
-            }
+            guard let again = await encodeOnce(src, to: retry, aim: aim, seconds: seconds, progress: { progress($0, pass) }),
+                  overall(retry, seconds: seconds) < got else { break }
             try? FileManager.default.removeItem(at: dst)
-            guard (try? FileManager.default.moveItem(at: retry, to: dst)) != nil else { return false }
+            guard (try? FileManager.default.moveItem(at: retry, to: dst)) != nil else { return nil }
+            done = again
         }
-        return true
+        return done
     }
 
-    private static func encodeOnce(_ src: URL, to dst: URL, maxDimension: CGFloat, bitrate: Int,
-                                   seconds: Double, pass: Int) async -> Bool {
+    private static func overall(_ url: URL, seconds: Double) -> Int {
+        let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+        return seconds > 0 ? Int(Double(bytes) * 8 / seconds) : 0
+    }
+
+    /// Find an aim that a few short stretches of the clip actually keep to. A few seconds of encoding, however
+    /// long the clip.
+    private static func tryOut(_ src: URL, near dst: URL, seconds: Double,
+                               from first: VideoEncoderTargets.Aim) async -> VideoEncoderTargets.Aim {
+        let starts = VideoEncoderTargets.sampleStarts(seconds: seconds)
+        guard !starts.isEmpty else { return first }
+        var aim = first
+        while aim.step < VideoEncoderTargets.maxSteps {
+            var bits = 0.0, length = 0.0
+            for start in starts {
+                let piece = dst.deletingLastPathComponent().appendingPathComponent("sample-\(UUID().uuidString).mp4")
+                defer { try? FileManager.default.removeItem(at: piece) }
+                guard await encodeOnce(src, to: piece, aim: aim, seconds: seconds, only: start) != nil else { return first }
+                bits += Double(overall(piece, seconds: 1))
+                length += VideoEncoderTargets.sampleLength
+            }
+            let got = Int(bits / length)
+            if got <= VideoEncoderTargets.sampleCeiling { break }
+            aim = aim.lowered(got: got)
+        }
+        return aim
+    }
+
+    /// One encode of the whole clip, or (`only`) of the two seconds from there, without sound.
+    private static func encodeOnce(_ src: URL, to dst: URL, aim: VideoEncoderTargets.Aim, seconds: Double,
+                                   only sampleStart: Double? = nil,
+                                   progress: @escaping @Sendable (Double) -> Void = { _ in }) async -> Encoded? {
         try? FileManager.default.removeItem(at: dst)
         let asset = AVURLAsset(url: src)
         guard let vTrack = try? await asset.loadTracks(withMediaType: .video).first,
               let natural = try? await vTrack.load(.naturalSize),
               let xf = try? await vTrack.load(.preferredTransform),
+              let picture = try? await vTrack.load(.timeRange),
+              let nominal = try? await vTrack.load(.nominalFrameRate),
+              let whole = try? await asset.load(.duration),
               let reader = try? AVAssetReader(asset: asset),
               let writer = try? AVAssetWriter(outputURL: dst, fileType: .mp4)
-        else { return false }
+        else { return nil }
 
         // Display-oriented size, fitted in the box, even dimensions (H.264 requires even).
-        let disp = natural.applying(xf)
-        let dw = abs(disp.width), dh = abs(disp.height)
-        guard dw > 0, dh > 0 else { return false }
-        let fit = min(1, maxDimension / max(dw, dh))
+        let shown = CGRect(origin: .zero, size: natural).applying(xf)
+        let dw = abs(shown.width), dh = abs(shown.height)
+        guard dw > 0, dh > 0 else { return nil }
+        let fit = min(1, CGFloat(aim.maxDimension) / max(dw, dh))
         func even(_ v: CGFloat) -> CGFloat {
             let n = (v * fit).rounded(.down)
             return max(2, n - n.truncatingRemainder(dividingBy: 2))
@@ -83,12 +113,22 @@ enum VideoEncoder {
 
         // BAKE the rotation into the pixels. Android ignores the transform tag, so a portrait iPhone
         // clip would arrive sideways; the composition renders each frame already display-oriented.
-        let comp = AVMutableVideoComposition(asset: asset) { request in
-            let img = request.sourceImage
-            let s = min(outW / img.extent.width, outH / img.extent.height)
-            request.finish(with: img.transformed(by: CGAffineTransform(scaleX: s, y: s)), context: nil)
-        }
+        //
+        // By a plain layer instruction, which AVFoundation runs on the GPU from the decoder's own frames. It was a
+        // Core Image closure called for every frame, with a trip through 32-bit RGB and back.
+        let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: vTrack)
+        layer.setTransform(xf.concatenating(CGAffineTransform(translationX: -shown.minX, y: -shown.minY))
+            .concatenating(CGAffineTransform(scaleX: outW / dw, y: outH / dh)), at: .zero)
+        let instruction = AVMutableVideoCompositionInstruction()
+        instruction.timeRange = CMTimeRange(start: .zero, duration: CMTimeMaximum(whole, picture.end))
+        instruction.layerInstructions = [layer]
+        let comp = AVMutableVideoComposition()
+        comp.instructions = [instruction]
         comp.renderSize = CGSize(width: outW, height: outH)
+        let capped = VideoEncoderTargets.capsFrameRate(nominal)
+        comp.frameDuration = CMTime(value: 1, timescale: CMTimeScale(VideoEncoderTargets.maxFrameRate))
+        // At or under the cap every frame keeps its own time, so a slow or uneven clip gains no frames.
+        if !capped { comp.sourceTrackIDForFrameTiming = vTrack.trackID }
         // SDR, ALWAYS. An iPhone records HDR (HLG / Dolby Vision) by default. Left alone, the
         // composition keeps the source's colour space, and those values squeezed into 8-bit H.264
         // with no colour tags play washed out or blown out on Android and in a browser. Naming
@@ -98,15 +138,20 @@ enum VideoEncoder {
         comp.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
         comp.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
 
-        let vTracks = (try? await asset.loadTracks(withMediaType: .video)) ?? []
-        guard !vTracks.isEmpty else { return false }
+        // 420v is what the encoder takes and what the decoder gives: no colour conversion on the way.
         let vOut = AVAssetReaderVideoCompositionOutput(
-            videoTracks: vTracks,
-            videoSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+            videoTracks: [vTrack],
+            videoSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange])
         vOut.videoComposition = comp
         vOut.alwaysCopiesSampleData = false
-        guard reader.canAdd(vOut) else { return false }
+        guard reader.canAdd(vOut) else { return nil }
         reader.add(vOut)
+        var from = CMTime.zero
+        if let sampleStart {
+            from = CMTime(seconds: sampleStart, preferredTimescale: 600)
+            reader.timeRange = CMTimeRange(start: from, duration: CMTime(seconds: VideoEncoderTargets.sampleLength,
+                                                                         preferredTimescale: 600))
+        }
 
         let vIn = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264,          // H.264, not HEVC — Android decodes it
@@ -119,22 +164,23 @@ enum VideoEncoder {
                 AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
             ],
             AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: bitrate,            // the whole point: an explicit rate
+                AVVideoAverageBitRateKey: aim.bitrate,            // the whole point: an explicit rate
                 // A limit on what any few seconds may spend. It helps, and it is not enough by
                 // itself (see `encode`): the result is measured afterwards.
-                kVTCompressionPropertyKey_DataRateLimits as String: VideoEncoderTargets.dataRateLimits(for: bitrate),
+                kVTCompressionPropertyKey_DataRateLimits as String: VideoEncoderTargets.dataRateLimits(for: aim.bitrate),
                 AVVideoMaxKeyFrameIntervalKey: 60,
                 AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
                 AVVideoAllowFrameReorderingKey: true,
+                AVVideoExpectedSourceFrameRateKey: capped || nominal < 1 ? VideoEncoderTargets.maxFrameRate : Int(nominal.rounded()),
             ],
         ])
         vIn.expectsMediaDataInRealTime = false
-        guard writer.canAdd(vIn) else { return false }
+        guard writer.canAdd(vIn) else { return nil }
         writer.add(vIn)
 
         var aOut: AVAssetReaderTrackOutput?
         var aIn: AVAssetWriterInput?
-        if let aTrack = (try? await asset.loadTracks(withMediaType: .audio))?.first {
+        if sampleStart == nil, let aTrack = (try? await asset.loadTracks(withMediaType: .audio))?.first {
             let o = AVAssetReaderTrackOutput(track: aTrack, outputSettings: [
                 AVFormatIDKey: kAudioFormatLinearPCM,
                 AVLinearPCMBitDepthKey: 16,
@@ -154,8 +200,8 @@ enum VideoEncoder {
         }
 
         writer.shouldOptimizeForNetworkUse = true   // moov atom first → playback starts while streaming
-        guard reader.startReading(), writer.startWriting() else { return false }
-        writer.startSession(atSourceTime: .zero)
+        guard reader.startReading(), writer.startWriting() else { return nil }
+        writer.startSession(atSourceTime: from)
 
         // BOTH tracks are pumped CONCURRENTLY, and that is not a nicety.
         //
@@ -173,9 +219,28 @@ enum VideoEncoder {
         // that is provably readable, playable and intact, in every generator configuration. A frame
         // we already have in hand costs nothing and cannot be refused.
         let posterSink = FirstFrame()
-        let clock = ProgressClock(seconds: seconds, pass: pass)
-        async let video: Void = pump(vIn, vOut, reader: reader, label: "video") { buf in
-            posterSink.offer(buf)
+        let clock = ProgressClock(seconds: seconds, tell: progress)
+        let wantsPoster = sampleStart == nil
+        // A reader that stops giving frames without failing (the decoder was taken away) would leave this video,
+        // and every one waiting its turn behind it, preparing for ever.
+        nonisolated(unsafe) let watched = reader
+        let watchdog = Task.detached {
+            var last = -1, still = 0
+            while !Task.isCancelled {
+                guard (try? await Task.sleep(nanoseconds: 5_000_000_000)) != nil else { return }
+                let now = clock.frames
+                still = now == last ? still + 1 : 0
+                last = now
+                if still >= 9 { watched.cancelReading(); return }
+            }
+        }
+        defer { watchdog.cancel() }
+        async let video: Void = pump(vIn, vOut, reader: reader, label: "video", keep: { buf in
+            // At a fixed rate the composition also draws black where the clip has sound and no picture.
+            let at = CMSampleBufferGetPresentationTimeStamp(buf)
+            return at >= picture.start && at < picture.end
+        }) { buf in
+            if wantsPoster { posterSink.offer(buf) }
             clock.saw(CMSampleBufferGetPresentationTimeStamp(buf).seconds)
         }
         if let aIn, let aOut {
@@ -185,25 +250,26 @@ enum VideoEncoder {
             await video
         }
 
-        guard reader.status != .failed else { writer.cancelWriting(); return false }
+        guard reader.status == .completed || (reader.status == .reading && writer.status == .writing) else {
+            writer.cancelWriting(); return nil
+        }
         await writer.finishWriting()
-        lastPoster = posterSink.image
-        return writer.status == .completed
+        // Handed back with ITS video. It was kept in one place for all encodes, so two at a time could swap stills.
+        return writer.status == .completed ? Encoded(poster: posterSink.image) : nil
     }
-
-    /// The still captured from the most recent [encode] — read it immediately after, before another
-    /// encode starts. Nil when the source had no decodable video frame at all.
-    nonisolated(unsafe) private(set) static var lastPoster: PlatformImage?
 
     /// Turns each frame's own time into "how far through", told to the screen once per whole percent.
     private final class ProgressClock: @unchecked Sendable {
         private let lock = NSLock()
         private var shown = -1
+        private var _frames = 0
+        var frames: Int { lock.lock(); defer { lock.unlock() }; return _frames }
         private let seconds: Double
-        private let pass: Int
-        init(seconds: Double, pass: Int) { self.seconds = seconds; self.pass = pass }
+        private let tell: @Sendable (Double) -> Void
+        init(seconds: Double, tell: @escaping @Sendable (Double) -> Void) { self.seconds = seconds; self.tell = tell }
 
         func saw(_ time: Double) {
+            lock.lock(); _frames += 1; lock.unlock()
             guard seconds > 0, time.isFinite else { return }
             let done = min(1, max(0, time / seconds))
             lock.lock()
@@ -212,8 +278,7 @@ enum VideoEncoder {
             if news { shown = percent }
             lock.unlock()
             guard news else { return }
-            let pass = pass
-            Task { @MainActor in MediaProcessing.shared.report(done, pass: pass) }
+            tell(done)
         }
     }
 
@@ -222,8 +287,8 @@ enum VideoEncoder {
     private final class FirstFrame: @unchecked Sendable {
         private let lock = NSLock()
         private var taken = false
-        private var _image: PlatformImage?
-        var image: PlatformImage? { lock.lock(); defer { lock.unlock() }; return _image }
+        private var _image: CGImage?
+        var image: CGImage? { lock.lock(); defer { lock.unlock() }; return _image }
 
         func offer(_ buf: CMSampleBuffer) {
             lock.lock()
@@ -234,7 +299,7 @@ enum VideoEncoder {
             let ci = CIImage(cvPixelBuffer: px)
             let ctx = CIContext(options: [.useSoftwareRenderer: false])
             guard let cg = ctx.createCGImage(ci, from: ci.extent) else { return }
-            lock.lock(); _image = PlatformImage(cgImage: cg); lock.unlock()
+            lock.lock(); _image = cg; lock.unlock()
         }
     }
 
@@ -301,6 +366,7 @@ enum VideoEncoder {
                              _ output: AVAssetReaderOutput,
                              reader: AVAssetReader,
                              label: String,
+                             keep: @escaping (CMSampleBuffer) -> Bool = { _ in true },
                              onSample: ((CMSampleBuffer) -> Void)? = nil) async {
         let latch = ResumeOnce()
         // AVFoundation writer/reader types are not Sendable; the pump queue is exclusive to this
@@ -316,6 +382,7 @@ enum VideoEncoder {
                         latch.fire { c.resume() }
                         return
                     }
+                    guard keep(buf) else { continue }
                     onSample?(buf)
                     if !inRef.append(buf) {
                         inRef.markAsFinished()

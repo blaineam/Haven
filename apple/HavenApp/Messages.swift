@@ -933,7 +933,7 @@ struct DMThreadView: View {
                                       ? "No relay known — attachment only on this device"
                                       : (backed ? "Backed up to a relay" : "Uploading to a relay…"))
                                 .contentShape(Rectangle())
-                                .onTapGesture { backupDetailRefs = BackupRefs(refs: blobs) }
+                                .onTapGesture { backupDetailRefs = BackupRefs(refs: m.media) }
                                 .accessibilityAddTraits(.isButton)
                                 .accessibilityHint("Shows which relays hold a copy")
                         }
@@ -1002,7 +1002,9 @@ struct DMThreadView: View {
                         // `displayRefs`, not the raw list: poster/original/thumb companions ride with
                         // their playable ref and would otherwise each draw their own chip.
                         ForEach(MediaVariants.displayRefs(attachedMedia), id: \.self) { ref in
-                            if MediaKind(ref: ref) == .audio {
+                            if PendingAttachment.isPending(ref) {
+                                ComposerPendingTile(size: 52)
+                            } else if MediaKind(ref: ref) == .audio {
                                 HStack(spacing: 5) {
                                     Image(systemName: "mic.fill"); Text("Voice").font(.caption)
                                     Button { removeAttachment(ref) } label: { Image(systemName: "xmark.circle.fill") }
@@ -1088,7 +1090,8 @@ struct DMThreadView: View {
                 .buttonStyle(PressableStyle())
                 .accessibilityIdentifier("dmSend")
                 .accessibilityLabel("Send")
-                .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty && attachedMedia.isEmpty && attachedTrack == nil)
+                .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty && attachedMedia.isEmpty && attachedTrack == nil
+                          || PendingAttachment.count(attachedMedia) > 0)
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
@@ -1096,7 +1099,7 @@ struct DMThreadView: View {
         // bar. The + / field / send each carry their own glass surface and float over the backdrop;
         // contentShape keeps the whole bar tappable without one.
         .contentShape(Rectangle())
-        .sheet(isPresented: $showMedia) { MediaPicker { refs in attachedMedia.append(contentsOf: refs) }.macSheetFrame() }
+        .sheet(isPresented: $showMedia) { MediaPicker(media: $attachedMedia).macSheetFrame() }
         .sheet(isPresented: $showMyGifs) {
             MyGifsPicker { _, data in
                 Task { @MainActor in if case .success(let r) = await AnimatedAttachment.ingest(data) { attachedMedia.append(r.ref) } }
@@ -1106,7 +1109,7 @@ struct DMThreadView: View {
         .klipyPicker(isPresented: $showKlipy) { attachedMedia.append($0) }
         .sheet(isPresented: $showSongs) {
             SongPicker(onPick: { t in attachedTrack = t },
-                       suggestFor: (media: attachedMedia, caption: text)).macSheetFrame()
+                       suggestFor: (media: PendingAttachment.ready(attachedMedia), caption: text)).macSheetFrame()
         }
         .sheet(isPresented: $showAudio) { AudioRecorderView { ref in attachedMedia.append(ref) }.macSheetFrame() }
     }
@@ -1132,6 +1135,7 @@ struct DMThreadView: View {
             return
         }
         guard !t.isEmpty || !attachedMedia.isEmpty || attachedTrack != nil else { return }
+        guard PendingAttachment.count(attachedMedia) == 0 else { return }   // the button is off; the Return key isn't
         let body = secret ? SecretMessages.encode(t) : t
         store.sendMessage(to: circleId, body, media: attachedMedia, music: attachedTrack, retentionSecs: disappearSecs)
         text = ""; secret = false; attachedMedia = []; attachedTrack = nil; focused = false

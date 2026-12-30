@@ -17,8 +17,12 @@ struct BackupRefs: Identifiable {
 }
 
 struct BackupDetailView: View {
+    /// The post's or message's media as it was sent, markers and all.
     let refs: [String]
     let circleId: String
+    // Counts move while it is open: the ledger's changes, and the queue's.
+    @ObservedObject private var ledger = MediaLedgerChanges.shared
+    @ObservedObject private var uploader = BackgroundUploader.shared
     @ObservedObject private var relayStore = RelayMailboxStore.shared
     @Environment(\.dismiss) private var dismiss
 
@@ -29,16 +33,27 @@ struct BackupDetailView: View {
     /// confirmations alone can never show it.
     private var rows: [(dest: String, have: Int)] {
         var dests = Set(relayStore.relays(forCircle: circleId))
-        for ref in refs { dests.formUnion(MediaBackupLedger.destinations(for: ref)) }
+        for ref in UploadTally.items(in: refs) { dests.formUnion(MediaBackupLedger.destinations(for: ref)) }
+        let waiting = MediaBackupQueue.shared.freshPending(refs, circleId: circleId)
         return dests.sorted().map { dest in
-            (dest, refs.filter { MediaBackupLedger.destinations(for: $0).contains(dest) }.count)
+            (dest, Self.have(refs, waiting: waiting) { MediaBackupLedger.destinations(for: $0).contains(dest) })
         }
+    }
+
+    /// Photos and videos of the post: the number the sync pill and the post itself show.
+    private var total: Int { UploadTally.items(in: refs).count }
+
+    /// How many of them a relay holds. A photo's preview or a video's still is not counted beside it; it only
+    /// keeps its photo or video from counting while it is itself still on the way.
+    static func have(_ media: [String], waiting: Set<String>, holds: (String) -> Bool) -> Int {
+        let items = Set(UploadTally.items(in: media))
+        return UploadTally.count(media) { items.contains($0) ? holds($0) : !waiting.contains($0) }.done
     }
 
     /// True when nothing but our own in-process relay holds a full set — the state where the post
     /// looks backed up and is in fact unreachable to everyone else.
     private var strandedOnOwnRelay: Bool {
-        let remoteComplete = rows.contains { $0.dest != ownRelayHex && $0.have == refs.count }
+        let remoteComplete = rows.contains { $0.dest != ownRelayHex && $0.have == total }
         let ownHasAny = rows.contains { $0.dest == ownRelayHex && $0.have > 0 }
         return ownHasAny && !remoteComplete
     }
@@ -55,7 +70,7 @@ struct BackupDetailView: View {
                             .foregroundStyle(.secondary).font(.callout)
                     }
                 } header: {
-                    Text(refs.count == 1 ? "1 attachment" : "\(refs.count) attachments")
+                    Text(total == 1 ? "1 attachment" : "\(total) attachments")
                 } footer: {
                     if strandedOnOwnRelay {
                         Text("Only this device's own relay has a copy, so nobody else can fetch it yet.")
@@ -73,7 +88,7 @@ struct BackupDetailView: View {
 
     @ViewBuilder private func relayRow(dest: String, have: Int) -> some View {
         let isOwn = dest == ownRelayHex
-        let all = have == refs.count
+        let all = have == total
         HStack(spacing: 10) {
             Image(systemName: have == 0 ? "circle.dotted"
                             : (isOwn ? "externaldrive.badge.exclamationmark"
@@ -88,7 +103,7 @@ struct BackupDetailView: View {
 
     private func statusText(have: Int, isOwn: Bool) -> String {
         if have == 0 { return "No copy yet" }
-        let count = have == refs.count ? "All" : "\(have) of \(refs.count)"
+        let count = have == total ? "All" : "\(have) of \(total)"
         return isOwn ? "\(count) · on this device" : count
     }
 

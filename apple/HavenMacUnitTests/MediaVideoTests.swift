@@ -79,6 +79,49 @@ final class MediaVideoTests: XCTestCase {
         if let p = prepared.posterRef { store.delete(p) }
     }
 
+    /// Dec 29, 2026: 60 frames a second were compressed as they came.
+    func testAFastClipComesOutAtThirtyFramesTurnedUprightWithItsOwnStill() async throws {
+        let fast = try await makeClip(frames: 90, spacing: 1.0 / 60, size: CGSize(width: 160, height: 96))
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("out-\(UUID().uuidString).mp4")
+        scratch.append(out)
+        let done = await VideoEncoder.encode(fast, to: out)
+        XCTAssertNotNil(done?.poster)
+        let asset = AVURLAsset(url: out)
+        let track = try await asset.loadTracks(withMediaType: .video).first
+        let rate = try await XCTUnwrap(track).load(.nominalFrameRate)
+        XCTAssertEqual(rate, 30, accuracy: 1.5)
+        let seconds = try await asset.load(.duration).seconds
+        XCTAssertEqual(seconds, 1.5, accuracy: 0.1, "same length")
+        let slow = try await makeClip(frames: 12, spacing: 0.1)
+        let kept = await VideoEncoder.encode(slow, to: out)
+        XCTAssertNotNil(kept)
+        let again = try await AVURLAsset(url: out).loadTracks(withMediaType: .video).first
+        let slowRate = try await XCTUnwrap(again).load(.nominalFrameRate)
+        XCTAssertLessThan(slowRate, 12, "a slow clip gains no frames")
+    }
+
+    /// Several at once: one is compressed at a time, each keeps its own still, and the bar never goes back.
+    func testSeveralVideosAtOnceShareOneSteadyBar() async throws {
+        var clips: [URL] = []
+        for i in 0..<3 { clips.append(try await makeClip(frames: 30 + i, spacing: 0.05)) }
+        var seen: [Double] = []
+        let watch = MediaProcessing.shared.$videos.sink { v in if v.busy { seen.append(v.fraction) } }
+        defer { watch.cancel() }
+        MediaProcessing.shared.announce(videos: clips.count)
+        let done = await withTaskGroup(of: MediaStore.PreparedVideo.self) { g in
+            for c in clips { g.addTask { await MediaStore.shared.prepareVideo(url: c, alsoOriginal: false) } }
+            var out: [MediaStore.PreparedVideo] = []
+            for await p in g { out.append(p) }
+            return out
+        }
+        XCTAssertEqual(Set(done.map(\.videoRef)).count, 3)
+        XCTAssertTrue(done.allSatisfy { !$0.isEmpty && $0.posterRef != nil })
+        XCTAssertEqual(seen, seen.sorted(), "never jumps back")
+        XCTAssertGreaterThan(seen.count, 3)
+        XCTAssertFalse(MediaProcessing.shared.isBusy)
+        for p in done { MediaStore.shared.delete(p.videoRef); if let s = p.posterRef { MediaStore.shared.delete(s) } }
+    }
+
     func testTheOriginalRidesAlongWhenAskedFor() async throws {
         let store = MediaStore.shared
         let clip = try await makeClip(frames: 8)

@@ -33,16 +33,25 @@ struct UploadProgress: Equatable, Sendable {
     /// makes every other circle say "Retrying" about things nobody has tried yet.
     var retryingCircles: Set<String> = []
     var backingOff: Bool { !retryingCircles.isEmpty }
-    /// Media blobs of posts you just authored still on their way to a relay, per circle
+    /// Photos and videos of posts you just authored still on their way to a relay, per circle
     /// (`MediaBackupQueue`'s fresh-post lane). The event envelope is a few KB and lands in well under
     /// a second; the photo or video it names is what actually takes time — a pill that ignored it
     /// said "Synced" while your video was still uploading.
     var mediaPendingByCircle: [String: Int] = [:]
+    /// …out of how many, since the uploads under way began (`UploadBatch`). 0 = not known.
+    var mediaTotalByCircle: [String: Int] = [:]
 
     /// Authored EVENTS still waiting for a mailbox.
     func pending(_ circleId: String) -> Int { pendingByCircle[circleId] ?? 0 }
-    /// Authored media blobs still waiting for a relay.
+    /// Authored photos and videos still waiting for a relay.
     func mediaPending(_ circleId: String) -> Int { mediaPendingByCircle[circleId] ?? 0 }
+    /// "3 of 14 photos and videos": what the pill, the page behind it and the post itself all say.
+    func mediaUploaded(_ circleId: String) -> (done: Int, total: Int)? {
+        let waiting = mediaPending(circleId)
+        guard waiting > 0 else { return nil }
+        let total = max(waiting, mediaTotalByCircle[circleId] ?? 0)
+        return (total - waiting, total)
+    }
     /// Everything of yours the pill is waiting on.
     func totalPending(_ circleId: String) -> Int { pending(circleId) + mediaPending(circleId) }
 }
@@ -70,6 +79,9 @@ enum SyncBadgeState: Equatable, Sendable {
             // Can't reach any relay at all: the queue is real, but it is going nowhere until we're back.
             if !online && !nearbyConnected { return .deviceOnly }
             if p.retryingCircles.contains(circleId) { return .retrying(pending: pending) }
+            if let media = p.mediaUploaded(circleId), p.mediaTotalByCircle[circleId] != nil {
+                return .sending(done: media.done, total: media.total)
+            }
             if p.flushing, let total = p.flushTotalByCircle[circleId], total > 0 {
                 return .sending(done: min(p.flushDoneByCircle[circleId] ?? 0, total), total: total)
             }

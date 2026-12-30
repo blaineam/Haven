@@ -27,6 +27,9 @@ final class FakeWire: @unchecked Sendable {
     private var _refuse = false
     private var _unreachable = false
     private var _dropMedia = false
+    private var _stumble = 0
+    /// Answer this many uploads of a file's PARTS with an error, then work again: Wi-Fi with a hiccup.
+    var stumble: Int { get { lock.withLock { _stumble } } set { lock.withLock { _stumble = newValue } } }
     /// Fail only media reads (the account lane still answers): a blob nobody could be asked for.
     var dropMedia: Bool { get { lock.withLock { _dropMedia } } set { lock.withLock { _dropMedia = newValue } } }
     private var _ranged: [(path: String, bytes: Int)] = []
@@ -53,7 +56,7 @@ final class FakeWire: @unchecked Sendable {
         reset()
     }
     func reset() {
-        lock.withLock { relay = [:]; relay2 = [:]; bucketKV = [:]; log = []; _refuse = false; _unreachable = false; down2 = false; refusing2 = false; _ranged = []; _dropMedia = false }
+        lock.withLock { relay = [:]; relay2 = [:]; bucketKV = [:]; log = []; _refuse = false; _unreachable = false; down2 = false; refusing2 = false; _ranged = []; _dropMedia = false; _stumble = 0 }
     }
 
     // MARK: Inspecting and seeding the stores
@@ -100,6 +103,10 @@ final class FakeWire: @unchecked Sendable {
                 if second ? refusing2 : _refuse { return ans(403) }
                 if path.hasPrefix("/k/") {
                     let key = String(path.dropFirst(3))
+                    if method == "PUT", _stumble > 0, key.hasPrefix("haven/media/"), key.contains(".p/") {
+                        _stumble -= 1
+                        return ans(500)
+                    }
                     switch method {
                     case "PUT": if second { relay2[key] = body ?? Data() } else { relay[key] = body ?? Data() }; return ans(200)
                     case "GET":

@@ -585,6 +585,9 @@ targets:
       - path: HavenApp/MediaFetchSafety.swift
       # The sync pill / media spinner / "media waiting" decisions — pure state, Foundation only.
       - path: HavenApp/SyncProgress.swift
+      # A just-posted file's way to its first relay, how uploads are counted; the draft while videos compress.
+      - path: HavenApp/UploadLane.swift
+      - path: HavenApp/PreparationProgress.swift
       # Byte-identical device-roster re-deliveries (receive() reports a known roster as applied).
       - path: HavenApp/RosterEcho.swift
       # Own-relay poll plan + which received envelopes fan out / push (the /notify storm).

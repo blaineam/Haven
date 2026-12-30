@@ -39,14 +39,17 @@ struct EditPostSheet: View {
             iosBody
             #endif
         }
-        .sheet(isPresented: $showMedia) { MediaPicker { refs in media.append(contentsOf: refs) }.macSheetFrame() }
+        .sheet(isPresented: $showMedia) { MediaPicker(media: $media).macSheetFrame() }
         .sheet(isPresented: $showSongs) {
             SongPicker(onPick: { t in track = t },
-                       suggestFor: (media: media, caption: text)).macSheetFrame()
+                       suggestFor: (media: PendingAttachment.ready(media), caption: text)).macSheetFrame()
         }.havenPausesPostAudio()
     }
 
-    private var isEmpty: Bool { text.trimmingCharacters(in: .whitespaces).isEmpty && media.isEmpty }
+    /// Nothing to save, or something picked is still being prepared.
+    private var isEmpty: Bool {
+        text.trimmingCharacters(in: .whitespaces).isEmpty && media.isEmpty || PendingAttachment.count(media) > 0
+    }
 
     #if !os(macOS)
     private var iosBody: some View {
@@ -106,7 +109,9 @@ struct EditPostSheet: View {
                         // right number of items nor the right ones.
                         let shown = MediaVariants.displayRefs(media)
                         ForEach(Array(shown.enumerated()), id: \.offset) { _, ref in
-                            if let img = MediaStore.shared.item(ref)?.image {
+                            if PendingAttachment.isPending(ref) {
+                                ComposerPendingTile(size: 84, cornerRadius: 12)
+                            } else if let img = MediaStore.shared.item(ref)?.image {
                                 ZStack(alignment: .topTrailing) {
                                     Image(platformImage: img).resizable().scaledToFill()
                                         .frame(width: 84, height: 84).clipShape(RoundedRectangle(cornerRadius: 12))

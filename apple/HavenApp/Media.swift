@@ -1092,8 +1092,9 @@ final class MediaStore: ObservableObject {
         var ok = false
         // Tell the UI something is happening. Attaching a video takes tens of seconds; without this
         // the composer sits blank and "working on it" is indistinguishable from "it didn't take".
+        let turn = UUID()
         MediaProcessing.shared.begin("video")
-        defer { MediaProcessing.shared.end() }
+        defer { MediaProcessing.shared.end("video", turn) }
         // HARD LIMIT first: no amount of encoding makes a feature film reasonable to hand a circle,
         // and every member pays to store and move whatever this produces.
         //
@@ -1121,7 +1122,14 @@ final class MediaStore: ObservableObject {
         // Bitrate-controlled H.264 first — the only path that actually targets a SIZE. The preset
         // exports below cap dimensions and choose their own (much higher) bitrate, so they stay as
         // fallbacks for anything AVAssetWriter can't handle rather than the normal route.
-        ok = await VideoEncoder.encode(src, to: scratch)
+        //
+        // One video at a time: see `PreparationTurn`. The user's own pick goes before a clean-up of old posts.
+        await PreparationTurn.video.take(first: !forceOptimize)
+        MediaProcessing.shared.started(turn)
+        let encoded = await VideoEncoder.encode(src, to: scratch) { done, pass in
+            Task { @MainActor in MediaProcessing.shared.report(done, pass: pass, of: turn) }
+        }
+        ok = encoded != nil
         if ok {
             HavenLog.sync("video add: encoded 1080p SDR H.264 @ \(VideoEncoder.videoBitrate / 1000) kbps")
         } else {
@@ -1131,7 +1139,7 @@ final class MediaStore: ObservableObject {
         if !ok {
             // Auto-optimize (default): re-encode to 1080p H.264 with a faststart moov atom — small and
             // universally playable, including on Androids that can't decode the iPhone's native HEVC.
-            ok = await Self.optimizeVideo(src, to: scratch)
+            ok = await Self.optimizeVideo(src, to: scratch, turn: turn)
             // A failed 1080p export used to fall straight through to the passthrough remux below —
             // which keeps the ORIGINAL resolution and bitrate. So with auto-optimize ON and an export
             // that failed for any ordinary reason (app backgrounded mid-export, low disk, a codec
@@ -1140,7 +1148,7 @@ final class MediaStore: ObservableObject {
             // good story/post, and it is enormously better than uploading the original.
             if !ok {
                 try? FileManager.default.removeItem(at: scratch)
-                ok = await Self.optimizeVideo(src, to: scratch, preset: AVAssetExportPreset960x540)
+                ok = await Self.optimizeVideo(src, to: scratch, preset: AVAssetExportPreset960x540, turn: turn)
                 HavenLog.sync("video optimize: 1080p export failed, 720p retry \(ok ? "succeeded" : "ALSO FAILED")")
             }
         }
@@ -1159,6 +1167,7 @@ final class MediaStore: ObservableObject {
             try? FileManager.default.removeItem(at: scratch)
             try? FileManager.default.copyItem(at: src, to: scratch)
         }
+        await PreparationTurn.video.give()
         guard let ref = adoptProduced(.video, from: scratch), let dst = fileURL(ref) else {
             // A ref minted from a UUID rather than the bytes names a file that does not exist. The post
             // that carries it can never upload (nothing to send), never render (no video), and pins its
@@ -1177,7 +1186,7 @@ final class MediaStore: ObservableObject {
         // AVAssetImageGenerator is refused for a file that is perfectly intact. The encoder tapped a
         // frame on its way past at no cost. Fall back to the generator for the paths that did not
         // run the encoder at all (passthrough remux, raw copy).
-        var posterImage = VideoEncoder.lastPoster
+        var posterImage = encoded?.poster.map { PlatformImage(cgImage: $0) }
         if posterImage == nil { posterImage = await Self.posterAsync(for: dst) }
         cachePut(ref, MediaItem(id: ref, kind: .video, image: posterImage, videoURL: dst))
 
@@ -1485,7 +1494,7 @@ final class MediaStore: ObservableObject {
     static let maxVideoSeconds: Double = 15 * 60
 
     static func optimizeVideo(_ src: URL, to dst: URL,
-                              preset: String = AVAssetExportPreset1920x1080) async -> Bool {
+                              preset: String = AVAssetExportPreset1920x1080, turn: UUID? = nil) async -> Bool {
         let asset = AVURLAsset(url: src)
         guard let export = AVAssetExportSession(asset: asset, presetName: preset) else {
             return false
@@ -1529,22 +1538,21 @@ final class MediaStore: ObservableObject {
             comp.renderSize = CGSize(width: renderW, height: renderH)
             export.videoComposition = comp
         }
-        let watch = reportProgress(of: export)
+        let watch = turn.map { reportProgress(of: export, turn: $0) }
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             export.exportAsynchronously { cont.resume() }
         }
-        watch.cancel()
-        await MainActor.run { MediaProcessing.shared.report(nil) }
+        watch?.cancel()
         return export.status == .completed
     }
 
     /// The export's own progress, shown on the "Preparing your video" card while it runs.
-    private static func reportProgress(of export: AVAssetExportSession) -> Task<Void, Never> {
+    private static func reportProgress(of export: AVAssetExportSession, turn: UUID) -> Task<Void, Never> {
         nonisolated(unsafe) let session = export   // `progress` is documented as safe to read while exporting
         return Task.detached {
             while !Task.isCancelled {
                 let done = Double(session.progress)
-                await MainActor.run { MediaProcessing.shared.report(done) }
+                await MainActor.run { MediaProcessing.shared.report(done, of: turn) }
                 try? await Task.sleep(nanoseconds: 300_000_000)
             }
         }
@@ -1554,7 +1562,7 @@ final class MediaStore: ObservableObject {
     @discardableResult
     func addAudio(url src: URL) async -> String {
         MediaProcessing.shared.begin("recording")
-        defer { MediaProcessing.shared.end() }
+        defer { MediaProcessing.shared.end("recording") }
         let scratch = scratchURL("m4a")
         try? FileManager.default.removeItem(at: scratch)
         // Re-encode to AAC rather than shipping whatever arrived. An in-app voice note is already

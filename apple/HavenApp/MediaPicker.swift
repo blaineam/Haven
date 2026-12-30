@@ -8,21 +8,13 @@ import UniformTypeIdentifiers
 /// whole attach → seal → feed path is verifiable without a camera. Returns media
 /// refs registered in `MediaStore`.
 ///
-/// Delivery is INCREMENTAL. `onSelected` fires the moment the person taps Add with how many items
-/// they chose, before a byte has been read — the composer draws one placeholder per item so a
-/// seven-photo pick is visibly "working" instead of a sheet that closed on nothing. Then every item
-/// is read and optimized OFF the main thread (`MediaStore.prepareImage`) and handed over as it
-/// lands, in selection order (`onPicked` + `onSettled`), each one replacing a placeholder. The old
-/// shape waited for the LAST item and then appended the whole batch at once: with 48 MP ProRAW
-/// frames that was half a minute of nothing, so the person picked again, and again, and every one
-/// of those abandoned batches kept decoding on the main thread long after the post went out.
+/// Every picked item gets its place in the draft the moment the person taps Add, before a byte has been read
+/// (`PendingAttachment`), and each is swapped for the real thing as soon as IT is ready. A photo picked after a long
+/// video shows up at once, in its place; it used to wait until every video before it was compressed. Items are
+/// read and optimized OFF the main thread (`MediaStore.prepareImage`).
 struct MediaPicker: UIViewControllerRepresentable {
-    var onPicked: ([String]) -> Void
-    /// How many items were chosen (called once, on main, before the sheet closes).
-    var onSelected: ((Int) -> Void)? = nil
-    /// How many chosen items each `onPicked` batch settles — equal to the placeholders to retire.
-    /// An item that failed to load settles too (with no refs), so the count always reaches zero.
-    var onSettled: ((Int) -> Void)? = nil
+    /// The draft's media list.
+    @Binding var media: [String]
     /// Max items this pick may add (the composer's remaining slots under the per-post limit).
     var limit: Int = 30
     /// Plus's per-post higher-quality compression mode (photos picked now).
@@ -61,52 +53,25 @@ struct MediaPicker: UIViewControllerRepresentable {
             // the Photos picker's out-of-process connection is gone, so nothing attaches (the build-142
             // regression).
             guard !providers.isEmpty else { parent.dismiss(); return }
-            let total = providers.count
-            parent.onSelected?(total)
+            var places = parent.media
+            let tokens = PendingAttachment.reserve(providers.count, in: &places)
+            parent.media = places
+            MediaProcessing.shared.announce(videos: providers.filter(Coordinator.isVideo).count)
             // The circle's optimize setting is main-actor state; read it once here and carry it to the
             // decode queue rather than hopping back for every item.
             let optimize = CircleSettingsStore.shared.autoOptimize(FeedStore.shared.activeCircleId)
-            let batch = Batch(total: total, onPicked: parent.onPicked, onSettled: parent.onSettled)
-            for (i, provider) in providers.enumerated() {
-                Coordinator.loadRefs(from: provider, optimize: optimize, highQuality: parent.highQuality) { refs in batch.record(i, refs) }
+            let draft = parent.$media
+            for (token, provider) in zip(tokens, providers) {
+                Coordinator.loadRefs(from: provider, optimize: optimize, highQuality: parent.highQuality) { refs in
+                    DispatchQueue.main.async { PendingAttachment.settle(token, with: refs, in: &draft.wrappedValue) }
+                }
             }
             parent.dismiss()
         }
 
-        /// Selection-ordered, incremental delivery. Slot `i` holds item `i`'s refs once it lands; every
-        /// time the DONE prefix grows, the newly contiguous slots go out as one batch. Item 3 landing
-        /// before item 1 waits for item 1 — a photo never jumps ahead of the one picked before it.
-        private final class Batch: @unchecked Sendable {
-            private let lock = NSLock()
-            private var slots: [[String]?]
-            private var delivered = 0
-            private let onPicked: ([String]) -> Void
-            private let onSettled: ((Int) -> Void)?
-            private let startedAt = Date()
-            init(total: Int, onPicked: @escaping ([String]) -> Void, onSettled: ((Int) -> Void)?) {
-                slots = Array(repeating: nil, count: total)
-                self.onPicked = onPicked; self.onSettled = onSettled
-            }
-            func record(_ index: Int, _ refs: [String]) {
-                lock.lock()
-                slots[index] = refs
-                var flat: [String] = []
-                var settled = 0
-                while delivered < slots.count, let s = slots[delivered] {
-                    flat.append(contentsOf: s); settled += 1; delivered += 1
-                }
-                let done = delivered == slots.count
-                let elapsed = Date().timeIntervalSince(startedAt)
-                lock.unlock()
-                guard settled > 0 else { return }
-                if done {
-                    HavenLog.sync(String(format: "picker: %d item(s) prepared in %.1fs", slots.count, elapsed))
-                }
-                DispatchQueue.main.async { [onPicked, onSettled] in
-                    if !flat.isEmpty { onPicked(flat) }
-                    onSettled?(settled)
-                }
-            }
+        /// Same choice `loadRefs` makes: a Live Photo is a picture.
+        private static func isVideo(_ p: NSItemProvider) -> Bool {
+            preferredImageType(p) == nil && p.hasItemConformingToTypeIdentifier(UTType.movie.identifier)
         }
 
         /// Heavy image DECODE is serialized on this queue so picking many high-res photos can't decode
@@ -153,7 +118,10 @@ struct MediaPicker: UIViewControllerRepresentable {
                 }
             } else if provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
                 provider.loadFileRepresentation(forTypeIdentifier: UTType.movie.identifier) { url, _ in
-                    guard let url else { completion([]); return }
+                    guard let url else {
+                        Task { @MainActor in MediaProcessing.shared.withdraw() }
+                        completion([]); return
+                    }
                     // Copy out of the temporary location before it's reclaimed.
                     let dest = FileManager.default.temporaryDirectory
                         .appendingPathComponent(UUID().uuidString + "." + url.pathExtension)
@@ -197,11 +165,8 @@ struct MediaPicker: UIViewControllerRepresentable {
 /// macOS photo/video picker — the **Photos library** (PHPickerViewController, macOS 13+), matching
 /// iOS. (The file browser is a separate `FilePicker`, offered as the "Files…" attach option.)
 struct MediaPicker: NSViewControllerRepresentable {
-    var onPicked: ([String]) -> Void
-    /// Same hooks as iOS (placeholders in the composer while the batch is read). The Mac path still
-    /// loads before it dismisses, so the placeholders live only as long as that takes.
-    var onSelected: ((Int) -> Void)? = nil
-    var onSettled: ((Int) -> Void)? = nil
+    /// The draft's media list; places are held in it as on iOS.
+    @Binding var media: [String]
     /// Max items this pick may add (the composer's remaining slots under the per-post limit).
     var limit: Int = 30
     /// Accepted for parity with iOS; the Mac picker adds photos at full quality already.
@@ -230,14 +195,17 @@ struct MediaPicker: NSViewControllerRepresentable {
             guard !finished else { return }
             finished = true
             let providers = results.map(\.itemProvider)
-            parent.onSelected?(providers.count)
-            // Load BEFORE dismissing — the item providers stop vending data once the picker is torn down,
-            // so dismissing first attaches nothing. Then close.
+            var places = parent.media
+            let tokens = PendingAttachment.reserve(providers.count, in: &places)
+            parent.media = places
+            let draft = parent.$media
+            let videos = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.movie.identifier) }.count
+            MediaProcessing.shared.announce(videos: videos)
+            // READ before dismissing — the item providers stop vending data once the picker is torn down, so
+            // dismissing first attaches nothing. Compressing a video needs only its copy, so that comes after.
             Task { @MainActor [weak self] in
-                guard let self else { return }
-                defer { parent.onSettled?(providers.count) }
-                var refs: [String] = []
-                for provider in providers {
+                var clips: [(token: String, file: URL)] = []
+                for (token, provider) in zip(tokens, providers) {
                     if provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
                         let dest: URL? = await withCheckedContinuation { cont in
                             provider.loadFileRepresentation(forTypeIdentifier: UTType.movie.identifier) { url, _ in
@@ -248,20 +216,26 @@ struct MediaPicker: NSViewControllerRepresentable {
                                 cont.resume(returning: dest)
                             }
                         }
-                        if let dest {
-                            let bundle = await MediaStore.shared.prepareVideo(url: dest)
-                            TempSweep.discardIfTemp(dest)   // the copy is consumed
-                            if !bundle.isEmpty { refs.append(contentsOf: bundle.mediaRefs) }
+                        if let dest { clips.append((token, dest)) } else {
+                            MediaProcessing.shared.withdraw()
+                            PendingAttachment.settle(token, with: [], in: &draft.wrappedValue)
                         }
-                    } else if provider.canLoadObject(ofClass: PlatformImage.self) {
-                        let img: PlatformImage? = await withCheckedContinuation { cont in
-                            provider.loadObject(ofClass: PlatformImage.self) { obj, _ in cont.resume(returning: obj as? PlatformImage) }
+                    } else {
+                        var img: PlatformImage?
+                        if provider.canLoadObject(ofClass: PlatformImage.self) {
+                            img = await withCheckedContinuation { cont in
+                                provider.loadObject(ofClass: PlatformImage.self) { obj, _ in cont.resume(returning: obj as? PlatformImage) }
+                            }
                         }
-                        if let img { refs.append(MediaStore.shared.addImage(img)) }
+                        PendingAttachment.settle(token, with: img.map { [MediaStore.shared.addImage($0)] } ?? [], in: &draft.wrappedValue)
                     }
                 }
-                self.parent.onPicked(refs)
-                self.parent.dismiss()
+                self?.parent.dismiss()
+                for clip in clips {
+                    let bundle = await MediaStore.shared.prepareVideo(url: clip.file)
+                    TempSweep.discardIfTemp(clip.file)   // the copy is consumed
+                    PendingAttachment.settle(clip.token, with: bundle.mediaRefs, in: &draft.wrappedValue)
+                }
             }
         }
     }

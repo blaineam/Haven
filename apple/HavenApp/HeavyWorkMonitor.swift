@@ -51,6 +51,7 @@ final class HeavyWorkMonitor: NSObject {
         #endif
         c.heat = HeavyWorkPolicy.Heat(ProcessInfo.processInfo.thermalState)
         c.lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        c.onWiFi = LowDataMonitor.shared.onWiFi
         #if DEBUG
         if ThermalPolicy.testPinned { c.heat = .nominal; c.lowPower = false }   // hosted unit tests only
         c.forced = qaForcedReason
@@ -66,6 +67,9 @@ final class HeavyWorkMonitor: NSObject {
         refresh()
     }
     #endif
+
+    /// Wi-Fi came or went. Before `start` there is nobody to tell.
+    func networkChanged() { if started { refresh() } }
 
     /// Re-sample now. Cheap; call on any event that might change the answer (call start/end).
     func refresh() {

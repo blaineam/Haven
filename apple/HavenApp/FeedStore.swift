@@ -159,6 +159,8 @@ final class FeedStore: ObservableObject {
     private var engine: Engine? {
         didSet { dropEngineCaches() }   // the read model follows the engine instance
     }
+    /// For the upload queue, which outlives any one engine.
+    var engineForUploads: Engine? { engine }
     // MARK: - Read model
     //
     // Everything a view (or another store) reads SYNCHRONOUSLY comes from here: plain values the
@@ -420,6 +422,8 @@ final class FeedStore: ObservableObject {
         if on {
             // Foregrounding is activity — you just came back to look at something.
             bumpActivity()
+            // Someone is looking again: whatever they posted goes out now, not when its last wait runs out.
+            if let engine { MediaBackupQueue.shared.tryAgainNow(engine: engine) }
             // Whatever landed while we were away (silent-push wake, BG refresh) may have been
             // stored without a publish: re-read what is on screen now, not on the next navigation.
             invalidateMessagesCache()
@@ -1134,6 +1138,7 @@ final class FeedStore: ObservableObject {
         // BGAppRefresh) the wake path already runs one budgeted pass via slimBackgroundSync —
         // starting another here stacks assertions and keeps the process warm for the whole drain.
         // Foreground open: finish mid-flight uploads so the user sees them land.
+        for p in HeldPostStore.shared.items { MediaBackupQueue.shared.learnItems(p.media, circleId: p.circleId) }
         if appIsForeground, let engine { MediaBackupQueue.shared.drainPersisted(engine: engine) }
         giveUpUnusedUploads()
         await seedDemoIfNeeded()   // HAVEN_DEMO=1 only — PII-free synthetic dataset for screenshots
@@ -3577,6 +3582,7 @@ final class FeedStore: ObservableObject {
         let nowMs = now()
         guard nowMs &- lastPathRebindMs > 60_000 else {
             HavenLog.net("network path changed — within 60s rebind cooldown, skipping")
+            if let engine { MediaBackupQueue.shared.tryAgainNow(engine: engine) }   // cheap, and a post may be waiting
             return
         }
         lastPathRebindMs = nowMs
@@ -3593,6 +3599,7 @@ final class FeedStore: ObservableObject {
             await rebindTransportForFabric(force: true)
             // The rebind re-announces + re-syncs; the uploader drains anything the wedged
             // session stranded (authored events already persist in its queue).
+            if let engine { MediaBackupQueue.shared.tryAgainNow(engine: engine) }
             await BackgroundUploader.shared.flush()
         }
     }
@@ -5453,7 +5460,7 @@ final class FeedStore: ObservableObject {
         // same reason; iOS did not, which is exactly why android→ delivered a preview and ios→ did
         // not, to the same stub.
         for ref in authoredMediaRefs(media) {
-            MediaBackupQueue.shared.enqueue(ref, circleId: circleId, engine: engine, priority: true)
+            MediaBackupQueue.shared.enqueue(ref, circleId: circleId, engine: engine, priority: true, media: media)
         }
     }
 
@@ -11325,7 +11332,8 @@ final class FeedStore: ObservableObject {
         HavenLog.net("heavy-work gate lifted — resuming media prefetch + relay uploads")
         lastMediaScanMs = 0
         requestMissingMedia()
-        MediaBackupQueue.shared.drainPersisted(engine: engine)
+        // …including files that failed while the phone was held back, and were waiting that out.
+        MediaBackupQueue.shared.tryAgainNow(engine: engine)
     }
 
     /// Refs whose relay backup a direct ask has already prompted us to re-check.

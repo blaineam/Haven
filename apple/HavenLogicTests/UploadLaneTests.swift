@@ -1,0 +1,176 @@
+import XCTest
+
+/// Dec 29, 2026: a post with several videos sat at "Uploading" for 43 minutes on the relay's own Wi-Fi while a photo
+/// post went through at once, and every number on screen disagreed with the next.
+final class UploadLaneTests: XCTestCase {
+    typealias Relay = UploadDestinations.Relay
+
+    // MARK: where the first copy goes
+
+    func testTheRelayOnThisNetworkComesBeforeOneOnTheInternet() {
+        let order = UploadDestinations.order([
+            Relay(id: "far", servesCircle: true, publicAddress: true),
+            Relay(id: "dialOnly", servesCircle: true),
+            Relay(id: "home", servesCircle: true, near: true, publicAddress: true),
+        ])
+        XCTAssertEqual(order, ["home", "far", "dialOnly"])
+    }
+
+    func testARelayThatJustFailedIsAskedLastAndStrangersOnlyAfterTheCirclesOwn() {
+        let order = UploadDestinations.order([
+            Relay(id: "someoneElses", servesCircle: false, near: true),
+            Relay(id: "failedNow", servesCircle: true, near: true, pausing: true),
+            Relay(id: "far", servesCircle: true, publicAddress: true),
+        ])
+        XCTAssertEqual(order, ["far", "failedNow", "someoneElses"])
+    }
+
+    func testTheFirstCopyThatLandsEndsTheUpload() async {
+        var asked: [String] = []
+        let r = await UploadDestinations.firstCopy(to: ["a", "b", "c"]) { d in
+            asked.append(d)
+            return (d == "b", d == "b")
+        }
+        XCTAssertEqual(r.at, "b")
+        XCTAssertEqual(asked, ["a", "b"], "nobody waits for a third copy")
+    }
+
+    func testNoCopySaysWhetherAnyoneAnswered() async {
+        let silent = await UploadDestinations.firstCopy(to: ["a", "b"]) { _ in (false, false) }
+        XCTAssertNil(silent.at); XCTAssertFalse(silent.answered)
+        let refused = await UploadDestinations.firstCopy(to: ["a", "b"]) { d in (false, d == "a") }
+        XCTAssertNil(refused.at); XCTAssertTrue(refused.answered)
+    }
+
+    // MARK: while no relay answers
+
+    func testAnOutageWaitsBrieflyAndNeverLongerThanHalfAMinute() {
+        var o = UploadOutage()
+        XCTAssertFalse(o.active); XCTAssertEqual(o.wait(nowMs: 0), 0)
+        var now: UInt64 = 1_000_000, waits: [UInt64] = []
+        for _ in 0..<12 { waits.append(o.noAnswer(nowMs: now)); XCTAssertEqual(o.wait(nowMs: now), waits.last); now += waits.last! }
+        XCTAssertEqual(waits.prefix(5), [3_000, 5_000, 10_000, 20_000, 30_000])
+        XCTAssertEqual(waits.max(), 30_000, "it used to grow to an hour, for every file")
+        XCTAssertEqual(o.wait(nowMs: now), 0)
+        XCTAssertLessThanOrEqual(o.wait(nowMs: 5), 30_000, "a clock set back doesn't strand it")
+        o.clear()
+        XCTAssertFalse(o.active); XCTAssertEqual(o.wait(nowMs: 0), 0)
+    }
+
+    func testASmallUploadGivesUpSoonAndAVideoPartGetsItsTime() {
+        XCTAssertLessThanOrEqual(UploadPatience.seconds(bytes: 1), 10.1, "a one-byte marker held the queue for two minutes")
+        XCTAssertEqual(UploadPatience.seconds(bytes: 8 * 1024 * 1024), 120)
+        XCTAssertGreaterThan(UploadPatience.seconds(bytes: 1_000_000), 20)
+    }
+
+    func testOnlyADroppedConnectionIsWorthSendingThePartAgain() {
+        XCTAssertTrue(UploadPatience.worthAnotherTry(URLError(.networkConnectionLost)))
+        XCTAssertTrue(UploadPatience.worthAnotherTry(URLError(.badServerResponse)))
+        for c in [URLError.Code.timedOut, .notConnectedToInternet, .cannotFindHost, .cannotConnectToHost, .cancelled] {
+            XCTAssertFalse(UploadPatience.worthAnotherTry(URLError(c)))
+        }
+        struct Refused: Error {}
+        XCTAssertFalse(UploadPatience.worthAnotherTry(Refused()))
+    }
+
+    // MARK: pace (Low Power Mode on Wi-Fi: Blaine, Dec 29)
+
+    func testLowPowerModeOnWiFiDoesNotSlowAPostYouJustMade() {
+        typealias C = HeavyWorkPolicy.Conditions
+        XCTAssertLessThan(UploadPatience.restMs(C()), 100)
+        XCTAssertLessThan(UploadPatience.restMs(C(lowPower: true, onWiFi: true)), 100)
+        XCTAssertEqual(UploadPatience.restMs(C(lowPower: true)), 2_000)
+        XCTAssertEqual(UploadPatience.restMs(C(havenCall: true, lowPower: true, onWiFi: true)), 2_000)
+        XCTAssertEqual(UploadPatience.restMs(C(systemCall: true, onWiFi: true)), 2_000)
+        XCTAssertEqual(UploadPatience.restMs(C(heat: .serious, lowPower: true, onWiFi: true)), 2_000)
+    }
+
+    // MARK: counting
+
+    /// Five videos (still, clip, camera original for one) and three photos (each with thumb and preview).
+    private let post: [String] = {
+        var m: [String] = []
+        for i in 1...5 {
+            m += MediaVariants.composeVideoMedia(poster: "img_still\(i)", optimized: "vid_\(i)", original: i == 1 ? "vid_orig1" : nil)
+        }
+        for i in 1...3 {
+            m.append("img_\(i)")
+            m.append(MediaVariants.thumbMarker(content: "img_\(i)", thumb: "img_thumb\(i)"))
+            m.append(MediaVariants.previewMarker(content: "img_\(i)", preview: "img_prev\(i)"))
+        }
+        m.append("geo:1.0,2.0,Home")
+        return m
+    }()
+
+    func testAPostIsCountedInPhotosAndVideosNotInFiles() {
+        XCTAssertEqual(UploadTally.items(in: post).count, 8)
+        XCTAssertEqual(UploadTally.blobs(in: post).count, 5 * 2 + 1 + 3 * 3, "what the pill used to say")
+        XCTAssertEqual(UploadTally.item(of: "img_still3", in: post), "vid_3")
+        XCTAssertEqual(UploadTally.item(of: "vid_orig1", in: post), "vid_1")
+        XCTAssertEqual(UploadTally.item(of: "img_thumb2", in: post), "img_2")
+        XCTAssertEqual(UploadTally.item(of: "img_prev2", in: post), "img_2")
+        XCTAssertEqual(UploadTally.item(of: "vid_4", in: post), "vid_4")
+        XCTAssertEqual(UploadTally.item(of: "unknown", in: post), "unknown")
+    }
+
+    func testPhotosGoBeforeVideosAndOriginalsLast() {
+        let order = UploadTally.blobs(in: post).enumerated()
+            .sorted { (UploadTally.rank(of: $0.element, in: post), $0.offset) < (UploadTally.rank(of: $1.element, in: post), $1.offset) }
+            .map(\.element)
+        XCTAssertEqual(order.last, "vid_orig1")
+        let firstVideo = order.firstIndex(of: "vid_1")!
+        for i in 1...3 { XCTAssertLessThan(order.firstIndex(of: "img_\(i)")!, firstVideo) }
+        for i in 1...5 { XCTAssertLessThan(order.firstIndex(of: "img_still\(i)")!, order.firstIndex(of: "img_1")!) }
+    }
+
+    /// The pill, the page behind it, the notice under the post and the relay page, file by file through the whole upload.
+    func testEveryNumberOnScreenAgreesAtEveryStep() {
+        let c = "circle"
+        var waiting = UploadTally.blobs(in: post)
+        waiting.sort { UploadTally.rank(of: $0, in: post) < UploadTally.rank(of: $1, in: post) }
+        var onRelay = Set<String>()
+        var batch = UploadBatch()
+        var last = -1
+        while true {
+            let left = Set(waiting.map { UploadTally.item(of: $0, in: post) })
+            batch.update(waiting: [c: left])
+            var p = UploadProgress()
+            p.mediaPendingByCircle = left.isEmpty ? [:] : [c: left.count]
+            p.mediaTotalByCircle = batch.totals
+            let badge = SyncBadgeState.derive(progress: p, circleId: c, hostsRelay: false, hasRelay: true, nearbyConnected: false, online: true)
+            let items = Set(UploadTally.items(in: post))
+            let page = UploadTally.count(post) { items.contains($0) ? onRelay.contains($0) : !waiting.contains($0) }
+            let notice = UploadTally.count(post) { !waiting.contains($0) }
+            XCTAssertEqual(page.done, notice.done); XCTAssertEqual(page.total, 8); XCTAssertEqual(notice.total, 8)
+            XCTAssertGreaterThanOrEqual(page.done, last, "never goes back"); last = page.done
+            if waiting.isEmpty {
+                XCTAssertEqual(badge, .synced); XCTAssertNil(p.mediaUploaded(c)); XCTAssertEqual(page.done, 8)
+                break
+            }
+            XCTAssertEqual(badge, .sending(done: page.done, total: 8))
+            let detail = p.mediaUploaded(c)
+            XCTAssertEqual(detail?.done, page.done); XCTAssertEqual(detail?.total, 8)
+            onRelay.insert(waiting.removeFirst())
+        }
+    }
+
+    func testABatchKeepsItsTotalUntilItIsThroughAndANewPostAddsToIt() {
+        var b = UploadBatch()
+        b.update(waiting: ["c": ["1", "2", "3"]])
+        b.update(waiting: ["c": ["3"]])
+        XCTAssertEqual(b.total("c"), 3)
+        b.update(waiting: ["c": ["3", "4"], "d": ["9"]])
+        XCTAssertEqual(b.total("c"), 4); XCTAssertEqual(b.total("d"), 1)
+        b.update(waiting: ["d": ["9"]])
+        XCTAssertEqual(b.total("c"), 0, "through: the next post starts at zero")
+        XCTAssertEqual(b.totals, ["d": 1])
+    }
+
+    func testUploadsWithNoRelayAnsweringSayRetryingWithTheSameCount() {
+        var p = UploadProgress()
+        p.mediaPendingByCircle = ["c": 4]; p.mediaTotalByCircle = ["c": 8]; p.retryingCircles = ["c"]
+        XCTAssertEqual(SyncBadgeState.derive(progress: p, circleId: "c", hostsRelay: false, hasRelay: true, nearbyConnected: false, online: true),
+                       .retrying(pending: 4))
+        XCTAssertEqual(p.mediaUploaded("c")?.done, 4)
+    }
+}

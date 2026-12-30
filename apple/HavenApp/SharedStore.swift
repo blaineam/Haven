@@ -63,7 +63,13 @@ final class MediaBackupQueue {
     /// circle the moment it lands (frame 32) — optional so old persisted queues still decode.
     /// `mine` (backfill lane): the post/comment carrying the ref is MY account's. nil = unknown
     /// (a job persisted by an older build, or a blob received from a peer) — treated as mirroring.
-    private struct Job: Codable, Equatable { let ref: String; let cid: String; var at: UInt64?; var mine: Bool? }
+    /// `item` (fresh lane): the photo or video on screen this file belongs to, so progress counts what the
+    /// person sees and not the previews and stills that travel with it. `rank`: small and quick first.
+    private struct Job: Codable, Equatable {
+        let ref: String; let cid: String; var at: UInt64?; var mine: Bool?
+        var item: String? = nil
+        var rank: Int? = nil
+    }
     private let key = "haven.mediaBackupQueue"
     private let hiKey = "haven.mediaBackupQueue.hi"
     private var pending: [Job]
@@ -72,6 +78,17 @@ final class MediaBackupQueue {
     /// media could possibly land.
     private var priorityPending: [Job]
     private var draining = false
+    /// The fresh lane has a loop of its own, so a long copy of something old never stands in front of what was
+    /// just posted.
+    private var freshDraining = false
+    /// Per circle: the relay of one being away says nothing about another's.
+    private var outages: [String: UploadOutage] = [:]
+    /// The fresh loop has nothing it could send and is waiting for a relay to come back.
+    private var waitingOutage = false
+    /// What the fresh loop sleeps on between tries; cancelled when there is a reason to try at once.
+    private var freshNap: Task<Void, Never>?
+    private var freshAlarm: Task<Void, Never>?
+    private var batch = UploadBatch()
     /// Jobs a drain pass has taken off the lanes and is uploading RIGHT NOW, per lane. Keeps
     /// `hasPending` honest (upload indicator), the enqueue dedup tight, and `save()` complete
     /// (the disk copy must never lose an in-flight job to a kill mid-pass) while a pass owns them.
@@ -91,6 +108,10 @@ final class MediaBackupQueue {
         }
         reindexPending()   // a restored queue must answer hasPending before the first save()
     }
+    /// Something just posted is uploading, or could be this moment. While no relay answers it is neither: the
+    /// backfill lane gains nothing from that wait, and loses nothing by it either.
+    private var freshBusy: Bool { freshDraining && !waitingOutage }
+
     private func save() {
         reindexPending()
         // In-flight jobs lead their lane on disk: a kill mid-pass relaunches with them queued first.
@@ -111,9 +132,33 @@ final class MediaBackupQueue {
         pendingRefs = Set((inFlightHi + inFlightLo + pending + priorityPending).map(\.ref))
         // The sync pill waits on media you just posted too (fresh-post jobs carry `at`; a backfill
         // job promoted for a waiting peer does not, and is nothing the user is waiting on).
-        var authored: [String: Int] = [:]
-        for j in inFlightHi + priorityPending where j.at != nil { authored[j.cid, default: 0] += 1 }
-        BackgroundUploader.shared.setAuthoredMediaPending(authored)
+        var waiting: [String: Set<String>] = [:]
+        for j in inFlightHi + priorityPending where j.at != nil { waiting[j.cid, default: []].insert(j.item ?? j.ref) }
+        batch.update(waiting: waiting)
+        BackgroundUploader.shared.setAuthoredMediaPending(waiting.mapValues(\.count), totals: batch.totals,
+                                                          retrying: Set(waiting.keys).intersection(outages.keys))
+    }
+
+    /// Files of `media` still on their way to their first relay (a further copy being made later doesn't count).
+    func freshPending(_ media: [String], circleId: String) -> Set<String> {
+        let mine = Set(UploadTally.blobs(in: media))
+        return Set((inFlightHi + priorityPending).filter { $0.cid == circleId && mine.contains($0.ref) }.map(\.ref))
+    }
+
+    /// The file being uploaded this moment for something just posted.
+    var freshUploading: String? { inFlightHi.first?.ref }
+
+    /// Uploads queued by a version that didn't note which photo or video a file belongs to.
+    func learnItems(_ media: [String], circleId: String) {
+        let blobs = Set(UploadTally.blobs(in: media))
+        var changed = false
+        for i in priorityPending.indices where priorityPending[i].item == nil && priorityPending[i].cid == circleId
+            && blobs.contains(priorityPending[i].ref) {
+            priorityPending[i].item = UploadTally.item(of: priorityPending[i].ref, in: media)
+            priorityPending[i].rank = UploadTally.rank(of: priorityPending[i].ref, in: media)
+            changed = true
+        }
+        if changed { save() }
     }
 
     /// Jobs given up on while a pass had them in hand ("ref|circle"): they do not go back to their lane.
@@ -158,7 +203,9 @@ final class MediaBackupQueue {
     /// enqueue in the media list's order (thumbs/posters ride before the video), which the lane
     /// preserves, so a poster is on the relay before its (much larger) video starts.
     /// `mine` (backfill only): whether the item carrying `ref` is my own — see `MediaHolding.isBackgroundMirror`.
-    func enqueue(_ ref: String, circleId: String, engine: Engine, priority: Bool = false, mine: Bool? = nil) {
+    /// `media` (priority only): the whole list the file was posted with.
+    func enqueue(_ ref: String, circleId: String, engine: Engine, priority: Bool = false, mine: Bool? = nil,
+                 media: [String] = []) {
         if MediaStore.isSynthetic(ref) { return }   // geo: pins et al. carry no bytes — never relay-storable
         let queued = (inFlightHi + inFlightLo).contains(where: { $0.ref == ref && $0.cid == circleId })
             || pending.contains(where: { $0.ref == ref && $0.cid == circleId })
@@ -166,7 +213,9 @@ final class MediaBackupQueue {
         if !queued {
             if priority {
                 priorityPending.append(Job(ref: ref, cid: circleId,
-                                           at: UInt64(Date().timeIntervalSince1970 * 1000), mine: true))
+                                           at: UInt64(Date().timeIntervalSince1970 * 1000), mine: true,
+                                           item: UploadTally.item(of: ref, in: media),
+                                           rank: UploadTally.rank(of: ref, in: media)))
                 if priorityPending.count > 500 { priorityPending.removeFirst(priorityPending.count - 500) }
             } else {
                 pending.append(Job(ref: ref, cid: circleId, at: nil, mine: mine))
@@ -194,14 +243,152 @@ final class MediaBackupQueue {
         let job = pending.remove(at: i)
         priorityPending.insert(Job(ref: job.ref, cid: job.cid, at: nil, mine: job.mine), at: 0)
         save()
+        if let engine = FeedStore.shared.engineForUploads { drainFresh(engine: engine) }
+    }
+
+    /// There is a new reason to think a relay will answer: the network changed, or the app was opened. Waits that
+    /// grew while it could not be reached say nothing about now.
+    func tryAgainNow(engine: Engine) {
+        outages.removeAll()
+        MediaBackupBackoff.forgive(inFlightHi.map(\.ref) + priorityPending.map(\.ref))
+        freshNap?.cancel()
+        reindexPending()
+        drain(engine: engine)
+    }
+
+    private static func nowMs() -> UInt64 { UInt64(Date().timeIntervalSince1970 * 1000) }
+
+    /// May this job go over the link we have (a satellite link takes previews only), and is it due?
+    private func sendable(_ job: Job) -> Bool {
+        if MediaBackupBackoff.shouldSkip(job.ref) { return false }
+        return LowDataMonitor.shared.effective != .ultra || MediaStore.shared.maySendOnUltraConstrained(job.ref)
+    }
+
+    /// The next just-posted file: previews and stills, then photos, then videos, then originals; oldest first
+    /// within each. A file the other lane has in hand is left alone (both would write the same sealed copy).
+    private func nextFresh() -> Job? {
+        let busy = Set(inFlightLo.map(\.ref)), now = Self.nowMs()
+        let away = Set(outages.filter { $0.value.wait(nowMs: now) > 0 }.keys)
+        return priorityPending.filter { sendable($0) && !busy.contains($0.ref) && !away.contains($0.cid) }
+            .enumerated().min { ($0.element.rank ?? 1, $0.offset) < ($1.element.rank ?? 1, $1.offset) }?.element
+    }
+
+    /// Upload what was just posted, one file after another, until none is left. Each is done once ONE relay its
+    /// circle uses has it; the other copies are made afterwards by the backfill lane.
+    private func drainFresh(engine: Engine) {
+        guard !HavenNet.httpOffline, !freshDraining, !priorityPending.isEmpty else { return }
+        freshDraining = true
+        freshAlarm?.cancel()
+        Task { @MainActor in
+            // Keep uploading for a while after the app leaves the screen. The handler is what ends the loop in
+            // time: a held assertion is background battery, and iOS kills an app that overstays.
+            var outOfTime = false
+            #if canImport(UIKit)
+            var bgId: UIBackgroundTaskIdentifier = .invalid
+            bgId = UIApplication.shared.beginBackgroundTask(withName: "haven.media-backup.fresh") {
+                outOfTime = true
+                let id = bgId
+                bgId = .invalid
+                if id != .invalid { UIApplication.shared.endBackgroundTask(id) }
+            }
+            defer {
+                let id = bgId
+                bgId = .invalid
+                if id != .invalid { UIApplication.shared.endBackgroundTask(id) }
+            }
+            #endif
+            while !HeavyWorkMonitor.current.pauseEverything {
+                let onScreen = FeedStore.shared.appIsForeground
+                if outOfTime, !onScreen { break }
+                guard let job = nextFresh() else {
+                    let now = Self.nowMs(), waiting = Set(priorityPending.map(\.cid))
+                    let waits = outages.filter { waiting.contains($0.key) }.map { $0.value.wait(nowMs: now) }.filter { $0 > 0 }
+                    // Off screen nobody is waiting: the next wake or open tries again.
+                    guard let wait = waits.min(), onScreen else { break }
+                    waitingOutage = true
+                    drainBackfill(engine: engine)
+                    await nap(wait)
+                    waitingOutage = false
+                    continue
+                }
+                // Past the wait, ask for real: its addresses are still marked as failed from the last try.
+                if outages[job.cid] != nil { SharedStore.forgetPauses(circleId: job.cid) }
+                priorityPending.removeAll { $0.ref == job.ref && $0.cid == job.cid }
+                inFlightHi = [job]
+                reindexPending()
+                let result = await SharedStore.backupFresh(ref: job.ref, circleId: job.cid, engine: engine)
+                inFlightHi = []
+                let takenBack = givenUp.remove("\(job.ref)|\(job.cid)") != nil
+                switch result {
+                case .landed(let more):
+                    outages[job.cid] = nil
+                    if more, !takenBack, !pending.contains(where: { $0.ref == job.ref && $0.cid == job.cid }) {
+                        pending.append(Job(ref: job.ref, cid: job.cid, at: nil, mine: job.mine))
+                    }
+                    save()
+                    MediaLedgerChanges.shared.note(job.ref)
+                    // Anyone we told "it'll be on the relay" instead of streaming it: tell them now.
+                    FeedStore.shared.mediaBackupLanded(ref: job.ref, circleId: job.cid)
+                    if let at = job.at, Self.nowMs() &- at < 600_000 {
+                        // Fresh: the circle's devices fetch it now, not on their next look for missing media.
+                        FeedStore.shared.announceMediaLanded(ref: job.ref, circleId: job.cid)
+                    }
+                case .failed:
+                    outages[job.cid] = nil   // a relay answered; `backupFresh` gave this one file its wait
+                    if !takenBack { requeueFresh(job) }
+                    HavenLog.sync("media-backup RETRY ref=\(job.ref.prefix(16)) circle=\(job.cid.prefix(12)) lane=fresh")
+                case .unreachable:
+                    let gap = outages[job.cid, default: UploadOutage()].noAnswer(nowMs: Self.nowMs())
+                    if !takenBack { requeueFresh(job) }
+                    HavenLog.sync("media-backup: no relay answered, \(priorityPending.count) fresh file(s) wait \(gap / 1000)s")
+                }
+                await nap(UploadPatience.restMs(HeavyWorkMonitor.current))
+            }
+            freshDraining = false
+            armFreshAlarm(engine: engine)
+            drainBackfill(engine: engine)   // it stood back for this one
+        }
+    }
+
+    private func requeueFresh(_ job: Job) {
+        // Back to its place, not the end: the wait lives in the backoff, and what is due next is chosen by rank.
+        if !priorityPending.contains(where: { $0.ref == job.ref && $0.cid == job.cid }) { priorityPending.insert(job, at: 0) }
+        save()
+    }
+
+    private func nap(_ ms: UInt64) async {
+        let t = Task { _ = try? await Task.sleep(nanoseconds: ms * 1_000_000) }
+        freshNap = t
+        await t.value
+    }
+
+    /// Files whose own wait has not run out: look again when the first one is due, while someone is looking.
+    private func armFreshAlarm(engine: Engine) {
+        freshAlarm?.cancel()
+        let refs = priorityPending.filter { LowDataMonitor.shared.effective != .ultra
+            || MediaStore.shared.maySendOnUltraConstrained($0.ref) }.map(\.ref)
+        guard FeedStore.shared.appIsForeground, !HeavyWorkMonitor.current.pauseEverything, !refs.isEmpty else { return }
+        let now = Self.nowMs()
+        let due = MediaBackupBackoff.earliestDue(refs) ?? (now + 2_000)
+        freshAlarm = Task { @MainActor [weak self] in
+            guard (try? await Task.sleep(nanoseconds: (due > now ? due - now : 0) * 1_000_000 + 100_000_000)) != nil else { return }
+            self?.drainFresh(engine: engine)
+        }
     }
 
     private func drain(engine: Engine) {
+        drainFresh(engine: engine)
+        drainBackfill(engine: engine)
+    }
+
+    private func drainBackfill(engine: Engine) {
         // HAVEN_NO_NET: media backup is an outbound lane, and `configureForCurrentIdentity` calls
         // `drainPersisted` BEFORE its offline guard. The queue is persisted, so refusing here only
         // defers the work to a run that can actually deliver it — it never drops anything.
         guard !HavenNet.httpOffline else { return }
-        guard !draining, !pending.isEmpty || !priorityPending.isEmpty else { return }
+        guard !draining, !pending.isEmpty else { return }
+        // What was just posted goes first; its loop starts this one again when it is through.
+        guard !freshBusy else { return }
         draining = true
         Task { @MainActor in
             // Keep the upload alive after the app backgrounds (iOS suspends otherwise). No-op on macOS.
@@ -274,25 +461,17 @@ final class MediaBackupQueue {
             //
             // The post itself has already gone: it is real, signed and sealed. What is deferred is
             // bytes, not authenticity.
-            let previewsOnly = LowDataMonitor.shared.effective == .ultra
-            // A closure rather than a local func: local functions do not inherit the enclosing
-            // @MainActor isolation, and both calls below are main-actor bound.
-            let sendable: (Job) -> Bool = { job in
-                if MediaBackupBackoff.shouldSkip(job.ref) { return false }
-                return !previewsOnly || MediaStore.shared.maySendOnUltraConstrained(job.ref)
-            }
-            let hiWork = Array(priorityPending.filter(sendable).prefix(gate.priority))
             var loWork: [Job] = []
             var mirrorsTaken = 0
-            let loBudget = min(gate.backfill, budget - hiWork.count)
-            for job in pending where loWork.count < loBudget && sendable(job) {
+            let busy = Set(inFlightHi.map(\.ref))
+            for job in pending where loWork.count < min(gate.backfill, budget) && sendable(job) && !busy.contains(job.ref) {
                 if isMirror(job) {
                     guard mirrorsTaken < gate.mirror else { continue }   // stays queued for a cooler pass
                     mirrorsTaken += 1
                 }
                 loWork.append(job)
             }
-            guard !hiWork.isEmpty || !loWork.isEmpty else {
+            guard !loWork.isEmpty else {
                 // Everything queued is inside its backoff window. Do NOT re-arm on a timer: the
                 // 2-minute backfill sweep already re-enqueues refs whose window has elapsed (it is
                 // the one caller that checked shouldSkip), so it is the natural retry driver. Going
@@ -300,79 +479,45 @@ final class MediaBackupQueue {
                 draining = false
                 return
             }
-            let hiTaken = Set(hiWork.map { "\($0.ref)|\($0.cid)" })
             let loTaken = Set(loWork.map { "\($0.ref)|\($0.cid)" })
-            priorityPending.removeAll { hiTaken.contains("\($0.ref)|\($0.cid)") }
             pending.removeAll { loTaken.contains("\($0.ref)|\($0.cid)") }
-            inFlightHi = hiWork
             inFlightLo = loWork
             reindexPending()   // taken off the lanes but still pending — the indicator must agree
-            var failedHi: [Job] = []
             var failedLo: [Job] = []
             var preempted: [Job] = []
-            for (job, isPriority) in hiWork.map({ ($0, true) }) + loWork.map({ ($0, false) }) {
+            for job in loWork {
                 // Fresh media outranks backfill MID-PASS: a post authored (or a blob promoted for a
-                // waiting peer) while this pass works through large backfill jobs used to wait for
-                // the whole pass. Hand the untouched backfill jobs back and start a new pass now.
-                if !isPriority, !preempted.isEmpty || priorityPending.contains(where: sendable) {
+                // waiting peer) uploads beside the job in hand, and the untouched ones go back.
+                if !preempted.isEmpty || freshBusy {
                     preempted.append(job)
                     continue
                 }
-                if isPriority, givenUp.contains("\(job.ref)|\(job.cid)") { continue }   // taken back while it waited its turn
                 // Own hosted store: if the blob is already local under the media key, ledger it and
                 // skip the expensive seal path for that dest (backup still mirrors to remote peers).
                 // A backfill job of my own media that the probe finds already safe on a relay is
                 // mirroring from then on: its remaining uploads wait for a cool device.
                 let ok = await SharedStore.backup(ref: job.ref, circleId: job.cid, engine: engine,
-                                                  deferMirrorWhenWarm: !isPriority)
+                                                  deferMirrorWhenWarm: true)
+                inFlightLo.removeAll { $0 == job }
                 if !ok {
-                    // RECORD THE STALL HERE, at the one choke point, instead of trusting every path
-                    // inside backup() to do it — three of them did not:
-                    //
-                    //   * `guard dests.count >= 2 else { return false }` in mirrorSealedAcrossRelays
-                    //     (reached whenever the local plaintext is gone — an evicted blob, or a queue
-                    //     restored from disk in a later session). A device with ONE relay is the
-                    //     ordinary case, so this returns false IMMEDIATELY, does no network work, and
-                    //     records nothing;
-                    //   * the same guard on the mirror path inside backup();
-                    //   * `guard await healForbiddenRelays(...) else { return false }`.
-                    //
-                    // A ref that fails without a backoff entry is never skipped by shouldSkip, so the
-                    // next pass takes it again, and `anyDueNow` sees no window and re-arms in 2s —
-                    // forever, holding a UIApplication assertion each time. That is the *original*
-                    // battery bug reaching the same end through a door the first fix did not close,
-                    // and the fastest possible spin, since the failing guard returns without any I/O.
-                    //
-                    // `ok == false` means "reached no destination this pass" by definition, so this
-                    // is the correct and complete place to decide it. Backing off cannot lose an
-                    // upload: the 2-minute sweep re-enqueues once the window elapses.
-                    MediaBackupBackoff.recordStalled(job.ref)
-                    HavenLog.sync("media-backup RETRY ref=\(job.ref.prefix(16)) circle=\(job.cid.prefix(12)) lane=\(isPriority ? "hi" : "lo") — pass failed, backing off")
-                    if isPriority { failedHi.append(job) } else { failedLo.append(job) }
+                    // `backup` recorded the stall, once, whichever way it failed. A ref that failed without one
+                    // would be taken again two seconds later, for ever; one recorded twice (as it was, there
+                    // and here) skipped the short waits and stood still for minutes, then an hour.
+                    HavenLog.sync("media-backup RETRY ref=\(job.ref.prefix(16)) circle=\(job.cid.prefix(12)) lane=lo — pass failed, backing off")
+                    failedLo.append(job)
                 } else {
                     // Anyone we told "it'll be on the relay" instead of streaming it: tell them now.
                     FeedStore.shared.mediaBackupLanded(ref: job.ref, circleId: job.cid)
-                    if isPriority, let at = job.at,
-                       UInt64(Date().timeIntervalSince1970 * 1000) &- at < 600_000 {
-                        // A FRESH post's blob just landed on a relay — tell the circle so their devices
-                        // prefetch NOW instead of on their next missing-media sweep (frame 32).
-                        FeedStore.shared.announceMediaLanded(ref: job.ref, circleId: job.cid)
-                    }
                 }
                 // Yield between large jobs so SwiftUI / Multipeer can run.
                 try? await Task.sleep(nanoseconds: 50_000_000)
             }
-            inFlightHi = []
             inFlightLo = []
             // Failures rejoin the BACK of their lane (no head-of-line starvation) — and only if the
             // same ref+circle wasn't re-enqueued while this pass ran.
-            priorityPending.append(contentsOf: failedHi.filter { j in
-                !givenUp.contains("\(j.ref)|\(j.cid)") && !priorityPending.contains(where: { $0.ref == j.ref && $0.cid == j.cid })
-            })
             pending.append(contentsOf: failedLo.filter { j in
                 !pending.contains(where: { $0.ref == j.ref && $0.cid == j.cid })
             })
-            givenUp.removeAll()
             // Preempted backfill never started — it goes back to the FRONT, keeping its place.
             pending.insert(contentsOf: preempted.filter { j in
                 !pending.contains(where: { $0.ref == j.ref && $0.cid == j.cid })
@@ -381,13 +526,13 @@ final class MediaBackupQueue {
             draining = false
             if !preempted.isEmpty {
                 HavenLog.sync("media-backup: fresh media queued mid-pass — \(preempted.count) backfill job(s) yield to it")
-                drain(engine: engine)
+                drain(engine: engine)   // it may be through already; if not, its end starts this lane again
                 return
             }
             // Re-arm ONLY for work that is actually retryable now. Re-arming whenever the lanes
             // are non-empty is what turned a permanently-unreachable relay into a 2-second forever
             // loop: the queue is never empty in that state, so the timer never stopped.
-            let queuedRefs = (pending + priorityPending).map(\.ref)
+            let queuedRefs = pending.map(\.ref)
             let anyDueNow = !queuedRefs.isEmpty && MediaBackupBackoff.earliestDue(queuedRefs) == nil
             if anyDueNow {
                 #if os(iOS)
@@ -695,6 +840,11 @@ enum MediaBackupBackoff {
         for r in refs { nextTry[r] = nil }
         awaitingEnrollment.removeAll()
         return refs.count
+    }
+
+    /// The network changed or the app was opened: failures from before say nothing about now.
+    static func forgive(_ refs: [String]) {
+        for r in refs { nextTry[r] = nil; fails[r] = nil }
     }
 
     /// Two short gaps before the long ones, so a BLIP (a relay mid-restart, a moment of no route)
@@ -1009,8 +1159,82 @@ enum SharedStore {
     /// already holding the blob, the remaining uploads are redundancy — skip them while the device is
     /// not cool enough for background mirroring (`HeavyWorkPolicy.Conditions.backgroundMirrorAllowed`).
     /// The next 2-minute sweep re-enqueues the ref as a mirror job, gated accordingly.
+    ///
+    /// A false return has recorded the stall (`MediaBackupBackoff`), once: this is the one place that does.
     static func backup(ref: String, circleId: String, engine: Engine, force: Bool = false,
                        reseal: Bool = false, deferMirrorWhenWarm: Bool = false) async -> Bool {
+        let ok = await backupTries(ref: ref, circleId: circleId, engine: engine, force: force, reseal: reseal,
+                                   deferMirrorWhenWarm: deferMirrorWhenWarm)
+        if !ok { MediaBackupBackoff.recordStalled(ref) }
+        return ok
+    }
+
+    /// Get something just posted to the FIRST relay its circle can fetch it from, the nearest one first, and stop
+    /// there. The post waits for this and nothing else: the other relays get their copies afterwards.
+    static func backupFresh(ref: String, circleId: String, engine: Engine) async -> FreshCopy {
+        guard MediaStore.shared.storagePath(for: ref).map({ FileManager.default.fileExists(atPath: $0.path) }) == true else {
+            return await backup(ref: ref, circleId: circleId, engine: engine) ? .landed(more: false) : .failed
+        }
+        guard HeavyWorkPolicy.mayMoveOverLink(ultraConstrained: LowDataMonitor.shared.effective == .ultra,
+                                              satelliteSafe: MediaStore.shared.maySendOnUltraConstrained(ref)) else {
+            MediaBackupBackoff.recordStalled(ref)
+            return .failed
+        }
+        // My own hosted relay is this disk. It never stands in for one that others can reach.
+        let own = RelayHost.shared.serving ? RelayHost.shared.nodeId : ""
+        let all = mediaDests(circleId)
+        var landed = false
+        if !own.isEmpty, all.contains(own) {
+            landed = await backupOnce(ref: ref, circleId: circleId, engine: engine, only: [own])
+        }
+        let serving = Set(relayNodes(circleId))
+        var relays = all.filter { $0 != own }.map { node -> UploadDestinations.Relay in
+            let open = (RelayMailboxStore.shared.httpInterface(node)?.urls ?? []).filter { !httpUrlBad($0) }
+            return .init(id: node, servesCircle: serving.contains(node),
+                         near: open.contains { !RelayMailboxStore.urlReachableByOthers($0) },
+                         publicAddress: open.contains { RelayMailboxStore.urlReachableByOthers($0) },
+                         pausing: open.isEmpty && !RelayHealth.shared.available(node))
+        }
+        if mediaS3(for: circleId) != nil {
+            relays.insert(.init(id: "s3", servesCircle: true, publicAddress: true), at: 0)
+        }
+        let order = UploadDestinations.order(relays)
+        // Only the circle's own relays say whether the connection is the trouble: someone else's relay refusing a
+        // circle it doesn't serve is no sign of life for this upload.
+        let counts = Set(relays.filter(\.servesCircle).map(\.id))
+        func tryAll() async -> (at: String?, answered: Bool) {
+            await UploadDestinations.firstCopy(to: order) { dest in
+                let reach = Reach()
+                let ok = await backupOnce(ref: ref, circleId: circleId, engine: engine, only: [dest], reach: reach)
+                return (ok, reach.answered && counts.contains(dest))
+            }
+        }
+        var got = await tryAll()
+        if got.at == nil, await healForbiddenRelays(engine: engine) {   // see `backupTries`
+            let again = await tryAll()
+            got = (again.at, got.answered || again.answered)
+        }
+        if got.at != nil || (landed && counts.isEmpty) {
+            MediaBackupBackoff.recordLanded(ref)
+            let more = order.contains { !MediaBackupLedger.has($0, ref) && !scopeRefused($0, circleId) }
+            return .landed(more: more)
+        }
+        if !got.answered, !counts.isEmpty { return .unreachable }
+        MediaBackupBackoff.recordStalled(ref)
+        return .failed
+    }
+
+    /// Whether a relay answered at all during one try, whatever it said.
+    private final class Reach { var answered = false }
+
+    /// The addresses of a relay, the one on this network first: the same relay through a public tunnel is the
+    /// same disk by a far longer way.
+    private static func nearFirst(_ urls: [String]) -> [String] {
+        urls.filter { !RelayMailboxStore.urlReachableByOthers($0) } + urls.filter { RelayMailboxStore.urlReachableByOthers($0) }
+    }
+
+    private static func backupTries(ref: String, circleId: String, engine: Engine, force: Bool,
+                                    reseal: Bool, deferMirrorWhenWarm: Bool) async -> Bool {
         // ULTRA-CONSTRAINED LINK: previews only, by EVERY upload path. The queue filters its own jobs
         // (MediaBackupQueue.drain), but a friend's media-wanted ask, a direct-ask re-probe or a
         // quarantine re-seal call this directly — and one of those put a 330 KB original on the relay
@@ -1092,10 +1316,9 @@ enum SharedStore {
             }
         }
         guard !holders.isEmpty else {
-            // Nobody reachable holds it and we cannot re-seal it — genuinely stalled, so take the
-            // backoff rather than re-probing every relay on every 2-minute pass forever.
+            // Nobody reachable holds it and we cannot re-seal it — genuinely stalled: `backup` takes the
+            // backoff, rather than re-probing every relay on every 2-minute pass forever.
             HavenLog.sync("media mirror NO-SOURCE ref=\(ref) — no reachable relay holds it")
-            MediaBackupBackoff.recordStalled(ref)
             return false
         }
         guard !missing.isEmpty || ownRelayNeeds else { return true }   // everyone reachable holds it
@@ -1156,15 +1379,17 @@ enum SharedStore {
         return true   // the blob is safe on at least one relay either way
     }
 
+    /// `only`: these destinations and no others (relay ids, "s3").
     private static func backupOnce(ref: String, circleId: String, engine: Engine, force: Bool = false,
-                                   reseal: Bool = false, deferMirrorWhenWarm: Bool = false) async -> Bool {
+                                   reseal: Bool = false, deferMirrorWhenWarm: Bool = false,
+                                   only: [String]? = nil, reach: Reach? = nil) async -> Bool {
         // Skip entirely if this blob is already confirmed on EVERY destination — before the expensive
         // file read + seal. Content-addressed keys never change, so a confirmed upload is permanent.
         // This is what stops the periodic backfill from re-sending media the relay already has.
         // mediaDests broadens beyond the circle's own (possibly all-NAT'd) relays to any reachable
         // shared relay, so a video isn't stranded when the circle's relay is offline.
-        let destNodes = mediaDests(circleId)
-        let s3 = mediaS3(for: circleId)
+        let destNodes = only.map { $0.filter { $0 != "s3" } } ?? mediaDests(circleId)
+        let s3 = only.map { $0.contains("s3") } ?? true ? mediaS3(for: circleId) : nil
         let allConfirmed = !force
             && destNodes.allSatisfy { MediaBackupLedger.has($0, ref) }
             && (s3 == nil || MediaBackupLedger.has("s3", ref))
@@ -1195,8 +1420,8 @@ enum SharedStore {
             s3Needs = true   // recovery: overwrite unconditionally, no head probe
         } else if let s3, !MediaBackupLedger.has("s3", ref) {
             switch await s3.headObjectExists(key: key(ref)) {
-            case .some(true): MediaBackupLedger.mark("s3", ref); landed = true
-            case .some(false): s3Needs = true
+            case .some(true): MediaBackupLedger.mark("s3", ref); landed = true; reach?.answered = true
+            case .some(false): s3Needs = true; reach?.answered = true
             case .none: break   // bucket unreachable — don't seal on its behalf
             }
         } else if s3 != nil { landed = true }
@@ -1204,7 +1429,9 @@ enum SharedStore {
         for node in destNodes {
             if !force && MediaBackupLedger.has(node, ref) { landed = true; continue }   // already confirmed
             // Held after a pending-enrollment refusal: skip it this pass — no probe, no strike.
-            guard RelayEnrollment.mayAttempt(node) else { MediaBackupBackoff.notePendingEnrollment(ref); continue }
+            guard RelayEnrollment.mayAttempt(node) else {
+                MediaBackupBackoff.notePendingEnrollment(ref); reach?.answered = true; continue
+            }
             // Our OWN hosted relay: the local store answers instantly (no dial).
             if RelayHost.shared.serving, node == RelayHost.shared.nodeId {
                 // Scope first (our own store: no gate) — so our relay never offers this ref to a
@@ -1242,23 +1469,23 @@ enum SharedStore {
             if let http = RelayMailboxStore.shared.httpInterface(node) {
                 // Scope the ref on this relay BEFORE anything else (probe hit or upload). A refusal
                 // means the relay doesn't serve this circle: it gets none of the circle's media.
-                switch await scopeOverHttp(ref, circleId, urls: http.urls, token: http.token) {
-                case .scoped: scoped = true
-                case .refused: noteScopeRefused(node, circleId, ref: ref); continue
+                switch await scopeOverHttp(ref, circleId, urls: nearFirst(http.urls), token: http.token) {
+                case .scoped: scoped = true; reach?.answered = true
+                case .refused: noteScopeRefused(node, circleId, ref: ref); reach?.answered = true; continue
                 case .unreachable: break   // no HTTP door answered — the dial below scopes + probes
                 }
             }
             if scoped, let http = RelayMailboxStore.shared.httpInterface(node) {
                 // Recovery: don't probe — queue an overwrite to the first good base and move on.
                 if force {
-                    if let base = http.urls.first(where: { !httpUrlBad($0) }) {
+                    if let base = nearFirst(http.urls).first(where: { !httpUrlBad($0) }) {
                         uploads.append((node, .http(base: base, token: http.token)))
                         continue
                     }
                 }
                 var resolved = false
                 var refused = false
-                for base in http.urls where !httpUrlBad(base) {
+                for base in nearFirst(http.urls) where !httpUrlBad(base) {
                     // HEAD, not GET: the old probe downloaded the WHOLE blob (every photo, in full)
                     // just to learn "yes, it's there" — and after a history recovery the phone did
                     // that for every recovered photo, from the relay it had just downloaded it from.
@@ -1299,9 +1526,9 @@ enum SharedStore {
             }
             if !scoped {
                 // No HTTP door took the marker: scope over the dial (same store, same gate).
-                do { try await c.put(key: scopeKey(ref, circleId), data: scopeBody) }
+                do { try await c.put(key: scopeKey(ref, circleId), data: scopeBody); reach?.answered = true }
                 catch {
-                    if RelayEnrollment.isForbidden(error) { noteScopeRefused(node, circleId, ref: ref) }
+                    if RelayEnrollment.isForbidden(error) { noteScopeRefused(node, circleId, ref: ref); reach?.answered = true }
                     else { RelayHealth.shared.recordFailure(node) }
                     continue
                 }
@@ -1363,7 +1590,7 @@ enum SharedStore {
         guard s3Needs || !uploads.isEmpty else {
             // Every unconfirmed destination either turned out to already hold the blob (now in the
             // ledger) or was unreachable/backing off — the file is never read or sealed this pass.
-            if !landed { HavenLog.sync("backup NO-DEST ref=\(ref)"); MediaBackupBackoff.recordStalled(ref) }
+            if !landed { HavenLog.sync("backup NO-DEST ref=\(ref)") }
             else { MediaBackupBackoff.recordLanded(ref) }
         // The ring's job is done the moment the ledger can answer; leaving the entry behind
         // would keep a finished upload showing as in-flight.
@@ -1385,7 +1612,6 @@ enum SharedStore {
               let sealedURL = MediaRef.contained(in: url.deletingLastPathComponent(),
                                                  ".seal-\(ref)\(MediaCircleSets.tag(sealSet)).tmp") else {
             HavenLog.sync("backup refused a malformed ref")
-            MediaBackupBackoff.recordStalled(ref)
             return false
         }
         // REUSE an existing seal rather than making a new one per attempt. Two reasons, and the first
@@ -1422,7 +1648,7 @@ enum SharedStore {
         }
         guard sealedOK,
               let sealedSize = (try? FileManager.default.attributesOfItem(atPath: sealedURL.path)[.size] as? Int) ?? nil
-        else { HavenLog.sync("backup SEAL-FAIL ref=\(ref)"); MediaBackupBackoff.recordStalled(ref); return false }
+        else { HavenLog.sync("backup SEAL-FAIL ref=\(ref)"); return false }
         let chunked = sealedSize > mediaChunkBytes
         // Identity of the exact bytes about to be uploaded. A destination's stored windows may only be
         // skipped if WE put them there from THESE bytes — the at-rest seal for a ref is not immutable
@@ -1539,7 +1765,7 @@ enum SharedStore {
                 }
             }
         }
-        if !landed { HavenLog.sync("backup NO-DEST ref=\(ref)"); MediaBackupBackoff.recordStalled(ref) }
+        if !landed { HavenLog.sync("backup NO-DEST ref=\(ref)") }
         else { MediaBackupBackoff.recordLanded(ref) }
         // The ring's job is done the moment the ledger can answer; leaving the entry behind
         // would keep a finished upload showing as in-flight.
@@ -1866,7 +2092,19 @@ enum SharedStore {
     private static func putMediaFile(ref: String, dest: String, sealedURL: URL, size: Int,
                                      sealFp: String = "", force: Bool = false,
                                      exists: ((String) async -> Bool)? = nil,
-                                     put: (String, Data) async throws -> Void) async throws {
+                                     put rawPut: (String, Data) async throws -> Void) async throws {
+        // One dropped connection used to end the whole video and close the relay's address for a minute, which
+        // failed everything queued behind it. Send that part again first.
+        func put(_ k: String, _ d: Data) async throws {
+            for gap in UploadPatience.partRetryGapsMs {
+                do { return try await rawPut(k, d) }
+                catch where UploadPatience.worthAnotherTry(error) {
+                    HavenLog.sync("backup ref=\(ref.prefix(12)): a part failed (\(error.localizedDescription)), sending it again")
+                    try? await Task.sleep(nanoseconds: gap * 1_000_000)
+                }
+            }
+            try await rawPut(k, d)
+        }
         if size > mediaChunkBytes {
             guard let fh = try? FileHandle(forReadingFrom: sealedURL) else { throw URLError(.cannotOpenFile) }
             defer { try? fh.close() }
@@ -2099,6 +2337,12 @@ enum SharedStore {
     /// Clear a URL's skip so a recovered free tunnel is tried again immediately (e.g. after host reannounce).
     static func clearHttpUrlBad(_ base: String) { httpUrlBadUntil.removeValue(forKey: base) }
     static func clearAllHttpUrlBad() { httpUrlBadUntil.removeAll() }
+    /// Ask this circle's relays again although they failed a moment ago: something just posted waits for them.
+    static func forgetPauses(circleId: String) {
+        for node in relayNodes(circleId) {
+            for u in RelayMailboxStore.shared.httpInterface(node)?.urls ?? [] { clearHttpUrlBad(u) }
+        }
+    }
 
     /// Relays that have refused us since our roster last reached them. A refusal is not a dead
     /// endpoint — it means the relay has never been told this DEVICE id belongs to our account, so
@@ -2522,7 +2766,7 @@ enum SharedStore {
         guard let url = httpKeyURL(base, key) else { return .failure(URLError(.badURL)) }
         // Digest over the EXACT bytes that go on the wire — `upload(for:from:)` sends `body` verbatim.
         guard let auth = httpAuth(token, "PUT", key, body) else { return .failure(URLError(.userAuthenticationRequired)) }
-        var req = URLRequest(url: url, timeoutInterval: 120)
+        var req = URLRequest(url: url, timeoutInterval: UploadPatience.seconds(bytes: body.count))
         req.httpMethod = "PUT"
         req.setValue(auth, forHTTPHeaderField: "Authorization")
         req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")

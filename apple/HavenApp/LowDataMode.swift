@@ -55,6 +55,8 @@ final class LowDataMonitor: ObservableObject {
     private var pathSignature: String?
     /// On a mobile connection now. For big transfers nobody asked for.
     var onCellular: Bool { pathSignature == "cell" }
+    /// On Wi-Fi or a cable. A personal hotspot counts as Wi-Fi unless iOS calls it expensive or constrained.
+    private(set) var onWiFi = false
 
     /// Begin watching. Idempotent; safe to call from app launch.
     func start() {
@@ -62,13 +64,14 @@ final class LowDataMonitor: ObservableObject {
             let detected = Self.classify(path)
             let quality = Self.qualityDescription(path)
             let signature = Self.signature(path)
-            Task { @MainActor in self?.apply(detected: detected, quality: quality, signature: signature) }
+            let fast = Self.isWiFi(path)
+            Task { @MainActor in self?.apply(detected: detected, quality: quality, signature: signature, wifi: fast) }
         }
         monitor.start(queue: queue)
         // Seed from the current path so the first send before any callback isn't misclassified.
         apply(detected: Self.classify(monitor.currentPath),
               quality: Self.qualityDescription(monitor.currentPath),
-              signature: Self.signature(monitor.currentPath))
+              signature: Self.signature(monitor.currentPath), wifi: Self.isWiFi(monitor.currentPath))
     }
 
     /// A stable fingerprint of the path: which interfaces, and whether it works at all. Wi-Fi ↔
@@ -87,6 +90,11 @@ final class LowDataMonitor: ObservableObject {
         if path.usesInterfaceType(.wiredEthernet) { return "wired" }
         if path.usesInterfaceType(.cellular) { return "cell" }
         return "other"
+    }
+
+    nonisolated private static func isWiFi(_ path: NWPath) -> Bool {
+        path.status == .satisfied && !path.isExpensive && !path.isConstrained
+            && (path.usesInterfaceType(.wifi) || path.usesInterfaceType(.wiredEthernet))
     }
 
     /// Map a path to the constraint level it deserves.
@@ -113,7 +121,7 @@ final class LowDataMonitor: ObservableObject {
         }
     }
 
-    private func apply(detected: LinkConstraint, quality: String?, signature: String) {
+    private func apply(detected: LinkConstraint, quality: String?, signature: String, wifi: Bool) {
         self.detected = detected
         self.linkQualityDescription = quality
         // Fire the path-change notification only on a REAL transition (never the seed call —
@@ -122,6 +130,7 @@ final class LowDataMonitor: ObservableObject {
             NotificationCenter.default.post(name: Self.pathChangedNotification, object: nil)
         }
         pathSignature = signature
+        if onWiFi != wifi { onWiFi = wifi; HeavyWorkMonitor.shared.networkChanged() }
         recompute()
     }
 

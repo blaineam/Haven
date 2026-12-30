@@ -20,32 +20,46 @@ final class MediaProcessing: ObservableObject {
     /// What to call it on screen. Plural is handled by the view.
     @Published private(set) var label = "video"
 
-    var isBusy: Bool { inFlight > 0 }
+    var isBusy: Bool { inFlight > 0 || videos.busy }
 
-    /// How far the export under way has come (0…1), nil when there is nothing to measure.
-    @Published private(set) var progress: Double?
-    /// Which encode this is: a result still too large is encoded again, from the start.
-    @Published private(set) var pass = 1
+    /// All the videos under way as one bar that only moves forward (`PreparationProgress`).
+    @Published private(set) var videos = PreparationProgress()
 
-    func report(_ value: Double?, pass: Int = 1) {
-        progress = value.map { min(1, max(0, $0)) }
-        self.pass = pass
+    /// Whose turn it is. Progress is told from another thread, so a last word from the video before could
+    /// otherwise land on the next one's account.
+    private var current: UUID?
+    func started(_ id: UUID) { current = id }
+
+    /// `pass`: a result still too large is encoded again; the bar goes on from where the first ended.
+    func report(_ value: Double, pass: Int = 1, of id: UUID) {
+        guard id == current else { return }
+        var v = videos
+        v.report(value, pass: pass)
+        if v != videos { videos = v }
     }
 
+    /// The picker knows how many videos are coming before the first has been read, so the count is right from
+    /// the start instead of climbing as each one arrives.
+    func announce(videos n: Int) { videos.announce(n) }
+    /// An announced one that could not be read.
+    func withdraw() { videos.withdraw() }
     func begin(_ what: String = "video") {
+        if what == "video" { videos.begin() }
         label = what
         inFlight += 1
     }
 
-    func end() {
+    func end(_ what: String, _ id: UUID? = nil) {
         inFlight = max(0, inFlight - 1)
-        if inFlight == 0 { progress = nil }
+        guard what == "video" else { return }
+        videos.end(wasCurrent: id == nil || id == current)
+        if id == current { current = nil }
     }
 
     /// Run `body` with the indicator up, balanced however it exits.
     static func tracking<T>(_ what: String = "video", _ body: () async -> T) async -> T {
         await MainActor.run { MediaProcessing.shared.begin(what) }
-        defer { Task { @MainActor in MediaProcessing.shared.end() } }
+        defer { Task { @MainActor in MediaProcessing.shared.end(what) } }
         return await body()
     }
 }
@@ -59,20 +73,21 @@ struct MediaProcessingCard: View {
             HStack(spacing: 10) {
                 ProgressView().controlSize(.small)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(processing.inFlight > 1
-                         ? "Preparing \(processing.inFlight) \(processing.label)s…"
-                         : "Preparing your \(processing.label)…")
+                    let many = processing.videos.busy ? processing.videos.total : processing.inFlight
+                    let what = processing.videos.busy ? "video" : processing.label
+                    Text(many > 1 ? "Preparing \(many) \(what)s…" : "Preparing your \(what)…")
                         .font(.caption.weight(.medium))
                     // Says why it takes a moment, so a slow encode doesn't read as a stuck app.
                     Text("Compressing so it sends quickly")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                     // How far along: a long video is minutes, and a bare spinner says nothing.
-                    if let done = processing.progress {
+                    let v = processing.videos
+                    if v.busy, v.measured {
                         HStack(spacing: 8) {
-                            ProgressView(value: done).progressViewStyle(.linear)
-                            Text(verbatim: done.formatted(.percent.precision(.fractionLength(0)))
-                                    + (processing.pass > 1 ? " · \(processing.pass)×" : ""))
+                            ProgressView(value: v.fraction).progressViewStyle(.linear)
+                            Text(verbatim: (v.total > 1 ? "\(v.position)/\(v.total) · " : "")
+                                    + v.fraction.formatted(.percent.precision(.fractionLength(0))))
                                 .font(.caption2.monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }

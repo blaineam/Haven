@@ -83,20 +83,39 @@ struct HeldPostNotice: View {
     let eventId: String
     @ObservedObject private var held = HeldPostStore.shared
     @ObservedObject private var uploads = MediaUploadProgress.shared
+    /// Publishes each time one of the files is through, and when a relay stops or starts answering.
+    @ObservedObject private var uploader = BackgroundUploader.shared
+
+    /// How much of the post is on a relay: whole photos and videos, plus the part of the one under way.
+    static func progress(_ media: [String], waiting: Set<String>, uploading: String?, part: Double)
+        -> (done: Int, total: Int, fraction: Double) {
+        let n = UploadTally.count(media, there: { !waiting.contains($0) })
+        guard n.total > 0 else { return (0, 0, 0) }
+        var whole = Double(n.done)
+        if let uploading, waiting.contains(uploading), UploadTally.item(of: uploading, in: media) == uploading {
+            whole += min(1, max(0, part))
+        }
+        return (n.done, n.total, min(1, whole / Double(n.total)))
+    }
 
     var body: some View {
         if let post = held.items.first(where: { $0.eventId == eventId }) {
             VStack(alignment: .leading, spacing: 4) {
-                let videos = MediaVariants.displayRefs(post.media).filter { MediaKind(ref: $0) == .video }
-                if let done = uploads.fraction(for: videos) {
-                    HStack(spacing: 8) {
-                        ProgressView(value: done).progressViewStyle(.linear)
-                        Text(done, format: .percent.precision(.fractionLength(0)))
-                            .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                let queue = MediaBackupQueue.shared
+                let now = queue.freshUploading
+                let p = Self.progress(post.media, waiting: queue.freshPending(post.media, circleId: post.circleId),
+                                      uploading: now, part: now.flatMap { uploads.state($0)?.fraction } ?? 0)
+                ProgressView(value: p.fraction).progressViewStyle(.linear)
+                HStack(spacing: 8) {
+                    Text("\(p.done) of \(p.total) photos and videos")
+                    Spacer(minLength: 0)
+                    if uploader.progress.retryingCircles.contains(post.circleId) {
+                        Text("Retrying (\(p.total - p.done) waiting)").foregroundStyle(.orange)
+                    } else {
+                        Text(p.fraction, format: .percent.precision(.fractionLength(0)))
                     }
-                } else {
-                    ProgressView().controlSize(.small)
                 }
+                .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
                 Text("Uploading. Friends see this once they can play it. Friends nearby get it directly.")
                     .font(.caption2).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

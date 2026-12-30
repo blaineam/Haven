@@ -215,7 +215,7 @@ struct SyncStatusBadge: View {
                 .help("Tap for live sync detail. Yellow: still syncing. Red: only on this device.")
                 .accessibilityIdentifier("syncBadge")
                 .transition(.opacity)
-                .popover(isPresented: $showDetail, arrowEdge: .bottom) { SyncDetailView() }
+                .popover(isPresented: $showDetail, arrowEdge: .bottom) { SyncDetailView(circleId: circleId) }
             }
         }
         .onChange(of: s) { old, new in
@@ -234,16 +234,41 @@ struct SyncStatusBadge: View {
 
 /// The "magical details" behind the sync light — surfaced only when the user taps the yellow/red pill, so
 /// it's there when they want to monitor a sync but never clutters (or re-renders) the feed otherwise.
+///
+/// It opens with the pill's own line and count, then how far those uploads are. It used to show only what
+/// devices NEARBY had exchanged, so tapping "Syncing 49…" answered "0 sent, 0 received, 0 waiting".
 struct SyncDetailView: View {
+    var circleId: String? = nil
     @ObservedObject private var m = SyncMetrics.shared
     @ObservedObject private var store = FeedStore.shared
+    @ObservedObject private var uploader = BackgroundUploader.shared
+    @ObservedObject private var uploads = MediaUploadProgress.shared
+
+    /// The uploads under way as one bar: whole photos and videos, plus the part of the one being sent.
+    static func fraction(_ media: (done: Int, total: Int), part: Double) -> Double {
+        media.total > 0 ? min(1, (Double(media.done) + min(1, max(0, part))) / Double(media.total)) : 0
+    }
+
     var body: some View {
+        let circle = circleId ?? store.activeCircleId
+        let state = store.syncStatus(circleId: circle)
         VStack(alignment: .leading, spacing: 10) {
             Text("Sync activity").font(.headline)
-            Label("\(m.nbMediaOut) media sent", systemImage: "arrow.up.circle")
-            Label("\(m.nbMediaIn) media received", systemImage: "arrow.down.circle")
-            Label("\(m.nbMediaPending) media waiting", systemImage: "clock")
+            HStack(spacing: 8) {
+                Circle().fill(state.color).frame(width: 9, height: 9)
+                Text(state.label)
+            }
+            .accessibilityIdentifier("syncDetail.state")
+            if let media = uploader.progress.mediaUploaded(circle) {
+                ProgressView(value: Self.fraction(media, part: MediaBackupQueue.shared.freshUploading
+                    .flatMap { uploads.state($0)?.fraction } ?? 0)).progressViewStyle(.linear)
+                Label("\(media.done) of \(media.total) photos and videos", systemImage: "arrow.up.circle")
+                    .accessibilityIdentifier("syncDetail.media")
+            }
             Divider()
+            if m.nbMediaOut > 0 { Label("\(m.nbMediaOut) media sent", systemImage: "arrow.up.circle") }
+            if m.nbMediaIn > 0 { Label("\(m.nbMediaIn) media received", systemImage: "arrow.down.circle") }
+            if m.nbMediaPending > 0 { Label("\(m.nbMediaPending) media waiting", systemImage: "clock") }
             Label(store.nearbyActive ? "Nearby devices: connected" : "Nearby devices: not connected",
                   systemImage: store.nearbyActive ? "antenna.radiowaves.left.and.right"
                                                   : "antenna.radiowaves.left.and.right.slash")
@@ -255,7 +280,7 @@ struct SyncDetailView: View {
         .padding(16)
         .frame(minWidth: 240, alignment: .leading)
         // On iPhone a popover adapts to a sheet — pin it to a small detent so it's a compact card, not full-screen.
-        .presentationDetents([.height(280)])
+        .presentationDetents([.height(330)])
         .presentationDragIndicator(.visible)
     }
 }
@@ -281,7 +306,9 @@ struct FeedView: View {
     @State private var attachedMedia: [String] = []
     /// Picked items still being read/optimized off-main — one placeholder tile each, and the Post
     /// button waits for zero so a post never goes out with half its photos.
-    @State private var pendingMedia = 0
+    /// Picked and still being prepared: each holds its place in `attachedMedia` (`PendingAttachment`).
+    private var pendingMedia: Int { PendingAttachment.count(attachedMedia) }
+    private var attachedCount: Int { MediaVariants.displayRefs(attachedMedia).count - pendingMedia }
     @State private var attachedTrack: TrackRefFfi?
     @State private var muteVideo = false   // author's audio choice for attached video(s)
     @State private var pendingSensitive: [String]?   // attachments SCA flagged, awaiting send-anyway
@@ -613,10 +640,8 @@ struct FeedView: View {
             .macSheetFrame()
         }
         .sheet(isPresented: $showMediaPicker) {
-                MediaPicker(onPicked: { refs in attachedMedia.append(contentsOf: refs) },
-                            onSelected: { n in pendingMedia += n },
-                            onSettled: { n in pendingMedia = max(0, pendingMedia - n) },
-                            limit: PlusStore.shared.mediaSlots(current: MediaVariants.displayRefs(attachedMedia).count, pending: pendingMedia),
+                MediaPicker(media: $attachedMedia,
+                            limit: PlusStore.shared.mediaSlots(current: attachedCount, pending: pendingMedia),
                             highQuality: highQuality).macSheetClose()
             }
             #if os(macOS)
@@ -641,7 +666,7 @@ struct FeedView: View {
             }
             .sheet(isPresented: $showSongPicker) {
                 SongPicker(onPick: { track in attachedTrack = track },
-                           suggestFor: (media: attachedMedia, caption: compose)).macSheetFrame()
+                           suggestFor: (media: PendingAttachment.ready(attachedMedia), caption: compose)).macSheetFrame()
             }
             .sheet(isPresented: $showSchedule) {
                 SchedulePicker(circleId: store.activeCircleId, isDM: false) { date in scheduleCurrentPost(at: date) }.macSheetFrame()
@@ -650,11 +675,11 @@ struct FeedView: View {
                           allowedContentTypes: [.image, .movie, .item, .data, .archive, .folder],
                           allowsMultipleSelection: true) { result in
                 guard case let .success(urls) = result else { return }
-                pendingMedia += urls.count
+                let places = PendingAttachment.reserve(urls.count, in: &attachedMedia)
                 Task { @MainActor in
                     let refs = await MediaImport.importURLs(urls)
-                    pendingMedia = max(0, pendingMedia - urls.count)
-                    if !refs.isEmpty { attachedMedia.append(contentsOf: refs) }
+                    // Several plain files become one attachment, so they land together in the first place.
+                    for (i, p) in places.enumerated() { PendingAttachment.settle(p, with: i == 0 ? refs : [], in: &attachedMedia) }
                 }
             }
             .confirmationDialog("This media may be sensitive",
@@ -806,7 +831,7 @@ struct FeedView: View {
                 MediaProcessingCard()   // spinner while a video encodes — see MediaProcessing
                 EmojiSuggestionStrip(text: $compose, circleId: store.activeCircleId)
                 PasteImageChip { attachedMedia.append($0) }
-                if !attachedMedia.isEmpty || pendingMedia > 0 || attachedTrack != nil || composeRetention != nil { attachmentTray }
+                if !attachedMedia.isEmpty || attachedTrack != nil || composeRetention != nil { attachmentTray }
                 // Opt-in location tag — only when a photo/video with GPS is attached. Default off.
                 if MediaStore.shared.anyLocated(attachedMedia) {
                     Toggle(isOn: $showLocation) {
@@ -973,12 +998,9 @@ struct FeedView: View {
                 // Hide synthetic markers and original companions from the tray — they ride with
                 // the playable ref and would just look like duplicate chips.
                 ForEach(MediaVariants.displayRefs(attachedMedia), id: \.self) { ref in
-                    attachmentChip(ref)
+                    // One still being read or compressed shows a placeholder exactly where its picture will be.
+                    if PendingAttachment.isPending(ref) { ComposerPendingTile() } else { attachmentChip(ref) }
                 }
-                // One placeholder per picked item still being read and optimized. They sit AFTER the
-                // landed tiles because that is where each one's picture will appear: items land in
-                // selection order, so the tray fills left to right as the batch settles.
-                ForEach(0..<pendingMedia, id: \.self) { _ in ComposerPendingTile() }
                 if let track = attachedTrack {
                     HStack(spacing: 6) {
                         Image(systemName: "music.note")
@@ -1022,7 +1044,7 @@ struct FeedView: View {
     /// attachment draws one whether or not it has a picture to show.
     /// Adding media only: a draft already over the free limit keeps every item and still sends; it just gets no more slots.
     private func openMediaPicker() {
-        let slots = PlusStore.shared.mediaSlots(current: MediaVariants.displayRefs(attachedMedia).count, pending: pendingMedia)
+        let slots = PlusStore.shared.mediaSlots(current: attachedCount, pending: pendingMedia)
         if slots > 0 { showMediaPicker = true }
         else if PlusStore.shared.entitled { showMediaFull = true }
         else { PlusStore.shared.present(.mediaCount) }
@@ -1414,7 +1436,8 @@ struct PostCommentField: View {
 
     @State private var text = ""
     @State private var media: [String] = []
-    @State private var pendingMedia = 0   // picked, still being prepared off-main (placeholder chips)
+    /// Picked and still being prepared: each holds its place in `media` (`PendingAttachment`).
+    private var pendingMedia: Int { PendingAttachment.count(media) }
     @State private var showMediaPicker = false
     @State private var showAudioRecorder = false
     @State private var showMyGifs = false
@@ -1427,18 +1450,20 @@ struct PostCommentField: View {
         VStack(spacing: 6) {
             EmojiSuggestionStrip(text: $text, circleId: FeedStore.shared.activeCircleId)
             if offersPaste { PasteImageChip { media.append($0) } }
-            if !media.isEmpty || pendingMedia > 0 {
+            if !media.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
-                        ForEach(media, id: \.self) { attachChip($0) }
-                        ForEach(0..<pendingMedia, id: \.self) { _ in ComposerPendingTile(size: 44, cornerRadius: 8) }
+                        ForEach(media, id: \.self) { ref in
+                            if PendingAttachment.isPending(ref) { ComposerPendingTile(size: 44, cornerRadius: 8) }
+                            else { attachChip(ref) }
+                        }
                     }
                 }
             }
             HStack(spacing: 8) {
                 Menu {
                     Button {
-                        if PlusStore.shared.mediaSlots(current: media.count, pending: pendingMedia) > 0 { showMediaPicker = true }
+                        if PlusStore.shared.mediaSlots(current: media.count - pendingMedia, pending: pendingMedia) > 0 { showMediaPicker = true }
                         else if !PlusStore.shared.entitled { PlusStore.shared.present(.mediaCount) }
                     } label: { Label("Photo or Video", systemImage: "photo") }
                     Button { showAudioRecorder = true } label: { Label("Audio reply", systemImage: "mic") }
@@ -1479,10 +1504,8 @@ struct PostCommentField: View {
             }
         }
         .sheet(isPresented: $showMediaPicker) {
-            MediaPicker(onPicked: { refs in media.append(contentsOf: refs) },
-                        onSelected: { n in pendingMedia += n },
-                        onSettled: { n in pendingMedia = max(0, pendingMedia - n) },
-                        limit: PlusStore.shared.mediaSlots(current: media.count, pending: pendingMedia)).macSheetFrame()
+            MediaPicker(media: $media,
+                        limit: PlusStore.shared.mediaSlots(current: media.count - pendingMedia, pending: pendingMedia)).macSheetFrame()
         }
         .sheet(isPresented: $showAudioRecorder) { AudioRecorderView { ref in media.append(ref) }.macSheetFrame() }
         .sheet(isPresented: $showMyGifs) {
@@ -1511,7 +1534,7 @@ struct PostCommentField: View {
 
     private func send() {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty || !media.isEmpty else { return }
+        guard pendingMedia == 0, !t.isEmpty || !media.isEmpty else { return }
         onSubmit(t, media)
         text = ""; media = []
     }
@@ -1607,7 +1630,7 @@ struct PostHeader: View {
                 .accessibilityAddTraits(.isButton)
                 .accessibilityHint("Shows which relays hold a copy")
                 .sheet(isPresented: $showBackupDetail) {
-                    BackupDetailView(refs: item.media.filter { !MediaStore.isSynthetic($0) },
+                    BackupDetailView(refs: item.media,
                                      circleId: FeedStore.shared.activeCircleId)
                         .macSheetFrame()
                         #if os(iOS)

@@ -508,7 +508,7 @@ struct StoryViewer: View {
                                     // ends up describing a story you are no longer on.
                                     paused = true
                                     player?.pause()
-                                    backupDetailRefs = BackupRefs(refs: blobs)
+                                    backupDetailRefs = BackupRefs(refs: s.media)
                                 }
                                 .accessibilityAddTraits(.isButton)
                                 .accessibilityHint("Shows which relays hold a copy")

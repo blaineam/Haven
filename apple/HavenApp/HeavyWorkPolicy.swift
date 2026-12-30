@@ -36,6 +36,8 @@ enum HeavyWorkPolicy {
         var heat: Heat = .nominal
         /// iOS Low Power Mode / macOS low-power mode.
         var lowPower = false
+        /// On Wi-Fi (or a cable): sending costs little battery, and is over soonest at full speed.
+        var onWiFi = false
         /// A forced suspension and its reason ("" = none). Only the DEBUG `heavy_work_override` qa op
         /// sets it — the e2e suite's way to exercise the gate without a real call or a hot phone.
         var forced = ""
@@ -44,6 +46,13 @@ enum HeavyWorkPolicy {
         /// media prefetch, history handoff, heavy self-sync. A call's audio/video pipeline already
         /// owns the SoC and the radio; this phone's battery budget says no; or it is hot.
         var suspendHeavyIO: Bool { havenCall || systemCall || heat >= .serious || lowPower || !forced.isEmpty }
+
+        /// Media of a post someone JUST made goes one file at a time. A call and a hot phone always ask for that. Low
+        /// Power Mode does only away from Wi-Fi: a post with several videos stood still for the better part of an
+        /// hour on the relay's own network because of it.
+        var slowFreshUploads: Bool {
+            havenCall || systemCall || heat >= .serious || !forced.isEmpty || (lowPower && !onWiFi)
+        }
 
         /// Streaming a blob to a FRIEND is the most expensive thing Haven does per byte (a KEM seal
         /// per chunk). Only when nothing above applies AND the device is fully cool — at .fair the
@@ -222,13 +231,14 @@ enum HeavyWorkPolicy {
     static let phoneMirrorPerPass = 2
 
     /// Uploading your OWN fresh media to the relay is what saves every future peer serve, so it keeps
-    /// going (one at a time) through a call / Low Power Mode / .serious; only .critical stops it.
+    /// going (one at a time) through a call / .serious / Low Power Mode off Wi-Fi, and at full speed in Low Power
+    /// Mode on Wi-Fi (Dec 29, 2026); only .critical stops it.
     /// Backfill waits for the gate to lift. Mirroring (`mirror`) is redundancy, not safety, so it also
     /// waits while the device is merely WARM (`.fair`) — field report rc.3: a warm iPhone kept
     /// re-mirroring a just-recovered history and never cooled down.
     static func uploadBudget(base: Int, phone: Bool = false, _ c: Conditions) -> UploadBudget {
         if c.pauseEverything { return UploadBudget(priority: 0, backfill: 0, mirror: 0) }
-        if c.suspendHeavyIO { return UploadBudget(priority: 1, backfill: 0, mirror: 0) }
+        if c.suspendHeavyIO { return UploadBudget(priority: c.slowFreshUploads ? 1 : base, backfill: 0, mirror: 0) }
         let mirror = c.backgroundMirrorAllowed ? (phone ? min(base, phoneMirrorPerPass) : base) : 0
         return UploadBudget(priority: base, backfill: base, mirror: mirror)
     }

@@ -2437,7 +2437,11 @@ enum SharedStore {
     private static var doorAnswered: [String: Date] = [:]
     private static var doorRanOut = Set<String>()
     private static func answered(_ base: String) { doorAnswered[base] = Date(); doorRanOut.remove(base) }
-    private static func failed(_ base: String, _ error: Error) {
+    /// Relays whose last failure was of a request sent before everyone got a clean slate.
+    private static var doorStale = Set<String>()
+    private static var slateCleared = Date.distantPast
+    private static func failed(_ base: String, _ error: Error, asked: Date) {
+        if asked < slateCleared { doorStale.insert(base) } else { doorStale.remove(base) }
         if (error as? URLError)?.code == .timedOut { doorRanOut.insert(base) } else { doorRanOut.remove(base) }
     }
     /// One file that never comes is not a relay that is away: while it hung, the same address handed out others. Skipping
@@ -2447,12 +2451,15 @@ enum SharedStore {
     }
     private static func markHttpUrlBad(_ base: String) {
         guard !onlyOneFileHung(base) else { return }
+        // Sent on the Wi-Fi we have left, or before the relay moved: it says nothing about now. It closed the address for a
+        // minute right after the switch had opened it.
+        guard doorStale.remove(base) == nil, !HavenNet.httpOffline else { return }
         let cool: TimeInterval = base.contains("trycloudflare.com") ? 25 : 60
         httpUrlBadUntil[base] = Date().addingTimeInterval(cool)
     }
     /// Clear a URL's skip so a recovered free tunnel is tried again immediately (e.g. after host reannounce).
     static func clearHttpUrlBad(_ base: String) { httpUrlBadUntil.removeValue(forKey: base) }
-    static func clearAllHttpUrlBad() { httpUrlBadUntil.removeAll() }
+    static func clearAllHttpUrlBad() { httpUrlBadUntil.removeAll(); slateCleared = Date() }
     /// Ask this circle's relays again although they failed a moment ago: something just posted waits for them.
     static func forgetPauses(circleId: String) {
         for node in relayNodes(circleId) {
@@ -2554,6 +2561,7 @@ enum SharedStore {
         var req = URLRequest(url: url, timeoutInterval: 25)
         req.setValue(auth, forHTTPHeaderField: "Authorization")
         if let digest, !digest.isEmpty { req.setValue(digest, forHTTPHeaderField: "X-Haven-List-Digest") }
+        let asked = Date()
         do {
             let (data, resp) = try await HavenHTTP.session.data(for: req)
             answered(base)
@@ -2577,7 +2585,7 @@ enum SharedStore {
             case 401, 403: return .failure(RelayForbidden())
             default: return .failure(URLError(.badServerResponse))
             }
-        } catch { failed(base, error); qaCount(base, "listFail"); return .failure(error) }
+        } catch { failed(base, error, asked: asked); qaCount(base, "listFail"); return .failure(error) }
     }
 
     /// Last-seen LIST digest per (relay, circle prefix). Only committed once a listing's GET batch
@@ -2612,6 +2620,7 @@ enum SharedStore {
         // the live Mac Cloudflare front door was tried, so media looked permanently stuck.
         var req = URLRequest(url: url, timeoutInterval: 20)
         req.setValue(auth, forHTTPHeaderField: "Authorization")
+        let asked = Date()
         do {
             let (data, resp) = try await HavenHTTP.session.data(for: req)
             answered(base)
@@ -2624,7 +2633,7 @@ enum SharedStore {
                 return .failure(RelayForbidden())
             default: qaCount(base, "getFail"); return .failure(URLError(.badServerResponse))
             }
-        } catch { failed(base, error); qaCount(base, "getFail"); return .failure(error) }
+        } catch { failed(base, error, asked: asked); qaCount(base, "getFail"); return .failure(error) }
     }
 
     /// One signed GET of a store key for callers outside this type (relay emoji packs). Nil on a
@@ -2645,6 +2654,7 @@ enum SharedStore {
         var req = URLRequest(url: url, timeoutInterval: 20)
         req.setValue(auth, forHTTPHeaderField: "Authorization")
         req.setValue("bytes=-\(HistoryHandoffWire.keyTailBytes)", forHTTPHeaderField: "Range")
+        let asked = Date()
         do {
             let (data, resp) = try await HavenHTTP.session.data(for: req)
             answered(base)
@@ -2658,7 +2668,7 @@ enum SharedStore {
                 return .failure(RelayForbidden())
             default: qaCount(base, "getFail"); return .failure(URLError(.badServerResponse))
             }
-        } catch { failed(base, error); qaCount(base, "getFail"); return .failure(error) }
+        } catch { failed(base, error, asked: asked); qaCount(base, "getFail"); return .failure(error) }
     }
 
     // MARK: - Per-item media keys (DECISIONS D27)
@@ -2770,6 +2780,7 @@ enum SharedStore {
         var req = URLRequest(url: url, timeoutInterval: 20)
         req.httpMethod = "HEAD"
         req.setValue(auth, forHTTPHeaderField: "Authorization")
+        let asked = Date()
         do {
             let (_, resp) = try await HavenHTTP.session.data(for: req)
             answered(base)
@@ -2784,7 +2795,7 @@ enum SharedStore {
             case 400, 405, 501: qaCount(base, "headUnsupported"); return .unsupported
             default: qaCount(base, "headFail"); return .unreachable
             }
-        } catch { failed(base, error); qaCount(base, "headFail"); return .unreachable }
+        } catch { failed(base, error, asked: asked); qaCount(base, "headFail"); return .unreachable }
     }
 
     /// Plain existence of one key (a chunk window), HEAD-first; GET only where HEAD is unsupported.
@@ -2891,6 +2902,7 @@ enum SharedStore {
         req.httpMethod = "PUT"
         req.setValue(auth, forHTTPHeaderField: "Authorization")
         req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        let asked = Date()
         do {
             let (_, resp) = try await HavenHTTP.session.upload(for: req, from: body)
             answered(base)
@@ -2905,7 +2917,7 @@ enum SharedStore {
                 if let t = UploadTrouble.answer(status: code) { return .failure(UploadRefused(trouble: t)) }
                 return .failure(URLError(.badServerResponse))
             }
-        } catch { failed(base, error); qaCount(base, "putFail"); return .failure(error) }
+        } catch { failed(base, error, asked: asked); qaCount(base, "putFail"); return .failure(error) }
     }
 
     /// The relay could not VERIFY our request (401) — as opposed to verifying it and refusing us as a

@@ -158,6 +158,18 @@ final class FriendOpensHavenTests: XCTestCase {
         _ = await pull.value
     }
 
+    /// Leaving the Wi-Fi: what was still under way there fails after the switch, and must not close the relay on the new way.
+    func testAFailureFromBeforeTheSwitchDoesNotCloseTheRelay() async throws {
+        wire.unreachable = true
+        SlowLink(latency: 1, bytesPerSecond: 1_000_000).install()
+        let late = Task { await SharedStore.uploadEvent(circleId: "default", env: Data(UUID().uuidString.utf8)) }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        wire.unreachable = false
+        SharedStore.clearAllHttpUrlBad()   // what the switch does
+        _ = await late.value
+        XCTAssertFalse(SharedStore.httpUrlBad(FakeWire.relayBase))
+    }
+
     /// The card is drawn anew when its still arrives, and the old view goes after the new one has come.
     func testAFileStaysOnScreenUntilTheLastViewOfItIsGone() {
         let store = FeedStore.shared, ref = blob(100, .video).ref, old = UUID(), new = UUID()

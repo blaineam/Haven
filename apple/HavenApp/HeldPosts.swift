@@ -13,8 +13,12 @@ struct HeldPost: Codable, Equatable, Identifiable {
     let env: Data
     let members: [String]
     let body: String
-    let media: [String]
+    var media: [String]
     let story: Bool
+    /// An edit that swaps files for smaller ones: the new files, all of which friends must be able to fetch first.
+    /// Until then their devices keep the post as it was, with files that are there. nil = a new post.
+    var needs: [String]? = nil
+    var isSwap: Bool { needs != nil }
 }
 
 @MainActor
@@ -39,6 +43,13 @@ final class HeldPostStore: ObservableObject {
     func add(_ post: HeldPost) {
         items.removeAll { $0.eventId == post.eventId }
         items.append(post)
+        save()
+    }
+
+    /// A post still waiting whose files were made smaller meanwhile waits for the smaller ones.
+    func nowNeeds(_ eventId: String, media: [String]) {
+        guard let i = items.firstIndex(where: { $0.eventId == eventId }) else { return }
+        items[i].media = media
         save()
     }
 

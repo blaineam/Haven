@@ -26,6 +26,9 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - **Friends' posts show and load sooner** (iPhone, iPad, Mac). A video on its way shows its still instead of a gray box. What is on screen loads first,
   then the newest posts, and it also loads during a call or in Low Power Mode, when it used to wait without saying so. A full-size original loads
   only when someone picks "Show original", and a large video its author has made smaller since is no longer downloaded to the end.
+- **Photos and videos made smaller after posting no longer get stuck** (iPhone, iPad, Mac). They waited behind spare copies, which stand still during
+  calls, on a warm phone and in Low Power Mode, and the sync pill didn't count them. They now upload like a new post, and friends keep the old
+  copies until the smaller ones are on the relay. Anything posted in the last week that friends still can't fetch moves up as well.
 - **A post with several videos uploads without standing still** (iPhone, iPad, Mac). A post could sit at "Uploading" for an hour on the relay's own
   Wi-Fi. A file now counts as uploaded once one relay friends can reach has it, and the other relays get their copies afterwards; before, every
   file went to every relay in turn before the next could start. While no relay answers, Haven asks again every 3 to 30 seconds and holds it

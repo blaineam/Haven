@@ -2814,11 +2814,14 @@ final class FeedStore: ObservableObject {
         if target.keptStory {
             // No event is left to edit: the saved snapshot is what changes, and self-sync carries it.
             guard KeptStoriesStore.shared.replaceMedia(id: target.eventId, media: media) else { return false }
-            for ref in media { MediaBackupQueue.shared.enqueue(ref, circleId: target.circleId, engine: engine, mine: true) }
+            enqueueAuthoredMedia(media, circleId: target.circleId, engine: engine)
             return true
         }
+        let media = withPreviewMarkers(withThumbMarkers(media))
+        let old = Set(authoredMediaRefs(target.media))
+        let new = authoredMediaRefs(media).filter { !old.contains($0) }
         let ts = now()
-        guard let a = await authorEvent(engine, circleId: target.circleId, createdAt: nil, { s in
+        guard let a = await authorEvent(engine, circleId: target.circleId, createdAt: ts, { s in
             try s.edit(circleId: target.circleId, target: target.eventId,
                        body: target.body, media: media, music: target.music,
                        muteVideo: target.muteVideo, createdAt: ts)
@@ -2826,8 +2829,25 @@ final class FeedStore: ObservableObject {
         // SILENT: this republish carries no news — it re-points an existing post at a smaller copy of
         // the same media. Notifying normally would fire one alert per rewritten post at every member
         // (25 per tap), for content nobody wrote. The event still delivers and still syncs.
-        broadcastEvent(target.circleId, a, silent: true)
-        for ref in media { MediaBackupQueue.shared.enqueue(ref, circleId: target.circleId, engine: engine, mine: true) }
+        //
+        // The smaller files first, the edit after them. Sent at once, it took a working video away from friends and
+        // named one that was not on any relay yet; and the upload waited in the lane for old copies, behind a warm
+        // phone or Low Power Mode, for an hour at a time and with no pill (Dec 30, 2026).
+        if let id = a.eventId, !DemoEnv.isDemo, !friendsCanWatch(new, circleId: target.circleId) {
+            HeldPostStore.shared.nowNeeds(target.eventId, media: media)
+            HeldPostStore.shared.add(HeldPost(eventId: id, circleId: target.circleId, env: a.env, members: a.members,
+                                              body: target.body, media: media, story: false, needs: new))
+            syncHeldEvents()
+            broadcastEvent(target.circleId, a, silent: true, reach: .mineOnly)
+        } else {
+            broadcastEvent(target.circleId, a, silent: true)
+        }
+        for ref in authoredMediaRefs(media) where new.contains(ref) || !friendsCanWatch([ref], circleId: target.circleId) {
+            MediaBackupQueue.shared.enqueue(ref, circleId: target.circleId, engine: engine, priority: true, media: media)
+        }
+        // The large files that still waited to go up are not needed any more.
+        let gone = old.subtracting(authoredMediaRefs(media))
+        if !gone.isEmpty { giveUpUnusedUploads { ref, cid in cid == target.circleId && gone.contains(ref) } }
         return true
     }
 
@@ -7007,7 +7027,7 @@ final class FeedStore: ObservableObject {
 
     private func sendNearby(_ post: HeldPost, to hex: String) async -> Bool {
         guard let engine else { return false }
-        for ref in authoredMediaRefs(post.media) {
+        for ref in post.needs ?? authoredMediaRefs(post.media) {
             guard let url = MediaStore.shared.storagePath(for: ref), FileManager.default.fileExists(atPath: url.path) else {
                 if Self.videoRefs(post.media).contains(ref) { return false }
                 continue
@@ -7034,6 +7054,10 @@ final class FeedStore: ObservableObject {
         syncHeldEvents()
         let name = circles.first(where: { $0.id == post.circleId })?.name ?? "your circle"
         let authored = Authored(env: post.env, eventId: post.eventId, members: post.members, epochHeads: [])
+        if post.isSwap {   // no news: the same post, smaller
+            broadcastEvent(post.circleId, authored, silent: true, reach: .everyoneElse)
+            return
+        }
         broadcastEvent(post.circleId, authored,
                        banner: .forPost(circleId: post.circleId, circleName: name, body: post.body, media: post.media,
                                         story: post.story, postId: post.eventId),
@@ -7045,7 +7069,7 @@ final class FeedStore: ObservableObject {
         guard engine != nil else { return }
         for post in HeldPostStore.shared.items {
             // A video that is neither on this device nor on any relay will not arrive: the rest of the post goes.
-            let videos = Self.videoRefs(post.media).filter { !MediaBackupBackoff.isLost($0) }
+            let videos = (post.needs ?? Self.videoRefs(post.media)).filter { !MediaBackupBackoff.isLost($0) }
             guard friendsCanWatch(videos, circleId: post.circleId) else { continue }
             announceHeldPost(post.eventId)
         }
@@ -9534,10 +9558,12 @@ final class FeedStore: ObservableObject {
         // → social.feed`); only the enqueue decisions hop back.
         Task { @MainActor [weak self] in
             // `mine`: the carrying post/comment is my account's (see `MediaHolding.isBackgroundMirror`).
-            let refsByCircle: [(cid: String, refs: [(ref: String, mine: Bool)])] = await engine.run { s in
+            let refsByCircle: [(cid: String, refs: [(ref: String, mine: Bool)], recent: [[String]])] = await engine.run { s in
                 cids.map { cid in
                     let feed = s.feed(circleId: cid, nowMs: nowMs, viewerRetentionSecs: retention[cid] ?? nil)
                     var refs: [(ref: String, mine: Bool)] = []
+                    // What I posted this week and nobody else can fetch yet is waited for: not a spare copy.
+                    let recent = feed.filter { $0.isMe && !$0.unsent && nowMs &- min(nowMs, $0.createdAt) < 7 * 86_400_000 }.map(\.media)
                     var seen = Set<String>()
                     // Newest posts first (feed is reverse-chronological).
                     for item in feed {
@@ -9546,14 +9572,22 @@ final class FeedStore: ObservableObject {
                             for r in c.media where seen.insert(r).inserted { refs.append((r, c.isMe)) }
                         }
                     }
-                    return (cid, refs)
+                    return (cid, refs, recent)
                 }
             }
             guard let self, self.engine === engine else { return }
+            for c in refsByCircle {
+                for media in c.recent {
+                    for ref in self.authoredMediaRefs(media) where !MediaStore.isSynthetic(ref) && MediaStore.shared.has(ref)
+                        && !self.friendsCanWatch([ref], circleId: c.cid) {
+                        MediaBackupQueue.shared.enqueue(ref, circleId: c.cid, engine: engine, priority: true, media: media)
+                    }
+                }
+            }
             // What the record says is stored is looked at again, a few items a pass.
             let ownPosted = refsByCircle.flatMap { c in c.refs.filter { $0.mine }.map { (ref: $0.ref, circleId: c.cid) } }
             Task { @MainActor in await SharedStore.auditStoredMedia(mine: ownPosted, engine: engine) }
-            for (cid, refs) in refsByCircle {
+            for (cid, refs, _) in refsByCircle {
                 var ownEnqueued = 0
                 var mirrorEnqueued = 0
                 let ownCap = MediaHolding.perCircleCap(hostingRelay: hosting, phone: phone, mirror: false)

@@ -1555,7 +1555,7 @@ struct PostHeader: View {
     let storyableMedia: [String]
     let onUnsend: () -> Void
     @Binding var showEdit: Bool
-    @Binding var showRecover: Bool
+    var showRecover: Binding<Bool> = .constant(false)
     @Binding var showReport: Bool
     @Binding var storyShare: StoryShareTarget?
     @ObservedObject private var pinned = PinnedMediaStore.shared
@@ -1696,7 +1696,7 @@ struct PostHeader: View {
                         Button { showEdit = true } label: { Label("Edit", systemImage: "pencil") }
                         // Needs a post that stays: a story is gone in a day.
                         if !item.story, !RecoverDetails.refs(in: item.media).isEmpty {
-                            Button { showRecover = true } label: { Label("Recover details", systemImage: "wand.and.stars") }
+                            Button { showRecover.wrappedValue = true } label: { Label("Recover details", systemImage: "wand.and.stars") }
                                 .accessibilityIdentifier("post.recoverDetails")
                         }
                         Button(role: .destructive) { onUnsend() } label: { Label("Unsend", systemImage: "arrow.uturn.backward") }

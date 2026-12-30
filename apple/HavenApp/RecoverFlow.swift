@@ -191,7 +191,7 @@ struct RecoverFlow {
         return await finish(ref, made, oldBytes: now.bytes)
     }
 
-    static let scratch = "recover_"
+    nonisolated static let scratch = "recover_"
 
     private func finish(_ ref: String, _ made: RecoverLedger.Made, oldBytes: Int) async -> Result {
         guard let posts = await apply(ref, made) else { return .later(.interrupted) }

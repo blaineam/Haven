@@ -410,7 +410,7 @@ function fleetEnv() {
     // in E2E_BUDGET_LAUNCH_ANDROID still wins, and a native emulator keeps the 8 s. The emulator beside a
     // GitHub Mac is drawn in software too.
     ...((EMU_DOCKER || HERE) && !process.env.E2E_BUDGET_LAUNCH_ANDROID ? { E2E_BUDGET_LAUNCH_ANDROID: '22000' } : {}),
-    ...(EMU_DOCKER ? turnEnv() : {}),
+    ...(EMU_DOCKER || HERE ? turnEnv() : {}),
     E2E_PREBUILT: '1',
     E2E_ANDROID_HOST_ALIAS: '0',
     E2E_EMU_MAX_UPTIME_S: '0',        // the guest cannot reboot the host's emulator; it is cold-booted here

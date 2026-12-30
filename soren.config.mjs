@@ -392,7 +392,20 @@ export default {
       description: 'Full cross-device E2E (iOS+Android+macStub+Tauri) with perf gates, run in the QA guest',
       tags: ['e2e', 'relay', 'perf'],
       // The release gate: the `responsive` step's perf fields must be present (absent = FAIL).
-      env: { E2E_REQUIRE_PERF: '1', E2E_REQUIRE_ANDROID: '1' },
+      // Steps picked by hand stop at the first red (a debugging loop); a share of the gate runs to its end like the whole.
+      env: { E2E_REQUIRE_PERF: '1', E2E_REQUIRE_ANDROID: '1', ...(process.env.E2E_STEPS ? {} : { E2E_FAIL_FAST: '0' }) },
+      // Whole on one machine; `soren … --shard K/N` runs an even share, each with a fleet of its own (docs/QA.md, "e2e on
+      // GitHub"). A piece holds steps that build on each other; the numbers are minutes. e2e-split.test.mjs fails when a
+      // step of the harness is in no piece.
+      split: {
+        env: 'E2E_STEPS',
+        always: 'circle',
+        pieces: {
+          'newfriend,profile': 5, 'post,media,story,file,music,react,comment': 14, 'dm,audience': 6, 'relayfirst,progress': 8,
+          call: 18, 'screenshare,callgate': 10, emoji: 8, satellite: 15, 'launch,responsive': 8, 'invite_offline,relayhistory': 8,
+          multirelay: 22, terms: 2,
+        },
+      },
     },
 
     // The same fleet on this Mac's own simulator/emulator. Not a gate: for debugging a guest-only problem.
@@ -415,7 +428,7 @@ export default {
       cmd: 'node',
       args: ['--test', 'Scripts/lib/dump-freshness.test.mjs', 'Scripts/lib/e2e-steps.test.mjs', 'Scripts/lib/multirelay.test.mjs',
              'Scripts/lib/screenshare-flow.test.mjs', 'Scripts/lib/clock-subtraction.test.mjs',
-             'Scripts/lib/location-permission.test.mjs'],
+             'Scripts/lib/location-permission.test.mjs', 'Scripts/lib/e2e-split.test.mjs'],
       description: 'e2e harness unit tests (dump-channel freshness + step decisions + multirelay + screenshare flow)',
       tags: ['e2e'],
     },

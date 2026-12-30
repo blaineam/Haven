@@ -603,6 +603,8 @@ elif command -v adb >/dev/null 2>&1; then
     done
     adb reverse tcp:8674 tcp:8674 >/dev/null 2>&1 || true
     adb reverse tcp:8675 tcp:8675 >/dev/null 2>&1 || true
+    # A TURN server named on loopback (GitHub: it runs beside the emulator, on the other machine) is reached the same way.
+    [[ "${E2E_TURN_URL:-}" =~ ^turn:127\.0\.0\.1:([0-9]+) ]] && { adb reverse "tcp:${BASH_REMATCH[1]}" "tcp:${BASH_REMATCH[1]}" >/dev/null 2>&1 || true; }
     # The qa channel is the app's INTERNAL files/qa/ (docs/QA.md "qa-cmd v2"): a debuggable build
     # lets `run-as` reach it, and no MediaProvider row sits in the path to rot. Writes push to a
     # shell-owned tmp, then run-as-copy into <name>.tmp and mv (atomic — the driver never sees half

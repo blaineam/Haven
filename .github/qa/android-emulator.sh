@@ -13,7 +13,7 @@ echo no | avdmanager create avd --force -n haven_phone -k "$IMG" -d pixel_7 >/de
 cfg="${ANDROID_AVD_HOME:-${ANDROID_USER_HOME:-$HOME/.android}/avd}/haven_phone.avd/config.ini"
 [ -f "$cfg" ] || cfg="$(find "$HOME" -path '*haven_phone.avd/config.ini' 2>/dev/null | head -1)"
 printf 'hw.ramSize=4096\ndisk.dataPartition.size=6G\nhw.keyboard=yes\n' >> "$cfg"
-nohup "$ANDROID_HOME/emulator/emulator" -avd haven_phone -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none \
+nohup "$ANDROID_HOME/emulator/emulator" -avd haven_phone -port "${EMU_PORT:-5554}" -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none \
   > "$RUNNER_TEMP/emulator.log" 2>&1 &
 adb="$ANDROID_HOME/platform-tools/adb"
 timeout 300 "$adb" wait-for-device

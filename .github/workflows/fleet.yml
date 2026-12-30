@@ -21,7 +21,9 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  ARK: 9e6802b8749f94459834165d8a4b6abea1adc63c
+  # Trials only: take the four apps from this earlier run instead of building them again.
+  BUILDS_RUN: ''
+  ARK: 347ca10ab5f3e7369eaced2f5a6a4f2fe0adae9c
   CARGO_PROFILE_RELEASE_LTO: "off"
   CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
   CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
@@ -105,3 +107,87 @@ jobs:
         run: tail -60 /tmp/*-build.log || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: fleet-apple, path: "${{ runner.temp }}/fleet.tgz", if-no-files-found: error, retention-days: 3 }
+
+  # The Android phone, on the only free runners that can run one, and the TURN server for the calls between it and the Mac.
+  phone:
+    needs: [apk, apple]
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env: { ANDROID_USER_HOME: /home/runner/.android, ANDROID_AVD_HOME: /home/runner/.android/avd }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: qa, persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { repository: blaineam/ark, ref: "${{ env.ARK }}", path: _shared, persist-credentials: false }
+      - uses: ./_shared/.github/actions/peer
+        with: { role: open, name: phone, token: "${{ github.token }}" }
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with: { distribution: temurin, java-version: "17" }
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with: { packages: platform-tools }
+      - name: TURN server
+        run: |
+          sudo apt-get update -q >/dev/null; sudo apt-get install -yq coturn >/dev/null; sudo systemctl stop coturn 2>/dev/null || true
+          umask 077; openssl rand -hex 16 > "$RUNNER_TEMP/turn-secret"
+          nohup turnserver -n --no-tls --no-dtls --no-cli --listening-port 3479 --realm haven --use-auth-secret \
+            --static-auth-secret "$(cat "$RUNNER_TEMP/turn-secret")" --pidfile "$RUNNER_TEMP/turn.pid" --log-file "$RUNNER_TEMP/turn.log" --simple-log >/dev/null 2>&1 &
+      - name: Emulator
+        env: { EMU_PORT: '5584' }
+        run: |
+          qa/.github/qa/android-emulator.sh
+          "$ANDROID_HOME/platform-tools/adb" kill-server
+          touch "$RUNNER_TEMP/phone-ready"
+      - run: '"$PEER" hold phone'
+      - if: always()
+        run: '"$PEER" log phone; tail -30 "$RUNNER_TEMP/emulator.log"; tail -30 "$RUNNER_TEMP"/turn.log* ; free -m; uptime'
+
+  fleet:
+    needs: [apk, apple]
+    runs-on: xcode-27
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: qa, persist-credentials: false }
+      - uses: ./qa/.github/actions/qa-setup
+        with: { sha: "${{ github.sha }}", ark: "${{ env.ARK }}" }
+      - uses: ./_shared/.github/actions/peer
+        with: { role: join, name: phone, token: "${{ github.token }}", ports: "5584 5585 3479" }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { pattern: fleet-*, path: "${{ runner.temp }}/in", run-id: "${{ env.BUILDS_RUN || github.run_id }}", github-token: "${{ github.token }}" }
+      - name: Tools, sound and the staged fleet
+        run: |
+          set -euo pipefail
+          sudo mdutil -a -i off >/dev/null || true
+          brew install -q ffmpeg blackhole-2ch >/dev/null
+          sudo killall coreaudiod || true; sleep 3; system_profiler SPAudioDataType | grep -E "^ {8}\S|Default" || true
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          mkdir -p "$RUNNER_TEMP/stage" && tar -C "$RUNNER_TEMP/stage" -xzf "$RUNNER_TEMP/in/fleet-apple/fleet.tgz"
+          apk="$RUNNER_TEMP/stage/repo/android/app/build/outputs/apk/debug"; mkdir -p "$apk" && cp "$RUNNER_TEMP"/in/fleet-apk/*.apk "$apk/app-universal-debug.apk"
+          swift qa/.github/qa/display.swift || true
+      - name: The phone on the other machine
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 90); do "$PEER" ssh phone 'test -f ~/work/_temp/phone-ready' && break; [ $i = 90 ] && exit 1; sleep 10; done
+          # An emulator trusts the one adb key it was started with. The TURN secret stays there; what comes here are credentials for this run.
+          umask 077; mkdir -p ~/.android
+          "$PEER" ssh phone 'cat ~/.android/adbkey' > ~/.android/adbkey;
+          adb start-server; for i in $(seq 1 30); do adb devices | grep -q "^emulator-5584.*device" && break; sleep 2; done; adb devices
+          "$PEER" ssh phone 'cat ~/work/_temp/turn-secret' > "$RUNNER_TEMP/turn-secret"
+      - name: Soren
+        working-directory: Haven
+        env:
+          E2E_STAGE: ${{ runner.temp }}/stage
+          E2E_EMU_PORT: '5584'
+          E2E_FAIL_FAST: '0'
+          E2E_STEPS: ${{ vars.FLEET_STEPS || 'newfriend,profile,circle,post,dm,react,comment' }}
+          E2E_TURN_URL: turn:127.0.0.1:3479?transport=tcp
+          E2E_TURN_SECRET_FILE: ${{ runner.temp }}/turn-secret
+          QA_OUT: ${{ runner.temp }}/fleet-out
+        run: |
+          ( while :; do echo "$(date +%T) load $(sysctl -n vm.loadavg) free $(memory_pressure -Q | tail -1) swap $(sysctl -n vm.swapusage)"; ps -Ao rss,pcpu,comm -m | head -8; sleep 60; done ) > "$RUNNER_TEMP/load.log" 2>&1 &
+          node ../_shared/soren/soren.mjs ci Haven e2e
+      - if: always()
+        run: '"$PEER" done phone || true; "$PEER" log phone; grep -A8 "^" "$RUNNER_TEMP/load.log" | tail -400'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: soren-results-e2e, path: "${{ runner.temp }}/soren/", if-no-files-found: ignore, overwrite: true, retention-days: 14 }

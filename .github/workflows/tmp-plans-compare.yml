@@ -1,39 +1,10 @@
 # Temporary: the comparison on the plans screen, by itself in a simulator and inside the whole app. Never merged.
-name: tmp-plans-compare-app
-on: { push: { branches: [tmp/plans-compare-app] } }
+name: tmp-plans-compare-full
+on: { push: { branches: [tmp/plans-compare-full] } }
 permissions: { contents: read }
 env: { CARGO_PROFILE_RELEASE_LTO: "off", CARGO_PROFILE_RELEASE_OPT_LEVEL: "1", CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16" }
-concurrency: { group: tmp-plans-compare-app, cancel-in-progress: false }
+concurrency: { group: tmp-plans-compare-full, cancel-in-progress: false }
 jobs:
-  look:
-    runs-on: macos-26
-    timeout-minutes: 40
-    permissions: { contents: write }
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: { persist-credentials: false }
-      - run: best="$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"; sudo xcode-select -s "$best/Contents/Developer"; which xcodegen || brew install -q xcodegen > /dev/null 2>&1
-      - name: Plans screen in a simulator and on the Mac
-        working-directory: apple/PlansDemo
-        shell: bash
-        run: |
-          S=/tmp/shots; mkdir -p $S; xcodegen -q
-          xcodebuild build-for-testing -scheme PlansDemo -destination "generic/platform=iOS Simulator" ARCHS=arm64 -derivedDataPath /tmp/dd > /tmp/b.txt 2>&1 || F=1; grep -E "error:|PlansVideo.*warning|BUILD" /tmp/b.txt | sort -u | head -40
-          xcodebuild build -scheme PlansDemoMac -derivedDataPath /tmp/dd ARCHS=arm64 CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES > /tmp/c.txt 2>&1 || F=1; grep -E "error:|PlansVideo.*warning|BUILD" /tmp/c.txt | sort -u | head -40
-          [ -n "$F" ] && { cp /tmp/b.txt $S/; exit 1; }
-          open -n /tmp/dd/Build/Products/Debug/PlansDemoMac.app --args -light; sleep 12; screencapture -x $S/mac.png; pkill -x PlansDemoMac
-          rt="$(xcrun simctl list runtimes -j | python3 -c 'import json,sys;print([r["identifier"] for r in json.load(sys.stdin)["runtimes"] if r["platform"]=="iOS" and r["isAvailable"]][-1])')"
-          for d in phone ipad; do case $d in phone) t="iPhone 17";; ipad) t="$(xcrun simctl list devicetypes | grep -E 'iPad Pro 11-inch' | head -1 | sed 's/ (com.*//')";; esac
-            id="$(xcrun simctl create "$d" "$t" "$rt")"; xcrun simctl boot "$id"; xcrun simctl bootstatus "$id" > /dev/null
-            if [ $d = phone ]; then xcodebuild test-without-building -scheme PlansDemo -derivedDataPath /tmp/dd -destination "id=$id" -resultBundlePath /tmp/$d.xcresult > /tmp/t.txt 2>&1 || F=1; grep -E "error:|Test Case.*(passed|failed)|TEST" /tmp/t.txt | sort -u | head -40
-              xcrun xcresulttool export attachments --path /tmp/$d.xcresult --output-path $S/$d > /dev/null
-              xcrun simctl launch "$id" org.example.PlansDemo -light; sleep 3; xcrun simctl io "$id" recordVideo --codec h264 $S/phone.mov & sleep 14; kill -INT $!; wait
-            else xcrun simctl install "$id" /tmp/dd/Build/Products/Debug-iphonesimulator/PlansDemo.app; xcrun simctl launch "$id" org.example.PlansDemo -light; sleep 14; xcrun simctl io "$id" screenshot $S/ipad.png; fi; done
-          [ -z "$F" ]
-      - if: always()
-        run: |
-          cd /tmp/shots; git init -q -b tmp/plans-compare-shots; git add -A; git -c user.name=Claude -c user.email=noreply@anthropic.com commit -qm "Pictures of the plans screen (temporary)"
-          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" tmp/plans-compare-shots
   app:
     runs-on: macos-26
     timeout-minutes: 120

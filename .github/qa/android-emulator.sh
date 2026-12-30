@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Boot the `haven_phone` emulator the Android suites look for, headless, on a Linux runner with KVM.
 set -euo pipefail
+# The suites name the Mac's own SDK and JDK folders; here those names lead to this machine's.
+sudo mkdir -p /opt/homebrew/share /opt/homebrew/opt
+sudo ln -sfn "$ANDROID_HOME" /opt/homebrew/share/android-commandlinetools
+sudo ln -sfn "$JAVA_HOME" /opt/homebrew/opt/openjdk@17
 API=36; IMG="system-images;android-$API;google_apis;x86_64"
 echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
 sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm

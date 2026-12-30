@@ -182,12 +182,11 @@ jobs:
         with: { role: join, name: "phone-${{ matrix.share }}", token: "${{ github.token }}", ports: "5584 5585 3479" }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { pattern: fleet-*, path: "${{ runner.temp }}/in", run-id: "${{ env.BUILDS_RUN || github.run_id }}", github-token: "${{ github.token }}" }
-      - name: Tools, sound and the staged fleet
+      - name: Tools and the staged fleet
         run: |
           set -euo pipefail
           sudo mdutil -a -i off >/dev/null || true
-          brew install -q ffmpeg blackhole-2ch >/dev/null
-          sudo killall coreaudiod || true; sleep 3; system_profiler SPAudioDataType | grep -E "^ {8}\S|Default" || true
+          command -v ffmpeg >/dev/null || brew install -q ffmpeg >/dev/null
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           mkdir -p "$RUNNER_TEMP/stage" && tar -C "$RUNNER_TEMP/stage" -xzf "$RUNNER_TEMP/in/fleet-apple/fleet.tgz"
           apk="$RUNNER_TEMP/stage/repo/android/app/build/outputs/apk/debug"; mkdir -p "$apk" && cp "$RUNNER_TEMP"/in/fleet-apk/*.apk "$apk/app-universal-debug.apk"

@@ -686,6 +686,7 @@
     <string name="connect_words_dont_match_cancel">Le parole non corrispondono — annulla</string>
     <string name="connect_invite_sent">Invito inviato</string>
     <string name="connect_show_up_online">Comparirà appena sarete entrambi online.</string>
+    <string name="connect_request_waiting">La tua richiesta sarà lì ad aspettare alla prossima apertura di Haven.</string>
     <string name="connect_share_invite_text">Aggiungimi su Haven: %1$s</string>
     <string name="connect_share_chooser_title">Invita su Haven</string>
     <string name="root_tab_circle">Cerchia</string>

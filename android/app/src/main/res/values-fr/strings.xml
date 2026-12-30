@@ -686,6 +686,7 @@ Tout ce que vous publiez est chiffré de bout en bout pour votre cercle.</string
     <string name="connect_words_dont_match_cancel">Les mots ne correspondent pas — annuler</string>
     <string name="connect_invite_sent">Invitation envoyée</string>
     <string name="connect_show_up_online">Il apparaîtra dès que vous serez tous les deux en ligne.</string>
+    <string name="connect_request_waiting">Ta demande l’attendra à la prochaine ouverture de Haven.</string>
     <string name="connect_share_invite_text">Ajoute-moi sur Haven : %1$s</string>
     <string name="connect_share_chooser_title">Inviter sur Haven</string>
     <string name="root_tab_circle">Cercle</string>

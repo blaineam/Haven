@@ -686,6 +686,7 @@
     <string name="connect_words_dont_match_cancel">Die Wörter stimmen nicht überein — abbrechen</string>
     <string name="connect_invite_sent">Einladung gesendet</string>
     <string name="connect_show_up_online">Sie tauchen hier auf, sobald ihr beide online seid.</string>
+    <string name="connect_request_waiting">Deine Anfrage wartet auf sie, wenn sie Haven das nächste Mal öffnen.</string>
     <string name="connect_share_invite_text">Füg mich bei Haven hinzu: %1$s</string>
     <string name="connect_share_chooser_title">Zu Haven einladen</string>
     <string name="root_tab_circle">Kreis</string>

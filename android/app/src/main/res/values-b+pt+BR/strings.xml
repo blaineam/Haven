@@ -721,6 +721,7 @@ O que já tentei:
     <string name="connect_words_dont_match_cancel">As palavras não conferem — cancelar</string>
     <string name="connect_invite_sent">Convite enviado</string>
     <string name="connect_show_up_online">Ele vai aparecer assim que vocês dois estiverem online.</string>
+    <string name="connect_request_waiting">Seu pedido vai estar esperando na próxima vez que a pessoa abrir o Haven.</string>
     <string name="connect_share_invite_text">Me adicione no Haven: %1$s</string>
     <string name="connect_share_chooser_title">Convidar para o Haven</string>
     <string name="root_tab_circle">Círculo</string>

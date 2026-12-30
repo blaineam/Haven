@@ -692,6 +692,7 @@ Se configura para arrancar en cada reinicio y luego muestra un id de nodo. Añá
     <string name="connect_words_dont_match_cancel">Las palabras no coinciden — cancelar</string>
     <string name="connect_invite_sent">Invitación enviada</string>
     <string name="connect_show_up_online">Aparecerán cuando ambos estén en línea.</string>
+    <string name="connect_request_waiting">Tu solicitud le estará esperando la próxima vez que abra Haven.</string>
     <string name="connect_share_invite_text">Añádeme en Haven: %1$s</string>
     <string name="connect_share_chooser_title">Invitar a Haven</string>
     <string name="root_tab_circle">Círculo</string>

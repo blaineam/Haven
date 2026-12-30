@@ -730,6 +730,7 @@
     <string name="connect_words_dont_match_cancel">The words don\'t match — cancel</string>
     <string name="connect_invite_sent">Invite sent</string>
     <string name="connect_show_up_online">They\'ll show up once you\'re both online.</string>
+    <string name="connect_request_waiting">Your request will be waiting the next time they open Haven.</string>
     <string name="connect_share_invite_text">Add me on Haven: %1$s</string>
     <string name="connect_share_chooser_title">Invite to Haven</string>
     <string name="root_tab_circle">Circle</string>

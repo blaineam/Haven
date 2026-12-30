@@ -686,6 +686,7 @@
     <string name="connect_words_dont_match_cancel">言葉が一致しない — キャンセル</string>
     <string name="connect_invite_sent">招待を送りました</string>
     <string name="connect_show_up_online">お互いオンラインになると表示されます。</string>
+    <string name="connect_request_waiting">リクエストは、相手が次にHavenを開いたときに届いています。</string>
     <string name="connect_share_invite_text">Havenで追加してね: %1$s</string>
     <string name="connect_share_chooser_title">Havenに招待</string>
     <string name="root_tab_circle">サークル</string>

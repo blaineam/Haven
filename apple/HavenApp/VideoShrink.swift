@@ -38,6 +38,32 @@ enum VideoShrink {
         return Double(bytes) * 8 / seconds <= Double(VideoEncoderTargets.overallCeiling) * 1.3
     }
 
+    // MARK: videos that already went out at full size
+
+    /// Refs the person chose to send at full size: Haven leaves those alone.
+    private static let keptKey = "haven.video.fullSizeOnPurpose"
+    static var keptFullSize: Set<String> { Set(UserDefaults.standard.stringArray(forKey: keptKey) ?? []) }
+    static func keepFullSize(_ ref: String) {
+        UserDefaults.standard.set(Array((UserDefaults.standard.stringArray(forKey: keptKey) ?? []).suffix(499)) + [ref], forKey: keptKey)
+    }
+
+    /// Is this one of my videos that went out at full size though it should have been made small? `originals`: camera
+    /// files sent along on purpose. `optimizes`: every circle it is in has "optimize" on.
+    static func slippedThrough(ref: String, bytes: Int, seconds: Double, originals: Set<String>, kept: Set<String>, optimizes: Bool) -> Bool {
+        optimizes && !originals.contains(ref) && !kept.contains(ref) && !fineAsItIs(bytes: bytes, seconds: seconds)
+    }
+
+    /// A smaller copy may take the place of the old one only when it is the whole video: as long, and with its sound.
+    static func isWhole(oldSeconds: Double, newSeconds: Double, oldHasSound: Bool, newHasSound: Bool) -> Bool {
+        guard oldSeconds.isFinite, newSeconds.isFinite, oldSeconds > 0, newSeconds > 0 else { return false }
+        return abs(oldSeconds - newSeconds) <= max(0.5, oldSeconds * 0.01) && (newHasSound || !oldHasSound)
+    }
+
+    /// Only when it costs nobody anything: Haven is open, on Wi-Fi, with nothing else going on.
+    static func mayTidyNow(_ c: HeavyWorkPolicy.Conditions, open: Bool, uploading: Bool, dataSaver: Bool) -> Bool {
+        open && c.onWiFi && !c.suspendHeavyIO && c.heat == .nominal && !uploading && !dataSaver
+    }
+
     enum Answer: Sendable { case tryAgain, fullSize, leaveOut }
 }
 

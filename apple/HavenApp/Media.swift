@@ -1082,8 +1082,9 @@ final class MediaStore: ObservableObject {
 
     /// Encode + poster + optional original for a freshly attached video. See `addVideo` for the
     /// encoder ladder; this is the compose-time entry point that returns everything the post needs.
+    /// `quiet`: nobody asked for this one just now, so no composer says that it is preparing a video.
     func prepareVideo(url src: URL, forceOptimize: Bool = false,
-                      alsoOriginal: Bool? = nil) async -> PreparedVideo {
+                      alsoOriginal: Bool? = nil, quiet: Bool = false) async -> PreparedVideo {
         let empty = PreparedVideo(videoRef: "", posterRef: nil, originalRef: nil, mediaRefs: [])
         // Transcode into scratch first: the ref is the digest of the FINAL bytes, so it can only be
         // known once the export has produced them.
@@ -1093,8 +1094,8 @@ final class MediaStore: ObservableObject {
         // Tell the UI something is happening. Attaching a video takes tens of seconds; without this
         // the composer sits blank and "working on it" is indistinguishable from "it didn't take".
         let turn = UUID()
-        MediaProcessing.shared.begin("video")
-        defer { MediaProcessing.shared.end("video", turn) }
+        if !quiet { MediaProcessing.shared.begin("video") }
+        defer { if !quiet { MediaProcessing.shared.end("video", turn) } }
         // HARD LIMIT first: no amount of encoding makes a feature film reasonable to hand a circle,
         // and every member pays to store and move whatever this produces.
         //
@@ -1130,9 +1131,10 @@ final class MediaStore: ObservableObject {
         let inBytes = (try? src.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         let seconds = (try? await AVURLAsset(url: src).load(.duration).seconds) ?? 0
         var encoded: VideoEncoder.Encoded?
+        var chosen = false
         shrinking: while true {
             await PreparationTurn.video.take(first: !forceOptimize)
-            MediaProcessing.shared.started(turn)
+            if !quiet { MediaProcessing.shared.started(turn) }
             ok = await VideoShrink.untilSmall(interruptions: { AppPresence.shared.timesLeft },
                                               untilOpen: { await AppPresence.shared.untilOpen() }) {
                 encoded = nil
@@ -1144,7 +1146,7 @@ final class MediaStore: ObservableObject {
             HavenLog.sync("video add: could not be made smaller, asking (\(inBytes / 1_048_576)MB, \(Int(seconds))s)")
             switch await Self.askAboutFullSize(inBytes) {
             case .tryAgain: continue shrinking
-            case .fullSize: break shrinking
+            case .fullSize: chosen = true; break shrinking
             case .leaveOut: try? FileManager.default.removeItem(at: scratch); return empty
             }
         }
@@ -1170,6 +1172,7 @@ final class MediaStore: ObservableObject {
             HavenLog.sync("video add: export produced NOTHING addressable — this post will have no playable video")
             return empty
         }
+        if chosen { VideoShrink.keepFullSize(ref) }
         // What actually shipped. Auto-optimize failing quietly and passing the original through is the
         // difference between a 20 MB upload and a 600 MB one, and until now nothing recorded which
         // happened — the only visible symptom was an upload that never finished.

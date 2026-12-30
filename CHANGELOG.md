@@ -23,6 +23,8 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - **Videos no longer go out at full camera size without a word** (iPhone, iPad, Mac). When compressing was cut short, for example by leaving
   Haven or locking the phone, the camera file was posted in its place, often twenty times as large. Haven now starts over when it is open again,
   and if a video really can't be made smaller it says so and lets you try again, send it at full size or leave it out.
+  Videos that already went out that way are made smaller by themselves on iPhone and iPad, one at a time, while Haven is open on Wi-Fi with nothing
+  else going on. Friends keep the old copy until the smaller one is on the relay, and nothing is replaced by an incomplete video.
 - **Friends' posts show and load sooner** (iPhone, iPad, Mac). A video on its way shows its still instead of a gray box. What is on screen loads first,
   then the newest posts, and it also loads during a call or in Low Power Mode, when it used to wait without saying so. A full-size original loads
   only when someone picks "Show original", and a large video its author has made smaller since is no longer downloaded to the end.

@@ -42,6 +42,42 @@ final class VideoShrinkTests: XCTestCase {
         XCTAssertFalse(VideoShrink.fineAsItIs(bytes: 30_000_000, seconds: .nan))
     }
 
+    // MARK: videos already sent at full size
+
+    func testOnlyAVideoThatSlippedThroughIsMadeSmallerByItself() {
+        func slipped(_ ref: String = "vid_a", bytes: Int = 120_000_000, optimizes: Bool = true) -> Bool {
+            VideoShrink.slippedThrough(ref: ref, bytes: bytes, seconds: 20, originals: ["vid_original"], kept: ["vid_chosen"], optimizes: optimizes)
+        }
+        XCTAssertTrue(slipped())
+        XCTAssertFalse(slipped(bytes: 6_000_000), "small enough as it is")
+        XCTAssertFalse(slipped("vid_original"), "sent along on purpose")
+        XCTAssertFalse(slipped("vid_chosen"), "the person chose full size")
+        XCTAssertFalse(slipped(optimizes: false), "a circle where optimizing is off")
+    }
+
+    func testNothingIsReplacedByLessThanTheWholeVideo() {
+        func whole(_ new: Double, sound: Bool = true, hadSound: Bool = true) -> Bool {
+            VideoShrink.isWhole(oldSeconds: 60, newSeconds: new, oldHasSound: hadSound, newHasSound: sound)
+        }
+        XCTAssertTrue(whole(60.03))
+        XCTAssertFalse(whole(41), "cut off")
+        XCTAssertFalse(whole(60, sound: false), "its sound is gone")
+        XCTAssertTrue(whole(60, sound: false, hadSound: false))
+        XCTAssertFalse(whole(0)); XCTAssertFalse(whole(.nan))
+    }
+
+    func testItWaitsForAMomentWhenNothingElseGoesOn() {
+        let quiet = HeavyWorkPolicy.Conditions(onWiFi: true)
+        XCTAssertTrue(VideoShrink.mayTidyNow(quiet, open: true, uploading: false, dataSaver: false))
+        XCTAssertFalse(VideoShrink.mayTidyNow(quiet, open: false, uploading: false, dataSaver: false))
+        XCTAssertFalse(VideoShrink.mayTidyNow(quiet, open: true, uploading: true, dataSaver: false))
+        XCTAssertFalse(VideoShrink.mayTidyNow(quiet, open: true, uploading: false, dataSaver: true))
+        XCTAssertFalse(VideoShrink.mayTidyNow(.init(), open: true, uploading: false, dataSaver: false), "mobile data")
+        XCTAssertFalse(VideoShrink.mayTidyNow(.init(systemCall: true, onWiFi: true), open: true, uploading: false, dataSaver: false))
+        XCTAssertFalse(VideoShrink.mayTidyNow(.init(lowPower: true, onWiFi: true), open: true, uploading: false, dataSaver: false))
+        XCTAssertFalse(VideoShrink.mayTidyNow(.init(heat: .fair, onWiFi: true), open: true, uploading: false, dataSaver: false))
+    }
+
     // MARK: downloads
 
     func testWhatIsOnScreenComesFirstThenTheNewestAndPhotosBeforeVideos() {

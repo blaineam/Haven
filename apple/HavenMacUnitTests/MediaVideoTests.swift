@@ -122,16 +122,50 @@ final class MediaVideoTests: XCTestCase {
         for p in done { MediaStore.shared.delete(p.videoRef); if let s = p.posterRef { MediaStore.shared.delete(s) } }
     }
 
-    /// Dec 30, 2026: when compressing failed, the camera file went out at twenty times the size and nobody was told.
-    func testAVideoThatCannotBeMadeSmallerIsNotSentWithoutAsking() async throws {
-        let store = MediaStore.shared
-        // Large enough to matter: over 8 MB, and far above our bitrate.
+    /// Large enough to matter: over 8 MB, and far above our bitrate.
+    private func largeClip() async throws -> URL {
         let clip = try await makeClip(frames: 10)
         let padding = try FileHandle(forWritingTo: clip)
         try padding.seekToEnd()
         let size = 12_000_000
         try padding.write(contentsOf: withUnsafeBytes(of: UInt32(size).bigEndian) { Data($0) } + Data("free".utf8) + Data(count: size - 8))
         try padding.close()
+        return clip
+    }
+
+    /// Nobody should have to find "Re-optimize" in Settings: a video that went out at full size is made small by itself,
+    /// its post keeps everything else, and the old file stays where it is.
+    func testAVideoThatWentOutAtFullSizeIsMadeSmallByItself() async throws {
+        let store = await Harness.feed(), media = MediaStore.shared
+        store.setActiveCircle("default")
+        let data = try Data(contentsOf: try await largeClip())
+        let big = MediaStore.contentRef(.video, data)
+        XCTAssertTrue(media.store(big, data))
+        let body = "went out large \(UUID().uuidString.prefix(6))"
+        let posted = await store.postNow(body, media: [big])
+        let id = try XCTUnwrap(posted)
+        let reopt = MediaReoptimizer.shared
+        let found = await reopt.fullSizeByMistake()
+        let candidate = try XCTUnwrap(found.first { $0.ref == big })
+        await reopt.run(only: [candidate])
+        await Harness.until(store, "the post has a smaller video") {
+            store.feedItems.first { $0.id == id }.map { !$0.media.contains(big) } == true
+        }
+        let item = try XCTUnwrap(store.feedItems.first { $0.id == id })
+        XCTAssertEqual(item.body, body)
+        let small = try XCTUnwrap(MediaVariants.displayRefs(item.media).first)
+        XCTAssertLessThan(try XCTUnwrap(media.rawBytes(small)).count, 1_000_000)
+        XCTAssertNotNil(MediaVariants.poster(for: small, in: item.media), "with a still")
+        XCTAssertEqual(media.rawBytes(big), data, "the old file is untouched")
+        let after = await reopt.fullSizeByMistake()
+        XCTAssertFalse(after.contains { $0.ref == big || $0.ref == small }, "done once")
+        media.delete(small); media.delete(big)
+    }
+
+    /// Dec 30, 2026: when compressing failed, the camera file went out at twenty times the size and nobody was told.
+    func testAVideoThatCannotBeMadeSmallerIsNotSentWithoutAsking() async throws {
+        let store = MediaStore.shared
+        let clip = try await largeClip()
         var tries = 0, answers: [VideoShrink.Answer] = [.leaveOut], sizes: [Int] = []
         MediaStore.testEncoder = { tries += 1; return false }
         let ask = MediaStore.askAboutFullSize

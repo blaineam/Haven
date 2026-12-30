@@ -1,0 +1,22 @@
+name: tmp-parse
+on: { push: { branches: [tmp/video-post-parse] } }
+permissions: { contents: read }
+jobs:
+  p:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - shell: bash
+        run: |
+          swift --version
+          cd apple
+          for f in HavenApp/{FeedStore,SharedStore,Media,MediaReoptimize,FullSizeQuestion,HeldPosts,PostCardMedia,FeedView,VideoShrink,HeavyWorkMonitor,ReachPolicy,MailboxIngest}.swift Shared/HavenHTTP.swift HavenMacUnitTests/{FakeWire,FakeWireTests,FriendOpensHavenTests,MediaVideoTests,SharedStoreRelayTests}.swift HavenLogicTests/{VideoShrinkTests,MediaVariantsTests}.swift; do swiftc -frontend -parse "$f" 2>&1 | grep error: && echo "BAD $f" || true; done
+          mkdir -p /tmp/p/Sources/HavenLogicTests /tmp/p/Tests/T && cp HavenApp/{VideoShrink,HeavyWorkPolicy,VideoEncoderTargets,MediaFetchSafety,MailboxIngest,ReachPolicy,MediaVariants}.swift /tmp/p/Sources/HavenLogicTests/ && cp HavenLogicTests/{VideoShrinkTests,MediaVariantsTests}.swift /tmp/p/Tests/T/
+          cat > /tmp/p/Package.swift <<'P'
+          // swift-tools-version:5.9
+          import PackageDescription
+          let package = Package(name: "p", targets: [.target(name: "HavenLogicTests"), .testTarget(name: "T", dependencies: ["HavenLogicTests"])])
+          P
+          cd /tmp/p && swift test 2>&1 | grep -vE "passed|started" | tail -50

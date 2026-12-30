@@ -30,6 +30,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             // app was killed, its upload cut off mid-flight). The pending queue is persisted, so this
             // background pass can finish it even when the app isn't in the foreground.
             HavenNet.drainPersistedBackups()
+            if (PostOutbox.hasWork) PostOutbox.finishWithin(7 * 60_000)   // of the ten minutes a worker gets
             HavenNet.drainOutbox()             // a post or message that no relay had taken yet
             HavenNet.releaseWatchablePosts()   // a held post whose video is up already
             // A linked browser or a new device of mine may be waiting for history or media keys.

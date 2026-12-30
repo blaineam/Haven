@@ -129,4 +129,7 @@ object MediaTargets {
 
     /** Attachment ceiling, applied AFTER transcode (a shrunk clip is checked at its final size). */
     const val MAX_VIDEO_BYTES = 60 * 1024 * 1024
+
+    /** A video that could not be made smaller goes as it is without asking up to here: a few megabytes load at once anywhere. */
+    const val FULL_SIZE_UNASKED_BYTES = 8L * 1024 * 1024
 }

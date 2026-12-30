@@ -283,6 +283,12 @@ screen all the same (twice), Haven rests and goes on when it is opened; sending 
 with the sound of the original (`VideoEncoderPieces`). Whatever stops it costs at most one piece. If pieces don't fit together, the whole is
 encoded in one go instead, with Haven open.
 
+**Android** has the same outbox (`PostOutbox.kt`) and pieces (`transcodeInPieces`). From the tap on Post until the post is through,
+`PostingService` keeps Haven going: a foreground service of type `dataSync` with a progress notification and a Pause button. That type covers
+processing and uploading files someone just chose, and Haven already declares it on Google Play, so nothing new has to be declared. A
+user-initiated data transfer job would cover the upload but not the compressing before it. Android 15 allows it six hours a day; what is left
+goes on in `SyncWorker` or when Haven is opened. A video that can't be made smaller is asked about, never sent at full size without a word.
+
 **Not used:** a background `URLSession`. Relay requests are signed for five minutes, uploads iOS runs by itself can start much later, and
 relays reached over iroh or the local network could not use it.
 

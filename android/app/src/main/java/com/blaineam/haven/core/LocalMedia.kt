@@ -1205,12 +1205,17 @@ object LocalMedia {
         forceOptimize: Boolean = false,
         alsoOriginal: Boolean? = null,
         maxSeconds: Int = MediaTargets.MAX_VIDEO_SECONDS,
+        // Where the finished pieces of a long video are kept, so that a second call goes on from them.
+        work: File? = null,
+        // Asked when it could not be made smaller and is large: true leaves it out.
+        refuseFullSize: () -> Boolean = { false },
         onProgress: (VideoProgress?) -> Unit = {},
     ): PreparedVideo {
         val empty = PreparedVideo("", null, null, emptyList())
         val optimize = forceOptimize ||
             runCatching { CircleSettings.optimize(circleId) }.getOrDefault(true)
-        val optimized = readVideoBytes(context, uri, forceOptimize = forceOptimize, maxSeconds = maxSeconds, onProgress = onProgress)
+        val optimized = readVideoBytes(context, uri, forceOptimize = forceOptimize, maxSeconds = maxSeconds,
+            work = work, refuseFullSize = refuseFullSize, onProgress = onProgress)
             ?: return empty
         val videoRef = store(circleId, optimized, isVideo = true)
 
@@ -1443,6 +1448,8 @@ fun readVideoBytes(
     forceOptimize: Boolean = false,
     // Send-side ceiling in seconds (Haven Plus: free 180, paid 900). Never below receive-side behavior.
     maxSeconds: Int = MediaTargets.MAX_VIDEO_SECONDS,
+    work: File? = null,
+    refuseFullSize: () -> Boolean = { false },
     // Encode progress; a final null says this video's encoding is over (or never started).
     onProgress: (VideoProgress?) -> Unit = {},
 ): ByteArray? {
@@ -1480,10 +1487,13 @@ fun readVideoBytes(
         // large 4K original that would blow the cap is shrunk first, then checked against it. On any
         // failure it returns null and we fall through to the always-on metadata strip.
         val transcoded = try {
-            transcodeVideoToTarget(context, uri, maxBytes, seconds, onProgress)
+            (if (work != null && seconds != null && seconds >= VideoPieces.FROM_SECONDS)
+                transcodeInPieces(context, uri, maxBytes, seconds, work, onProgress) else null)
+                ?: transcodeVideoToTarget(context, uri, maxBytes, seconds, onProgress)
         } finally {
             onProgress(null)
         }
+        if (transcoded == null && (srcBytes == null || srcBytes > MediaTargets.FULL_SIZE_UNASKED_BYTES) && refuseFullSize()) return null
         transcoded?.let { encoded ->
             // "Optimize" must never make a file BIGGER. [MediaTargets.VIDEO_BITRATE] is a target,
             // not a ceiling on the source: a clip that was already leaner than 4.5 Mbps — a short
@@ -1579,6 +1589,9 @@ internal fun nextVideoBitrateAsk(askedBps: Int, overallBps: Double): Int {
     return scaled.toInt().coerceIn(MediaTargets.VIDEO_BITRATE_FLOOR.coerceAtMost(askedBps), askedBps)
 }
 
+/** One stretch of a video, encoded by itself and without sound. */
+private class Stretch(val startUs: Long, val endUs: Long, val into: File, val meter: TranscodeProgressMeter)
+
 private fun transcodeVideo(
     context: Context, uri: Uri, maxBytes: Int,
     videoBitrate: Int = MediaTargets.VIDEO_BITRATE,
@@ -1587,6 +1600,7 @@ private fun transcodeVideo(
     seconds: Double? = null,
     pass: Int = 1,
     onProgress: (VideoProgress) -> Unit = {},
+    only: Stretch? = null,
 ): ByteArray? {
     val out = File.createTempFile("xcode", ".mp4", context.cacheDir)
     var extractor: android.media.MediaExtractor? = null
@@ -1614,7 +1628,7 @@ private fun transcodeVideo(
         var audioFormat: android.media.MediaFormat? = null
         for (i in 0 until extractor.trackCount) {
             val f = extractor.getTrackFormat(i)
-            if (f.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true) { audioTrack = i; audioFormat = f; break }
+            if (only == null && f.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true) { audioTrack = i; audioFormat = f; break }
         }
 
         // Fit within 1920x1080 (long×short edge), preserving aspect, never upscaling; even dims (H.264).
@@ -1673,6 +1687,8 @@ private fun transcodeVideo(
         }
         decoder.start()
         extractor.selectTrack(videoTrack)
+        // Decoding has to begin at the key frame before the stretch; what lies before it is not shown to the encoder.
+        if (only != null) extractor.seekTo(only.startUs, android.media.MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
 
         muxer = android.media.MediaMuxer(out.absolutePath, android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         val rotation = if (srcFormat.containsKey(MediaFormat.KEY_ROTATION)) srcFormat.getInteger(MediaFormat.KEY_ROTATION) else runCatching {
@@ -1685,7 +1701,7 @@ private fun transcodeVideo(
 
         val durationUs = if (srcFormat.containsKey(MediaFormat.KEY_DURATION)) srcFormat.getLong(MediaFormat.KEY_DURATION)
             else ((seconds ?: 0.0) * 1_000_000).toLong()
-        val meter = TranscodeProgressMeter(durationUs, pass, onProgress)
+        val meter = only?.meter ?: TranscodeProgressMeter(durationUs, pass, onProgress)
         meter.sample(0)   // a second pass starts again at 0%
 
         val TIMEOUT = 10_000L
@@ -1704,7 +1720,7 @@ private fun transcodeVideo(
                 throw IllegalStateException("transcode stalled")
 
             // Feed the decoder.
-            if (!inputDone) {
+            if (!inputDone && !decodeDone) {
                 val inIdx = decoder.dequeueInputBuffer(TIMEOUT)
                 if (inIdx >= 0) {
                     val buf = decoder.getInputBuffer(inIdx)!!
@@ -1723,8 +1739,10 @@ private fun transcodeVideo(
             if (!decodeDone) {
                 val outIdx = decoder.dequeueOutputBuffer(info, TIMEOUT)
                 if (outIdx >= 0) {
-                    decoder.releaseOutputBuffer(outIdx, info.size > 0)   // render=true pushes to the surface
-                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
+                    val at = info.presentationTimeUs
+                    val past = only != null && info.size > 0 && at >= only.endUs   // frames come in the order they are shown
+                    decoder.releaseOutputBuffer(outIdx, info.size > 0 && !past && (only == null || at >= only.startUs))   // render=true pushes to the surface
+                    if (past || info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
                         decodeDone = true
                         encoder.signalEndOfInputStream()
                     }
@@ -1746,8 +1764,9 @@ private fun transcodeVideo(
                 if (info.size > 0 && muxerStarted) {
                     encBuf.position(info.offset)
                     encBuf.limit(info.offset + info.size)
-                    muxer.writeSampleData(videoOut, encBuf, info)
                     meter.sample(info.presentationTimeUs)
+                    if (only != null) info.presentationTimeUs = (info.presentationTimeUs - only.startUs).coerceAtLeast(0)
+                    muxer.writeSampleData(videoOut, encBuf, info)
                     lastProgress = System.currentTimeMillis()
                 }
                 encoder.releaseOutputBuffer(encIdx, false)
@@ -1777,6 +1796,7 @@ private fun transcodeVideo(
         }
 
         muxer.stop()
+        if (only != null) return if (out.renameTo(only.into)) ByteArray(0) else null
         val muxed = out.readBytes()
         // Faststart: `moov` (the index) must precede `mdat`, or a streaming recipient has to fetch
         // the whole blob before the first frame renders. Apple gets this from
@@ -1804,6 +1824,109 @@ private fun transcodeVideo(
         runCatching { extractor?.release() }
         runCatching { audioEx?.release() }
         runCatching { out.delete() }
+    }
+}
+
+/**
+ * [transcodeVideoToTarget] for a video that must survive being interrupted: ten seconds at a time, each finished piece
+ * kept in [work], and the next call goes on from there. Null: a piece failed, or they don't go together.
+ */
+private fun transcodeInPieces(context: Context, uri: Uri, maxBytes: Int, seconds: Double, work: File,
+                              onProgress: (VideoProgress) -> Unit): ByteArray? {
+    val bytes = runCatching { context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } }.getOrNull() ?: return null
+    work.mkdirs()
+    val note = File(work, "pieces.json")
+    fun piece(i: Int) = File(work, "piece-$i.mp4")
+    fun save(p: VideoPieces) { StateFiles.writeAtomic(note, p.toJson().toByteArray()) }
+    fun begin(attempt: Int, ask: Int): VideoPieces {
+        work.listFiles()?.filter { it.name.startsWith("piece-") }?.forEach { it.delete() }
+        return VideoPieces(bytes, seconds, attempt, ask).also(::save)
+    }
+    var plan = runCatching { note.readText() }.getOrNull()?.let(VideoPieces::fromJson)?.takeIf { it.fits(bytes, seconds) }
+        ?.let { p -> p.copy(finished = p.finished.filter { piece(it).isFile }.toSet()) } ?: begin(1, MediaTargets.VIDEO_BITRATE)
+    while (true) {
+        val last = plan.attempt >= MediaTargets.VIDEO_ENCODE_ATTEMPTS
+        val meter = TranscodeProgressMeter((seconds * 1_000_000).toLong(), plan.attempt, onProgress)
+        while (true) {
+            val i = plan.next ?: break
+            val (from, to) = plan.cuts[i]
+            // The last one takes everything that is left: a file may say a little less than it holds.
+            val stretch = Stretch((from * 1_000_000).toLong(), if (i == plan.cuts.lastIndex) Long.MAX_VALUE else (to * 1_000_000).toLong(), piece(i), meter)
+            transcodeVideo(context, uri, maxBytes, plan.ask,
+                if (last) MediaTargets.VIDEO_LAST_RESORT_LONG_EDGE else MediaTargets.VIDEO_LONG_EDGE,
+                if (last) MediaTargets.VIDEO_LAST_RESORT_SHORT_EDGE else MediaTargets.VIDEO_SHORT_EDGE,
+                seconds, plan.attempt, onProgress, stretch) ?: return null
+            plan = plan.copy(finished = plan.finished + i)
+            save(plan)
+        }
+        val whole = joinPieces(context, uri, plan.cuts.mapIndexed { i, c -> piece(i) to (c.first * 1_000_000).toLong() })
+        if (whole == null) { begin(1, MediaTargets.VIDEO_BITRATE); return null }
+        val overall = whole.size * 8.0 / seconds
+        if (overall <= MediaTargets.VIDEO_OVERALL_CEILING || last) return whole.takeIf { it.size <= maxBytes }
+        plan = begin(plan.attempt + 1, nextVideoBitrateAsk(plan.ask, overall))
+    }
+}
+
+/** Finished pieces one behind the other, untouched, with the sound of the original. */
+private fun joinPieces(context: Context, source: Uri, pieces: List<Pair<File, Long>>): ByteArray? {
+    val out = File.createTempFile("join", ".mp4", context.cacheDir)
+    var muxer: android.media.MediaMuxer? = null
+    val open = ArrayList<android.media.MediaExtractor>()
+    fun track(kind: String, set: (android.media.MediaExtractor) -> Unit): Pair<android.media.MediaExtractor, MediaFormat>? {
+        val ex = android.media.MediaExtractor().also { open += it }
+        set(ex)
+        for (i in 0 until ex.trackCount) {
+            val f = ex.getTrackFormat(i)
+            if (f.getString(MediaFormat.KEY_MIME)?.startsWith(kind) == true) { ex.selectTrack(i); return ex to f }
+        }
+        return null
+    }
+    fun header(f: MediaFormat, key: String) = f.getByteBuffer(key)?.duplicate()?.let { b -> ByteArray(b.remaining()).also(b::get).toList() }
+    return try {
+        val parts = pieces.map { (file, _) -> track("video/") { it.setDataSource(file.absolutePath) } ?: return null }
+        val first = parts.first().second
+        // One description for the whole file: a phone that meets a second one halfway may stop there.
+        for ((_, f) in parts) {
+            if (f.getInteger(MediaFormat.KEY_WIDTH) != first.getInteger(MediaFormat.KEY_WIDTH) ||
+                f.getInteger(MediaFormat.KEY_HEIGHT) != first.getInteger(MediaFormat.KEY_HEIGHT) ||
+                header(f, "csd-0") != header(first, "csd-0") || header(f, "csd-1") != header(first, "csd-1")) {
+                android.util.Log.w("LocalMedia", "video pieces don't go together")
+                return null
+            }
+        }
+        val sound = track("audio/") { it.setDataSource(context, source, null) }
+        val m = android.media.MediaMuxer(out.absolutePath, android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4).also { muxer = it }
+        val rotation = if (first.containsKey(MediaFormat.KEY_ROTATION)) first.getInteger(MediaFormat.KEY_ROTATION) else 0
+        if (rotation != 0) m.setOrientationHint(rotation)
+        val video = m.addTrack(first)
+        val audio = sound?.let { m.addTrack(it.second) }
+        m.start()
+        fun room(f: MediaFormat) = if (f.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) f.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) else 0
+        val buf = java.nio.ByteBuffer.allocate(maxOf(1024 * 1024, parts.maxOf { room(it.second) }, sound?.let { room(it.second) } ?: 0))
+        val info = MediaCodec.BufferInfo()
+        fun pour(ex: android.media.MediaExtractor, to: Int, offsetUs: Long) {
+            while (true) {
+                info.size = ex.readSampleData(buf, 0)
+                if (info.size < 0) return
+                info.offset = 0
+                info.presentationTimeUs = ex.sampleTime + offsetUs
+                info.flags = if (ex.sampleFlags and android.media.MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+                m.writeSampleData(to, buf, info)
+                ex.advance()
+            }
+        }
+        parts.forEachIndexed { i, (ex, _) -> pour(ex, video, pieces[i].second) }
+        if (sound != null && audio != null) pour(sound.first, audio, 0)
+        m.stop()
+        val muxed = out.readBytes()
+        Mp4Faststart.relocate(muxed) ?: muxed
+    } catch (t: Throwable) {
+        android.util.Log.w("LocalMedia", "joining video pieces failed: ${t.message}")
+        null
+    } finally {
+        runCatching { muxer?.release() }
+        open.forEach { runCatching { it.release() } }
+        out.delete()
     }
 }
 

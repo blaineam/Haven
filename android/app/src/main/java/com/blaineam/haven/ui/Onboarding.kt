@@ -1,8 +1,5 @@
 package com.blaineam.haven.ui
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -55,7 +52,6 @@ import com.blaineam.haven.core.HavenCore
 import com.blaineam.haven.core.HavenNet
 import com.blaineam.haven.core.ProfileStore
 import com.blaineam.haven.core.SeedlessLinkStarter
-import com.blaineam.haven.core.loadAvatarB64
 import com.blaineam.haven.core.restartApp
 
 /**
@@ -77,10 +73,7 @@ fun OnboardingScreen(onDone: (name: String, emoji: String, avatarB64: String) ->
             android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size)?.asImageBitmap()
         }.getOrNull()
     }
-    // The system photo picker — no storage permission, so first run never asks for one.
-    val pickAvatar = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) loadAvatarB64(context, uri)?.let { avatarB64 = it }
-    }
+    val photo = rememberAvatarPhoto { avatarB64 = it }
     var showLink by remember { mutableStateOf(false) }
     var showScan by remember { mutableStateOf(false) }
     var code by remember { mutableStateOf("") }
@@ -162,7 +155,7 @@ fun OnboardingScreen(onDone: (name: String, emoji: String, avatarB64: String) ->
             // Your face: a real photo if you want one, the emoji otherwise (iOS parity).
             Box(
                 Modifier.size(96.dp).clip(CircleShape).background(HavenTheme.brand)
-                    .clickable { pickAvatar.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    .clickable { photo.pick() },
                 contentAlignment = Alignment.Center,
             ) {
                 if (avatarBmp != null) {
@@ -173,13 +166,16 @@ fun OnboardingScreen(onDone: (name: String, emoji: String, avatarB64: String) ->
             }
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = {
-                    pickAvatar.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                }) {
+                TextButton(onClick = photo.pick) {
                     Text(if (avatarB64.isBlank()) stringResource(R.string.onb_add_photo) else stringResource(R.string.onb_change_photo), color = HavenTheme.pink, fontSize = 14.sp)
                 }
+                photo.adjust?.let { adjust ->
+                    TextButton(onClick = adjust) {
+                        Text(stringResource(R.string.profile_adjust_photo), color = HavenTheme.pink, fontSize = 14.sp)
+                    }
+                }
                 if (avatarB64.isNotBlank()) {
-                    TextButton(onClick = { avatarB64 = "" }) {
+                    TextButton(onClick = { avatarB64 = ""; photo.forget() }) {
                         Text(stringResource(R.string.common_remove), color = HavenTheme.textSecondary, fontSize = 14.sp)
                     }
                 }

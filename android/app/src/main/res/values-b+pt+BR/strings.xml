@@ -132,6 +132,16 @@ O que já tentei:
     <string name="profile_avatar">Avatar</string>
     <string name="profile_add_photo">Adicionar foto</string>
     <string name="profile_change_photo">Trocar foto</string>
+    <string name="profile_adjust_photo">Ajustar</string>
+    <string name="crop_title">Ajustar foto</string>
+    <string name="crop_hint">Arraste para mover, pince para ampliar</string>
+    <string name="crop_zoom">Zoom</string>
+    <string name="crop_zoom_in">Ampliar</string>
+    <string name="crop_zoom_out">Reduzir</string>
+    <string name="crop_move_left">Mover para a esquerda</string>
+    <string name="crop_move_right">Mover para a direita</string>
+    <string name="crop_move_up">Mover para cima</string>
+    <string name="crop_move_down">Mover para baixo</string>
     <string name="profile_your_face">Seu rosto</string>
     <string name="profile_name">Nome</string>
     <string name="profile_bio">Bio</string>

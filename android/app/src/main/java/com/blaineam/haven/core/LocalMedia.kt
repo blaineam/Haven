@@ -1946,12 +1946,29 @@ fun downscaleJpeg(raw: ByteArray, maxDim: Int, quality: Int): ByteArray? = runCa
 }.getOrElse { android.util.Log.e("LocalMedia", "downscaleJpeg failed", it); null }
 
 /**
- * A picked photo as a base64 JPEG ready for [ProfileStore.setAvatar] — null if the decode failed.
+ * A picked photo, upright and large enough to be zoomed into for the profile photo; null if the decode failed. Onboarding
+ * and Edit profile both go through here and [cropToAvatarB64], so the two can't drift. Reads and decodes: call off the main thread.
+ */
+fun loadAvatarPicture(context: Context, uri: Uri): Bitmap? =
+    loadAndDownscale(context, uri, maxDim = MediaTargets.AVATAR_SOURCE_LONG_EDGE, quality = 95)
+        ?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+
+/**
+ * The chosen square of [picture] as a base64 JPEG ready for [ProfileStore.setAvatar].
  *
  * 192px @ 70% is the iOS wire spec (Profile.swift `avatarBase64`): this blob rides the signed
- * profile card to every circle member, so it stays small on purpose. Onboarding and Edit profile
- * both go through here so the two can't drift.
+ * profile card to every circle member, so it stays small on purpose. A smaller square is sent as it is, never enlarged.
  */
-fun loadAvatarB64(context: Context, uri: Uri): String? =
-    loadAndDownscale(context, uri, maxDim = MediaTargets.AVATAR_LONG_EDGE, quality = MediaTargets.AVATAR_JPEG_QUALITY)
-        ?.let { android.util.Base64.encodeToString(it, android.util.Base64.NO_WRAP) }
+fun cropToAvatarB64(picture: Bitmap, crop: AvatarCrop): String {
+    val at = crop.clamped(picture.width, picture.height).square(picture.width, picture.height)
+    val side = at.side.toInt().coerceIn(1, min(picture.width, picture.height))
+    var bmp = Bitmap.createBitmap(
+        picture, at.left.toInt().coerceIn(0, picture.width - side), at.top.toInt().coerceIn(0, picture.height - side), side, side)
+    // Halve until it is close: one big step skips most of the pixels and comes out jagged.
+    while (bmp.width >= MediaTargets.AVATAR_LONG_EDGE * 2) bmp = Bitmap.createScaledBitmap(bmp, bmp.width / 2, bmp.width / 2, true)
+    if (bmp.width > MediaTargets.AVATAR_LONG_EDGE) {
+        bmp = Bitmap.createScaledBitmap(bmp, MediaTargets.AVATAR_LONG_EDGE, MediaTargets.AVATAR_LONG_EDGE, true)
+    }
+    val jpeg = ByteArrayOutputStream().also { bmp.compress(Bitmap.CompressFormat.JPEG, MediaTargets.AVATAR_JPEG_QUALITY, it) }.toByteArray()
+    return android.util.Base64.encodeToString(jpeg, android.util.Base64.NO_WRAP)
+}

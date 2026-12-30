@@ -58,10 +58,7 @@ fun EditProfileScreen(onDone: () -> Unit) {
             android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size)?.asImageBitmap()
         }.getOrNull()
     }
-    val pickAvatar = androidx.activity.compose.rememberLauncherForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) com.blaineam.haven.core.loadAvatarB64(context, uri)?.let { avatarB64 = it }
-    }
+    val photo = rememberAvatarPhoto { avatarB64 = it }
 
     HavenBackground {
         Column(Modifier.fillMaxSize().imePadding().padding(20.dp)) {
@@ -78,8 +75,7 @@ fun EditProfileScreen(onDone: () -> Unit) {
             // Photo avatar (tap to choose) with an emoji fallback below.
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(72.dp).clip(CircleShape).background(HavenTheme.brand)
-                    .clickable { pickAvatar.launch(androidx.activity.result.PickVisualMediaRequest(
-                        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    .clickable { photo.pick() },
                     contentAlignment = Alignment.Center) {
                     when {
                         avatarBmp != null -> androidx.compose.foundation.Image(avatarBmp, stringResource(R.string.profile_avatar),
@@ -90,12 +86,16 @@ fun EditProfileScreen(onDone: () -> Unit) {
                 Spacer(Modifier.size(14.dp))
                 Column {
                     Text(if (avatarB64.isBlank()) stringResource(R.string.profile_add_photo) else stringResource(R.string.profile_change_photo), color = HavenTheme.pink, fontSize = 14.sp,
-                        modifier = Modifier.clickable { pickAvatar.launch(androidx.activity.result.PickVisualMediaRequest(
-                            androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly)) })
+                        modifier = Modifier.clickable { photo.pick() })
+                    photo.adjust?.let { adjust ->
+                        Spacer(Modifier.height(4.dp))
+                        Text(stringResource(R.string.profile_adjust_photo), color = HavenTheme.pink, fontSize = 14.sp,
+                            modifier = Modifier.clickable { adjust() })
+                    }
                     if (avatarB64.isNotBlank()) {
                         Spacer(Modifier.height(4.dp))
                         Text(stringResource(R.string.common_remove), color = HavenTheme.textSecondary, fontSize = 13.sp,
-                            modifier = Modifier.clickable { avatarB64 = "" })
+                            modifier = Modifier.clickable { avatarB64 = ""; photo.forget() })
                     }
                 }
             }

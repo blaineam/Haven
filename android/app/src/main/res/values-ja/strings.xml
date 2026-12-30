@@ -97,6 +97,16 @@
     <string name="profile_avatar">アイコン</string>
     <string name="profile_add_photo">写真を追加</string>
     <string name="profile_change_photo">写真を変更</string>
+    <string name="profile_adjust_photo">調整</string>
+    <string name="crop_title">写真を調整</string>
+    <string name="crop_hint">ドラッグで移動、ピンチで拡大・縮小</string>
+    <string name="crop_zoom">ズーム</string>
+    <string name="crop_zoom_in">拡大</string>
+    <string name="crop_zoom_out">縮小</string>
+    <string name="crop_move_left">左へ移動</string>
+    <string name="crop_move_right">右へ移動</string>
+    <string name="crop_move_up">上へ移動</string>
+    <string name="crop_move_down">下へ移動</string>
     <string name="profile_your_face">あなたの顔</string>
     <string name="profile_name">名前</string>
     <string name="profile_bio">自己紹介</string>

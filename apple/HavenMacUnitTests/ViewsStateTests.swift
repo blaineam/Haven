@@ -271,6 +271,76 @@ final class ViewsStateTests: XCTestCase {
         XCTAssertNotNil(p.avatar)
     }
 
+    /// A picture with a different colour in each quarter: red and green on top, blue and white below.
+    private func quarters(width: Int, height: Int) throws -> NSImage {
+        let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                              space: XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let w = CGFloat(width) / 2, h = CGFloat(height) / 2
+        // Core Graphics counts up from the bottom, so the top row is the higher one.
+        let tiles: [(x: CGFloat, y: CGFloat, color: CGColor)] = [
+            (0, h, CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)), (w, h, CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 1)),
+            (0, 0, CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1)), (w, 0, CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)),
+        ]
+        for t in tiles {
+            context.setFillColor(t.color)
+            context.fill(CGRect(x: t.x, y: t.y, width: w, height: h))
+        }
+        return NSImage(cgImage: try XCTUnwrap(context.makeImage()))
+    }
+
+    func testCroppingKeepsTheChosenPartOfThePicture() throws {
+        let picture = try quarters(width: 1200, height: 800)
+        func middle(_ rect: CGRect, maxSide: CGFloat) throws -> (size: CGSize, r: CGFloat, g: CGFloat, b: CGFloat) {
+            let cut = picture.croppedSquare(rect, maxSide: maxSide)
+            let rep = NSBitmapImageRep(cgImage: try XCTUnwrap(cut.cgImage))
+            let c = try XCTUnwrap(rep.colorAt(x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2))
+            return (cut.pixelSize, c.redComponent, c.greenComponent, c.blueComponent)
+        }
+        let topLeft = try middle(CGRect(x: 0, y: 0, width: 400, height: 400), maxSide: 1024)
+        XCTAssertEqual(topLeft.size, CGSize(width: 400, height: 400), "never enlarged")
+        XCTAssertGreaterThan(topLeft.r, 0.8); XCTAssertLessThan(topLeft.g, 0.3); XCTAssertLessThan(topLeft.b, 0.3)
+        let topRight = try middle(CGRect(x: 800, y: 0, width: 400, height: 400), maxSide: 100)
+        XCTAssertEqual(topRight.size, CGSize(width: 100, height: 100))
+        XCTAssertGreaterThan(topRight.g, 0.8); XCTAssertLessThan(topRight.b, 0.3)
+        let bottomLeft = try middle(CGRect(x: 0, y: 400, width: 400, height: 400), maxSide: 100)
+        XCTAssertGreaterThan(bottomLeft.b, 0.8); XCTAssertLessThan(bottomLeft.r, 0.3)
+    }
+
+    func testAnAdjustedPhotoCanBeAdjustedAgainUntilItIsRemoved() async throws {
+        _ = await Harness.feed()
+        let p = ProfileStore.shared
+        let before = p.avatar
+        defer { p.setAvatar(before) }
+        p.setAvatar(nil)
+        XCTAssertFalse(p.canAdjustAvatar)
+        XCTAssertNil(p.avatarCropRequest())
+
+        let source = try quarters(width: 1200, height: 800)
+        let crop = AvatarCrop(centerX: 0.3, centerY: 0.4, zoom: 2)
+        let cut = source.croppedSquare(crop.rect(in: source.pixelSize), maxSide: AvatarPick.photoSide)
+        p.setAvatar(AvatarPick(image: cut, source: source, crop: crop))
+        XCTAssertEqual(p.avatar?.pixelSize, CGSize(width: 400, height: 400))
+        XCTAssertTrue(p.canAdjustAvatar)
+        let again = try XCTUnwrap(p.avatarCropRequest())
+        XCTAssertEqual(again.crop, crop, "opens where it was left")
+        XCTAssertEqual(again.source.pixelSize, CGSize(width: 1200, height: 800), "on the whole picture, not the crop")
+        p.reloadForCurrentIdentity()
+        XCTAssertEqual(p.avatarCropRequest()?.crop, crop, "and still does after a restart")
+        await ViewBench.renderDrawn(AvatarCropSheet(request: again) { _ in }, width: 520, height: 700)
+
+        // A photo set whole, as Haven did before it could crop, starts from the middle.
+        p.setAvatar(source)
+        XCTAssertEqual(p.avatarCropRequest()?.crop, AvatarCrop())
+        // The small copy another device sends has nothing left to zoom into.
+        let small = source.croppedSquare(CGRect(x: 0, y: 0, width: 800, height: 800), maxSide: 192)
+        let b64 = try XCTUnwrap(small.jpegData(compressionQuality: 0.7)?.base64EncodedString())
+        XCTAssertTrue(p.applyRemoteAvatar(base64: b64, ts: p.fieldTimestamp("avatar") + 1))
+        XCTAssertFalse(p.canAdjustAvatar)
+        p.setAvatar(nil)
+        XCTAssertNil(p.avatarCropRequest())
+    }
+
     // MARK: pinned conversations and staged drafts
 
     func testPinnedConversationsCapAtSixAndKeepTheirOrder() {

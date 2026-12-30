@@ -111,7 +111,7 @@ zero. `addImage(_ image:)` remains the on-main path for callers that already hol
 (camera, paste, drag-and-drop, Instagram import, re-optimize) and hits the same size/quality targets.
 
 Avatars: 192px JPEG q0.70 (rides the signed profile card) — Apple `Profile.avatarBase64`, Android
-`loadAvatarB64`.
+`cropToAvatarB64`, desktop and web `avatarDataUrl`. It is the square chosen on the crop screen (`AvatarCrop`, the same rules on each).
 
 ### Video
 

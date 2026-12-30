@@ -18,6 +18,8 @@ final class ProfileStore: ObservableObject {
     @Published var bio: String { didSet { if !DemoEnv.isDemo { defaults.set(bio, forKey: bioKey) }; stamp("bio") } }
     @Published var link: String { didSet { if !DemoEnv.isDemo { defaults.set(link, forKey: linkKey) }; stamp("link") } }
     @Published private(set) var avatar: PlatformImage?
+    /// Whether this device holds enough of the picture behind the photo to move and zoom it again.
+    @Published private(set) var canAdjustAvatar = false
 
     /// LAST-WRITER-WINS timestamps per profile field ("name"/"emoji"/"bio"/"link"/"avatar"), so two of
     /// your own devices don't overwrite each other's profile every sync (the endless ping-pong where
@@ -94,6 +96,7 @@ final class ProfileStore: ObservableObject {
         link = d.string(forKey: k("haven.link")) ?? ""
         avatar = Self.loadAvatar(ns: ns0)
         loadFieldTs()
+        canAdjustAvatar = hasAdjustableAvatar
 
         // DEBUG-only, matching TermsStore: a release build always runs real onboarding, whatever
         // it is launched with.
@@ -116,6 +119,7 @@ final class ProfileStore: ObservableObject {
         link = defaults.string(forKey: linkKey) ?? ""
         emoji = defaults.string(forKey: emojiKey) ?? "🌿"
         avatar = Self.loadAvatar(ns: ns)
+        canAdjustAvatar = hasAdjustableAvatar
         applyingRemote = false
         avatarB64Cache = nil
         loadFieldTs()
@@ -153,6 +157,34 @@ final class ProfileStore: ObservableObject {
         return b64
     }
 
+    /// Use a photo just moved and zoomed, and keep what it was cut from (on this device only) so it can be adjusted again.
+    func setAvatar(_ pick: AvatarPick) {
+        setAvatar(pick.image)   // clears what the previous photo was cut from
+        if let data = pick.source.jpegData(compressionQuality: 0.85) {
+            try? data.write(to: Self.avatarSourceURL(ns: ns))
+            try? JSONEncoder().encode(pick.crop).write(to: Self.avatarCropURL(ns: ns))
+        }
+        canAdjustAvatar = hasAdjustableAvatar
+    }
+
+    /// The current photo's picture and crop, for the crop screen. A photo set before Haven could crop was kept whole, so
+    /// it can be adjusted too; one that came from another of your devices is too small to.
+    func avatarCropRequest() -> AvatarCropRequest? {
+        guard canAdjustAvatar, let avatar else { return nil }
+        if let source = (try? Data(contentsOf: Self.avatarSourceURL(ns: ns))).flatMap({ PlatformImage(data: $0) }) {
+            let crop = (try? Data(contentsOf: Self.avatarCropURL(ns: ns)))
+                .flatMap { try? JSONDecoder().decode(AvatarCrop.self, from: $0) }
+            return AvatarCropRequest(source: source, crop: crop ?? AvatarCrop())
+        }
+        return AvatarCropRequest(source: avatar.avatarSource())
+    }
+
+    private var hasAdjustableAvatar: Bool {
+        guard let avatar else { return false }
+        if FileManager.default.fileExists(atPath: Self.avatarSourceURL(ns: ns).path) { return true }
+        return min(avatar.pixelSize.width, avatar.pixelSize.height) >= CGFloat(AvatarCrop.wireSide * 1.5)
+    }
+
     /// Set or clear the custom profile photo (emoji remains the fallback).
     func setAvatar(_ image: PlatformImage?) {
         stamp("avatar")   // a user edit bumps the LWW timestamp (no-op when applying a remote value)
@@ -164,14 +196,24 @@ final class ProfileStore: ObservableObject {
         } else {
             try? FileManager.default.removeItem(at: url)
         }
+        // Whatever the last photo was cut from goes with it.
+        try? FileManager.default.removeItem(at: Self.avatarSourceURL(ns: ns))
+        try? FileManager.default.removeItem(at: Self.avatarCropURL(ns: ns))
+        canAdjustAvatar = hasAdjustableAvatar
         FeedStore.shared.rebroadcastProfile()   // push my new photo to people I'm connected to
     }
 
     /// Per-identity avatar file (`ns` empty = the legacy global file, used for migration).
     private static func avatarURL(ns: String) -> URL {
+        avatarFile(ns.isEmpty ? "haven-avatar.jpg" : "haven-avatar-\(ns).jpg")
+    }
+    /// The picture the photo was cut from, and the crop. A reset deletes every file whose name starts with "haven-avatar".
+    private static func avatarSourceURL(ns: String) -> URL { avatarFile("haven-avatar-source-\(ns).jpg") }
+    private static func avatarCropURL(ns: String) -> URL { avatarFile("haven-avatar-crop-\(ns).json") }
+    private static func avatarFile(_ name: String) -> URL {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent(ns.isEmpty ? "haven-avatar.jpg" : "haven-avatar-\(ns).jpg")
+        return dir.appendingPathComponent(name)
     }
     private static func loadAvatar(ns: String) -> PlatformImage? {
         (try? Data(contentsOf: avatarURL(ns: ns))).flatMap { PlatformImage(data: $0) }
@@ -235,7 +277,7 @@ struct SingleImagePicker: View {
             panel.allowedContentTypes = [.image]
             panel.allowsMultipleSelection = false
             panel.canChooseDirectories = false
-            if panel.runModal() == .OK, let url = panel.url, let img = NSImage(contentsOf: url) {
+            if panel.runModal() == .OK, let url = panel.url, let img = PlatformImage.avatarSource(at: url) {
                 onPicked(img)
             }
             dismiss()
@@ -266,7 +308,7 @@ struct SingleImagePicker: UIViewControllerRepresentable {
             defer { parent.dismiss() }
             guard let provider = results.first?.itemProvider, provider.canLoadObject(ofClass: PlatformImage.self) else { return }
             provider.loadObject(ofClass: PlatformImage.self) { object, _ in
-                if let img = object as? PlatformImage {
+                if let img = (object as? PlatformImage)?.avatarSource() {
                     Task { @MainActor in self.parent.onPicked(img) }
                 }
             }
@@ -280,6 +322,7 @@ struct EditProfileSheet: View {
     @ObservedObject private var profile = ProfileStore.shared
     @Environment(\.dismiss) private var dismiss
     @State private var showPhotoPicker = false
+    @State private var cropRequest: AvatarCropRequest?
     // Edit LOCAL copies of the text fields, not the live store. Self-sync writes incoming profile values
     // straight into ProfileStore; binding the text fields to it made them jump/swap mid-type whenever a
     // sync landed. We seed these once on appear and commit them back on Done/dismiss (last write wins).
@@ -326,15 +369,10 @@ struct EditProfileSheet: View {
             HavenAvatar(image: profile.avatar, emoji: profile.emoji, size: 110)
                 .shadow(color: HavenTheme.pink.opacity(0.3), radius: 14, y: 8)
 
-            HStack(spacing: 12) {
-                Button { showPhotoPicker = true } label: {
-                    Label(profile.avatar == nil ? "Add photo" : "Change photo", systemImage: "photo")
-                }.buttonStyle(.bordered).tint(HavenTheme.pink)
-                if profile.avatar != nil {
-                    Button(role: .destructive) { profile.setAvatar(nil) } label: {
-                        Label("Remove", systemImage: "trash")
-                    }.buttonStyle(.bordered)
-                }
+            // Side by side where they fit; three long labels don't on a small phone or in larger text.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) { photoButtons }
+                VStack(spacing: 10) { photoButtons }
             }
 
             // Fields carry exactly ONE surface (glass) — the default macOS field style
@@ -385,8 +423,23 @@ struct EditProfileSheet: View {
             name = profile.displayName; bio = profile.bio; link = profile.link
             loaded = true
         }
-        .sheet(isPresented: $showPhotoPicker) {
-            SingleImagePicker { profile.setAvatar($0) }.macSheetFrame()
+        .avatarPhotoFlow(showPicker: $showPhotoPicker, request: $cropRequest) { profile.setAvatar($0) }
+    }
+
+    @ViewBuilder private var photoButtons: some View {
+        Button { showPhotoPicker = true } label: {
+            Label(profile.avatar == nil ? "Add photo" : "Change photo", systemImage: "photo")
+        }.buttonStyle(.bordered).tint(HavenTheme.pink)
+        if profile.canAdjustAvatar {
+            Button { cropRequest = profile.avatarCropRequest() } label: {
+                Label("Adjust", systemImage: "crop")
+            }.buttonStyle(.bordered).tint(HavenTheme.pink)
+                .accessibilityIdentifier("editProfileAdjustPhoto")
+        }
+        if profile.avatar != nil {
+            Button(role: .destructive) { profile.setAvatar(nil) } label: {
+                Label("Remove", systemImage: "trash")
+            }.buttonStyle(.bordered)
         }
     }
 }

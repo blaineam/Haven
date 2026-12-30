@@ -93,3 +93,24 @@ enum DownloadOrder {
         c.heat >= .serious || !c.forced.isEmpty ? 0 : 2
     }
 }
+
+/// Files that re-optimizing took the place of. The larger copy is the only good one there is: the post no longer names it,
+/// so the weekly clean-up deleted it two days later, and what was lost by compressing could never be got back.
+/// Kept until the person cleans up unused media themselves.
+enum ReplacedMedia {
+    private static let key = "haven.replacedMedia", seededKey = "haven.replacedMedia.seeded"
+    /// Larger file → what replaced it ("" when an earlier version replaced it without a note).
+    static func all(_ d: UserDefaults = .standard) -> [String: String] { d.dictionary(forKey: key) as? [String: String] ?? [:] }
+    static func note(_ swaps: [String: String], _ d: UserDefaults = .standard) {
+        guard !swaps.isEmpty else { return }
+        d.set(all(d).merging(swaps) { _, new in new }, forKey: key)
+    }
+    /// Once: large videos no post names any more may have been replaced before there was a note.
+    static func seedOnce(_ d: UserDefaults = .standard, unnamed: () -> [String]) {
+        guard !d.bool(forKey: seededKey) else { return }
+        let have = all(d)
+        note(Dictionary(unnamed().filter { have[$0] == nil }.map { ($0, "") }, uniquingKeysWith: { a, _ in a }), d)
+        d.set(true, forKey: seededKey)
+    }
+    static func forget(_ d: UserDefaults = .standard) { d.removeObject(forKey: key) }
+}

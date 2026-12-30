@@ -2674,6 +2674,21 @@ final class EvictedMediaStore: ObservableObject {
 
 // MARK: - Missing-media placeholder (#3)
 
+/// Whatever wears this keeps `ref` at the front of the downloads for as long as it is shown.
+struct LoadsFirst: ViewModifier {
+    let ref: String
+    @State private var viewID = UUID()
+    func body(content: Content) -> some View {
+        content
+            .onAppear { if !MediaStore.shared.hasLocalFile(ref) { FeedStore.shared.setOnScreen(ref, true, by: viewID) } }
+            .onDisappear { FeedStore.shared.setOnScreen(ref, false, by: viewID) }
+            .onChange(of: ref) { old, new in
+                FeedStore.shared.setOnScreen(old, false, by: viewID)
+                if !MediaStore.shared.hasLocalFile(new) { FeedStore.shared.setOnScreen(new, true, by: viewID) }
+            }
+    }
+}
+
 /// A graceful placeholder for a referenced blob whose bytes aren't on disk. Honest states:
 ///  • deliberately evicted (cleanup / limit sweep) → a "Download N MB" affordance (re-fetches on tap);
 ///  • actively downloading → a spinner, with chunk progress (i/n) for large chunked blobs;
@@ -2758,11 +2773,11 @@ struct MissingMediaPlaceholder: View {
             }
             content
         }
-        .onAppear { if !bytesPresent { feed.setOnScreen(ref, true, by: viewID) } }
+        .onAppear { if !bytesPresent { feed.setOnScreen(ref, true, by: viewID); VideoStreams.shared.watch(ref, in: mediaList) } }
         .onDisappear { feed.setOnScreen(ref, false, by: viewID) }
         .onChange(of: ref) { old, new in   // the author made it smaller while it was on screen
             feed.setOnScreen(old, false, by: viewID)
-            if !MediaStore.shared.hasLocalFile(new) { feed.setOnScreen(new, true, by: viewID) }
+            if !MediaStore.shared.hasLocalFile(new) { feed.setOnScreen(new, true, by: viewID); VideoStreams.shared.watch(new, in: mediaList) }
         }
     }
 

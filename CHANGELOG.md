@@ -19,6 +19,11 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   Windows and Linux had no way to buy it and accepted no licence at all, and the Android download took only a code. The licence is checked on the
   device; nothing about it reaches a relay or another person.
 
+- **A long video plays while the rest of it loads** (iPhone, iPad, Mac). It starts after the first second or two of download instead of after the
+  last. A new post says, inside the part its author signs, how each piece of its video must look, and Haven plays only pieces that match; nothing
+  about how videos are encrypted, or for whom, has changed, and the finished file is still checked as a whole. Your posts of the last two weeks get
+  the same by themselves once your iPhone has updated. Android and desktop still wait for the whole video.
+
 ### Fixed
 - **Videos no longer go out at full camera size without a word** (iPhone, iPad, Mac). When compressing was cut short, for example by leaving
   Haven or locking the phone, the camera file was posted in its place, often twenty times as large. Haven now starts over when it is open again,

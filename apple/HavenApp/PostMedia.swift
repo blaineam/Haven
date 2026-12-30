@@ -296,6 +296,7 @@ private struct ZoomablePage: View {
     /// the clip's own audio — a page cannot answer that on its own, and reading the global toggle
     /// here (as it used to) is how a music post ended up playing both at once.
     var soundAllowed: Bool = false
+    @ObservedObject private var arrivals = MediaArrivals.shared   // a video that can start now
     #if !os(iOS)
     @State private var scale: CGFloat = 1
     @State private var lastScale: CGFloat = 1
@@ -305,11 +306,12 @@ private struct ZoomablePage: View {
 
     var body: some View {
         Group {
-            if let m = MediaStore.shared.item(ref) {
-                if m.kind == .video, let url = m.videoURL {
-                    // autoplays + loops, full system controls
-                    CarouselVideo(url: url, inCarousel: paged, soundAllowed: soundAllowed)
-                } else if let img = m.image {
+            if MediaKind(ref: ref) == .video, MediaStore.shared.hasLocalFile(ref) || VideoStreams.shared.video(ref) != nil {
+                // autoplays + loops, full system controls; one branch for a whole video and one still loading, so that
+                // the player stays when the file lands
+                CarouselVideo(ref: ref, inCarousel: paged, soundAllowed: soundAllowed)
+            } else if let m = MediaStore.shared.item(ref) {
+                if let img = m.image {
                     // Photo — or a video whose file hasn't downloaded yet: show its still
                     // (with a play badge) instead of a blank page.
                     photo(img, stillOfVideo: m.kind == .video)
@@ -529,7 +531,7 @@ private final class ZoomScrollView: UIScrollView {
 /// Full-screen carousel video: native controls (scrub/play), autoplays + loops on appear,
 /// pauses + tears down when you swipe to another page.
 private struct CarouselVideo: View {
-    let url: URL
+    let ref: String
     var inCarousel: Bool = false   // multi-item viewer: confine scrub to the strip so swipes page
     /// The viewer's verdict for this page — already gated by the app-wide mute, by call audio, and by
     /// whether a post song is holding the stage. This view does not second-guess it.
@@ -550,7 +552,10 @@ private struct CarouselVideo: View {
         }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onAppear {
-                let p = AVPlayer(url: url)
+                let early = MediaStore.shared.hasLocalFile(ref) ? nil : VideoStreams.shared.video(ref)
+                guard let url = MediaStore.shared.storagePath(for: ref) else { return }
+                let p = early.map { AVPlayer(playerItem: AVPlayerItem(asset: $0.asset(ref))) } ?? AVPlayer(url: url)
+                if early != nil { StreamedVideo.startSoon(p) }
                 // Start SILENT unless the viewer has actually asked for video sound — opening a video
                 // full-screen used to blast it at full volume regardless of the app's mute switch, the
                 // global video-sound choice, or a live call. Same rule as the inline feed player.

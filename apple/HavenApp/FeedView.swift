@@ -2045,16 +2045,25 @@ struct PostMasonryTile: View {
                     }
                     .frame(width: height * aspect, height: height)
                     .clipShape(RoundedRectangle(cornerRadius: 10))
-                    .sensitiveContentGuard(ref: still, circleId: FeedStore.shared.activeCircleId, scan: !item.isMe)
-                    .sensitiveContentGuard(ref: ref, circleId: FeedStore.shared.activeCircleId, scan: false)
-                    if MediaKind(ref: ref) == .video { ProgressView().tint(.white) }
+                    if MediaKind(ref: ref) == .video {
+                        if VideoStreams.shared.video(ref) != nil {   // enough of it is here to play
+                            Image(systemName: "play.circle.fill").font(.largeTitle).foregroundStyle(.white.opacity(0.9)).shadow(radius: 4)
+                                .onTapGesture {
+                                    guard let idx = media.firstIndex(of: ref) else { return }
+                                    zoomTarget = ZoomTarget(refs: media, index: idx, postId: item.id, music: item.music, authorMutedVideo: item.muteVideo)
+                                }
+                        } else { ProgressView().tint(.white) }
+                    }
                 } else {
                     RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemFill))
                     ProgressView()
                 }
             }
             .frame(width: height * aspect, height: height)
-            .onAppear { FeedStore.shared.setOnScreen(ref, true, by: viewID) }
+            // Over the play button too: what is blurred is not opened by a tap.
+            .sensitiveContentGuard(ref: still ?? ref, circleId: FeedStore.shared.activeCircleId, scan: !item.isMe && still != nil)
+            .sensitiveContentGuard(ref: ref, circleId: FeedStore.shared.activeCircleId, scan: false)
+            .onAppear { FeedStore.shared.setOnScreen(ref, true, by: viewID); VideoStreams.shared.watch(ref, in: item.media) }
             .onDisappear { FeedStore.shared.setOnScreen(ref, false, by: viewID) }
         }
     }

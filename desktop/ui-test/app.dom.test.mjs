@@ -1058,6 +1058,46 @@ test('connect: no nudge when this PC already relays or the circle is small', asy
   assert.ok(!own.app.q('.nudge-banner'), 'a circle with an active relay of its own needs no nudge');
 });
 
+const withFriend = (over = {}) => ({ state: { contacts: withDm().state.contacts, ...over.state }, ...(over.local ? { local: over.local } : {}) });
+
+test('photo nudge: it waits for a friend, stands back for a request, and never shows once there is a photo', async () => {
+  assert.ok(!(await boot()).app.q('#photo-nudge'), 'nobody to see it yet');
+  assert.match((await boot(withFriend())).app.q('#photo-nudge').textContent, /Add your photo/);
+  const asked = await boot(withFriend({ state: { pending: [{ id_hex: HEX('c'), name: 'Cy', verify_hex: 'f'.repeat(64) }] } }));
+  assert.ok(!asked.app.q('#photo-nudge'), 'one banner at a time');
+  const busy = await boot(withFriend({ state: { circles: [{ id: 'default', name: 'My Circle', member_count: 5 }], feeds: { default: [] } } }));
+  assert.match(busy.app.q('.nudge-banner').textContent, /relay/i);
+  assert.ok(!busy.app.q('#photo-nudge'), 'the relay nudge goes first');
+  const { s } = await boot();
+  const has = await boot(withFriend({ state: { profile: { ...s.profile, avatar: 'data:image/jpeg;base64,AA' } } }));
+  assert.ok(!has.app.q('#photo-nudge'));
+});
+
+test('photo nudge: the X hides it for a month, and the third one hides it for good', async () => {
+  const { app } = await boot(withFriend());
+  await click(app, '#photo-nudge .nudge-x');
+  assert.ok(!app.q('#photo-nudge'));
+  assert.equal(JSON.parse(app.localStorage.getItem('haven-photo-nudge')).dismissals, 1);
+  const shows = async (dismissals, days) => !!(await boot(withFriend({ local: {
+    'haven-photo-nudge': JSON.stringify({ dismissals, last: Date.now() - days * 86400000 }) } }))).app.q('#photo-nudge');
+  assert.equal(await shows(1, 29), false);
+  assert.equal(await shows(1, 31), true);
+  assert.equal(await shows(3, 9999), false);
+});
+
+test('photo nudge: it opens the crop, keeps the rest of the profile, and leaves once the photo is set', async () => {
+  const { app, s } = await boot(withFriend());
+  assert.ok(await pickPhoto(app, app.q('#photo-nudge')), 'the crop opens');
+  await click(app, layerBtn(app, /Cancel/));
+  assert.ok(app.q('#photo-nudge'), 'Cancel changes nothing');
+  await pickPhoto(app, app.q('#photo-nudge'));
+  await click(app, layerBtn(app, /Done/));
+  const sent = lastCall(app, 'set_profile').args;
+  assert.match(sent.avatar, /^data:image\/jpeg/);
+  assert.equal(sent.name, s.profile.name);
+  assert.ok(!app.q('#photo-nudge'));
+});
+
 test('connect: the nudge walkthrough can turn this PC into the relay', async () => {
   const { app } = await boot({ state: { circles: [{ id: 'default', name: 'My Circle', member_count: 5 }], feeds: { default: [] } }, be: { start_hosting: 'haven:relay' } });
   await click(app, '.nudge-body');

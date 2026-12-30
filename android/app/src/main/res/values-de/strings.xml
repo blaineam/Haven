@@ -72,6 +72,8 @@
     <string name="nudge_banner_title">Gib diesem Kreis ein Relay</string>
     <string name="nudge_banner_body">Ihr seid jetzt zu mehreren hier – ein Relay bewahrt eure versiegelten Beiträge auf, damit niemand gleichzeitig online sein muss.</string>
     <string name="nudge_dismiss">Ausblenden</string>
+    <string name="photo_nudge_title">Füge dein Foto hinzu</string>
+    <string name="photo_nudge_body">Deine Freunde sehen es neben deinen Beiträgen, Storys und Nachrichten.</string>
     <string name="nudge_walkthrough_title">Relay einrichten</string>
     <string name="nudge_p1_title">Niemand muss gleichzeitig online sein</string>
     <string name="nudge_p1_body">Beiträge werden versiegelt hochgeladen – deine Leute holen sie ab, sobald sie Haven das nächste Mal öffnen.</string>

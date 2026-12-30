@@ -18,7 +18,7 @@ object ComposeStateHolders {
         "DeviceKeyStore", "DeviceCredentialStore", "DeviceRosterManager", "DmRead", "DmPins",
         "EvictedMediaStore", "HiddenStore", "InstagramImporter", "KeptStoriesStore", "LowDataMonitor",
         "SyncMetrics", "HavenNet", "MediaProcessing", "MediaWantedStore", "MediaReoptimizer",
-        "MediaLimits", "QaDriver", "RelayNudge", "PinnedMediaStore", "ScheduledStore", "ShareInbox",
+        "MediaLimits", "QaDriver", "RelayNudge", "PhotoNudge", "PinnedMediaStore", "ScheduledStore", "ShareInbox",
         "InviteInbox", "PostLinkInbox", "StoryLinkInbox", "CircleLinkInbox", "RelayHistoryResync", "MultiCircleHint",
         "AssistantLaunch", "HeldPostStore", "IdentityGate", "Entitlement", "PlusPolicy", "LimitToast",
         // Custom emoji / GIFs / calm animation: each holds Compose state read by the feed.

@@ -1362,6 +1362,47 @@ async function relayNudgeBanner(circleId, memberCount) {
   return card;
 }
 
+/// When the feed suggests adding a profile photo (apple/HavenApp/PhotoNudge.swift): only once there is a friend to see
+/// it, only while there is no photo, and rarely. ✕ hides it for a month, and the third one hides it for good.
+const PhotoNudge = {
+  KEY: "haven-photo-nudge",
+  REST_MS: 30 * 24 * 3600 * 1000,
+  MAX: 3,
+  read() { try { return JSON.parse(personal.getItem(this.KEY)) || {}; } catch (_) { return {}; } },
+  isDue(hasPhoto, friends, now = Date.now()) {
+    const { dismissals = 0, last = 0 } = this.read();
+    return !hasPhoto && friends > 0 && dismissals < this.MAX && (!dismissals || now - last >= this.REST_MS);
+  },
+  dismiss(now = Date.now()) {
+    personal.setItem(this.KEY, JSON.stringify({ dismissals: (this.read().dismissals || 0) + 1, last: now }));
+  },
+};
+
+/** The photo suggestion, in the relay nudge's look. Clicking it goes straight to the file picker and the crop. */
+function photoNudgeBanner() {
+  const picker = avatarPicker(async (used) => {
+    try {
+      const p = await invoke("get_profile");   // set_profile writes every field, so start from what is there now
+      await invoke("set_profile", { name: p.name || "", bio: p.bio || "", link: p.link || "", emoji: p.emoji || "🌿", avatar: used.avatar });
+      state.profile = { ...p, avatar: used.avatar };
+      toast(t("saved"));
+      renderFeed();
+    } catch (e) { toast(t("backend_not_ready", e)); }
+  });
+  const card = el("div", { class: "nudge-banner", id: "photo-nudge" },
+    el("button", { class: "nudge-body", onclick: () => picker.click() },
+      el("span", { class: "nudge-icon" }, icon("person.badge.plus")),
+      el("span", { style: "min-width:0" },
+        el("span", { class: "nudge-title" }, t("photo_nudge_title")),
+        el("span", { class: "nudge-sub" }, t("photo_nudge_sub")),
+      ),
+    ),
+    picker,
+    el("button", { class: "nudge-x", title: t("dismiss"), "aria-label": t("dismiss"), onclick: () => { PhotoNudge.dismiss(); card.remove(); } }, "✕"),
+  );
+  return card;
+}
+
 /// Why a relay helps, how to get one here, and the plain-language version of Haven's encryption.
 /// Every claim is bounded by what this repo's code actually does — relay/README.md for what the relay
 /// holds, core/p2pcore/src/crypto.rs + identity.rs for the primitives, and
@@ -1559,7 +1600,9 @@ async function renderFeed() {
   // Friends' pictures are drawn from their contact cards: read them before drawing (the first
   // feed is drawn before boot has), and repaint when one changes.
   state.contacts = await invoke("contacts").catch(() => state.contacts || []);
+  const photoDue = state.profile.name !== undefined && PhotoNudge.isDue(!!state.profile.avatar, state.contacts.length);
   const sig = JSON.stringify({
+    photo: photoDue,
     faces: state.contacts.map((c) => [c.id_hex, c.name, (c.avatar || "").length, (c.avatar || "").slice(-24), c.emoji]),
     hist: histWaiting,
     c: state.activeCircle, name: state.activeCircleName,
@@ -1606,6 +1649,8 @@ async function renderFeed() {
   const nudge = await relayNudgeBanner(state.activeCircle, (active || {}).member_count || 0);
   if (nudge) list.append(nudge);
   if (histWaiting) list.append(historyWaitingBanner());
+  // It waits its turn: with a request, a transfer or the relay nudge showing, it stays away.
+  if (photoDue && !pend && !nudge && !histWaiting) list.append(photoNudgeBanner());
   list.append(await storiesTray(storyItems));
   if (!items.length) {
     wantOlderFromMyDevices();

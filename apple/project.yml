@@ -521,6 +521,8 @@ targets:
       - path: HavenApp/PlusTier.swift
       # The profile photo's move-and-zoom rules — pure.
       - path: HavenApp/AvatarCrop.swift
+      # When the feed suggests a profile photo — pure.
+      - path: HavenApp/PhotoNudge.swift
       # Klipy GIF link rules + response parser (docs/klipy-gifs.json) — pure.
       - path: HavenApp/KlipyLink.swift
       - path: HavenApp/MultiCirclePost.swift

@@ -72,6 +72,8 @@
     <string name="nudge_banner_title">Dai un relay a questa cerchia</string>
     <string name="nudge_banner_body">Ora siete in diversi qui: un relay conserva i vostri post sigillati, così nessuno deve essere online nello stesso momento.</string>
     <string name="nudge_dismiss">Ignora</string>
+    <string name="photo_nudge_title">Aggiungi la tua foto</string>
+    <string name="photo_nudge_body">I tuoi amici la vedono accanto ai tuoi post, alle storie e ai messaggi.</string>
     <string name="nudge_walkthrough_title">Configura un relay</string>
     <string name="nudge_p1_title">Non dovete essere online tutti insieme</string>
     <string name="nudge_p1_body">I post si caricano sigillati; gli amici li ricevono la prossima volta che aprono Haven.</string>

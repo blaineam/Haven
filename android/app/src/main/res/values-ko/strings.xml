@@ -72,6 +72,8 @@
     <string name="nudge_banner_title">이 서클에 relay 추가하기</string>
     <string name="nudge_banner_body">이제 몇 명이 모였어요 — relay가 봉인된 게시물을 맡아 두니까 모두가 동시에 접속해 있지 않아도 돼요.</string>
     <string name="nudge_dismiss">닫기</string>
+    <string name="photo_nudge_title">내 사진 추가하기</string>
+    <string name="photo_nudge_body">게시물, 스토리, 메시지 옆에 표시되어 친구들이 볼 수 있어요.</string>
     <string name="nudge_walkthrough_title">Relay 설정하기</string>
     <string name="nudge_p1_title">동시에 접속해 있지 않아도 돼요</string>
     <string name="nudge_p1_body">게시물은 봉인된 채로 올라가고, 친구들은 다음에 Haven을 열 때 받아 봐요.</string>

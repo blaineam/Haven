@@ -364,7 +364,8 @@ fun CircleScreen(onAddFriend: () -> Unit) {
                     // Renders nothing unless someone has offered to carry this circle onto an owned one.
                     item { CircleUpgradeBanner(active) }
                     // Renders nothing until the circle outgrows a pair and still has no relay of its own.
-                    item { RelayNudgeBanner(active) }
+                    // The photo suggestion waits its turn behind it, so the two share a slot.
+                    item { RelayNudgeBanner(active); PhotoNudgeBanner(active) }
                     if (posts.isEmpty()) item {
                         Column(Modifier.fillMaxWidth().height(260.dp).padding(24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {

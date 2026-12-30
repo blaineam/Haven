@@ -107,6 +107,8 @@ O que já tentei:
     <string name="nudge_banner_title">Dê um relay para este círculo</string>
     <string name="nudge_banner_body">Já são algumas pessoas por aqui — um relay guarda suas publicações lacradas para que ninguém precise estar online ao mesmo tempo.</string>
     <string name="nudge_dismiss">Dispensar</string>
+    <string name="photo_nudge_title">Adicione sua foto</string>
+    <string name="photo_nudge_body">Seus amigos a veem ao lado das suas publicações, stories e mensagens.</string>
     <string name="nudge_walkthrough_title">Configurar um relay</string>
     <string name="nudge_p1_title">Ninguém precisa estar online ao mesmo tempo</string>
     <string name="nudge_p1_body">As publicações sobem lacradas; seus amigos as recebem na próxima vez que abrirem o Haven.</string>

@@ -28,6 +28,7 @@ internal fun wipeAllButIdentity(context: Context) {
     runCatching { ShareShortcuts.removeAll(context) }
     runCatching { CircleLock.reset() }
     runCatching { RelayNudge.reset() }
+    runCatching { PhotoNudge.reset() }
     runCatching { CircleRemovals.clear() }
     runCatching { MultiPostGroups.clear() }
     runCatching { ContactRemovals.clear() }

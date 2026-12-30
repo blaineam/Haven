@@ -519,6 +519,8 @@ targets:
       - path: HavenApp/Palette.swift
       # Haven Plus gate rules (free emoji groups / palettes / media length, grandfather cutoff) — pure.
       - path: HavenApp/PlusTier.swift
+      # The profile photo's move-and-zoom rules — pure.
+      - path: HavenApp/AvatarCrop.swift
       # Klipy GIF link rules + response parser (docs/klipy-gifs.json) — pure.
       - path: HavenApp/KlipyLink.swift
       - path: HavenApp/MultiCirclePost.swift

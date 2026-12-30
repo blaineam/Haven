@@ -10,6 +10,10 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 ## Unreleased
 
 ### Added
+- **A profile photo can be moved and zoomed before it is used, on every platform.** Picking a picture opens it behind a round window: drag, pinch,
+  scroll, a slider, arrow keys and VoiceOver or TalkBack all work, and Adjust opens it again where you left it (on iPhone, iPad and Mac any time later,
+  elsewhere while the screen is open). Before, Haven always used the middle of the picture. The photo friends receive is no bigger than before,
+  but all of it is now the part they see, so it looks sharper. Photos already set stay as they are.
 - **Your own comments can be unsent, on every platform.** A ⋯ beside a comment of yours offers Unsend (and, on iPhone, iPad and Mac, Edit where
   there are words), and it takes back everything in the comment, a GIF or photo too, for everyone. On iPhone, iPad and Mac a long press already had
   "Delete", now called Unsend, but a picture's own long press hid it, so a comment that was only a GIF could not be taken back; the picture's

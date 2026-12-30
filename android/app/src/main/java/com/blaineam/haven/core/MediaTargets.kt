@@ -100,6 +100,8 @@ object MediaTargets {
     /** Rides the signed profile card to every circle member, so it stays small on purpose. */
     const val AVATAR_LONG_EDGE = 192
     const val AVATAR_JPEG_QUALITY = 70
+    /** The picture held while its profile photo is being cropped: at the furthest zoom it still fills [AVATAR_LONG_EDGE]. */
+    const val AVATAR_SOURCE_LONG_EDGE = 2048
 
     // ---- Standalone audio -------------------------------------------------------------------
     /**

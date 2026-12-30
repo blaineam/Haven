@@ -97,6 +97,16 @@
     <string name="profile_avatar">Avatar</string>
     <string name="profile_add_photo">Ajouter une photo</string>
     <string name="profile_change_photo">Changer de photo</string>
+    <string name="profile_adjust_photo">Ajuster</string>
+    <string name="crop_title">Ajuster la photo</string>
+    <string name="crop_hint">Faites glisser pour déplacer, pincez pour zoomer</string>
+    <string name="crop_zoom">Zoom</string>
+    <string name="crop_zoom_in">Zoom avant</string>
+    <string name="crop_zoom_out">Zoom arrière</string>
+    <string name="crop_move_left">Déplacer vers la gauche</string>
+    <string name="crop_move_right">Déplacer vers la droite</string>
+    <string name="crop_move_up">Déplacer vers le haut</string>
+    <string name="crop_move_down">Déplacer vers le bas</string>
     <string name="profile_your_face">Votre visage</string>
     <string name="profile_name">Nom</string>
     <string name="profile_bio">Bio</string>

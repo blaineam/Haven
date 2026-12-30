@@ -135,6 +135,27 @@ final class HavenMacUITests: XCTestCase {
                       "the header shows the new bio")
     }
 
+    /// Edit profile ▸ Adjust: the crop sheet opens over Edit profile, zooms, and Done remembers the crop.
+    func testAdjustingTheProfilePhotoSheet() {
+        let app = launch(tab: "you")
+        XCTAssertTrue(element(app, "youDisplayName").waitForExistence(timeout: 60))
+        element(app, "editProfileButton").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        let adjust = element(app, "editProfileAdjustPhoto")
+        XCTAssertTrue(adjust.waitForExistence(timeout: 10))
+        adjust.click()
+        let photo = element(app, "avatarCropPhoto")
+        XCTAssertTrue(photo.waitForExistence(timeout: 10))
+        XCTAssertEqual(photo.value as? String, "100%")
+        app.typeKey("=", modifierFlags: [])
+        XCTAssertTrue(wait(photo, until: "value == %@", "125%"), "the keyboard zooms, got \(String(describing: photo.value))")
+        app.typeKey(.leftArrow, modifierFlags: [])
+        element(app, "avatarCropDone").click()
+        XCTAssertTrue(photo.waitForNonExistence(timeout: 10))
+        adjust.click()
+        XCTAssertTrue(photo.waitForExistence(timeout: 10))
+        XCTAssertEqual(photo.value as? String, "125%", "the crop is where it was left")
+    }
+
     /// You ▸ Settings: blocked people, relays (with the Add relay sheet), and Advanced's privacy check.
     func testSettingsScreens() {
         let app = launch(tab: "you")

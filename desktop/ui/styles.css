@@ -851,6 +851,30 @@ input:focus, textarea:focus, select:focus {
   filter: drop-shadow(0 8px 14px rgba(var(--p2-rgb), 0.35));
 }
 .ep-avatar img { width: 100%; height: 100%; object-fit: cover; }
+
+/* Moving and zooming a profile photo (`cropAvatar`). Over onboarding too, which sits at 9999. */
+#crop-layer { z-index: 10000; }
+.crop-sheet { width: min(440px, 94vw); max-height: 94vh; }
+.crop-sheet .modal-body { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+/* As large as the window allows with the title, hint, slider and buttons still on screen. */
+.crop-stage {
+  position: relative; overflow: hidden; flex: 0 0 auto; aspect-ratio: 1;
+  width: min(100%, max(160px, 94vh - 270px)); border-radius: 22px; background: #000;
+  cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none;
+}
+.crop-stage:active { cursor: grabbing; }
+.crop-stage:focus-visible { outline: 3px solid var(--tint); outline-offset: 3px; }
+.crop-stage canvas { position: absolute; max-width: none; pointer-events: none; }
+/* The round window: what falls outside it is dimmed, not hidden. */
+.crop-ring {
+  position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
+  border: 2px solid rgba(255, 255, 255, 0.9); box-shadow: 0 0 0 400px rgba(0, 0, 0, 0.55);
+}
+.crop-zoom { display: flex; align-items: center; gap: 12px; align-self: stretch; }
+.crop-zoom input { flex: 1; min-width: 0; accent-color: var(--tint); }
+.crop-zoom button:disabled { opacity: 0.4; }
+.crop-sheet .modal-foot { gap: 10px; }
+.crop-sheet .modal-foot .btn { flex: 1; }
 /* macOS: `.font(.title3)`, centred, `.havenPillField()`, inset 30 — the name is the headline of the
    sheet, not just another row, which is the whole reason it doesn't look like the bio and link. */
 .edit-profile .pill-field {

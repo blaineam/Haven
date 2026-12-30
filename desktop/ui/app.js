@@ -195,6 +195,7 @@ const ICONS = {
   "gearshape.fill": { w: 1.6, d: "M12 15a3 3 0 100-6 3 3 0 000 6z", extra: "M19.1 14.6a1.6 1.6 0 00.3 1.8l.1.1a1.9 1.9 0 11-2.7 2.7l-.1-.1a1.6 1.6 0 00-1.8-.3 1.6 1.6 0 00-1 1.5v.2a1.9 1.9 0 11-3.8 0v-.1a1.6 1.6 0 00-1-1.5 1.6 1.6 0 00-1.8.3l-.1.1a1.9 1.9 0 11-2.7-2.7l.1-.1a1.6 1.6 0 00.3-1.8 1.6 1.6 0 00-1.5-1h-.2a1.9 1.9 0 110-3.8h.1a1.6 1.6 0 001.5-1 1.6 1.6 0 00-.3-1.8l-.1-.1a1.9 1.9 0 112.7-2.7l.1.1a1.6 1.6 0 001.8.3h.1a1.6 1.6 0 001-1.5v-.2a1.9 1.9 0 113.8 0v.1a1.6 1.6 0 001 1.5 1.6 1.6 0 001.8-.3l.1-.1a1.9 1.9 0 112.7 2.7l-.1.1a1.6 1.6 0 00-.3 1.8v.1a1.6 1.6 0 001.5 1h.2a1.9 1.9 0 110 3.8h-.1a1.6 1.6 0 00-1.5 1z" },
   "paperplane.fill": { fill: true, d: "M3.2 11.3l16.4-7.2c.7-.3 1.4.4 1.1 1.1l-7.2 16.4c-.3.7-1.3.7-1.5-.1l-1.9-6.3-6.3-1.9c-.8-.2-.8-1.2-.1-1.5z" },
   "plus": { d: "M12 5v14M5 12h14", w: 2.4 },
+  "minus": { d: "M5 12h14", w: 2.4 },
   "xmark": { d: "M6 6l12 12M18 6L6 18", w: 2.2 },
   "camera.fill": { fill: true, d: "M9.4 4.5l-1.2 2H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2v-9a2 2 0 00-2-2h-3.2l-1.2-2H9.4zM12 17.2a4.1 4.1 0 110-8.2 4.1 4.1 0 010 8.2z" },
   "ellipsis": { fill: true, d: "M6 10.2a1.8 1.8 0 100 3.6 1.8 1.8 0 000-3.6zm6 0a1.8 1.8 0 100 3.6 1.8 1.8 0 000-3.6zm6 0a1.8 1.8 0 100 3.6 1.8 1.8 0 000-3.6z" },
@@ -7741,12 +7742,42 @@ function avatarSrc(a) {
   return `data:image/${v.startsWith("iVBOR") ? "png" : "jpeg"};base64,${v}`;
 }
 
-/** Downscale a picked image to an avatar and return it as a `data:` URL.
- *
- *  The 192px cap and JPEG q0.7 are macOS's numbers (`ProfileStore.avatarBase64`), not invented ones —
- *  desktop stores the avatar LOCALLY today (see `editProfileSheet`), but producing the same pixels
- *  means the day the profile card carries a photo, this side already speaks it. */
-function avatarDataUrl(file) {
+/** Which part of a picture becomes the round profile photo: a square, by its centre (a fraction of the picture) and
+ *  how far in it is zoomed. The same rules as the phones' `AvatarCrop` (AvatarCrop.swift): the square never leaves
+ *  the picture, a zoom holds the point under the cursor or fingers, and it stops where the 192px photo friends
+ *  receive would start to blur. `pic` is anything with a width and a height. */
+const AvatarCrop = {
+  WIRE: 192, NUDGE: 0.08, STEP: 1.25, SOURCE_EDGE: 2048,
+  middle: () => ({ x: 0.5, y: 0.5, zoom: 1 }),
+  maxZoom: (pic) => Math.max(3, Math.min(8, Math.min(pic.width, pic.height) / AvatarCrop.WIRE)),
+  rect(c, pic) {
+    const side = Math.min(pic.width, pic.height) / c.zoom;
+    return { x: c.x * pic.width - side / 2, y: c.y * pic.height - side / 2, side };
+  },
+  clamp(c, pic) {
+    const zoom = Math.min(Math.max(c.zoom || 1, 1), AvatarCrop.maxZoom(pic));
+    const half = Math.min(pic.width, pic.height) / zoom / 2;
+    const inside = (v, h) => (h < 0.5 ? Math.min(Math.max(v, h), 1 - h) : 0.5);
+    return { x: inside(c.x, half / pic.width), y: inside(c.y, half / pic.height), zoom };
+  },
+  /** The picture dragged by a fraction of the square: it follows the hand, so the square goes the other way. */
+  drag(c, dx, dy, pic) {
+    const { side } = AvatarCrop.rect(c, pic);
+    return AvatarCrop.clamp({ x: c.x - dx * side / pic.width, y: c.y - dy * side / pic.height, zoom: c.zoom }, pic);
+  },
+  /** Zoomed to `target` while the point at `ax`, `ay` (fractions of the square) stays where it is. */
+  zoomTo(c, target, pic, ax = 0.5, ay = 0.5) {
+    const r = AvatarCrop.rect(c, pic);
+    const zoom = AvatarCrop.clamp({ ...c, zoom: target }, pic).zoom;
+    const side = Math.min(pic.width, pic.height) / zoom;
+    return AvatarCrop.clamp({
+      x: (r.x + ax * r.side + (0.5 - ax) * side) / pic.width,
+      y: (r.y + ay * r.side + (0.5 - ay) * side) / pic.height, zoom }, pic);
+  },
+};
+
+/** A picked file as a canvas no larger than the crop needs. The browser has already turned the picture upright. */
+function avatarPicture(file) {
   return new Promise((resolve, reject) => {
     const fr = new FileReader();
     fr.onerror = () => reject(new Error("read failed"));
@@ -7754,17 +7785,159 @@ function avatarDataUrl(file) {
       const img = new Image();
       img.onerror = () => reject(new Error("not an image"));
       img.onload = () => {
-        const s = Math.min(1, 192 / Math.max(img.width, img.height));
+        const s = Math.min(1, AvatarCrop.SOURCE_EDGE / Math.max(img.width, img.height));
         const c = el("canvas");
         c.width = Math.max(1, Math.round(img.width * s));
         c.height = Math.max(1, Math.round(img.height * s));
-        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-        resolve(c.toDataURL("image/jpeg", 0.7));
+        const g = c.getContext("2d");
+        // The photo is sent as JPEG, which has no transparency: white behind it, not black.
+        g.fillStyle = "#fff";
+        g.fillRect(0, 0, c.width, c.height);
+        g.drawImage(img, 0, 0, c.width, c.height);
+        resolve(c);
       };
       img.src = fr.result;
     };
     fr.readAsDataURL(file);
   });
+}
+
+/** The chosen square as the `data:` URL the profile card carries.
+ *
+ *  192px and JPEG q0.7 are the phones' numbers (`ProfileStore.avatarBase64`): the photo rides the signed card to
+ *  everyone in the circle, so it stays small. A smaller square is sent as it is, never enlarged. */
+function avatarDataUrl(pic, crop) {
+  const r = AvatarCrop.rect(crop, pic);
+  const c = el("canvas");
+  c.width = c.height = Math.max(1, Math.min(AvatarCrop.WIRE, Math.round(r.side)));
+  const g = c.getContext("2d");
+  g.imageSmoothingQuality = "high";
+  g.drawImage(pic, r.x, r.y, r.side, r.side, 0, 0, c.width, c.height);
+  return c.toDataURL("image/jpeg", 0.7);
+}
+
+/** Move and zoom a picture inside the circle everyone will see (AvatarCropSheet.swift). Resolves to
+ *  `{ avatar, pic, crop }`, or null if it was cancelled. Drag, scroll, pinch, arrow keys, + and -, and the slider all
+ *  work. It is its own layer rather than a `sheet()`, because it opens over Edit profile AND over onboarding, and both
+ *  have to be there, untouched, when it closes. */
+function cropAvatar(pic, start) {
+  return new Promise((resolve) => {
+    let crop = AvatarCrop.clamp(start || AvatarCrop.middle(), pic);
+    const max = AvatarCrop.maxZoom(pic);
+    const back = document.activeElement;
+
+    pic.setAttribute("aria-hidden", "true");
+    const stage = el("div", { class: "crop-stage", tabindex: "0", role: "application", "aria-label": t("photo"), "aria-describedby": "crop-hint" },
+      pic, el("div", { class: "crop-ring" }));
+    const slider = el("input", { type: "range", min: "0", max: "1", step: "0.01", "aria-label": t("zoom"),
+      oninput: () => { crop = AvatarCrop.zoomTo(crop, max ** Number(slider.value), pic); draw(); } });
+    const zoomBy = (f, ax, ay) => { crop = AvatarCrop.zoomTo(crop, crop.zoom * f, pic, ax, ay); draw(); };
+    const move = (dx, dy) => { crop = AvatarCrop.drag(crop, dx, dy, pic); draw(); };
+    const out = el("button", { class: "icon-btn glass", title: t("zoom_out"), "aria-label": t("zoom_out"), onclick: () => zoomBy(1 / AvatarCrop.STEP) }, icon("minus"));
+    const into = el("button", { class: "icon-btn glass", title: t("zoom_in"), "aria-label": t("zoom_in"), onclick: () => zoomBy(AvatarCrop.STEP) }, icon("plus"));
+
+    /** Everything in per cent of the stage, so a resized window needs no redraw. */
+    function draw() {
+      const r = AvatarCrop.rect(crop, pic);
+      pic.style.width = `${pic.width / r.side * 100}%`;
+      pic.style.height = `${pic.height / r.side * 100}%`;
+      pic.style.left = `${-r.x / r.side * 100}%`;
+      pic.style.top = `${-r.y / r.side * 100}%`;
+      slider.value = String(Math.log(crop.zoom) / Math.log(max));
+      slider.setAttribute("aria-valuetext", `${Math.round(crop.zoom * 100)}%`);
+      out.disabled = crop.zoom <= 1;
+      into.disabled = crop.zoom >= max;
+    }
+
+    // One pointer drags; two pinch, and may move at the same time.
+    const fingers = new Map();
+    const spread = () => {
+      const p = [...fingers.values()];
+      const mid = { x: p.reduce((s, q) => s + q.x, 0) / p.length, y: p.reduce((s, q) => s + q.y, 0) / p.length };
+      return { ...mid, d: p.length > 1 ? Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) : 0 };
+    };
+    stage.addEventListener("pointerdown", (e) => {
+      if (e.button || fingers.size > 1) return;
+      stage.setPointerCapture(e.pointerId);
+      fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    });
+    stage.addEventListener("pointermove", (e) => {
+      if (!fingers.has(e.pointerId)) return;
+      const was = spread();
+      fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const now = spread();
+      const box = stage.getBoundingClientRect();
+      if (was.d > 0 && now.d > 0) {
+        crop = AvatarCrop.zoomTo(crop, crop.zoom * now.d / was.d, pic, (was.x - box.left) / box.width, (was.y - box.top) / box.height);
+      }
+      move((now.x - was.x) / box.width, (now.y - was.y) / box.height);
+    });
+    for (const end of ["pointerup", "pointercancel"]) stage.addEventListener(end, (e) => fingers.delete(e.pointerId));
+    stage.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const box = stage.getBoundingClientRect();
+      // A trackpad pinch arrives as a wheel with ctrl held, in much smaller steps. deltaMode 1 counts lines, not pixels.
+      const d = e.deltaY * (e.deltaMode === 1 ? 16 : 1) * (e.ctrlKey ? 0.01 : 0.002);
+      zoomBy(Math.exp(-Math.max(-0.5, Math.min(0.5, d))), (e.clientX - box.left) / box.width, (e.clientY - box.top) / box.height);
+    }, { passive: false });
+
+    const finish = (result) => {
+      window.removeEventListener("keydown", keys, true);
+      layer.remove();
+      if (back && back.isConnected && back.focus) back.focus();
+      resolve(result);
+    };
+    const use = () => finish({ avatar: avatarDataUrl(pic, crop), pic, crop });
+
+    // Capture, so Escape closes this and not the sheet underneath, and Tab stays inside.
+    const N = AvatarCrop.NUDGE;
+    const arrows = { ArrowLeft: [-N, 0], ArrowRight: [N, 0], ArrowUp: [0, -N], ArrowDown: [0, N] };
+    function keys(e) {
+      if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); finish(null); return; }
+      if (e.key === "Tab") {
+        const stops = [stage, out, slider, into, cancel, done].filter((n) => !n.disabled);
+        const i = stops.indexOf(document.activeElement);
+        e.preventDefault();
+        stops[(i + (e.shiftKey ? -1 : 1) + stops.length) % stops.length].focus();
+        return;
+      }
+      if (document.activeElement !== stage) return;
+      if (arrows[e.key]) { e.preventDefault(); move(...arrows[e.key]); }
+      else if (e.key === "+" || e.key === "=") { e.preventDefault(); zoomBy(AvatarCrop.STEP); }
+      else if (e.key === "-") { e.preventDefault(); zoomBy(1 / AvatarCrop.STEP); }
+      else if (e.key === "Enter") { e.preventDefault(); use(); }
+    }
+    window.addEventListener("keydown", keys, true);
+
+    const cancel = el("button", { class: "btn wide", onclick: () => finish(null) }, t("cancel"));
+    const done = el("button", { class: "btn primary wide", onclick: use }, t("done"));
+    const layer = el("div", { id: "crop-layer", class: "modal-backdrop" },
+      el("div", { class: "modal crop-sheet", role: "dialog", "aria-modal": "true", "aria-label": t("adjust_photo") },
+        el("div", { class: "modal-head" }, el("h2", {}, t("adjust_photo"))),
+        el("div", { class: "modal-body" },
+          stage,
+          el("div", { class: "ep-caption", id: "crop-hint" }, t("crop_hint")),
+          el("div", { class: "crop-zoom" }, out, slider, into)),
+        el("div", { class: "modal-foot row" }, cancel, done)));
+    document.body.append(layer);
+    draw();
+    stage.focus();
+  });
+}
+
+/** The file field behind "Add photo", for Edit profile and onboarding alike: a picked picture opens the crop, and
+ *  `onUse` hears about it only if it was used. */
+function avatarPicker(onUse) {
+  return el("input", { type: "file", accept: "image/*", style: "display:none", onchange: async (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    let pic;
+    try { pic = await avatarPicture(f); }
+    catch (_) { toast(t("not_an_image")); return; }
+    finally { e.target.value = ""; }   // picking the same file again after a Cancel still counts as a change
+    const used = await cropAvatar(pic);
+    if (used) await onUse(used);
+  } });
 }
 
 /** Edit profile — the port of macOS `EditProfileSheet` (Profile.swift:219-327), opened by the You
@@ -7792,18 +7965,20 @@ function editProfileSheet(p) {
     name: name.value.trim(), bio: bio.value.trim(), link: link.value.trim(), emoji, avatar, ...extra,
   });
   // Re-open with the current draft so a photo/emoji change repaints without discarding typed text.
-  const redraw = () => editProfileSheet({ ...p, name: name.value, bio: bio.value, link: link.value, emoji, avatar });
+  // `cut` is the picture behind a photo chosen while this sheet is open, so it can be adjusted again. It is not kept.
+  const redraw = () => editProfileSheet({ ...p, name: name.value, bio: bio.value, link: link.value, emoji, avatar, cut });
 
-  const picker = el("input", { type: "file", accept: "image/*", style: "display:none", onchange: async (e) => {
-    const f = e.target.files[0];
-    if (!f) return;
-    try { avatar = await avatarDataUrl(f); await save(); redraw(); renderYou(); }
-    catch (_) { toast(t("not_an_image")); }
-  } });
+  let cut = p.cut || null;
+  const usePhoto = async (used) => { cut = used; avatar = used.avatar; await save(); redraw(); renderYou(); };
+  const picker = avatarPicker(usePhoto);
 
   const photoRow = el("div", { class: "row wrap", style: "justify-content:center" },
     el("button", { class: "btn small tint-pink", onclick: () => picker.click() }, avatar ? t("change_photo") : t("add_photo")),
-    avatar ? el("button", { class: "btn small danger", onclick: async () => { avatar = ""; await save(); redraw(); renderYou(); } }, t("remove")) : null,
+    cut ? el("button", { class: "btn small tint-pink", onclick: async () => {
+      const used = await cropAvatar(cut.pic, cut.crop);
+      if (used) await usePhoto(used);
+    } }, t("adjust")) : null,
+    avatar ? el("button", { class: "btn small danger", onclick: async () => { avatar = ""; cut = null; await save(); redraw(); renderYou(); } }, t("remove")) : null,
     picker,
   );
 
@@ -10855,6 +11030,7 @@ function renderOnboarding() {
   let name = "";
   let emoji = "🌿";
   let avatar = "";
+  let cut = null;   // the picture behind it, until onboarding ends, so it can be adjusted again
   let showLink = false;
   /// "add" (another device, both stay signed in) or "move" (migrate, this replaces the old one) —
   /// the two codes go in the same box, but the instructions for getting one differ, and so does
@@ -10981,12 +11157,8 @@ function renderOnboarding() {
   const pickName = () => {
     const field = el("input", { class: "pill-field", style: "text-align:center;font-size:18px", placeholder: t("name_nickname_ph"), value: name,
                                 oninput: (e) => { name = e.target.value; next.disabled = !name.trim(); next.style.opacity = name.trim() ? 1 : 0.5; } });
-    const picker = el("input", { type: "file", accept: "image/*", style: "display:none", onchange: async (e) => {
-      const f = e.target.files[0];
-      if (!f) return;
-      try { avatar = await avatarDataUrl(f); draw(); }
-      catch (_) { toast(t("not_an_image")); }
-    } });
+    const usePhoto = (used) => { cut = used; avatar = used.avatar; draw(); };
+    const picker = avatarPicker(usePhoto);
     const grid = el("div", { class: "emoji-grid" });
     for (const em of AVATAR_EMOJI) {
       grid.appendChild(el("button", { class: "emoji-cell" + (emoji === em ? " on" : ""), onclick: () => { emoji = em; draw(); } }, em));
@@ -10997,7 +11169,11 @@ function renderOnboarding() {
          avatar ? el("img", { src: avatarSrc(avatar) }) : emoji),
       el("div", { class: "row", style: "justify-content:center;gap:8px" },
         el("button", { class: "btn small tint-pink", onclick: () => picker.click() }, avatar ? t("change_photo") : t("add_a_photo")),
-        avatar ? el("button", { class: "btn small danger", onclick: () => { avatar = ""; draw(); } }, t("remove")) : null,
+        cut ? el("button", { class: "btn small tint-pink", onclick: async () => {
+          const used = await cropAvatar(cut.pic, cut.crop);
+          if (used) usePhoto(used);
+        } }, t("adjust")) : null,
+        avatar ? el("button", { class: "btn small danger", onclick: () => { avatar = ""; cut = null; draw(); } }, t("remove")) : null,
         picker),
       field,
       el("div", { class: "muted small" }, avatar ? t("emoji_if_remove_photo") : t("or_pick_emoji")),

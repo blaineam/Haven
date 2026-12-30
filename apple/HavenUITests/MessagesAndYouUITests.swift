@@ -71,6 +71,47 @@ final class MessagesAndYouUITests: HavenUITestCase {
         XCTAssertTrue(wait(bio, until: "label == %@", "potter and plant person"), "the header shows the new bio, got \(bio.label)")
     }
 
+    /// Edit profile ▸ Adjust: the photo can be zoomed and moved, Cancel changes nothing, and Done remembers the crop.
+    func testAdjustingTheProfilePhoto() {
+        let app = launch(tab: "you")
+        XCTAssertTrue(element(app, "youDisplayName").waitForExistence(timeout: 40))
+        element(app, "editProfileButton").tap()
+        XCTAssertTrue(app.navigationBars["Edit profile"].waitForExistence(timeout: 10))
+
+        func openCrop() -> (photo: XCUIElement, zoom: XCUIElement) {
+            element(app, "editProfileAdjustPhoto").tap()
+            XCTAssertTrue(app.navigationBars["Adjust photo"].waitForExistence(timeout: 10))
+            return (element(app, "avatarCropPhoto"), app.sliders["avatarCropZoom"])
+        }
+        func close(_ id: String) {
+            element(app, id).tap()
+            XCTAssertTrue(app.navigationBars["Adjust photo"].waitForNonExistence(timeout: 10))
+        }
+
+        var (photo, zoom) = openCrop()
+        XCTAssertEqual(photo.value as? String, "100%", "starts as the photo is shown today")
+        zoom.adjust(toNormalizedSliderPosition: 0.6)
+        XCTAssertNotEqual(photo.value as? String, "100%")
+        close("avatarCropCancel")
+
+        (photo, zoom) = openCrop()
+        XCTAssertEqual(photo.value as? String, "100%", "Cancel changed nothing")
+        app.buttons["Zoom in"].tap()
+        XCTAssertEqual(photo.value as? String, "125%")
+        photo.swipeLeft()
+        XCTAssertEqual(photo.value as? String, "125%", "moving doesn't zoom")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Adjust photo"
+        shot.lifetime = .keepAlways
+        add(shot)
+        close("avatarCropDone")
+
+        (photo, _) = openCrop()
+        XCTAssertEqual(photo.value as? String, "125%", "the crop is where it was left")
+        close("avatarCropCancel")
+        element(app, "editProfileDone").tap()
+    }
+
     /// Someone's profile (from their post) shows their name and a Message button.
     func testFriendProfileFromAPost() {
         let app = launch()

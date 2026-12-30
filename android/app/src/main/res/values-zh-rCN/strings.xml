@@ -97,6 +97,16 @@
     <string name="profile_avatar">头像</string>
     <string name="profile_add_photo">添加照片</string>
     <string name="profile_change_photo">更换照片</string>
+    <string name="profile_adjust_photo">调整</string>
+    <string name="crop_title">调整照片</string>
+    <string name="crop_hint">拖动可移动，双指捏合可缩放</string>
+    <string name="crop_zoom">缩放</string>
+    <string name="crop_zoom_in">放大</string>
+    <string name="crop_zoom_out">缩小</string>
+    <string name="crop_move_left">左移</string>
+    <string name="crop_move_right">右移</string>
+    <string name="crop_move_up">上移</string>
+    <string name="crop_move_down">下移</string>
     <string name="profile_your_face">你的模样</string>
     <string name="profile_name">名字</string>
     <string name="profile_bio">简介</string>

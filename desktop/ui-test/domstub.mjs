@@ -398,9 +398,14 @@ export async function loadApp({ backend = {}, lang = 'en-US', ua = 'Mozilla/5.0 
     __TAURI__: { core: { invoke }, event: { listen }, opener: { openUrl: (u) => { opened.push(u); } }, dialog: { open: async (o) => { dialogOpens.push(o); return sandbox.__pick ?? null; } } },
   };
   sandbox.innerWidth = 1280; sandbox.innerHeight = 800; sandbox.devicePixelRatio = 1;
-  sandbox.addEventListener = (t, f) => { if (!winListeners.has(t)) winListeners.set(t, []); winListeners.get(t).push(f); };
+  // Capture listeners hear an event before the others, as in a browser.
+  const capturing = new WeakSet();
+  sandbox.addEventListener = (t, f, o) => { if (o === true || o?.capture) capturing.add(f); if (!winListeners.has(t)) winListeners.set(t, []); winListeners.get(t).push(f); };
   sandbox.removeEventListener = (t, f) => { const l = winListeners.get(t); if (l) winListeners.set(t, l.filter((x) => x !== f)); };
-  sandbox.dispatchEvent = (ev) => { for (const f of [...(winListeners.get(ev.type) ?? [])]) f(ev); };
+  sandbox.dispatchEvent = (ev) => {
+    const all = winListeners.get(ev.type) ?? [];
+    for (const f of [...all.filter((x) => capturing.has(x)), ...all.filter((x) => !capturing.has(x))]) { if (ev._immediate) break; f(ev); }
+  };
   sandbox.confirm = (m) => { dialogs.push(['confirm', m]); return sandbox.__confirm ?? true; };
   sandbox.alert = (m) => { dialogs.push(['alert', m]); };
   sandbox.prompt = (m) => { dialogs.push(['prompt', m]); return sandbox.__prompt ?? null; };

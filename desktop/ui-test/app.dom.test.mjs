@@ -613,19 +613,142 @@ test('you: editing the profile saves trimmed fields and picking an emoji writes 
   assert.match(app.q('#toast').textContent, /saved/i);
 });
 
-test('you: a chosen photo becomes the avatar and can be removed again', async () => {
-  const { app } = await boot();
-  await tab(app, 'you');
-  await click(app, '.profile-avatar');
-  const picker = app.q('#modal-root input[type="file"]');
+/** Pick `me.jpg` in the file field under `root`. The stub's pictures are 1200×800 here; every canvas draw is recorded. */
+async function pickPhoto(app, root) {
+  app.ctx.Image = class { constructor() { this.width = 1200; this.height = 800; } set src(v) { queueMicrotask(() => this.onload?.()); } };
+  app.draws = [];
+  app.ctx.Element.prototype.getContext = function () {
+    return { fillRect() {}, drawImage: (...a) => app.draws.push({ to: this, args: a.slice(1) }) };
+  };
+  const picker = root.querySelector('input[type="file"]');
   picker.files = [new app.ctx.File(['x'], 'me.jpg', { type: 'image/jpeg' })];
   picker.dispatchEvent(new app.ctx.Event('change', { bubbles: true }));
   await app.settle();
+  const layer = app.q('#crop-layer');
+  if (layer) layer.querySelector('.crop-stage').getBoundingClientRect = () => ({ left: 0, top: 0, width: 400, height: 400 });
+  return layer;
+}
+const layerBtn = (app, re) => app.qa('#crop-layer button').find((b) => re.test(b.textContent + (b.getAttribute('aria-label') || '')));
+
+test('you: a chosen photo is cropped first, becomes the avatar, can be adjusted and can be removed again', async () => {
+  const { app } = await boot();
+  await tab(app, 'you');
+  await click(app, '.profile-avatar');
+  assert.ok(!app.qa('#modal-root button').some((b) => /Adjust/.test(b.textContent)), 'nothing to adjust yet');
+
+  assert.ok(await pickPhoto(app, app.q('#modal-root')), 'the crop opens');
+  assert.equal(lastCall(app, 'set_profile'), undefined, 'nothing is shared before Done');
+  await click(app, layerBtn(app, /Cancel/));
+  assert.equal(app.q('#crop-layer'), null);
+  assert.equal(lastCall(app, 'set_profile'), undefined, 'Cancel shares nothing');
+  assert.ok(app.q('#modal-root .edit-profile'), 'Edit profile is still there');
+
+  await pickPhoto(app, app.q('#modal-root'));
+  await click(app, layerBtn(app, /Zoom in/));
+  await click(app, layerBtn(app, /Done/));
   assert.match(lastCall(app, 'set_profile').args.avatar, /^data:image\/jpeg/);
+  // 1200×800 zoomed 1.25 times about its middle: a 640px square, sent as 192.
+  assert.deepEqual(app.draws.at(-1).args, [280, 80, 640, 640, 0, 0, 192, 192]);
+
+  await click(app, app.qa('#modal-root button').find((b) => /Adjust/.test(b.textContent)));
+  assert.equal(app.q('#crop-layer input[type="range"]').getAttribute('aria-valuetext'), '125%', 'opens where it was left');
+  await app.winEvent('keydown', { key: 'Escape' });
+  assert.equal(app.q('#crop-layer'), null, 'Escape closes the crop');
+
   const remove = app.qa('#modal-root button').find((b) => /Remove/i.test(b.textContent));
   assert.ok(remove, 'a Remove button appears once there is a photo');
   await click(app, remove);
   assert.equal(lastCall(app, 'set_profile').args.avatar, '');
+  assert.ok(!app.qa('#modal-root button').some((b) => /Adjust/.test(b.textContent)), 'no photo, nothing to adjust');
+});
+
+test('crop: dragging, pinching, scrolling, keys and the slider all move and zoom, and never past the edge', async () => {
+  const { app } = await boot();
+  await tab(app, 'you');
+  await click(app, '.profile-avatar');
+  const layer = await pickPhoto(app, app.q('#modal-root'));
+  const stage = layer.querySelector('.crop-stage'), pic = stage.querySelector('canvas'), zoom = layer.querySelector('input[type="range"]');
+  const at = () => [pic.style.left, pic.style.top, pic.style.width].map((v) => Math.round(parseFloat(v)));
+  const pct = () => zoom.getAttribute('aria-valuetext');
+  const fire = async (type, init) => { stage.dispatchEvent(new app.ctx.Event(type, { bubbles: true, button: 0, ...init })); await app.settle(2); };
+  assert.deepEqual(at(), [-25, 0, 150], 'starts as the middle square, the way it was always shown');
+
+  await fire('pointerdown', { pointerId: 1, clientX: 200, clientY: 200 });
+  await fire('pointermove', { pointerId: 1, clientX: 240, clientY: 200 });
+  assert.deepEqual(at(), [-15, 0, 150], 'the picture follows the hand');
+  await fire('pointermove', { pointerId: 1, clientX: 900, clientY: 900 });
+  assert.deepEqual(at(), [0, 0, 150], 'and stops at its edge');
+  await fire('pointerup', { pointerId: 1 });
+  await fire('pointermove', { pointerId: 1, clientX: 0, clientY: 0 });
+  assert.deepEqual(at(), [0, 0, 150], 'letting go lets go');
+
+  // Two fingers moving apart evenly around the middle: twice as far apart is twice as large.
+  await fire('pointerdown', { pointerId: 1, clientX: 150, clientY: 200 });
+  await fire('pointerdown', { pointerId: 2, clientX: 250, clientY: 200 });
+  await fire('pointermove', { pointerId: 1, clientX: 100, clientY: 200 });
+  await fire('pointermove', { pointerId: 2, clientX: 300, clientY: 200 });
+  assert.equal(pct(), '200%');
+  await fire('pointerup', { pointerId: 1 }); await fire('pointerup', { pointerId: 2 });
+
+  await fire('wheel', { deltaY: 50000, deltaMode: 0, clientX: 200, clientY: 200 });
+  assert.equal(pct(), '121%', 'one notch of a fast wheel is still one step');
+  for (let i = 0; i < 5; i++) await fire('wheel', { deltaY: 500, deltaMode: 0, clientX: 200, clientY: 200 });
+  assert.equal(pct(), '100%');
+  assert.ok(layerBtn(app, /Zoom out/).disabled);
+
+  assert.equal(app.document.activeElement, stage, 'the picture has the keyboard');
+  await app.winEvent('keydown', { key: '+' });
+  assert.equal(pct(), '125%');
+  const before = at();
+  await app.winEvent('keydown', { key: 'ArrowRight' });
+  assert.equal(at()[0], before[0] + 8, 'an arrow key moves the picture the way it points');
+  await app.winEvent('keydown', { key: '-' });
+  assert.equal(pct(), '100%');
+
+  zoom.value = '1'; zoom.dispatchEvent(new app.ctx.Event('input', { bubbles: true }));
+  assert.equal(pct(), '417%', 'as far as 192 pixels of an 800px side');
+  assert.ok(layerBtn(app, /Zoom in/).disabled);
+  await app.winEvent('keydown', { key: 'Enter' });
+  assert.deepEqual(app.draws.at(-1).args.slice(4), [0, 0, 192, 192]);
+  assert.ok(lastCall(app, 'set_profile'));
+});
+
+test('crop: Tab stays inside, and a file that is no picture says so without opening', async () => {
+  const { app } = await boot();
+  await tab(app, 'you');
+  await click(app, '.profile-avatar');
+  await pickPhoto(app, app.q('#modal-root'));
+  const seen = [];
+  for (let i = 0; i < 6; i++) { await app.winEvent('keydown', { key: 'Tab' }); seen.push(app.document.activeElement); }
+  assert.ok(seen.every((n) => app.q('#crop-layer').contains(n)));
+  assert.equal(new Set(seen).size, 5, 'Zoom out is off at the start, so five stops');
+  await app.winEvent('keydown', { key: 'Tab', shiftKey: true });
+  assert.ok(app.q('#crop-layer').contains(app.document.activeElement));
+  await click(app, layerBtn(app, /Cancel/));
+
+  app.ctx.Image = class { set src(v) { queueMicrotask(() => this.onerror?.()); } };
+  const picker = app.q('#modal-root input[type="file"]');
+  picker.files = [new app.ctx.File(['x'], 'notes.txt')];
+  picker.dispatchEvent(new app.ctx.Event('change', { bubbles: true }));
+  await app.settle();
+  assert.equal(app.q('#crop-layer'), null);
+  assert.match(app.q('#toast').textContent, /isn't an image/);
+});
+
+test('onboarding: a photo is cropped over the name step, which keeps what was typed', async () => {
+  const app = await fresh({ onboard_create: null });
+  await click(app, overlay(app).querySelectorAll('button.btn.ghost')[0]);
+  const name = overlay(app).querySelector('input.pill-field');
+  name.value = 'Ada';
+  name.dispatchEvent(new app.ctx.Event('input', { bubbles: true }));
+  assert.ok(await pickPhoto(app, overlay(app)), 'the crop opens over onboarding');
+  await click(app, layerBtn(app, /Done/));
+  assert.equal(app.q('#crop-layer'), null);
+  assert.match(overlay(app).querySelector('.disc img').getAttribute('src'), /^data:image\/jpeg/);
+  assert.equal(overlay(app).querySelector('input.pill-field').value, 'Ada');
+  assert.ok(obBtn(app, /Adjust/));
+  await click(app, obBtn(app, /Remove/));
+  assert.ok(!obBtn(app, /Adjust/));
 });
 
 test('support: feedback rows open a mailto with a guided template and diagnostics', async () => {

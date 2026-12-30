@@ -8,7 +8,8 @@ struct OnboardingView: View {
     @State private var step = 0
     @State private var name = ""
     @State private var emoji = "🌿"
-    @State private var pickedImage: PlatformImage?
+    @State private var picked: AvatarPick?
+    @State private var cropRequest: AvatarCropRequest?
     @State private var showPhotoPicker = false
     @State private var showRestore = false
     @State private var showLink = false
@@ -142,14 +143,22 @@ struct OnboardingView: View {
                 .font(.title.bold())
                 .multilineTextAlignment(.center)
 
-            HavenAvatar(image: pickedImage, emoji: emoji, size: 96)
+            HavenAvatar(image: picked?.image, emoji: emoji, size: 96)
                 .shadow(color: HavenTheme.pink.opacity(0.3), radius: 12, y: 6)
-            Button { showPhotoPicker = true } label: {
-                Label(pickedImage == nil ? "Add a photo" : "Change photo", systemImage: "photo")
-                    .font(.subheadline)
+            HStack(spacing: 12) {
+                Button { showPhotoPicker = true } label: {
+                    Label(picked == nil ? "Add a photo" : "Change photo", systemImage: "photo")
+                        .font(.subheadline)
+                }
+                .buttonStyle(.bordered).tint(HavenTheme.pink)
+                if let picked {
+                    Button { cropRequest = AvatarCropRequest(source: picked.source, crop: picked.crop) } label: {
+                        Label("Adjust", systemImage: "crop").font(.subheadline)
+                    }
+                    .buttonStyle(.bordered).tint(HavenTheme.pink)
+                }
             }
-            .buttonStyle(.bordered).tint(HavenTheme.pink)
-            .sheet(isPresented: $showPhotoPicker) { SingleImagePicker { pickedImage = $0 } }
+            .avatarPhotoFlow(showPicker: $showPhotoPicker, request: $cropRequest) { picked = $0 }
 
             // ONE surface: plain field style + a single glass capsule. (The default macOS field
             // style drew its own bezel + focus ring INSIDE the capsule — doubled chrome.)
@@ -160,7 +169,7 @@ struct OnboardingView: View {
                 .havenPillField()
                 .padding(.horizontal, 20)
 
-            Text(pickedImage == nil ? "Or pick an emoji" : "Emoji (shown if you remove your photo)")
+            Text(picked == nil ? "Or pick an emoji" : "Emoji (shown if you remove your photo)")
                 .font(.footnote).foregroundStyle(.secondary)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 6), spacing: 12) {
                 ForEach(ProfileStore.avatarChoices, id: \.self) { e in
@@ -227,7 +236,7 @@ struct OnboardingView: View {
         if step == 1 {
             profile.displayName = name.trimmingCharacters(in: .whitespaces)
             profile.emoji = emoji
-            if let pickedImage { profile.setAvatar(pickedImage) }
+            if let picked { profile.setAvatar(picked) }
         }
         if step >= 3 {
             TermsStore.shared.accept()   // "I agree" — the only door in (App Review 1.2)

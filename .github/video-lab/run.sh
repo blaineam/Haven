@@ -22,10 +22,11 @@ ls -la $T/*.mov; cd $T
 ./lab caps; ./lab caps hevc
 for s in lights crowd street; do ./lab ref $s.mov ref_$s.mov; done
 echo "=== a 120 fps clip: the released encoder, then the new one"
-./labold fast.mov fast_released.mp4; ./lab app fast.mov fast_new.mp4; ./lab ref fast.mov ref_fast.mov
+./labold fast.mov fast_released.mp4; ./lab app fast.mov fast_new.mp4; for b in 3500 5000 8000; do ./lab w fast.mov fast_30_$b.mp4 br=$b lim=1.5 win=1; ./lab w fast.mov fast_60_$b.mp4 br=$b lim=1.5 win=1 fps=60; done; ./lab cut fast.mov cut.mov 1 && ./lab about cut.mov; ./lab ref fast.mov ref_fast.mov
 $F -hide_banner -loglevel error -y -i fast_released.mp4 -vf "select=not(mod(n\,4)),setpts=N/30/TB" -r 30 -c:v libx264 -qp 0 -preset ultrafast fast_released_30.mkv
 for f in fast_released.mp4 fast_new.mp4; do $F -hide_banner -i $f 2>&1 | grep -E "Video:|Duration"; done
-$PY $B/measure.py $F ref_fast.mov fast_released_30.mkv fast_new.mp4
+./lab score ref_fast.mov fast_released.mp4 fast_new.mp4 fast_30_*.mp4 fast_60_*.mp4
+$PY $B/measure.py $F ref_fast.mov fast_released_30.mkv fast_new.mp4 fast_30_*.mp4
 echo "=== the app as it is"
 for s in lights crowd street long; do echo "$s"; ./lab app $s.mov ${s}_app.mp4; done
 echo "=== others"

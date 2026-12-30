@@ -48,7 +48,7 @@ func vtProps(_ o: Opt, fps: Double) -> [String: Any] {
     if let q = o.num("q") { p[kVTCompressionPropertyKey_Quality as String] = q }
     if let q = o.num("maxqp") { p[kVTCompressionPropertyKey_MaxAllowedFrameQP as String] = Int(q) }
     if let q = o.num("minqp") { p[kVTCompressionPropertyKey_MinAllowedFrameQP as String] = Int(q) }
-    p[kVTCompressionPropertyKey_MaxKeyFrameInterval as String] = Int(o.num("key") ?? 60)
+    p[kVTCompressionPropertyKey_MaxKeyFrameInterval as String] = Int(o.num("key") ?? (o.num("fps") ?? 30) * 2)
     p[kVTCompressionPropertyKey_AllowFrameReordering as String] = (o.num("b") ?? 1) != 0
     p[kVTCompressionPropertyKey_ProfileLevel as String] = o.has("hevc") ? kVTProfileLevel_HEVC_Main_AutoLevel as String : kVTProfileLevel_H264_High_AutoLevel as String
     p[kVTCompressionPropertyKey_ExpectedFrameRate as String] = Int(fps.rounded())
@@ -63,7 +63,7 @@ func vtProps(_ o: Opt, fps: Double) -> [String: Any] {
 final class Box<T>: @unchecked Sendable { var v: T; init(_ v: T) { self.v = v } }
 
 func throughWriter(_ src: URL, _ dst: URL, _ o: Opt, prores: Bool = false) async throws {
-    let (reader, out, w, h, _, fps) = try await source(src, dim: o.num("dim") ?? 1920)
+    let (reader, out, w, h, _, fps) = try await source(src, dim: o.num("dim") ?? 1920, maxFPS: Int(o.num("fps") ?? 30))
     let writer = try AVAssetWriter(outputURL: dst, fileType: prores ? .mov : .mp4)
     let codec: AVVideoCodecType = prores ? .proRes422HQ : (o.has("hevc") ? .hevc : .h264)
     var s: [String: Any] = [AVVideoCodecKey: codec, AVVideoWidthKey: w, AVVideoHeightKey: h, AVVideoColorPropertiesKey: bt709]
@@ -89,7 +89,7 @@ func throughWriter(_ src: URL, _ dst: URL, _ o: Opt, prores: Bool = false) async
 }
 
 func throughVT(_ src: URL, _ dst: URL, _ o: Opt) async throws {
-    let (reader, out, w, h, _, fps) = try await source(src, dim: o.num("dim") ?? 1920)
+    let (reader, out, w, h, _, fps) = try await source(src, dim: o.num("dim") ?? 1920, maxFPS: Int(o.num("fps") ?? 30))
     var spec: [String: Any] = [:]
     if o.has("sw") { spec[kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder as String] = false }
     var made: VTCompressionSession?

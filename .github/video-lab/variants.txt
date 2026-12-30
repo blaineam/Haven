@@ -35,3 +35,5 @@ vt3500 vt br=3500 lim=1.5 win=1
 sw3500 vt br=3500 lim=1.5 win=1 sw
 hevc2400 w br=2400 lim=1.5 win=1 hevc
 hevc3500 w br=3500 lim=1.5 win=1 hevc
+f60b5000 w br=5000 lim=1.5 win=1 fps=60
+f60b8000 w br=8000 lim=1.5 win=1 fps=60

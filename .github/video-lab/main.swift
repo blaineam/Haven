@@ -11,6 +11,16 @@ if args[1] == "caps" {
     say("supported: " + keys.joined(separator: " "))
     exit(0)
 }
+if args[1] == "cut" {      // lab cut in out.mov seconds: that much from the middle, copied without compressing again
+    let a = AVURLAsset(url: URL(fileURLWithPath: args[2])), sec = try await a.load(.duration).seconds, want = min(sec, Double(args[4])!)
+    guard let x = AVAssetExportSession(asset: a, presetName: AVAssetExportPresetPassthrough) else { say("FAILED cut"); exit(3) }
+    x.outputURL = URL(fileURLWithPath: args[3]); x.outputFileType = .mov
+    x.timeRange = CMTimeRange(start: CMTime(seconds: (sec - want) / 2, preferredTimescale: 600), duration: CMTime(seconds: want, preferredTimescale: 600))
+    try? FileManager.default.removeItem(at: x.outputURL!)
+    await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in x.exportAsynchronously { c.resume() } }
+    if x.status != .completed { say("FAILED cut \(String(describing: x.error))"); exit(3) }
+    exit(0)
+}
 if args[1] == "about" || args[1] == "middle" {
     let a = AVURLAsset(url: URL(fileURLWithPath: args[2])), t = try await a.loadTracks(withMediaType: .video).first!
     let sec = try await a.load(.duration).seconds, n = try await t.load(.naturalSize), fps = try await t.load(.nominalFrameRate), (mb, kbps) = await rate(URL(fileURLWithPath: args[2]))

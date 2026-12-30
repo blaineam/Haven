@@ -34,8 +34,9 @@ import uniffi.haven_ffi.TrackRefFfi
 @RunWith(AndroidJUnit4::class)
 class EditCarryInstrumentedTest {
 
-    private val photo = "blob-photo-1"
-    private val video = "blob-video-2"
+    // Real refs: the core drops an entry that isn't a media ref from what a friend receives.
+    private val photo = "img_" + "ab".repeat(32)
+    private val video = "vid_" + "cd".repeat(32)
     private val track = TrackRefFfi(
         catalogId = "1440857781", title = "Motion Picture Soundtrack",
         artist = "Radiohead", artworkUrl = "https://example.invalid/art.jpg", durationMs = 428_000UL,

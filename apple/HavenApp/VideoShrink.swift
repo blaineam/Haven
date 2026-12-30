@@ -1,0 +1,69 @@
+import Foundation
+
+/// Making a video small before it is posted, and what happens when that does not work.
+///
+/// Compressing fails for ordinary reasons: iOS takes the video encoder away when Haven leaves the screen, and hands
+/// out only a few at a time. Every step after the first failed for the same reason, and the last step was the
+/// camera file as it is, twenty times the size, with nothing said (Dec 30, 2026). Friends waited minutes for a clip
+/// that should take seconds.
+enum VideoShrink {
+    /// Failures with Haven open all the while before the person is asked.
+    static let failuresBeforeAsking = 2
+    /// Leaving the app again and again is nobody's fault, but it can't go on for ever either.
+    static let maxInterruptions = 20
+    static let restMs: UInt64 = 2_000
+
+    /// Run `attempt` until it works. One that was cut short by leaving the app says nothing about the video: it waits
+    /// for the app to be open and starts over. `interruptions` only grows.
+    @MainActor
+    static func untilSmall(interruptions: () -> Int, untilOpen: () async -> Void,
+                           rest: () async -> Void = { try? await Task.sleep(nanoseconds: restMs * 1_000_000) },
+                           attempt: () async -> Bool) async -> Bool {
+        var failures = 0, cutShort = 0
+        while failures < failuresBeforeAsking, cutShort < maxInterruptions {
+            await untilOpen()
+            let before = interruptions()
+            if await attempt() { return true }
+            if interruptions() != before { cutShort += 1 } else { failures += 1 }
+            if failures < failuresBeforeAsking { await rest() }
+        }
+        return false
+    }
+
+    /// May the camera file go as it is without a word? A few megabytes load at once anywhere, and a file that is
+    /// already as lean as ours has nothing to lose.
+    static func fineAsItIs(bytes: Int, seconds: Double) -> Bool {
+        if bytes <= 8 * 1_048_576 { return true }
+        guard seconds.isFinite, seconds > 0 else { return false }
+        return Double(bytes) * 8 / seconds <= Double(VideoEncoderTargets.overallCeiling) * 1.3
+    }
+
+    enum Answer: Sendable { case tryAgain, fullSize, leaveOut }
+}
+
+/// Which missing photos and videos to download first, and how many at a time when the phone is busy.
+enum DownloadOrder {
+    struct Want: Equatable {
+        let ref: String
+        var onScreen = false
+        var video = false
+        var createdAt: UInt64 = 0
+    }
+    /// What the person is looking at, then the newest post, and in it photos before videos. They came in no order at
+    /// all, so a large video far down the feed could take the place of the post on screen.
+    static func sorted(_ wants: [Want]) -> [Want] {
+        wants.sorted {
+            if $0.onScreen != $1.onScreen { return $0.onScreen }
+            if $0.createdAt != $1.createdAt { return $0.createdAt > $1.createdAt }
+            if $0.video != $1.video { return !$0.video }
+            return $0.ref < $1.ref
+        }
+    }
+
+    /// While loading ahead is paused: how many photos and videos ON SCREEN may load at once. During a call and in Low
+    /// Power Mode the post someone was looking at never loaded at all, with a spinner that said it was. A hot
+    /// phone still waits; a tap loads one regardless.
+    static func onScreenWhilePaused(_ c: HeavyWorkPolicy.Conditions) -> Int {
+        c.heat >= .serious || !c.forced.isEmpty ? 0 : 2
+    }
+}

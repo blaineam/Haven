@@ -25,6 +25,12 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   and "Waiting to connect". The note under the list now explains those words, in every language.
 
 ### Fixed
+- **Videos no longer go out at full camera size without a word** (iPhone, iPad, Mac). When compressing was cut short, for example by leaving
+  Haven or locking the phone, the camera file was posted in its place, often twenty times as large. Haven now starts over when it is open again,
+  and if a video really can't be made smaller it says so and lets you try again, send it at full size or leave it out.
+- **Friends' posts show and load sooner** (iPhone, iPad, Mac). A video on its way shows its still instead of a gray box. What is on screen loads first,
+  then the newest posts, and it also loads during a call or in Low Power Mode, when it used to wait without saying so. A full-size original loads
+  only when someone picks "Show original", and a large video its author has made smaller since is no longer downloaded to the end.
 - **A post with several videos uploads without standing still** (iPhone, iPad, Mac). A post could sit at "Uploading" for an hour on the relay's own
   Wi-Fi. A file now counts as uploaded once one relay friends can reach has it, and the other relays get their copies afterwards; before, every
   file went to every relay in turn before the next could start. While no relay answers, Haven asks again every 3 to 30 seconds and holds it

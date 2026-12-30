@@ -2341,6 +2341,7 @@ enum SharedStore {
         do { try handle.seekToEnd() } catch { ok = false }
         if ok {
             for i in have..<chunkCount {
+                if stopWanted.contains(ref) { ok = false; break }
                 guard let part = await fetch(source, chunkKey(ref, i)), !part.isEmpty else { ok = false; break }
                 // The 8 MB write + sidecar happen OFF the main actor (this enum is @MainActor).
                 guard await appendRestoreChunk(handle, part, ref: ref, chunks: chunkCount, got: i + 1, fp: fp) else {
@@ -3126,8 +3127,16 @@ enum SharedStore {
         return only
     }
 
+    /// Large downloads to end at their next piece: nothing shows the file any more. What has arrived is kept.
+    private static var stopWanted = Set<String>()
+    private static var stopped = Set<String>()
+    static func stopRestore(_ ref: String) { stopWanted.insert(ref) }
+    /// True once, when the last restore of `ref` ended because it was stopped.
+    static func takeStoppedRestore(_ ref: String) -> Bool { stopped.remove(ref) != nil }
+
     private static func restoreOnce(ref: String, circleIds: [String], engine: Engine) async -> OpenedMedia? {
         resetRestoreOutcome(ref)
+        stopWanted.remove(ref); stopped.remove(ref)
         var chosen: MediaSource?
         var head: Data?
         var src = "none"
@@ -3277,6 +3286,11 @@ enum SharedStore {
                     sealed = .file(file)
                     servedBy = tail ? attempt.source : nil
                     break
+                }
+                if stopWanted.remove(ref) != nil {
+                    HavenLog.relay("media restore \(ref.prefix(12)): stopped, no post shows it any more")
+                    stopped.insert(ref)
+                    return nil
                 }
                 guard !altsLoaded else { continue }
                 altsLoaded = true

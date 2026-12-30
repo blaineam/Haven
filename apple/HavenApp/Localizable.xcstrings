@@ -54711,54 +54711,106 @@
         }
       }
     },
-    "The relay isn't accepting files from this device. Haven keeps trying." : {
+    "“%@” doesn't know this circle, so it takes no files from this device. Haven keeps trying. If it stays like this, whoever runs the relay can start it with a new relay link." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Das Relay nimmt keine Dateien von diesem Gerät an. Haven versucht es weiter."
+            "value" : "„%@“ kennt diesen Kreis nicht und nimmt deshalb keine Dateien von diesem Gerät an. Haven versucht es weiter. Bleibt es dabei, kann die Person, die das Relay betreibt, es mit einem neuen Relay-Link starten."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "El relay no acepta archivos de este dispositivo. Haven sigue intentándolo."
+            "value" : "«%@» no conoce este círculo, así que no acepta archivos de este dispositivo. Haven sigue intentándolo. Si no cambia, quien gestiona el relay puede iniciarlo con un nuevo enlace de relay."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Le relais n’accepte pas les fichiers de cet appareil. Haven continue d’essayer."
+            "value" : "« %@ » ne connaît pas ce cercle et n’accepte donc aucun fichier de cet appareil. Haven continue d’essayer. Si cela dure, la personne qui gère le relais peut le démarrer avec un nouveau lien de relais."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Il relay non accetta file da questo dispositivo. Haven continua a riprovare."
+            "value" : "“%@” non conosce questa cerchia, quindi non accetta file da questo dispositivo. Haven continua a riprovare. Se resta così, chi gestisce il relay può avviarlo con un nuovo link del relay."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "リレーがこのデバイスからのファイルを受け付けていません。Havenは引き続き試します。"
+            "value" : "「%@」はこのサークルを認識していないため、このデバイスからのファイルを受け付けません。Havenは引き続き試します。この状態が続く場合は、リレーの管理者が新しいリレーリンクで起動し直してください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "릴레이가 이 기기의 파일을 받지 않습니다. Haven이 계속 시도합니다."
+            "value" : "‘%@’이(가) 이 서클을 알지 못해 이 기기의 파일을 받지 않습니다. Haven이 계속 시도합니다. 이 상태가 계속되면 릴레이를 운영하는 사람이 새 릴레이 링크로 시작하면 됩니다."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O relay não está aceitando arquivos deste dispositivo. O Haven continua tentando."
+            "value" : "“%@” não conhece este círculo e, por isso, não aceita arquivos deste dispositivo. O Haven continua tentando. Se continuar assim, quem administra o relay pode iniciá-lo com um novo link de relay."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "中继不接受来自此设备的文件。Haven 会继续尝试。"
+            "value" : "“%@”不认识这个圈子，因此不接受来自此设备的文件。Haven 会继续尝试。如果一直如此，运行该中继的人可以用新的中继链接启动它。"
+          }
+        }
+      }
+    },
+    "“%@” can't verify this device. Haven keeps trying. Make sure the date and time are set automatically here and on the relay." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%@“ kann dieses Gerät nicht überprüfen. Haven versucht es weiter. Achte darauf, dass Datum und Uhrzeit hier und auf dem Relay automatisch eingestellt werden."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%@» no puede verificar este dispositivo. Haven sigue intentándolo. Comprueba que la fecha y la hora se ajusten automáticamente aquí y en el relay."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "« %@ » ne peut pas vérifier cet appareil. Haven continue d’essayer. Vérifiez que la date et l’heure sont réglées automatiquement ici et sur le relais."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” non riesce a verificare questo dispositivo. Haven continua a riprovare. Controlla che data e ora siano impostate automaticamente qui e sul relay."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」がこのデバイスを確認できません。Havenは引き続き試します。このデバイスとリレーの両方で、日付と時刻が自動設定になっていることを確認してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%@’이(가) 이 기기를 확인할 수 없습니다. Haven이 계속 시도합니다. 이 기기와 릴레이에서 날짜와 시간이 자동으로 설정되어 있는지 확인하세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” não consegue verificar este dispositivo. O Haven continua tentando. Confira se a data e a hora são definidas automaticamente aqui e no relay."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”无法验证此设备。Haven 会继续尝试。请确认此设备和中继的日期与时间均设为自动。"
           }
         }
       }

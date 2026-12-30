@@ -907,7 +907,21 @@ enum MediaBackupBackoff {
     /// Another file has just landed, so uploading works: files that failed earlier without a reason of their own go
     /// now. Dec 29: the last files of a post sat out an hour's wait while larger ones went past them in seconds, and
     /// only quitting the app, which forgets the waits, got them moving.
-    static func anotherLanded(_ refs: [String]) { forgive(refs.filter { troubles[$0] == nil }) }
+    /// A refusal goes with it: the relay takes files from this device.
+    static func anotherLanded(_ refs: [String]) {
+        refs.forEach(dropRefusal)
+        forgive(refs.filter { troubles[$0] == nil })
+    }
+
+    /// Nothing answered this time: what a relay said earlier is no longer what holds the file up.
+    static func dropRefusal(_ ref: String) { if troubles[ref]?.isRefusal == true { troubles[ref] = nil } }
+
+    /// The relay that turned files down last, for the text that says so.
+    private(set) static var refusingRelay: String?
+    static func noteRefused(by node: String, _ trouble: UploadTrouble, _ ref: String) {
+        refusingRelay = node
+        note(trouble, ref)
+    }
 
     /// The network changed or the app was opened: failures from before say nothing about now.
     static func forgive(_ refs: [String]) {
@@ -992,14 +1006,36 @@ enum SharedStore {
         scopeRefusedUntil["\(node)|\(circleId)"] = Date().addingTimeInterval(1800)
         HavenLog.sync("relay \(node.prefix(8)) doesn't serve \(circleId.prefix(12)) — not a media destination for it")
     }
-    private enum ScopeResult { case scoped, refused, full, unreachable }
+    /// How long each relay has been turning down this circle's files. Gone with the first one it takes.
+    private static var refusals: [String: RefusalStreak] = [:]
+    /// `node` turned `ref` down. Not every refusal is worth a word to the author: a relay that doesn't serve the
+    /// circle was never meant to have the file, one a friend's invite brought hasn't been told about us yet, and
+    /// any other usually takes the file a moment later (`healForbiddenRelays`). Only one that goes on is.
+    private static func noteTurnedDown(_ node: String, _ circleId: String, ref: String, status: Int) {
+        guard relayNodes(circleId).contains(node), !RelayEnrollment.isPending(node) else { return }
+        let key = "\(node)|\(circleId)"
+        var streak = refusals[key] ?? RefusalStreak()
+        // An older relay answers 401 at its ceiling on requests too, for as long as its window lasts.
+        let lasting = streak.note(at: Date(), patience: status == 401 ? RequestPace.window + 60 : RefusalStreak.seconds)
+        refusals[key] = streak
+        if lasting { MediaBackupBackoff.noteRefused(by: node, status == 401 ? .unverified : .refused, ref) }
+    }
+    private static func tookFile(_ node: String, _ circleId: String) { refusals["\(node)|\(circleId)"] = nil }
+    #if DEBUG
+    /// Tests: this relay has been refusing for so long already.
+    static func ageRefusals(by seconds: TimeInterval) {
+        for k in refusals.keys { refusals[k]?.age(by: seconds) }
+    }
+    static func clearRefusals() { refusals = [:]; paces = [:]; secondSignatureFailed = [:]; scopeRefusedUntil = [:]; lastHeal = .distantPast }
+    #endif
+    private enum ScopeResult { case scoped, refused(status: Int), full, unreachable }
     /// Scope `ref` to `circleId` on a relay's HTTP interface; the first base that answers decides.
     private static func scopeOverHttp(_ ref: String, _ circleId: String,
                                       urls: [String], token: String) async -> ScopeResult {
         for base in urls where !httpUrlBad(base) {
             switch await httpPut(base, token, scopeKey(ref, circleId), scopeBody) {
             case .success: return .scoped
-            case .failure(is RelayForbidden): return .refused
+            case .failure(let e as RelayForbidden): return .refused(status: e.status)
             case .failure(is UploadRefused): return .full
             case .failure: markHttpUrlBad(base)
             }
@@ -1283,7 +1319,7 @@ enum SharedStore {
             }
         }
         var got = await tryAll()
-        if got.at == nil, await healForbiddenRelays(engine: engine) {   // see `backupTries`
+        if got.at == nil, await healForbiddenRelays(engine: engine, gap: 4) {   // see `backupTries`
             let again = await tryAll()
             got = (again.at, got.answered || again.answered)
         }
@@ -1292,7 +1328,7 @@ enum SharedStore {
             let more = order.contains { !MediaBackupLedger.has($0, ref) && !scopeRefused($0, circleId) }
             return .landed(more: more)
         }
-        if !got.answered, !counts.isEmpty { return .unreachable }
+        if !got.answered, !counts.isEmpty { MediaBackupBackoff.dropRefusal(ref); return .unreachable }
         MediaBackupBackoff.recordStalled(ref, fresh: true)
         return .failed
     }
@@ -1550,9 +1586,9 @@ enum SharedStore {
                 // means the relay doesn't serve this circle: it gets none of the circle's media.
                 switch await scopeOverHttp(ref, circleId, urls: nearFirst(http.urls), token: http.token) {
                 case .scoped: scoped = true; reach?.answered = true
-                case .refused:
+                case .refused(let status):
                     noteScopeRefused(node, circleId, ref: ref); reach?.answered = true
-                    MediaBackupBackoff.note(.refused, ref)
+                    noteTurnedDown(node, circleId, ref: ref, status: status)
                     continue
                 case .full: MediaBackupBackoff.note(.relayFull, ref); reach?.answered = true; continue
                 case .unreachable: break   // no HTTP door answered — the dial below scopes + probes
@@ -1594,6 +1630,7 @@ enum SharedStore {
                         // membership gate — asking again only multiplies the refusal (and a dial
                         // in cooldown then took a relay-health strike for a relay that answered).
                         noteRefused(node, "media probe", ref: ref)
+                        noteTurnedDown(node, circleId, ref: ref, status: 403)
                         refused = true
                     case .unreachable:
                         markHttpUrlBad(base)
@@ -1611,7 +1648,10 @@ enum SharedStore {
                 // No HTTP door took the marker: scope over the dial (same store, same gate).
                 do { try await c.put(key: scopeKey(ref, circleId), data: scopeBody); reach?.answered = true }
                 catch {
-                    if RelayEnrollment.isForbidden(error) { noteScopeRefused(node, circleId, ref: ref); reach?.answered = true }
+                    if RelayEnrollment.isForbidden(error) {
+                        noteScopeRefused(node, circleId, ref: ref); reach?.answered = true
+                        noteTurnedDown(node, circleId, ref: ref, status: 403)
+                    }
                     else { RelayHealth.shared.recordFailure(node) }
                     continue
                 }
@@ -1811,6 +1851,7 @@ enum SharedStore {
                     }
                     RelayMailboxStore.shared.markSeen(node)
                     RelayEnrollment.confirm(node)
+                    tookFile(node, circleId)
                     HavenLog.sync("backup http-put OK ref=\(ref) relay=\(node.prefix(8))")
                     MediaBackupLedger.mark(node, ref); landed = true
                 } catch let e as UploadRefused {
@@ -1818,8 +1859,8 @@ enum SharedStore {
                     // same full disk.
                     MediaBackupBackoff.note(e.trouble, ref)
                     HavenLog.sync("backup http-put NOT STORED ref=\(ref) relay=\(node.prefix(8)) size=\(sealedSize): \(e.trouble)")
-                } catch is RelayForbidden {
-                    MediaBackupBackoff.note(.refused, ref)
+                } catch let e as RelayForbidden {
+                    noteTurnedDown(node, circleId, ref: ref, status: e.status)
                     // Reachable and healthy — it just doesn't know this device yet. Neither remedy below
                     // applies: backing the URL off strands the blob on a relay that would store it, and
                     // the blob dial goes through the SAME membership gate, so it only repeats the
@@ -1837,6 +1878,7 @@ enum SharedStore {
                                                // `has` is an exact, cheap existence check here — no download.
                                                exists: { (try? await c.has(key: $0)) ?? false }) { try await c.put(key: $0, data: $1) }
                         RelayHealth.shared.recordSuccess(node); RelayMailboxStore.shared.markSeen(node)
+                        tookFile(node, circleId)
                         HavenLog.sync("backup blob-dial OK ref=\(ref) relay=\(node.prefix(8)) size=\(sealedSize) — cross-NAT blob path WORKS")
                         RelayEnrollment.confirm(node)
                         MediaBackupLedger.mark(node, ref); landed = true
@@ -1855,6 +1897,7 @@ enum SharedStore {
                                            // `has` is an exact, cheap existence check here — no download.
                                            exists: { (try? await c.has(key: $0)) ?? false }) { try await c.put(key: $0, data: $1) }
                     RelayHealth.shared.recordSuccess(node); RelayMailboxStore.shared.markSeen(node)
+                    tookFile(node, circleId)
                     HavenLog.sync("backup blob-dial OK ref=\(ref) relay=\(node.prefix(8)) size=\(sealedSize) — cross-NAT blob path WORKS")
                     RelayEnrollment.confirm(node)
                     MediaBackupLedger.mark(node, ref); landed = true
@@ -2489,9 +2532,10 @@ enum SharedStore {
     /// Re-publish our device roster to every relay that refused us, so the next attempt is allowed.
     /// Returns true if anything was published (i.e. a retry is worth making). Rate-limited: a relay
     /// that refuses us for some OTHER reason must not turn every media miss into a publish storm.
+    /// (`gap` shorter for something just posted: its author is looking at it, and its lane waits between tries anyway.)
     @discardableResult
-    static func healForbiddenRelays(engine: Engine) async -> Bool {
-        guard !rosterNeeded.isEmpty, Date().timeIntervalSince(lastHeal) > 30 else { return false }
+    static func healForbiddenRelays(engine: Engine, gap: TimeInterval = 30) async -> Bool {
+        guard !rosterNeeded.isEmpty, Date().timeIntervalSince(lastHeal) > gap else { return false }
         let nodes = rosterNeeded.map { $0.prefix(8) }.joined(separator: ",")
         HavenLog.relay("re-publishing device roster after refusal from [\(nodes)]")
         lastHeal = Date()
@@ -2563,10 +2607,13 @@ enum SharedStore {
         if let digest, !digest.isEmpty { req.setValue(digest, forHTTPHeaderField: "X-Haven-List-Digest") }
         let asked = Date()
         do {
-            let (data, resp) = try await HavenHTTP.session.data(for: req)
+            let (data, resp) = try await sendSigned(req, base: base, token: token, key: prefix)
             answered(base)
             let http = resp as? HTTPURLResponse
             let respDigest = http?.value(forHTTPHeaderField: "X-Haven-List-Digest")
+            if let n = http?.value(forHTTPHeaderField: "X-Haven-Requests").flatMap({ Int($0) }) {
+                paces[token, default: RequestPace()].allows(n)
+            }
             let code = http?.statusCode ?? 0
             qaCount(base, (200...299).contains(code) ? "listOk" : (code == 401 || code == 403) ? "listRefused" : "listFail")
             if code == 401 { noteUnverified(base) }
@@ -2609,12 +2656,56 @@ enum SharedStore {
     /// retry. Folding the two together is what made a permissions problem present as missing media:
     /// the 403 became `.failure` → `markHttpUrlBad` → the relay was skipped → "NOT FOUND on any
     /// relay/S3", for a blob sitting on that relay's disk the whole time.
-    struct RelayForbidden: Error {}
+    struct RelayForbidden: Error {
+        /// 401: it could not verify the request. 403: it did, and does not know us.
+        var status = 403
+    }
+
+    /// Addresses that turned down a request signed afresh too, and when: signing twice is no help there.
+    private static var secondSignatureFailed: [String: Date] = [:]
+    /// Send a signed request. Two answers are about the request and not about us, and are dealt with here:
+    /// - 401 although the signature is good. It is good for one use, and URLSession asks a question (GET, HEAD) again BY
+    ///   ITSELF, same signature and all, when its connection drops before the answer: Haven suspended for a moment, or
+    ///   Wi-Fi gone. The relay has seen that signature. So: sign again, ask once more.
+    /// - 503 or 429, busy: wait a moment, then ask again.
+    private static func sendSigned(_ req: URLRequest, base: String, token: String, key: String,
+                                   body: Data? = nil) async throws -> (Data, URLResponse) {
+        var req = req, resigned = false, busyGaps = UploadPatience.busyGapsMs[...]
+        while true {
+            let got = body == nil ? try await HavenHTTP.session.data(for: req)
+                : try await HavenHTTP.session.upload(for: req, from: body!)
+            switch (got.1 as? HTTPURLResponse)?.statusCode ?? 0 {
+            case 401 where !resigned && Date().timeIntervalSince(secondSignatureFailed[base] ?? .distantPast) > 30:
+                resigned = true
+            case 401:
+                if resigned { secondSignatureFailed[base] = Date(); paces[token, default: RequestPace()].usedUp(at: Date()) }
+                return got
+            case 429, 503:
+                guard let gap = busyGaps.popFirst() else { return got }
+                paces[token, default: RequestPace()].usedUp(at: Date())
+                try await Task.sleep(nanoseconds: gap * 1_000_000)
+            default:
+                if resigned { secondSignatureFailed[base] = nil }
+                return got
+            }
+            guard let auth = httpAuth(token, req.httpMethod ?? "GET", key, body ?? Data()) else { return got }
+            req.setValue(auth, forHTTPHeaderField: "Authorization")
+        }
+    }
+
+    /// How fast this device may ask each relay, by the relay's token (one relay has several addresses).
+    private static var paces: [String: RequestPace] = [:]
+    /// Wait for this question's turn. What someone sends, and the lists that bring news, are few and never wait.
+    private static func myTurn(_ token: String) async {
+        let wait = paces[token, default: RequestPace()].wait(at: Date())
+        if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+    }
 
     private static func httpGet(_ base: String, _ token: String, _ key: String) async -> Result<Data?, Error> {
         guard !HavenNet.httpOffline else { return .failure(URLError(.notConnectedToInternet)) }
         guard !(await relayNameRefused(base)) else { return .failure(URLError(.cannotFindHost)) }
         guard let url = httpKeyURL(base, key) else { return .failure(URLError(.badURL)) }
+        await myTurn(token)
         guard let auth = httpAuth(token, "GET", key, Data()) else { return .failure(URLError(.userAuthenticationRequired)) }
         // 20s not 60s: a dead NAS / expired trycloudflare was burning a full minute *before*
         // the live Mac Cloudflare front door was tried, so media looked permanently stuck.
@@ -2622,7 +2713,7 @@ enum SharedStore {
         req.setValue(auth, forHTTPHeaderField: "Authorization")
         let asked = Date()
         do {
-            let (data, resp) = try await HavenHTTP.session.data(for: req)
+            let (data, resp) = try await sendSigned(req, base: base, token: token, key: key)
             answered(base)
             switch (resp as? HTTPURLResponse)?.statusCode ?? 0 {
             case 200...299: qaCount(base, "getOk"); return .success(data)
@@ -2650,13 +2741,14 @@ enum SharedStore {
         guard !HavenNet.httpOffline else { return .failure(URLError(.notConnectedToInternet)) }
         guard !(await relayNameRefused(base)) else { return .failure(URLError(.cannotFindHost)) }
         guard let url = httpKeyURL(base, key) else { return .failure(URLError(.badURL)) }
+        await myTurn(token)
         guard let auth = httpAuth(token, "GET", key, Data()) else { return .failure(URLError(.userAuthenticationRequired)) }
         var req = URLRequest(url: url, timeoutInterval: 20)
         req.setValue(auth, forHTTPHeaderField: "Authorization")
         req.setValue("bytes=-\(HistoryHandoffWire.keyTailBytes)", forHTTPHeaderField: "Range")
         let asked = Date()
         do {
-            let (data, resp) = try await HavenHTTP.session.data(for: req)
+            let (data, resp) = try await sendSigned(req, base: base, token: token, key: key)
             answered(base)
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             switch code {
@@ -2776,13 +2868,14 @@ enum SharedStore {
         guard !HavenNet.httpOffline else { return .unreachable }
         guard !(await relayNameRefused(base)) else { return .unreachable }
         guard let url = httpKeyURL(base, key) else { return .unreachable }
+        await myTurn(token)
         guard let auth = httpAuth(token, "HEAD", key, Data()) else { return .unreachable }
         var req = URLRequest(url: url, timeoutInterval: 20)
         req.httpMethod = "HEAD"
         req.setValue(auth, forHTTPHeaderField: "Authorization")
         let asked = Date()
         do {
-            let (_, resp) = try await HavenHTTP.session.data(for: req)
+            let (_, resp) = try await sendSigned(req, base: base, token: token, key: key)
             answered(base)
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             switch code {
@@ -2904,14 +2997,14 @@ enum SharedStore {
         req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         let asked = Date()
         do {
-            let (_, resp) = try await HavenHTTP.session.upload(for: req, from: body)
+            let (_, resp) = try await sendSigned(req, base: base, token: token, key: key, body: body)
             answered(base)
             switch (resp as? HTTPURLResponse)?.statusCode ?? 0 {
             case 200...299: qaCount(base, "putOk"); return .success(())
             case 401, 403:
                 qaCount(base, "putRefused")
                 if (resp as? HTTPURLResponse)?.statusCode == 401 { noteUnverified(base) }
-                return .failure(RelayForbidden())
+                return .failure(RelayForbidden(status: (resp as? HTTPURLResponse)?.statusCode ?? 403))
             case let code:
                 qaCount(base, "putFail")
                 if let t = UploadTrouble.answer(status: code) { return .failure(UploadRefused(trouble: t)) }

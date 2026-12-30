@@ -17,6 +17,7 @@ final class SharedStoreRelayTests: XCTestCase {
         wire.install()
         SharedStore.clearAllHttpUrlBad()
         RelayHealth.shared.resetBackoffs()
+        SharedStore.clearRefusals()
         let r = RelayMailboxStore.shared
         for (hex, base) in [(relayA, FakeWire.relayBase), (relayB, FakeWire.relay2Base)] {
             r.add(circleId: "default", nodeHex: hex)
@@ -382,6 +383,112 @@ final class SharedStoreRelayTests: XCTestCase {
         await until("all of it is there") { self.holds(media) }
         await until("friends are told") { !HeldPostStore.shared.isHeld(id) }
         XCTAssertNil(BackgroundUploader.shared.progress.troubles["default"])
+        for r in media { XCTAssertNil(MediaBackupBackoff.trouble(r)) }
+    }
+
+    /// Every reason for a stuck upload the author was shown while `work` ran.
+    private func troublesShown(_ work: () async throws -> Void) async rethrows -> [UploadTrouble] {
+        var shown: [UploadTrouble] = []
+        let watch = BackgroundUploader.shared.$progress.sink { p in
+            MainActor.assumeIsolated { if let t = p.troubles["default"] { shown.append(t) } }
+        }
+        try await work()
+        watch.cancel()
+        return shown
+    }
+
+    /// Whether the relay has a file already is asked before each upload. When the connection drops, the system asks again with
+    /// the same signature, which a relay takes only once: its answer read as "I don't know you".
+    func testAQuestionTheSystemSentTwiceIsSignedAgainAndNobodyHearsOfIt() async throws {
+        let (media, _, _) = severalVideos()
+        defer { for r in media { MediaStore.shared.delete(r) } }
+        wire.unreachable2 = true
+        wire.sentTwice = 3
+        let shown = try await troublesShown {
+            _ = try await post(media)
+            await until("all of it is there", timeout: 20) { self.holds(media) }
+        }
+        XCTAssertEqual(wire.sentTwice, 0)
+        XCTAssertEqual(shown, [])
+        for r in media { XCTAssertFalse(MediaBackupBackoff.isStalled(r)) }
+    }
+
+    /// Too much at once: the relay says it is busy. It is asked again a moment later, and its address stays open.
+    func testABusyRelayIsAskedAgainAMomentLater() async throws {
+        let (media, _, _) = severalVideos()
+        defer { for r in media { MediaStore.shared.delete(r) } }
+        wire.unreachable2 = true
+        wire.busy = 2
+        let shown = try await troublesShown {
+            _ = try await post(media)
+            await until("all of it is there", timeout: 20) { self.holds(media) }
+        }
+        XCTAssertEqual(wire.busy, 0)
+        XCTAssertEqual(shown, [])
+        XCTAssertFalse(SharedStore.httpUrlBad(FakeWire.relayBase))
+        for r in media { XCTAssertFalse(MediaBackupBackoff.isStalled(r)) }
+    }
+
+    /// The relay has lost track of the account's devices, moments after they were last sent to it. It gets them again
+    /// at once and takes the files, without a word to the author.
+    func testMyRelayThatForgotThisDeviceTakesItsFilesWithinSeconds() async throws {
+        let (media, _, _) = severalVideos()
+        defer { for r in media { MediaStore.shared.delete(r) } }
+        wire.unreachable2 = true
+        wire.forgotten = true
+        let shown = try await troublesShown {
+            _ = try await post(media)
+            await until("all of it is there", timeout: 20) { self.holds(media) }
+        }
+        XCTAssertFalse(wire.forgotten)
+        XCTAssertEqual(shown, [])
+    }
+
+    /// My own relay is away, and a friend's, which doesn't serve this circle, says no. That is not my relay refusing me.
+    func testAFriendsRelayThatDoesNotServeTheCircleIsSkippedInSilence() async throws {
+        let (media, _, _) = severalVideos()
+        defer { for r in media { MediaStore.shared.delete(r) } }
+        let r = RelayMailboxStore.shared
+        r.eraseNow(relayB); r.dropErased(relayB); r.unforget(relayB)
+        r.add(circleId: "a-friends-circle", nodeHex: relayB)
+        r.setHttpInterface(relayB, urls: [FakeWire.relay2Base], token: "tok-e2")
+        XCTAssertFalse(r.relays(forCircle: "default").contains(relayB))
+        XCTAssertTrue(r.allRelays().contains(relayB))
+        wire.refuse2 = true
+        wire.unreachable = true
+        let shown = try await troublesShown {
+            _ = try await post(media)
+            await until("the pill says it is trying again") { BackgroundUploader.shared.progress.retryingCircles.contains("default") }
+            XCTAssertFalse(wire.requests(method: "PUT", host: FakeWire.relay2Host).isEmpty, "the friend's relay was asked")
+            XCTAssertNil(MediaBackupQueue.shared.trouble(media, circleId: "default"))
+            wire.unreachable = false
+            MediaBackupQueue.shared.tryAgainNow(engine: try XCTUnwrap(FeedStore.shared.engineForUploads))
+            await until("all of it is there", timeout: 20) { self.holds(media) }
+        }
+        XCTAssertEqual(shown, [])
+    }
+
+    /// Refused again and again for more than a minute: now the author is told, and by which relay. The first file it
+    /// takes ends that for all of them.
+    func testOnlyARefusalThatGoesOnIsShownAndItNamesTheRelay() async throws {
+        let (media, _, _) = severalVideos()
+        defer { for r in media { MediaStore.shared.delete(r) } }
+        wire.unreachable2 = true
+        wire.refuse = true
+        let engine = try XCTUnwrap(FeedStore.shared.engineForUploads)
+        let early = try await troublesShown {
+            _ = try await post(media)
+            await until("every file was turned down") { media.allSatisfy { MediaBackupBackoff.isStalled($0) } }
+        }
+        XCTAssertEqual(early, [])
+        SharedStore.ageRefusals(by: RefusalStreak.seconds)
+        MediaBackupQueue.shared.tryAgainNow(engine: engine)
+        await until("the author is told") { BackgroundUploader.shared.progress.troubles["default"] == .refused }
+        XCTAssertEqual(MediaBackupBackoff.refusingRelay, relayA)
+        wire.refuse = false
+        MediaBackupQueue.shared.tryAgainNow(engine: engine)
+        await until("all of it is there", timeout: 20) { self.holds(media) }
+        await until("nothing is said any more") { BackgroundUploader.shared.progress.troubles["default"] == nil }
         for r in media { XCTAssertNil(MediaBackupBackoff.trouble(r)) }
     }
 

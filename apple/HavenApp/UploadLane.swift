@@ -58,10 +58,14 @@ enum UploadTrouble: Int, CaseIterable, Sendable {
     case relayFull
     /// Not on this device any more, and on no relay that answered.
     case fileMissing
-    /// The relay does not take files from this device (yet).
+    /// The circle's relay knows who is asking and goes on refusing.
     case refused
+    /// The circle's relay goes on failing to verify what this device signs: a clock that is off, most of all.
+    case unverified
     /// It could not be encrypted, or the relay turned this one file down.
     case fileTrouble
+
+    var isRefusal: Bool { self == .refused || self == .unverified }
 
     static func worst(_ all: [UploadTrouble]) -> UploadTrouble? { all.min { $0.rawValue < $1.rawValue } }
 
@@ -76,6 +80,56 @@ enum UploadTrouble: Int, CaseIterable, Sendable {
 
     /// Tries before a file that is nowhere stops holding back the post it belongs to.
     static let triesBeforeLost = 3
+}
+
+/// A relay takes only so many requests from one device in five minutes. Asking for everything as fast as it goes used
+/// that up on a long absence, and then the relay turned down whatever came next, files just posted too. A good part
+/// may go at once, the rest at a speed that never reaches the ceiling, with room left for what is sent.
+struct RequestPace {
+    static let window: TimeInterval = 300
+    /// The ceiling of relays that don't say theirs (`X-Haven-Requests`).
+    private(set) var ceiling = 4_096
+    private var left: Double, at: Date?
+
+    init() { left = 0; left = atOnce }
+    var atOnce: Double { Double(ceiling) * 3 / 8 }
+    var perSecond: Double { Double(ceiling) / 2 / Self.window }
+
+    private mutating func refill(_ now: Date) {
+        if let at { left = min(atOnce, left + max(0, now.timeIntervalSince(at)) * perSecond) }
+        at = now
+    }
+    /// Seconds the next request has to wait for its turn.
+    mutating func wait(at now: Date) -> TimeInterval {
+        refill(now)
+        left -= 1
+        return left >= 0 ? 0 : -left / perSecond
+    }
+    /// The relay says it is too much: nothing more at once, for now.
+    mutating func usedUp(at now: Date) { refill(now); left = min(left, 0) }
+    mutating func allows(_ n: Int) {
+        guard n >= 1_000, n != ceiling else { return }
+        let before = atOnce
+        ceiling = min(n, 1_000_000)
+        left += atOnce - before
+    }
+}
+
+/// A relay that turns files down, one after the other. Usually that ends by itself within seconds.
+struct RefusalStreak {
+    static let tries = 3, seconds: TimeInterval = 60
+    /// After so long without one, the next refusal starts a new count.
+    static let forgotten: TimeInterval = 600
+    private var first: Date?, last: Date?, count = 0
+
+    /// One more. True once it is no passing thing any more.
+    mutating func note(at now: Date, patience: TimeInterval = seconds) -> Bool {
+        if let last, now.timeIntervalSince(last) > Self.forgotten { self = RefusalStreak() }
+        let since = first ?? now
+        first = since; last = now; count += 1
+        return count >= Self.tries && now.timeIntervalSince(since) >= patience
+    }
+    mutating func age(by seconds: TimeInterval) { first = first?.addingTimeInterval(-seconds) }
 }
 
 /// The relay answered, and will not store this file now. Not an outage: its address stays open for the files
@@ -132,6 +186,8 @@ enum UploadPatience {
         guard let e = error as? URLError else { return false }
         return [.networkConnectionLost, .badServerResponse, .cannotParseResponse, .secureConnectionFailed].contains(e.code)
     }
+    /// Pauses before a relay that says it is busy is asked again.
+    static let busyGapsMs: [UInt64] = [1_000, 3_000]
     /// No part of a file across for this long: the try is given up. Long, because one part over a bad connection is
     /// minutes of honest work.
     static let silenceMs: UInt64 = 600_000

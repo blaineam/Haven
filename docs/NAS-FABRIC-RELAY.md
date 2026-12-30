@@ -135,8 +135,6 @@ docker compose up -d
 
 ```sh
 docker compose exec haven-relay cat /data/interface.json
-# or
-docker compose logs | grep -A1 'paste this into Haven'
 ```
 
 Example shape:

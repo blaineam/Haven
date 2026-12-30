@@ -1,5 +1,5 @@
 //! The run loop: start the connection relay, optionally the media store (local-disk,
-//! rclone, or S3-over-iroh), print the link/QR, then idle until Ctrl-C.
+//! rclone, or S3-over-iroh), then idle until Ctrl-C.
 
 use std::net::SocketAddr;
 use std::process::{Child, Command, Stdio};

@@ -160,16 +160,15 @@ fn print_help() {
     );
 }
 
-/// Run the relay (synchronous wrapper around the async runner). On a fresh data dir this
-/// also prints the link/QR to paste into the app.
+/// Run the relay (synchronous wrapper around the async runner).
 fn run(args: &[String]) -> Result<()> {
     // FIRST, before anything a bad release could trip over: is this binary a fresh update on
     // probation? (Counts the start; rolls back + exits for the supervisor after repeated failures.)
     let probation = update::startup(std::path::Path::new(&gate_data_dir(args)));
     let cfg = config::Config::from_args(args)?;
-    // Show the paste-into-the-app link/QR every run — it's the whole point and harmless
-    // to reprint (it's public routing data, not a secret).
-    qr::print_link_qr(&cfg.link.to_uri());
+    // Not the link itself: a service's output ends up in a log that others may read, and the link names every circle
+    // and member the relay serves. It opens nothing, but nobody asked for it there. Printed on request (`print_link`).
+    println!("▸ circle link saved. Show it again with: haven-relay link");
     let rt = tokio::runtime::Runtime::new()?;
     let restart = rt.block_on(runner::run(cfg, probation))?;
     // Shut the runtime down (bounded) before exiting, so nothing half-written is left behind.

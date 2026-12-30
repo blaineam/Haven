@@ -350,9 +350,19 @@ impl NonceCache {
     }
 }
 
-/// Record `nonce` of `signer` as used. False for a replay, or when that tier or that signer is at
-/// its ceiling (fail closed for the flooder's tier only).
-fn burn_nonce(nonces: &Mutex<NonceCache>, signer: &str, nonce: &str, ts: u64, member: bool) -> bool {
+/// What became of a request's one-time number.
+#[derive(Debug, PartialEq)]
+enum Nonce {
+    Fresh,
+    /// Seen before: the very same signed request a second time.
+    Replayed,
+    /// Its tier or its signer is at the ceiling (closed for the flooder's tier only). Nothing is wrong with the
+    /// request: the same device is served again as its earlier ones age out.
+    TooMany,
+}
+
+/// Record `nonce` of `signer` as used.
+fn burn_nonce(nonces: &Mutex<NonceCache>, signer: &str, nonce: &str, ts: u64, member: bool) -> Nonce {
     let now = now();
     let mut c = crate::blobstore::plock(nonces);
     // Expiry is a full pass, so it runs at most once a second instead of on every request.
@@ -360,12 +370,12 @@ fn burn_nonce(nonces: &Mutex<NonceCache>, signer: &str, nonce: &str, ts: u64, me
         c.sweep(now);
     }
     let (tier_n, tier_max, signer_max) =
-        if member { (c.members, MAX_NONCES, 4096u32) } else { (c.strangers, MAX_STRANGER_NONCES, 64u32) };
+        if member { (c.members, MAX_NONCES, MEMBER_REQUESTS) } else { (c.strangers, MAX_STRANGER_NONCES, 64u32) };
     if tier_n >= tier_max || c.per_signer.get(signer).copied().unwrap_or(0) >= signer_max {
-        return false;
+        return Nonce::TooMany;
     }
     if c.seen.insert(format!("{signer}.{nonce}"), (ts, member)).is_some() {
-        return false;
+        return Nonce::Replayed;
     }
     *c.per_signer.entry(signer.to_string()).or_insert(0) += 1;
     if member {
@@ -373,8 +383,15 @@ fn burn_nonce(nonces: &Mutex<NonceCache>, signer: &str, nonce: &str, ts: u64, me
     } else {
         c.strangers += 1;
     }
-    true
+    Nonce::Fresh
 }
+
+/// Most requests one member's device may make within [`SKEW`]. Catching up on a long absence is thousands of small
+/// files, one request each; a file of 2 GB is 256 parts and at most three requests for each. The ceiling was 4,096 and
+/// the answer to the next request 401, so a device in a hurry read that its relay didn't know it.
+const MEMBER_REQUESTS: u32 = 32_768;
+/// Says that ceiling on every LIST answer, so an app can use it instead of keeping to the old one.
+const REQUESTS_HEADER: &str = "X-Haven-Requests";
 
 /// Most nonces the stranger tier remembers at once.
 const MAX_STRANGER_NONCES: usize = 20_000;
@@ -716,10 +733,15 @@ async fn handle_conn(
         };
         // Authorized: now (and only now) burn the nonce, so this exact request cannot be replayed.
         let member = plock(auth).is_known(&peer);
-        if !burn_nonce(nonces, &peer, &nonce, ts, member) {
-            discard(&mut r, clen.min(MAX_TOUCH_BODY)).await.ok();
-            respond(&mut w, 401, "unauthorized", false, b"").await?;
-            return Ok(());
+        match burn_nonce(nonces, &peer, &nonce, ts, member) {
+            Nonce::Fresh => {}
+            refused => {
+                discard(&mut r, clen.min(MAX_TOUCH_BODY)).await.ok();
+                // Older apps take a 503 for a relay that is away for a minute, and come back by themselves.
+                let (code, reason) = if refused == Nonce::TooMany { (503, "busy") } else { (401, "unauthorized") };
+                respond(&mut w, code, reason, false, b"").await?;
+                return Ok(());
+            }
         }
 
         // Disk guard (see `blobstore::set_put_limit`): the host is below its free-space floor.
@@ -1210,7 +1232,7 @@ async fn digest_respond<W: tokio::io::AsyncWrite + Unpin>(
     let conn = if keep_alive { "keep-alive" } else { "close" };
     let cors = cors_answer();
     let head = format!(
-        "HTTP/1.1 {code} {reason}\r\nContent-Length: {}\r\nContent-Type: application/octet-stream\r\n{LIST_DIGEST_HEADER}: {digest}\r\n{cors}Connection: {conn}\r\n\r\n",
+        "HTTP/1.1 {code} {reason}\r\nContent-Length: {}\r\nContent-Type: application/octet-stream\r\n{LIST_DIGEST_HEADER}: {digest}\r\n{REQUESTS_HEADER}: {MEMBER_REQUESTS}\r\n{cors}Connection: {conn}\r\n\r\n",
         body.len()
     );
     w.write_all(head.as_bytes()).await?;
@@ -1284,8 +1306,8 @@ mod tests {
         assert!(verify_header(&upper, "tok", "GET", "haven/mailbox/fam/x", &nonces).is_none());
         let (who, _, ts, nonce) = verify_header(&h, "tok", "GET", "haven/mailbox/fam/x", &nonces).expect("valid");
         assert_eq!(who, node);
-        assert!(burn_nonce(&nonces, &who, &nonce, ts, true));
-        assert!(!burn_nonce(&nonces, &who, &nonce, ts, true), "replay");
+        assert_eq!(burn_nonce(&nonces, &who, &nonce, ts, true), Nonce::Fresh);
+        assert_eq!(burn_nonce(&nonces, &who, &nonce, ts, true), Nonce::Replayed);
     }
 
     /// The signer's node id is part of the signed bytes (`Haven2`): a header whose id was swapped
@@ -1341,12 +1363,33 @@ mod tests {
             let signer = format!("{i:064x}");
             let _ = burn_nonce(&nonces, &signer, &format!("{i:032x}"), t, false);
         }
-        assert!(!burn_nonce(&nonces, &"f".repeat(64), &"1".repeat(32), t, false), "stranger tier full");
-        assert!(burn_nonce(&nonces, &"e".repeat(64), &"2".repeat(32), t, true), "members unaffected");
+        assert_eq!(burn_nonce(&nonces, &"f".repeat(64), &"1".repeat(32), t, false), Nonce::TooMany, "stranger tier full");
+        assert_eq!(burn_nonce(&nonces, &"e".repeat(64), &"2".repeat(32), t, true), Nonce::Fresh, "members unaffected");
         // One stranger signer is capped well below the tier.
         let s = "d".repeat(64);
-        let n = (0..200).filter(|i| burn_nonce(&nonces, &s, &format!("{i:032x}"), t, false)).count();
+        let n = (0..200).filter(|i| burn_nonce(&nonces, &s, &format!("{i:032x}"), t, false) == Nonce::Fresh).count();
         assert!(n <= 64, "{n}");
+    }
+
+    /// A member that asks for a great deal is told to wait, never that it isn't known, and is served again once its
+    /// earlier requests have aged out. The largest file, in parts, stays far below the ceiling.
+    #[test]
+    fn a_busy_member_is_told_to_wait() {
+        let nonces: Mutex<NonceCache> = Mutex::new(NonceCache::default());
+        let (me, t) = ("a".repeat(64), now());
+        for i in 0..MEMBER_REQUESTS {
+            assert_eq!(burn_nonce(&nonces, &me, &format!("{i:032x}"), t, true), Nonce::Fresh, "{i}");
+        }
+        assert_eq!(burn_nonce(&nonces, &me, &"f".repeat(32), t, true), Nonce::TooMany);
+        assert_eq!(burn_nonce(&nonces, &"b".repeat(64), &"f".repeat(32), t, true), Nonce::Fresh, "others are not held up");
+        {
+            let mut c = nonces.lock().unwrap();
+            for (at, _) in c.seen.values_mut() { *at -= SKEW + 1; }
+            c.sweep(t);
+        }
+        assert_eq!(burn_nonce(&nonces, &me, &"f".repeat(32), t, true), Nonce::Fresh);
+        // 8 MB parts, each at most: is it there, one try, two more tries.
+        assert!(20 * 1024 / 8 * 4 < MEMBER_REQUESTS, "20 GB sent in one window");
     }
 
     /// Two relays on one host must never both come up on the same port. Darwin lets a

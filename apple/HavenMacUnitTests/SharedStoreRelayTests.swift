@@ -255,6 +255,61 @@ final class SharedStoreRelayTests: XCTestCase {
         await until("friends are told") { !HeldPostStore.shared.isHeld(id) }
     }
 
+    /// Dec 30, 2026: videos made smaller after posting waited in the lane for spare copies, which stands still during a
+    /// call or in Low Power Mode and is in no count, while friends had already been pointed at them.
+    func testSmallerCopiesOfAPostGoUpAtOnceAreCountedAndOnlyThenReplaceTheOldOnes() async throws {
+        let (media, videos, _) = severalVideos()
+        let smaller = [blob(90_000, .video), blob(80_000, .video)]
+        for f in smaller { XCTAssertTrue(MediaStore.shared.store(f.ref, f.data)) }
+        let new = smaller.map(\.ref)
+        defer { for r in media + new { MediaStore.shared.delete(r) } }
+        RelayMailboxStore.shared.eraseNow(relayB); RelayMailboxStore.shared.dropErased(relayB)
+        let store = FeedStore.shared
+        let id = try await post(media)
+        await until("the post is out") { self.holds(media) && !HeldPostStore.shared.isHeld(id) }
+
+        HeavyWorkMonitor.shared.qaCall(true)
+        defer { HeavyWorkMonitor.shared.qaCall(false) }
+        wire.unreachable = true
+        let targets = await store.reoptimizeTargets()
+        let target = try XCTUnwrap(targets.first { $0.eventId == id })
+        let swapped = MediaVariants.rewriteMedia(target.media, swap: [videos[0]: new[0], videos[1]: new[1]], posters: [:])
+        let applied = await store.applyReoptimized(target, media: swapped)
+        XCTAssertTrue(applied)
+        let edit = try XCTUnwrap(HeldPostStore.shared.items.first { $0.isSwap }, "friends keep the old copies for now")
+        XCTAssertEqual(Set(try XCTUnwrap(edit.needs)), Set(new))
+        await until("the pill counts them, and says it is trying again") {
+            BackgroundUploader.shared.progress.mediaUploaded("default")?.total == 2
+                && BackgroundUploader.shared.progress.retryingCircles.contains("default")
+        }
+        XCTAssertEqual(MediaBackupQueue.shared.freshPending(swapped, circleId: "default"), Set(new), "what is there already isn't sent again")
+
+        wire.unreachable = false
+        await until("they go up, call or not, with nobody touching anything", timeout: 60) { self.holds(new) }
+        await until("now friends get the smaller ones") { !HeldPostStore.shared.isHeld(edit.eventId) }
+        XCTAssertTrue(holds(videos), "nothing old was taken off the relay")
+        XCTAssertNil(BackgroundUploader.shared.progress.mediaUploaded("default"))
+    }
+
+    /// A copy left in that lane by an earlier version moves up once it is known that someone waits for it.
+    func testAFileQueuedAsASpareCopyMovesUpWhenSomeoneWaitsForIt() async throws {
+        let f = blob(50_000, .video)
+        XCTAssertTrue(MediaStore.shared.store(f.ref, f.data))
+        defer { MediaStore.shared.delete(f.ref) }
+        let engine = try XCTUnwrap(FeedStore.shared.engineForUploads), queue = MediaBackupQueue.shared
+        HeavyWorkMonitor.shared.qaCall(true)
+        defer { HeavyWorkMonitor.shared.qaCall(false) }
+        wire.unreachable = true; wire.unreachable2 = true
+        for _ in 0..<8 { MediaBackupBackoff.recordStalled(f.ref) }
+        queue.enqueue(f.ref, circleId: "default", engine: engine, mine: true)
+        XCTAssertTrue(queue.freshPending([f.ref], circleId: "default").isEmpty)
+        queue.enqueue(f.ref, circleId: "default", engine: engine, priority: true, media: [f.ref])
+        XCTAssertEqual(queue.freshPending([f.ref], circleId: "default"), [f.ref])
+        wire.unreachable = false; wire.unreachable2 = false
+        queue.tryAgainNow(engine: engine)
+        await until("it goes up during the call") { self.hold(f.ref, host: FakeWire.relayHost) || self.hold(f.ref, host: FakeWire.relay2Host) }
+    }
+
     /// Two files failed earlier, over and over, and wait an hour. As soon as another one lands they go too: before,
     /// they stayed behind until the app was quit and opened again.
     func testFilesThatFailedEarlierGoAsSoonAsAnotherLands() async throws {

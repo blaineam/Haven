@@ -229,6 +229,12 @@ final class MediaBackupQueue {
     func enqueue(_ ref: String, circleId: String, engine: Engine, priority: Bool = false, mine: Bool? = nil,
                  media: [String] = []) {
         if MediaStore.isSynthetic(ref) { return }   // geo: pins et al. carry no bytes — never relay-storable
+        // It waited as a spare copy, where a warm phone or Low Power Mode holds it back and no pill counts it. Now
+        // someone waits for it.
+        if priority, let i = pending.firstIndex(where: { $0.ref == ref && $0.cid == circleId }) {
+            pending.remove(at: i)
+            MediaBackupBackoff.forgive([ref])
+        }
         let queued = (inFlightHi + inFlightLo).contains(where: { $0.ref == ref && $0.cid == circleId })
             || pending.contains(where: { $0.ref == ref && $0.cid == circleId })
             || priorityPending.contains(where: { $0.ref == ref && $0.cid == circleId })
@@ -238,7 +244,7 @@ final class MediaBackupQueue {
                                            at: UInt64(Date().timeIntervalSince1970 * 1000), mine: true,
                                            item: UploadTally.item(of: ref, in: media),
                                            rank: UploadTally.rank(of: ref, in: media)))
-                if priorityPending.count > 500 { priorityPending.removeFirst(priorityPending.count - 500) }
+                if priorityPending.count > 10_000 { priorityPending.removeFirst(priorityPending.count - 10_000) }
             } else {
                 pending.append(Job(ref: ref, cid: circleId, at: nil, mine: mine))
                 if pending.count > 10_000 { pending.removeFirst(pending.count - 10_000) }   // bound the queue itself

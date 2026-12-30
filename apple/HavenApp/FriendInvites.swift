@@ -492,9 +492,9 @@ final class FriendInviteStore: ObservableObject {
                 continue
             }
             // An emptied slot (answered and collected, or taken back) carries no hello.
-            guard links.indices.contains(Int(a.link)),
+            guard links.indices.contains(Int(a.ticketIndex)),
                   let acceptor = FeedStore.shared.helloSenderHex(a.payload)?.lowercased(), acceptor != myAcct else { continue }
-            await answered(links[Int(a.link)], slot: Self.hexString(a.slot), acceptor: acceptor, hello: a.payload)
+            await answered(links[Int(a.ticketIndex)], slot: Self.hexString(a.slot), acceptor: acceptor, hello: a.payload)
         }
     }
 

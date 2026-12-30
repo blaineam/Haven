@@ -77,7 +77,7 @@ final class FriendInviteStoreTests: XCTestCase {
         let drop = try friendInviteBuildSlotDrop(ticket: ticket, slot: slot, expires: expires, payload: Data("hello".utf8))
         let key = try friendInviteDropKey(ticket: mine)
         let a = try XCTUnwrap(friendInviteOpenAnswer(tickets: ["junk", text], key: key, blob: drop, now: now))
-        XCTAssertEqual(a.link, 1); XCTAssertEqual(a.slot, slot); XCTAssertEqual(a.payload, Data("hello".utf8))
+        XCTAssertEqual(a.ticketIndex, 1); XCTAssertEqual(a.slot, slot); XCTAssertEqual(a.payload, Data("hello".utf8))
         XCTAssertNil(friendInviteOpenAnswer(tickets: [], key: key, blob: drop, now: now))
         let grant = try friendInviteBuildGrant(ticket: mine, expires: expires, payload: Data("yes".utf8))
         XCTAssertEqual(try friendInviteOpenGrant(ticket: mine, blob: grant, now: now), Data("yes".utf8))

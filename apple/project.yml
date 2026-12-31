@@ -607,6 +607,9 @@ targets:
       - path: HavenApp/PreparationProgress.swift
       # A post that goes on after its author has left: what may run off screen, its bar, pieces of a long video.
       - path: HavenApp/PostingPlan.swift
+      # Its last step, joining the finished parts, and ending a read without pulling it out from under anyone. Foundation only.
+      - path: HavenApp/MP4Join.swift
+      - path: HavenApp/ReadGate.swift
       - path: HavenApp/VideoShrink.swift
       # Playing a video while it loads: window arithmetic, where its index stands — pure.
       - path: HavenApp/VideoFront.swift

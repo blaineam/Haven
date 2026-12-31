@@ -297,12 +297,12 @@ enum VideoEncoder {
         let wantsPoster = still ?? (stretch == nil)
         // A reader that stops giving frames without failing (the decoder was taken away), or a writer that stops asking
         // for them, would leave this video, and every one waiting its turn behind it, preparing for ever.
-        let watch = EncodeWatch(stretch == nil ? "the encode" : "a part", stop: stop)
-        let watching = watch.start(reader: reader, writer: writer)
+        let watch = EncodeWatch(stretch == nil ? "the encode" : "a part", reader: reader, writer: writer, stop: stop)
+        let watching = watch.start()
         defer { watching.cancel() }
         nonisolated(unsafe) let turn = turner
         let ends = until, begins = from
-        async let video: Void = pump(vIn, vOut, reader: reader, label: "video", watch: watch, keep: { buf in
+        async let video: Void = pump(vIn, vOut, label: "video", watch: watch, keep: { buf in
             // At a fixed rate the composition also draws black where the clip has sound and no picture.
             let at = CMSampleBufferGetPresentationTimeStamp(buf)
             guard at >= picture.start && at < picture.end && at >= begins && at < ends else { return false }
@@ -316,18 +316,18 @@ enum VideoEncoder {
             clock.saw(CMSampleBufferGetPresentationTimeStamp(buf).seconds)
         }
         if let aIn, let aOut {
-            async let audio: Void = pump(aIn, aOut, reader: reader, label: "audio", watch: watch)
+            async let audio: Void = pump(aIn, aOut, label: "audio", watch: watch)
             _ = await (video, audio)
         } else {
             await video
         }
 
-        guard await !gaveUp(watch, writer) else { note("video encode stood still, \(why()), \(clock.frames) frames"); return nil }
+        guard !watch.over else { note("video encode stood still, \(why()), \(clock.frames) frames"); return nil }
         guard reader.status == .completed || (reader.status == .reading && writer.status == .writing) else {
             note("video encode stopped, \(why()), \(clock.frames) frames")
-            writer.cancelWriting(); return nil
+            watch.writes.close(); return nil
         }
-        await finish(writer, watch)
+        guard await finish(writer, watch) else { note("video encode stood still at its end, \(why())"); return nil }
         if writer.status != .completed { note("video encode did not finish, \(why()), \(clock.frames) frames") }
         // Handed back with ITS video. It was kept in one place for all encodes, so two at a time could swap stills.
         return writer.status == .completed ? Encoded(poster: posterSink.image) : nil
@@ -459,14 +459,13 @@ enum VideoEncoder {
         writer.shouldOptimizeForNetworkUse = true
         guard reader.startReading(), writer.startWriting() else { return false }
         writer.startSession(atSourceTime: .zero)
-        let watch = EncodeWatch("the sound")
-        let watching = watch.start(reader: reader, writer: writer)
+        let watch = EncodeWatch("a sound file", reader: reader, writer: writer)
+        let watching = watch.start()
         defer { watching.cancel() }
-        await pump(input, out, reader: reader, label: "audio-only", watch: watch)
-        guard await !gaveUp(watch, writer) else { return false }
-        guard reader.status != .failed else { writer.cancelWriting(); return false }
-        await finish(writer, watch)
-        return writer.status == .completed
+        await pump(input, out, label: "audio-only", watch: watch)
+        guard !watch.over else { return false }
+        guard reader.status != .failed else { watch.writes.close(); return false }
+        return await finish(writer, watch) && writer.status == .completed
     }
 
     /// Feed one writer input from one reader output until it runs dry.
@@ -478,7 +477,6 @@ enum VideoEncoder {
     /// `watch`: told of every sample, and what ends the wait when no more come or nobody asks for them.
     static func pump(_ input: AVAssetWriterInput,
                              _ output: AVAssetReaderOutput,
-                             reader: AVAssetReader,
                              label: String,
                              watch: EncodeWatch,
                              keep: @escaping (CMSampleBuffer) -> Bool = { _ in true },
@@ -489,52 +487,41 @@ enum VideoEncoder {
         // call and the latch ensures a single resume — treat them as serialized ownership.
         nonisolated(unsafe) let inRef = input
         nonisolated(unsafe) let outRef = output
-        nonisolated(unsafe) let readerRef = reader
         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
             watch.onEnd { latch.fire { c.resume() } }
+            @Sendable func finished() { latch.fire { watch.noMore(for: inRef); c.resume() } }
             inRef.requestMediaDataWhenReady(on: DispatchQueue(label: "haven.encode.\(label)")) {
                 while !latch.done, inRef.isReadyForMoreMediaData {
-                    guard readerRef.status == .reading, let buf = outRef.copyNextSampleBuffer() else {
-                        inRef.markAsFinished()
-                        latch.fire { c.resume() }
-                        return
-                    }
+                    guard let buf = watch.next(from: outRef) else { return finished() }
                     watch.beat()
-                    guard keep(buf), !latch.done else { continue }
+                    guard keep(buf) else { continue }
                     let went = autoreleasepool { () -> Bool in
-                        guard let out = change(buf) else { readerRef.cancelReading(); return false }
+                        // The other track of this file may be in the middle of a read: the watch waits for that.
+                        guard let out = change(buf) else { watch.give(up: .stopped); return false }
                         onSample?(out)
-                        return inRef.append(out)
+                        return watch.writes.through { inRef.append(out) } ?? false
                     }
-                    if !went {
-                        inRef.markAsFinished()
-                        latch.fire { c.resume() }
-                        return
-                    }
+                    if !went { return finished() }
                 }
                 // Input full: return and wait to be called again. Deliberately no resume here.
             }
         }
     }
 
-    /// The job was given up while its samples were on their way. What is on its way still lands: a writer must not be
-    /// cancelled from under a sample.
-    static func gaveUp(_ watch: EncodeWatch, _ writer: AVAssetWriter) async -> Bool {
-        guard watch.over else { return false }
-        try? await Task.sleep(nanoseconds: 200_000_000)
-        if writer.status == .writing { writer.cancelWriting() }
-        return true
-    }
-    /// `finishWriting`, which on a phone that took the encoder away may never come back either.
-    static func finish(_ writer: AVAssetWriter, _ watch: EncodeWatch) async {
+    /// `finishWriting`, which on a phone that took the encoder away may never come back either. false: it didn't. Such a
+    /// writer is left alone, since canceling and finishing must not overlap; its file is a scratch file of its own.
+    static func finish(_ writer: AVAssetWriter, _ watch: EncodeWatch) async -> Bool {
         watch.beat()
         nonisolated(unsafe) let writer = writer
-        let latch = ResumeOnce()
+        let latch = ResumeOnce(), came = StopFlag()
         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
-            watch.onEnd { latch.fire { c.resume() } }
-            writer.finishWriting { latch.fire { c.resume() } }
+            // Held until it calls back, so nothing cancels it meanwhile.
+            let begun: Void? = watch.writes.hold { done in
+                writer.finishWriting { came.set(true); done(); latch.fire { c.resume() } }
+            }
+            if begun == nil { latch.fire { c.resume() } } else { watch.onEnd { latch.fire { c.resume() } } }
         }
-        if writer.status == .writing { writer.cancelWriting() }
+        return came.isSet
     }
 
     /// One-shot latch. `requestMediaDataWhenReady`'s block is re-entrant across queues, so a plain

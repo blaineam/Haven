@@ -230,8 +230,8 @@ async fn http_primitives_map_every_status_to_the_outcome_callers_branch_on() {
     assert_eq!(e.http_get(&base, TOKEN, "haven/x").await.unwrap().unwrap(), b"v1");
     assert_eq!(e.http_head(&base, TOKEN, "haven/x").await, crate::mediaholding::Head::Present);
     assert_eq!(e.http_head(&base, TOKEN, "haven/none").await, crate::mediaholding::Head::Absent);
-    assert!(e.http_exists(&base, TOKEN, "haven/x").await);
-    assert!(!e.http_exists(&base, TOKEN, "haven/none").await);
+    assert_eq!(e.http_exists(&base, TOKEN, "haven/x").await, Some(true));
+    assert_eq!(e.http_exists(&base, TOKEN, "haven/none").await, Some(false));
 
     // Statuses that mean "refused", "unverifiable", "down".
     stub.force(Some(403));
@@ -255,8 +255,8 @@ async fn http_primitives_map_every_status_to_the_outcome_callers_branch_on() {
 
     // An old relay without HEAD: existence falls back to a GET.
     stub.knobs.lock().head_unsupported = true;
-    assert!(e.http_exists(&base, TOKEN, "haven/x").await, "HEAD refused, GET finds it");
-    assert!(!e.http_exists(&base, TOKEN, "haven/none").await);
+    assert_eq!(e.http_exists(&base, TOKEN, "haven/x").await, Some(true), "HEAD refused, GET finds it");
+    assert_eq!(e.http_exists(&base, TOKEN, "haven/none").await, Some(false));
     stub.knobs.lock().head_unsupported = false;
 
     // Nothing listening: a transport failure on every verb.
@@ -672,7 +672,7 @@ async fn a_chunked_download_resumes_on_the_missing_window_and_opens_for_the_memb
     assert!(!b.media_present(&r));
     let head = stub.store.lock().get(&Engine::media_key(&r)).cloned().expect("manifest");
     let count = Engine::parse_manifest(&head).expect("chunked");
-    assert_eq!(count, 2);
+    assert!(count >= 2);
     assert_eq!(
         b.restore_resume_load(&r, count, &Engine::manifest_fingerprint(&head)),
         1,
@@ -1410,6 +1410,8 @@ async fn a_call_frame_is_left_on_the_relays_live_lane_for_the_recipient() {
     assert!(a.live_call_circles().iter().all(|c| c == DEFAULT_CIRCLE || c.starts_with("dm:")));
 
     assert!(stub.keys_with("/__live__/").is_empty());
+    // "The photo is there" is not about a call: nobody would look for it here.
+    a.announce_media_landed(DEFAULT_CIRCLE, "img_0000000000000000000000000000000000000000000000000000000000000000");
     a.call_camera_state("sess-1".into(), true, vec![to.clone()]);
     let landed = bounded("the frame on the live lane", async {
         loop {
@@ -1428,6 +1430,8 @@ async fn a_call_frame_is_left_on_the_relays_live_lane_for_the_recipient() {
         landed.iter().any(|k| theirs.iter().any(|id| k.contains(&format!("/__live__/{id}/")))),
         "addressed to an id of the recipient's: {landed:?}"
     );
+    let kinds = |stub: &Stub| -> Vec<u8> { stub.store.lock().iter().filter(|(k, _)| k.contains("/__live__/")).map(|(_, v)| v[0]).collect() };
+    assert!(!kinds(&stub).contains(&wire::MEDIA_AVAILABLE), "only call frames: {:?}", kinds(&stub));
     // A different frame is a different slot; the same frame again is the same one.
     let n = stub.keys_with("/__live__/").len();
     a.call_camera_state("sess-1".into(), false, vec![to.clone()]);
@@ -1437,6 +1441,7 @@ async fn a_call_frame_is_left_on_the_relays_live_lane_for_the_recipient() {
         }
     })
     .await;
+    assert!(!kinds(&stub).contains(&wire::MEDIA_AVAILABLE), "only call frames: {:?}", kinds(&stub));
 }
 
 /// A browser asks for a photo as its tile appears. When that one attempt misses (the relay's
@@ -1527,6 +1532,22 @@ fn the_pages_asking_again_backs_off() {
     assert!(tries <= 10, "{tries}");
 }
 
+/// A video just posted and asked for by a friend is uploaded by two at once, and each cuts it by the speed it saw last.
+/// Over the same keys that left a relay with parts of both.
+#[tokio::test]
+async fn a_video_uploaded_twice_at_once_is_cut_once() {
+    let stub = Stub::start().await;
+    let (p, _) = new_engine(181);
+    *p.last_epoch_reseal.lock() = now_ms();
+    wire_to(&p, &stub).await;
+    let video: Vec<u8> = (0..17 * 1024 * 1024usize).map(|i| (i % 249) as u8).collect();
+    let r = p.add_local_media(DEFAULT_CIRCLE, &video, true);
+    let (a, b) = tokio::join!(p.upload_media(DEFAULT_CIRCLE, &r), p.upload_media(DEFAULT_CIRCLE, &r));
+    assert!(a && b);
+    let sent = stub.knobs.lock().log.iter().filter(|l| l.starts_with("PUT") && l.contains(&format!("{r}.p/"))).count();
+    assert_eq!(sent, stub.keys_with(&format!("{r}.p/")).len(), "no part twice");
+}
+
 /// A relay loses a window of a video it was given whole. The record that it holds the video was
 /// never looked at again; now it is, and every window goes up again, first and middle ones too.
 #[tokio::test]
@@ -1545,7 +1566,8 @@ async fn a_video_with_a_window_missing_from_the_relay_is_sent_again() {
     p.social.post(DEFAULT_CIRCLE.into(), "clip".into(), vec![r.clone()], None, None, false, false, now_ms()).unwrap();
     assert!(p.upload_media(DEFAULT_CIRCLE, &r).await);
     let windows = stub.keys_with(&format!("{r}.p/"));
-    assert_eq!(windows.len(), 3, "{windows:?}");
+    assert!(windows.len() >= 3, "{windows:?}");
+    let cut = stub.store.lock().get(&Engine::media_key(&r)).cloned();
 
     for gone in 0..windows.len() {
         let lost = format!("{}{gone}", &windows[0][..windows[0].len() - 1]);
@@ -1555,6 +1577,7 @@ async fn a_video_with_a_window_missing_from_the_relay_is_sent_again() {
         p.forget_audits(); // a week later
         p.audit_stored_media(DEFAULT_CIRCLE).await;
         assert!(stub.store.lock().contains_key(&lost), "window {gone} is back");
+        assert_eq!(stub.store.lock().get(&Engine::media_key(&r)).cloned(), cut, "cut as it was: another relay may hold the rest");
     }
     // Found whole, it is left alone until it is due again.
     let puts = stub.media_puts();
@@ -1849,22 +1872,23 @@ async fn a_post_taken_back_while_waiting_is_never_announced() {
     assert!(p.held_status().is_empty());
 }
 
-/// A two-chunk blob whose last chunk is tiny, on a relay that serves ranges: the entries run back
-/// into the first chunk, and the sender still downloads only the two ends, not 8 MB.
+/// A blob in several chunks whose last one is tiny, on a relay that serves ranges: the entries run back
+/// into the one before it, and the sender still downloads only the two ends, not 8 MB.
 #[tokio::test]
 async fn a_chunked_blobs_key_is_read_from_its_two_ends() {
     let stub = Stub::start().await;
     stub.serve_ranges();
     let (p, _) = new_engine(178);
+    *p.last_epoch_reseal.lock() = now_ms(); // its own background pass would send the video again meanwhile
     wire_to(&p, &stub).await;
-    let mut video = vec![0u8; 8 * 1024 * 1024 + 64];
+    let mut video = vec![0u8; 13 * 1024 * 1024 + 64];
     video[..12].copy_from_slice(b"\0\0\0\x18ftypmp42");
     let r = p.add_local_media(DEFAULT_CIRCLE, &video, true);
     p.social
         .post(DEFAULT_CIRCLE.into(), "old".into(), vec![r.clone()], None, None, false, false, now_ms() - 90 * 24 * 3_600_000)
         .unwrap();
     assert!(p.upload_media(DEFAULT_CIRCLE, &r).await);
-    assert_eq!(stub.keys_with(&format!("{r}.p/")).len(), 2, "two chunks");
+    assert_eq!(stub.keys_with(&format!("{r}.p/")).len(), 4, "1, 4 and 8 MB, and the rest");
 
     let web = linked_seedless_named(&p, &haven_p2p::webpolicy::mark_web_device_name("Safari")).await;
     wire_to(&web, &stub).await;

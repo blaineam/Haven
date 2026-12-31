@@ -162,7 +162,7 @@ impl Engine {
             .media_upload_progress
             .iter()
             .filter(|(k, _)| k.ends_with(&suffix))
-            .filter_map(|(_, v)| v.rsplit(':').next().and_then(|n| n.parse::<usize>().ok()))
+            .filter_map(|(_, v)| crate::mediaresume::PartRecord::decode(v).map(|r| r.done()))
             .max()
             .unwrap_or(0);
         (total > 0).then(|| (done as f64 / total as f64).min(1.0))

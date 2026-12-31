@@ -18,4 +18,14 @@ object CallDialPolicy {
 
     fun forgivesBackoff(type: Int): Boolean =
         type == Wire.CALL_INVITE || type == Wire.CALL_ACCEPT || type == GROUP_INVITE || type == GROUP_JOIN
+
+    /** Frames that travel sealed like a call's but are not about one. */
+    private val outsideCalls = setOf(Wire.MEDIA_WANTED, Wire.MEDIA_AVAILABLE, Wire.RELAY_INTERFACE)
+
+    /**
+     * Whether the frame also goes through the relays' call mailbox. A device reads that during a call and at no
+     * other time, so nobody ever fetched the others; and "a file is there" goes to everyone for each file of a
+     * post. That used up what a relay answers one device in five minutes. iOS `CallDialPolicy.usesCallMailbox` parity.
+     */
+    fun usesCallMailbox(type: Int): Boolean = type !in outsideCalls
 }

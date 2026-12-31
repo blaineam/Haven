@@ -47,6 +47,15 @@ internal object HavenKeys {
         return manifestMagic + json.toString().toByteArray(Charsets.UTF_8)
     }
 
+    /** How the file of a manifest was cut. Empty when it is none, or doesn't say. */
+    fun manifestSizes(blob: ByteArray): List<Int> {
+        if (parseManifest(blob) == null) return emptyList()
+        return runCatching {
+            val a = org.json.JSONObject(String(blob, manifestMagic.size, blob.size - manifestMagic.size, Charsets.UTF_8)).getJSONArray("sizes")
+            List(a.length()) { a.getInt(it) }.takeIf { l -> l.all { it in 1..UploadParts.LARGEST } }
+        }.getOrNull() ?: emptyList()
+    }
+
     /** If [blob] is a chunk manifest, its chunk count; else null (a legacy/small single blob). */
     fun parseManifest(blob: ByteArray): Int? {
         if (blob.size <= manifestMagic.size) return null

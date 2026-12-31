@@ -13,6 +13,7 @@ import uniffi.haven_ffi.httpAuthHeader
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -242,6 +243,16 @@ class HavenNetRelayHttpTest {
         hits.clear()
         assertTrue(upload(blob, force = true).isSuccess)
         assertEquals(HavenKeys.parseManifest(store["haven/media/vid_x"]!!), hits.count { it.method == "PUT" && it.path.contains(".p/") })
+    }
+
+    @Test fun a_copy_with_a_part_missing_is_mended_the_way_it_was_cut() {
+        val blob = ByteArray(MediaUploadPlan.CHUNK_BYTES * 2 + 1234) { (it % 251).toByte() }
+        assertTrue(upload(blob).isSuccess)
+        val manifest = store["haven/media/vid_x"]!!
+        store.remove("haven/media/vid_x.p/1")
+        assertTrue(upload(blob).isSuccess)
+        assertArrayEquals("another relay may hold the other parts", manifest, store["haven/media/vid_x"])
+        assertNotNull(store["haven/media/vid_x.p/1"])
     }
 
     @Test fun a_refusing_relay_is_not_marked_bad_but_a_broken_one_is() {

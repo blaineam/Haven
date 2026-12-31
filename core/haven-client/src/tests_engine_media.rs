@@ -1215,7 +1215,7 @@ async fn upload_progress_only_ever_understates_and_is_bounded() {
     e.record_media_parts(R1, "img_a", Some(&parts("fp1", 3)));                 // unchanged: no rewrite
     e.record_media_parts(R1, "img_a", Some(&parts("fp2", 1)));
     assert_eq!(e.media_upload_progress(R1, "img_a"), Some(("fp2".to_string(), 1)));
-    assert_eq!(std::fs::read_to_string(paths.root.join("media-upload-progress.txt")).unwrap(), format!("{R1}|img_a\tfp2:1"));
+    assert_eq!(std::fs::read_to_string(paths.root.join("media-upload-progress.txt")).unwrap(), format!("{R1}|img_a\tfp2:1;1048576*1;0"));
     e.record_media_parts(R1, "img_a", None);                    // finished: the record is cleared
     assert!(e.media_upload_progress(R1, "img_a").is_none());
     e.record_media_parts(R1, "img_never", None);                // clearing nothing is harmless

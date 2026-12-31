@@ -10574,13 +10574,15 @@ impl Engine {
     }
     /// Put one sealed blob on `dest`: in one, or in parts and then their manifest. Parts go by how fast this destination
     /// took the last ones, and an earlier try goes on where it stopped (`mediaresume`, which also says why a part is only
-    /// skipped when WE wrote it from THESE bytes). `put` stores a key, `exists` asks for one (`None`: no answer),
+    /// skipped when WE wrote it from THESE bytes). `put` stores a key, `get` reads one, `exists` asks for it (`None`: no answer),
     /// `connection` tells an error of the way there from the relay's own word.
     #[allow(clippy::too_many_arguments)]
-    async fn put_media<Er, X, XF, P, PF>(
-        &self, dest: &str, reference: &str, blob: &[u8], force: bool, exists: X, put: P, connection: fn(&Er) -> bool,
+    async fn put_media<Er, X, XF, G, GF, P, PF>(
+        &self, dest: &str, reference: &str, blob: &[u8], force: bool, exists: X, get: G, put: P, connection: fn(&Er) -> bool,
     ) -> Result<(), Er>
     where
+        G: Fn(String) -> GF,
+        GF: std::future::Future<Output = Option<Vec<u8>>>,
         X: Fn(String) -> XF,
         XF: std::future::Future<Output = Option<bool>>,
         P: Fn(String, Vec<u8>) -> PF,
@@ -10617,9 +10619,13 @@ impl Engine {
             st.parts_seen.retain(|_, (_, at)| at.elapsed().as_secs() < 600);
             (prior, st.parts_seen.get(&seen_key).map_or(0, |(n, _)| *n))
         };
+        let layout = match exists(key.clone()).await {
+            Some(true) => get(key.clone()).await.map(|m| Self::manifest_sizes(&m)).filter(|s| s.iter().sum::<usize>() == blob.len()),
+            _ => None,
+        };
         let (exists, put) = (&exists, &put);
         let sent = send_parts(
-            PartsUpload { size: blob.len(), fp: &fp, force, prior, seen },
+            PartsUpload { size: blob.len(), fp: &fp, force, prior, seen, layout: layout.unwrap_or_default() },
             &mut speed,
             |i| exists(Self::media_chunk_key(reference, i)),
             |i, from, to| put(Self::media_chunk_key(reference, i), blob[from..to].to_vec()),
@@ -12105,6 +12111,14 @@ impl Engine {
         if n > 0 { Some(n) } else { None }
     }
 
+    /// How the file of a manifest was cut. Empty when it is none, or doesn't say.
+    fn manifest_sizes(blob: &[u8]) -> Vec<usize> {
+        let body = blob.strip_prefix(MEDIA_MANIFEST_MAGIC).unwrap_or_default();
+        let sizes = serde_json::from_slice::<serde_json::Value>(body).ok().and_then(|o| o.get("sizes")?.as_array().cloned());
+        let sizes: Vec<usize> = sizes.unwrap_or_default().iter().map(|n| n.as_u64().unwrap_or(0) as usize).collect();
+        if sizes.contains(&0) || sizes.iter().any(|n| *n > crate::mediaresume::UploadParts::LARGEST) { Vec::new() } else { sizes }
+    }
+
     /// All the bytes a manifest speaks of. Parts are not all alike: over a poor connection they are small and many.
     fn manifest_bytes(blob: &[u8]) -> u64 {
         let body = blob.strip_prefix(MEDIA_MANIFEST_MAGIC).unwrap_or_default();
@@ -13200,6 +13214,7 @@ impl Engine {
                     .put_media(
                         "s3", reference, &blob, force,
                         |k| async move { s3.get(&k).await.ok().map(|d| d.is_some()) },
+                        |k| async move { s3.get(&k).await.ok().flatten() },
                         |k, d| async move { s3.put(&k, &d).await.map_err(|_| ()) },
                         |_| true,
                     )
@@ -13216,6 +13231,7 @@ impl Engine {
                     &node_hex, reference, &blob, force,
                     // HEAD, not GET: each resume question used to download the 8 MB window it asked about.
                     |k| async move { self.http_exists(base_ref, token_ref, &k).await },
+                    |k| async move { self.http_get(base_ref, token_ref, &k).await.ok().flatten() },
                     |k, d| async move { self.http_put(base_ref, token_ref, &k, d).await },
                     |e| matches!(e, RelayErr::Unreachable),
                 )
@@ -13248,6 +13264,7 @@ impl Engine {
                     &node_hex, reference, &blob, force,
                     // `has` is an exact, cheap existence check here — no download, unlike the S3 probe.
                     |k| async move { client.has(k).await.ok() },
+                    |k| async move { client.get(k).await },
                     |k, d| async move { client.put(k, d).await.map_err(|_| ()) },
                     |_| true,
                 )

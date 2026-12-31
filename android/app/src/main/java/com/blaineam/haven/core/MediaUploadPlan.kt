@@ -172,10 +172,12 @@ object MediaPartsUpload {
      * the caller's, and last. [exists] says whether part i is there (null: no answer to that), [put] sends the bytes from..to
      * as part i, [connection] whether an error is the way there and not the relay's word, [record] keeps what is known after
      * each step. [seen] leading parts were put there minutes ago: no need to ask for each of a hundred at every try.
-     * [force]: nothing that is there may be trusted, it is what this upload came to replace.
+     * [force]: nothing that is there may be trusted, it is what this upload came to replace. [layout]: how the copy that is there
+     * was cut, when it is one of a file this long. Its other parts may still be there, or with another relay that copied them:
+     * parts cut in another way would not join with those.
      */
     suspend fun send(
-        size: Int, fp: String, force: Boolean, prior: PartRecord?, seen: Int = 0,
+        size: Int, fp: String, force: Boolean, prior: PartRecord?, seen: Int = 0, layout: List<Int> = emptyList(),
         speed: () -> UploadParts, learned: (UploadParts) -> Unit,
         exists: suspend (Int) -> Boolean?, put: suspend (Int, Int, Int) -> Result<Unit>, connection: (Throwable) -> Boolean,
         record: (PartRecord) -> Unit, now: () -> Double, nap: suspend (Long) -> Unit,
@@ -188,13 +190,15 @@ object MediaPartsUpload {
         var held = before.getOrNull(skip) ?: known?.sending
         val sizes = ArrayList(before.take(skip))
         var at = sizes.sum()
+        var there = layout
         record(PartRecord(fp, sizes.toList()))
         while (at < size) {
             val i = sizes.size
             if (held != null && exists(i) == false) held = null
             var tries = 0
             while (true) {
-                val length = minOf(held ?: speed().size, size - at)
+                val asThere = there.getOrNull(i)?.takeIf { there.subList(0, i) == sizes }
+                val length = minOf(held ?: asThere ?: speed().size, size - at)
                 record(PartRecord(fp, sizes.toList(), length))
                 val asked = now()
                 val r = put(i, at, at + length)
@@ -209,6 +213,7 @@ object MediaPartsUpload {
                 if (tries == RETRY_GAPS_MS.size) return Result.failure(e)
                 nap(RETRY_GAPS_MS[tries++])
                 held = if (exists(i) == false) null else length
+                there = emptyList()   // cut like that it may never get there
             }
             held = null
             // After the part is on the far side, never before.

@@ -56,7 +56,7 @@ class MediaUploadPlanTest {
         var clock = 0.0; var n = 0; var goneAfter = Int.MAX_VALUE; var lostAnswer = -1
         val there = java.util.TreeMap<Int, ByteArray>()
         val puts = ArrayList<Triple<Int, Int, Boolean>>()
-        var speed = UploadParts(); var rec: PartRecord? = null
+        var speed = UploadParts(); var rec: PartRecord? = null; var layout = emptyList<Int>()
         fun put(i: Int, d: ByteArray): Result<Unit> {
             if (++n > goneAfter) return Result.failure(java.io.IOException("gone"))
             val needs = d.size / rate
@@ -68,7 +68,7 @@ class MediaUploadPlanTest {
             return if (n == lostAnswer) Result.failure(java.io.IOException("no answer")) else Result.success(Unit)
         }
         fun send(blob: ByteArray): Result<List<Int>> = kotlinx.coroutines.runBlocking {
-            MediaPartsUpload.send(blob.size, "fp", false, rec, speed = { speed }, learned = { speed = it },
+            MediaPartsUpload.send(blob.size, "fp", false, rec, layout = layout, speed = { speed }, learned = { speed = it },
                 exists = { there.containsKey(it) }, put = { i, from, to -> put(i, blob.copyOfRange(from, to)) }, connection = { true },
                 record = { rec = PartRecord.decode(it.encode())!! }, now = { clock }, nap = {})
         }
@@ -111,6 +111,16 @@ class MediaUploadPlanTest {
         assertEquals(had.sizes + had.sending!!, net.send(blob).getOrThrow().take(3))
         assertArrayEquals(blob, net.joined())
         assertEquals("what was there stayed there", 2, net.puts.count { it.first < 2 })
+    }
+
+    /** A relay lost a part, and a copy of the others is with a second relay: it is cut again as it was, so that they join.
+     *  Unless parts like that never get there. */
+    @Test fun a_copy_that_is_there_is_mended_the_way_it_was_cut() {
+        val cut = listOf(8 shl 20, 8 shl 20, 4 shl 20); val blob = video(20 shl 20)
+        assertEquals(cut, TwoBars(5e6).also { it.layout = cut }.send(blob).getOrThrow())
+        val slow = TwoBars(60_000.0).also { it.layout = cut }
+        assertTrue(slow.send(blob).getOrThrow().size > 10)
+        assertArrayEquals(blob, slow.joined())
     }
 
     @Test fun a_photo_goes_in_one_unless_the_connection_is_known_to_be_too_slow() {

@@ -9724,7 +9724,8 @@ object HavenNet : InboundListener {
         var last: Result<Unit> = Result.failure(java.io.IOException("relay has no usable HTTP interface"))
         for (base in httpUrlsFor(e)) {
             // HEAD, not GET: each resume question used to download the 8 MB window it asked about.
-            val r = putMedia(nodeHex, ref, blob, sealFp, force, { relayHttpExists(base, e.httpToken, it) }) { k, d ->
+            val r = putMedia(nodeHex, ref, blob, sealFp, force, { relayHttpExists(base, e.httpToken, it) },
+                { relayHttpGet(base, e.httpToken, it).getOrNull() }) { k, d ->
                 relayHttpPut(base, e.httpToken, k, d)
             }
             if (r.isSuccess) return r
@@ -10024,14 +10025,15 @@ object HavenNet : InboundListener {
         // permanently, since the key is content-addressed and write-once. See MediaUploadPlan.
         val fp = if (blob.size > mediaChunkBytes) MediaUploadPlan.sealFingerprint(blob) else ""
         for ((nodeHex, cfg) in uploadS3) {
-            putMedia(nodeHex, ref, blob, fp, force, { k -> runCatching { uniffi.haven_ffi.s3Get(cfg, k) != null }.getOrNull() }) { k, d ->
+            putMedia(nodeHex, ref, blob, fp, force, { k -> runCatching { uniffi.haven_ffi.s3Get(cfg, k) != null }.getOrNull() },
+                { k -> runCatching { uniffi.haven_ffi.s3Get(cfg, k) }.getOrNull() }) { k, d ->
                 runCatching { uniffi.haven_ffi.s3Put(cfg, k, d); Unit }
             }.onSuccess { markRelaySeen(nodeHex); markBackedUp(nodeHex, ref); landed = true }
                 .onFailure { android.util.Log.d(TAG, "s3 media put failed ($nodeHex): ${it.message}") }
         }
         // Our OWN hosted relay: write straight into the local store.
         for (nodeHex in uploadLocal) {
-            putMedia(nodeHex, ref, blob, fp, force, { k -> relayHost?.localGet(k) != null }) { k, d ->
+            putMedia(nodeHex, ref, blob, fp, force, { k -> relayHost?.localGet(k) != null }, { k -> relayHost?.localGet(k) }) { k, d ->
                 runCatching { relayHost?.localPut(k, d); Unit }
             }.onSuccess { markBackedUp(nodeHex, ref); landed = true }
         }
@@ -10056,7 +10058,7 @@ object HavenNet : InboundListener {
         }
         for ((nodeHex, client) in uploadDial) {
             // `has` is an exact, cheap existence check here — no download, unlike the S3 probe.
-            putMedia(nodeHex, ref, blob, fp, force, { k -> runCatching { client.has(k) }.getOrNull() }) { k, d ->
+            putMedia(nodeHex, ref, blob, fp, force, { k -> runCatching { client.has(k) }.getOrNull() }, { k -> runCatching { client.get(k) }.getOrNull() }) { k, d ->
                 runCatching { client.put(k, d); Unit }
             }
                 .onSuccess { markRelayOk(nodeHex); markBackedUp(nodeHex, ref); landed = true; confirmEnrollment(nodeHex) }
@@ -10144,10 +10146,11 @@ object HavenNet : InboundListener {
     /**
      * Put one sealed blob on [node]: in one, or in parts and then their manifest. Parts go by how fast this destination took
      * the last ones, and an earlier try goes on where it stopped ([MediaPartsUpload]). [exists] asks for a key (null: no
-     * answer), [put] stores one.
+     * answer), [get] reads it, [put] stores one.
      */
     private suspend fun putMedia(node: String, ref: String, blob: ByteArray, sealFp: String, force: Boolean,
-                                 exists: suspend (String) -> Boolean?, put: suspend (String, ByteArray) -> Result<Unit>): Result<Unit> {
+                                 exists: suspend (String) -> Boolean?, get: suspend (String) -> ByteArray?,
+                                 put: suspend (String, ByteArray) -> Result<Unit>): Result<Unit> {
         fun speed() = partSpeeds[node] ?: UploadParts()
         fun now() = System.nanoTime() / 1e9
         // A relay that turned it down says nothing about the way there.
@@ -10166,8 +10169,9 @@ object HavenNet : InboundListener {
         val key = "$node|$ref|$fp"
         partsSeen.entries.removeIf { now() - it.value.second > 600 }
         ensureUploadProgress()
+        val layout = if (exists(mediaKey(ref)) == true) get(mediaKey(ref))?.let(HavenKeys::manifestSizes)?.takeIf { it.sum() == blob.size } else null
         val sizes = MediaPartsUpload.send(
-            blob.size, fp, force, uploadProgress["$node|$ref"]?.let(PartRecord::decode), partsSeen[key]?.first ?: 0,
+            blob.size, fp, force, uploadProgress["$node|$ref"]?.let(PartRecord::decode), partsSeen[key]?.first ?: 0, layout ?: emptyList(),
             speed = ::speed, learned = { partSpeeds[node] = it },
             exists = { exists(mediaChunkKey(ref, it)) },
             put = { i, from, to -> put(mediaChunkKey(ref, i), blob.copyOfRange(from, to)) },

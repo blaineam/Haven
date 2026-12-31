@@ -491,6 +491,9 @@ pub struct PartsUpload<'a> {
     pub prior: Option<PartRecord>,
     /// Leading parts put there minutes ago, so there is no need to ask for each of a hundred at every try.
     pub seen: usize,
+    /// How the copy that is there was cut, when it is one of a file this long. Its other parts may still be there, or with
+    /// another relay that copied them: parts cut in another way would not join with those.
+    pub layout: Vec<usize>,
 }
 
 /// Pauses before a part is sent again.
@@ -527,6 +530,7 @@ where
     let mut held = known.sizes.get(skip).copied().or(known.sending);
     let mut rec = PartRecord { fp: u.fp.into(), sizes: known.sizes[..skip].to_vec(), sending: None };
     let mut at = rec.done();
+    let mut layout = u.layout;
     record(&rec);
     while at < u.size {
         let i = rec.sizes.len();
@@ -535,7 +539,8 @@ where
         }
         let mut gaps = PART_RETRY_GAPS_MS.iter();
         let length = loop {
-            let length = held.unwrap_or_else(|| speed.size()).min(u.size - at);
+            let as_there = layout.get(i).copied().filter(|_| layout.starts_with(&rec.sizes));
+            let length = held.or(as_there).unwrap_or_else(|| speed.size()).min(u.size - at);
             rec.sending = Some(length);
             record(&rec);
             let asked = now();
@@ -550,6 +555,7 @@ where
                     let Some(gap) = gaps.next() else { return Err(e) };
                     nap(*gap).await;
                     held = if exists(i).await == Some(false) { None } else { Some(length) };
+                    layout.clear(); // cut like that it may never get there
                 }
             }
         };
@@ -797,10 +803,10 @@ mod tests {
 
     /// A relay behind two bars of 5G, on a clock of its own. `rate` in bytes a second, every `breaks`th part breaks off.
     struct TwoBars { rate: f64, breaks: usize, clock: RefCell<f64>, n: RefCell<usize>, there: RefCell<Vec<Option<Vec<u8>>>>,
-                     puts: RefCell<Vec<(usize, usize, bool)>>, gone_after: usize, lost_answer: usize }
+                     puts: RefCell<Vec<(usize, usize, bool)>>, gone_after: usize, lost_answer: usize, layout: RefCell<Vec<usize>> }
     impl TwoBars {
         fn new(rate: f64, breaks: usize) -> Self {
-            TwoBars { rate, breaks, clock: RefCell::new(0.0), n: RefCell::new(0), there: RefCell::new(vec![]), puts: RefCell::new(vec![]), gone_after: usize::MAX, lost_answer: usize::MAX }
+            TwoBars { rate, breaks, clock: RefCell::new(0.0), n: RefCell::new(0), there: RefCell::new(vec![]), puts: RefCell::new(vec![]), gone_after: usize::MAX, lost_answer: usize::MAX, layout: RefCell::new(vec![]) }
         }
         fn put(&self, i: usize, d: &[u8]) -> Result<(), bool> {
             *self.n.borrow_mut() += 1;
@@ -821,7 +827,7 @@ mod tests {
     async fn send(net: &TwoBars, blob: &[u8], speed: &mut UploadParts, rec: &RefCell<Option<PartRecord>>) -> Result<Vec<usize>, bool> {
         let prior = rec.borrow().clone();
         send_parts(
-            PartsUpload { size: blob.len(), fp: "fp", force: false, prior, seen: 0 },
+            PartsUpload { size: blob.len(), fp: "fp", force: false, prior, seen: 0, layout: net.layout.borrow().clone() },
             speed,
             |i| async move { Some(net.there.borrow().get(i).is_some_and(|p| p.is_some())) },
             |i, from, to| async move { net.put(i, &blob[from..to]) },
@@ -886,6 +892,21 @@ mod tests {
         assert_eq!(sizes[..3], [had.sizes[0], had.sizes[1], on_its_way]);
         assert_eq!(net.joined(), blob);
         assert_eq!(net.puts.borrow().iter().filter(|p| p.0 < 2).count(), 2, "what was there stayed there");
+    }
+
+    /// A relay lost a part, and a copy of the others is with a second relay: it is cut again as it was, so that they join.
+    /// Unless parts like that never get there.
+    #[tokio::test]
+    async fn a_copy_that_is_there_is_mended_the_way_it_was_cut() {
+        let mb = 1 << 20;
+        let (net, blob) = (TwoBars::new(5e6, usize::MAX), video(20 * mb));
+        *net.layout.borrow_mut() = vec![8 * mb, 8 * mb, 4 * mb];
+        assert_eq!(send(&net, &blob, &mut UploadParts::default(), &RefCell::new(None)).await.unwrap(), [8 * mb, 8 * mb, 4 * mb]);
+        let slow = TwoBars::new(60_000.0, usize::MAX);
+        *slow.layout.borrow_mut() = vec![8 * mb, 8 * mb, 4 * mb];
+        let sizes = send(&slow, &blob, &mut UploadParts::default(), &RefCell::new(None)).await.unwrap();
+        assert!(sizes.len() > 10);
+        assert_eq!(slow.joined(), blob);
     }
 
     #[test]

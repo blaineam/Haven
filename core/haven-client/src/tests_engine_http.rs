@@ -672,7 +672,7 @@ async fn a_chunked_download_resumes_on_the_missing_window_and_opens_for_the_memb
     assert!(!b.media_present(&r));
     let head = stub.store.lock().get(&Engine::media_key(&r)).cloned().expect("manifest");
     let count = Engine::parse_manifest(&head).expect("chunked");
-    assert_eq!(count, 2);
+    assert!(count >= 2);
     assert_eq!(
         b.restore_resume_load(&r, count, &Engine::manifest_fingerprint(&head)),
         1,
@@ -1545,7 +1545,8 @@ async fn a_video_with_a_window_missing_from_the_relay_is_sent_again() {
     p.social.post(DEFAULT_CIRCLE.into(), "clip".into(), vec![r.clone()], None, None, false, false, now_ms()).unwrap();
     assert!(p.upload_media(DEFAULT_CIRCLE, &r).await);
     let windows = stub.keys_with(&format!("{r}.p/"));
-    assert_eq!(windows.len(), 3, "{windows:?}");
+    assert!(windows.len() >= 3, "{windows:?}");
+    let cut = stub.store.lock().get(&Engine::media_key(&r)).cloned();
 
     for gone in 0..windows.len() {
         let lost = format!("{}{gone}", &windows[0][..windows[0].len() - 1]);
@@ -1555,6 +1556,7 @@ async fn a_video_with_a_window_missing_from_the_relay_is_sent_again() {
         p.forget_audits(); // a week later
         p.audit_stored_media(DEFAULT_CIRCLE).await;
         assert!(stub.store.lock().contains_key(&lost), "window {gone} is back");
+        assert_eq!(stub.store.lock().get(&Engine::media_key(&r)).cloned(), cut, "cut as it was: another relay may hold the rest");
     }
     // Found whole, it is left alone until it is due again.
     let puts = stub.media_puts();
@@ -1849,22 +1851,22 @@ async fn a_post_taken_back_while_waiting_is_never_announced() {
     assert!(p.held_status().is_empty());
 }
 
-/// A two-chunk blob whose last chunk is tiny, on a relay that serves ranges: the entries run back
-/// into the first chunk, and the sender still downloads only the two ends, not 8 MB.
+/// A blob in several chunks whose last one is tiny, on a relay that serves ranges: the entries run back
+/// into the one before it, and the sender still downloads only the two ends, not 8 MB.
 #[tokio::test]
 async fn a_chunked_blobs_key_is_read_from_its_two_ends() {
     let stub = Stub::start().await;
     stub.serve_ranges();
     let (p, _) = new_engine(178);
     wire_to(&p, &stub).await;
-    let mut video = vec![0u8; 8 * 1024 * 1024 + 64];
+    let mut video = vec![0u8; 13 * 1024 * 1024 + 64];
     video[..12].copy_from_slice(b"\0\0\0\x18ftypmp42");
     let r = p.add_local_media(DEFAULT_CIRCLE, &video, true);
     p.social
         .post(DEFAULT_CIRCLE.into(), "old".into(), vec![r.clone()], None, None, false, false, now_ms() - 90 * 24 * 3_600_000)
         .unwrap();
     assert!(p.upload_media(DEFAULT_CIRCLE, &r).await);
-    assert_eq!(stub.keys_with(&format!("{r}.p/")).len(), 2, "two chunks");
+    assert_eq!(stub.keys_with(&format!("{r}.p/")).len(), 4, "1, 4 and 8 MB, and the rest");
 
     let web = linked_seedless_named(&p, &haven_p2p::webpolicy::mark_web_device_name("Safari")).await;
     wire_to(&web, &stub).await;

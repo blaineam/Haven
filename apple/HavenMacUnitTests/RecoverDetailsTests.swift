@@ -262,16 +262,16 @@ final class RecoverDetailsTests: XCTestCase {
         scratch.append(list)
         var ledger = RecoverLedger()
         ledger.made[ref] = .init(ref: made, poster: nil, bytes: 2_000_000)
-        try JSONEncoder().encode(ledger).write(to: file)
+        try JSONEncoder().encode(ledger).write(to: list)
 
-        let r = RecoverDetails(file: file), library = Library()
+        let r = RecoverDetails(file: list), library = Library()
         r.library = library
         XCTAssertTrue(r.neededStems().contains(made), "no clean-up takes it")
         r.carryOn()
         await Harness.until(store, timeout: 60, "the post shows it") { store.feedItems.first { $0.id == id }?.media.contains(made) == true }
         await Harness.until(store, "it is through") { !r.running }
         XCTAssertTrue(library.opened.isEmpty, "nothing is made twice")
-        let left = try JSONDecoder().decode(RecoverLedger.self, from: Data(contentsOf: file))
+        let left = try JSONDecoder().decode(RecoverLedger.self, from: Data(contentsOf: list))
         XCTAssertTrue(left.made.isEmpty)
         XCTAssertEqual(left.replaced[ref], made)
     }

@@ -92,6 +92,8 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   another relay, which doesn't serve the circle, said no; and it stayed until the file was up. Now such a relay is passed over without a word, the
   circle's relay is asked again within seconds, and only a refusal that goes on for more than a minute is shown, with the relay's name and what helps.
   A question the system sends twice after a dropped connection is signed again; the relay turned the second one down as a repeat.
+- **Two tries at the same file no longer make Haven skip its relay for a minute** (iPhone, iPad, Mac). When a file just posted was also asked for by a
+  friend, the slower of the two found its sealed copy gone and took the relay for unreachable.
 - **Asking a relay for a lot at once no longer gets a device turned away** (iPhone, iPad, Mac, relay). After more than 4,096 requests in five minutes, a relay
   refused all that followed, new posts too. Haven now keeps below that by itself, and a relay takes eight times as many and says "busy" instead.
 - **A relay no longer writes its circle link to its output at every start** (relay). `haven-relay link` shows it.

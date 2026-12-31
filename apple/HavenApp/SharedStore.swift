@@ -1511,6 +1511,9 @@ enum SharedStore {
         return true   // the blob is safe on at least one relay either way
     }
 
+    /// The upload stopped at reading this device's own file, not at the relay.
+    private static func sealedCopyGone(_ e: Error) -> Bool { (e as? URLError)?.code == .cannotOpenFile || e is CocoaError }
+
     /// `only`: these destinations and no others (relay ids, "s3").
     private static func backupOnce(ref: String, circleId: String, engine: Engine, force: Bool = false,
                                    reseal: Bool = false, deferMirrorWhenWarm: Bool = false,
@@ -1884,6 +1887,12 @@ enum SharedStore {
                     // refusal. Record it and let the heal + retry in `backup` publish our roster first.
                     noteRefused(node, "media upload \(ref.prefix(10))", ref: ref)
                     HavenLog.sync("backup http-put REFUSED ref=\(ref) relay=\(node.prefix(8)) — not an outage; roster publish pending")
+                } catch let e where sealedCopyGone(e) {
+                    // Two tries at one file at once (just posted, and asked for by a friend): the first is through and
+                    // has cleared the sealed copy away. That is no fault of the relay, whose address used to be
+                    // closed for a minute over it.
+                    if MediaBackupLedger.has(node, ref) { landed = true }
+                    HavenLog.sync("backup http-put ENDED ref=\(ref) relay=\(node.prefix(8)): its sealed copy is gone, landed=\(landed)")
                 } catch {
                     markHttpUrlBad(base)
                     HavenLog.sync("backup http-put FAIL ref=\(ref) relay=\(node.prefix(8)): \(error.localizedDescription) — trying blob dial")

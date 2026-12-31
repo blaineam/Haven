@@ -114,7 +114,7 @@ struct OutgoingMedia: View {
                     PostFileAttachmentPage(ref: ref)
                 } else {
                     let still = MediaKind(ref: ref) == .video ? MediaVariants.poster(for: ref, in: media) ?? ref : ref
-                    if !fill { BlurredMediaBackdrop(ref: still) }
+                    if !fill { BlurredMediaBackdrop(refs: MediaVariants.backdropSources(for: ref, in: media)) }
                     FeedImage(ref: still, maxDimension: fill ? 450 : 1200, contentMode: fill ? .fill : .fit) { Color.clear }
                 }
             }

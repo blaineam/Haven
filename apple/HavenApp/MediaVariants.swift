@@ -189,6 +189,17 @@ enum MediaVariants {
                 still.flatMap { preview(for: $0, in: media) }, still.flatMap { thumb(for: $0, in: media) }].compactMap { $0 }
     }
 
+    /// What may be blurred into the space around `content` on its page, best first: for a video the stills that came with
+    /// it, then a frame of its own (dearer, so only without a still here); for a photo itself, then its small copies.
+    /// A post can name a still that is not here, so the caller goes down the list.
+    static func backdropSources(for content: String, in media: [String]) -> [String] {
+        let small = stills(for: content, in: media)
+        let video = content.hasPrefix("vid_") || content.hasPrefix("v:")
+        var out: [String] = []
+        for r in video ? small + [content] : [content] + small where !out.contains(r) { out.append(r) }
+        return out
+    }
+
     /// What loads by itself. A full-size original is there for whoever picks "Show original": loading it
     /// for everyone made each friend wait for twenty times the video they were shown.
     static func withoutOriginals(_ media: [String]) -> [String] {

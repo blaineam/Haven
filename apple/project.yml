@@ -554,6 +554,8 @@ targets:
       - path: HavenApp/PostDedupe.swift
       # Which stale thread snapshots re-read themselves (a watched circle) — pure rule.
       - path: HavenApp/WatchedReload.swift
+      # How a post opened from a notification goes on showing what arrives.
+      - path: HavenApp/LinkedPostFollow.swift
       # Who a DM is with (its id names them before the engine can), and the no-id-matches-nobody lookup rule.
       - path: HavenApp/DMParticipants.swift
       - path: HavenApp/PersistedStateBytes.swift

@@ -151,6 +151,80 @@ final class FeedStorePushWakeTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(t), 6)
     }
 
+    // MARK: A tapped notification opens its post before the content is in
+
+    /// "Tapping a notification on someone reacting to my post loads the post but not the reaction until I
+    /// close and re-navigate to the post": the post is open already when the reaction arrives.
+    func testAReactionThatArrivesAfterTheTapShowsOnTheOpenPost() async throws {
+        let (store, fay, id) = try await openable("reacted", byte: 0x6A)
+        let open = OpenPost()
+        let sheet = Task { @MainActor in
+            await PostLinkView.follow(id, in: "default", store: store, show: { open.shown = $0 }, missing: { XCTFail("it is here") })
+        }
+        defer { sheet.cancel() }
+        await Harness.until(store, "the post is open at once") { open.shown != nil }
+        XCTAssertEqual(open.shown?.reactions.count, 0)
+
+        // Tapped while its upload is still under way, as over two bars: it is asked for until it is there.
+        let env = try fay.engine.react(circleId: "default", target: id, emoji: "🔥", createdAt: ViewFixtures.nowMs())
+        let key = SharedStore.mailboxKeyHint(circleId: "default", env: env)
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            FakeWire.shared.putRelay(key, env)
+        }
+        await store.landTapped(SharedPushHint(c: "default", mk: key, mr: nil, p: id))
+        await Harness.until(store, "the reaction is on the open post") { open.shown?.reactions.contains { $0.emoji == "🔥" } == true }
+    }
+
+    /// The same for a comment and for a reaction on that comment, which the push names by the comment.
+    func testACommentAndAReactionOnItShowOnTheOpenPost() async throws {
+        let (store, fay, id) = try await openable("commented", byte: 0x6B)
+        let open = OpenPost()
+        let sheet = Task { @MainActor in
+            await PostLinkView.follow(id, in: "default", store: store, show: { open.shown = $0 }, missing: {})
+        }
+        defer { sheet.cancel() }
+        await Harness.until(store, "the post is open") { open.shown != nil }
+        await store.commentMessageNow(in: "default", id, "mine")
+        await Harness.until(store, "my own comment shows without reopening") { open.shown?.comments.contains { $0.body == "mine" } == true }
+
+        _ = try fay.engine.comment(circleId: "default", target: id, body: "theirs", media: [], createdAt: ViewFixtures.nowMs())
+        await fay.replay(into: store)
+        await Harness.until(store, "their comment shows") { open.shown?.comments.contains { $0.body == "theirs" } == true }
+
+        let comment = try XCTUnwrap(open.shown?.comments.first { $0.body == "theirs" })
+        _ = try fay.engine.react(circleId: "default", target: comment.id, emoji: "👏", createdAt: ViewFixtures.nowMs())
+        await fay.replay(into: store)
+        await Harness.until(store, "the reaction on the comment shows") {
+            open.shown?.comments.first { $0.id == comment.id }?.reactions.contains { $0.emoji == "👏" } == true
+        }
+    }
+
+    /// A tap that names nothing to fetch, or a circle that isn't here, asks no relay for it.
+    func testATapWithNothingToFetchEndsAtOnce() async throws {
+        let store = await Harness.feed()
+        let t = Date()
+        await store.landTapped(nil)
+        await store.landTapped(SharedPushHint(c: "default", mk: nil, mr: nil, p: nil))
+        await store.landTapped(SharedPushHint(c: "not-a-circle", mk: "haven/mailbox/not-a-circle/x", mr: nil, p: nil))
+        XCTAssertLessThan(Date().timeIntervalSince(t), 2)
+        XCTAssertFalse(wire.requests(method: "GET").contains { $0.path.contains("not-a-circle") })
+    }
+
+    @MainActor private final class OpenPost { var shown: FeedItemFfi? }
+
+    /// A friend's post that is in the feed, and that friend.
+    private func openable(_ word: String, byte: UInt8) async throws -> (FeedStore, Peer, String) {
+        let store = await Harness.feed()
+        let friend = Peer(byte: byte, name: "Fay")
+        await friend.befriend(store)
+        store.setActiveCircle("default")
+        let body = "\(word) \(UUID().uuidString.prefix(6))"
+        await friend.post(body, into: store)
+        await Harness.until(store, "the post is in the feed") { store.items.contains { $0.body == body } }
+        return (store, friend, try XCTUnwrap(store.items.first { $0.body == body }).id)
+    }
+
     /// Taking a comment back is silent, takes the comment's own waiting alert with it, and leaves nothing uploading.
     func testAnUnsentCommentAlertsNobodyAndLeavesNothingWaiting() async throws {
         let store = await Harness.feed()

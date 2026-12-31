@@ -333,6 +333,10 @@ private final class NotificationTapRouter: NSObject, UNUserNotificationCenterDel
                 _ = DeepLinkRouter.shared.handle(url, tab: &scratchTab)
             }
         }
+        // It opens at once with what is here; what the push announced goes on being fetched until it is in.
+        if let hint = PushEnvelopeGate.hint(userInfo: info) {
+            Task { @MainActor in await FeedStore.shared.landTapped(hint) }
+        }
         completionHandler()
     }
 

@@ -310,10 +310,10 @@ final class SharedStoreRelayTests: XCTestCase {
         let edit = try XCTUnwrap(HeldPostStore.shared.items.first { $0.isSwap }, "friends keep the old copies for now")
         XCTAssertEqual(Set(try XCTUnwrap(edit.needs)), Set(new))
         await until("the pill counts them, and says it is trying again") {
-            BackgroundUploader.shared.progress.mediaUploaded("default")?.total == 2
-                && BackgroundUploader.shared.progress.retryingCircles.contains("default")
+            BackgroundUploader.shared.progress.mediaUploaded(self.circle)?.total == 2
+                && BackgroundUploader.shared.progress.retryingCircles.contains(self.circle)
         }
-        XCTAssertEqual(MediaBackupQueue.shared.freshPending(swapped, circleId: "default"), Set(new), "what is there already isn't sent again")
+        XCTAssertEqual(MediaBackupQueue.shared.freshPending(swapped, circleId: self.circle), Set(new), "what is there already isn't sent again")
 
         // Made smaller once more meanwhile: only the newest swap waits.
         let again = blob(70_000, .video)
@@ -328,7 +328,7 @@ final class SharedStoreRelayTests: XCTestCase {
         await until("they go up, call or not, with nobody touching anything", timeout: 60) { self.holds([new[0], again.ref]) }
         await until("now friends get the smaller ones") { !HeldPostStore.shared.items.contains { $0.isSwap } }
         XCTAssertTrue(holds(videos), "nothing old was taken off the relay")
-        XCTAssertNil(BackgroundUploader.shared.progress.mediaUploaded("default"))
+        XCTAssertNil(BackgroundUploader.shared.progress.mediaUploaded(circle))
     }
 
     /// A copy left in that lane by an earlier version moves up once it is known that someone waits for it.

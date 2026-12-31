@@ -155,15 +155,15 @@ class HavenNetRelayHttpTest {
 
     @Test fun existence_uses_head_and_falls_back_to_get_only_where_head_is_unsupported() {
         store["haven/media/x.p/0"] = byteArrayOf(9)
-        assertTrue(net.relayHttpExists(base, token, "haven/media/x.p/0"))
-        assertFalse(net.relayHttpExists(base, token, "haven/media/x.p/1"))
+        assertEquals(true, net.relayHttpExists(base, token, "haven/media/x.p/0"))
+        assertEquals(false, net.relayHttpExists(base, token, "haven/media/x.p/1"))
         assertTrue("only HEADs so far", hits.all { it.method == "HEAD" })
         headStatus = 405
-        assertTrue(net.relayHttpExists(base, token, "haven/media/x.p/0"))
-        assertFalse(net.relayHttpExists(base, token, "haven/media/x.p/1"))
+        assertEquals(true, net.relayHttpExists(base, token, "haven/media/x.p/0"))
+        assertEquals(false, net.relayHttpExists(base, token, "haven/media/x.p/1"))
         assertTrue(hits.any { it.method == "GET" })
         headStatus = 403
-        assertFalse("a refusal is not 'held'", net.relayHttpExists(base, token, "haven/media/x.p/0"))
+        assertNull("a refusal says neither 'held' nor 'gone'", net.relayHttpExists(base, token, "haven/media/x.p/0"))
     }
 
     // ---- LIST (delta) ----------------------------------------------------------------------------

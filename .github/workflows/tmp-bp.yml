@@ -1,0 +1,26 @@
+name: tmp-desk
+on: { push: { branches: [tmp/background-posting-parse] } }
+permissions: { contents: read }
+jobs:
+  p:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - shell: bash
+        run: |
+          sudo apt-get update -q >/dev/null; sudo apt-get install -y -q libdbus-1-dev pkg-config nasm >/dev/null
+          cd core; cargo test -p haven-client --locked --no-run > /tmp/b.txt 2>&1; grep -E "^(error|warning: unused|warning: .*never used)" -A14 /tmp/b.txt | head -150
+          cargo test -p haven-client --locked 2>&1 | grep -E "^test .*FAILED|panicked|test result|assertion|left:|right:" | cut -c1-300 | head -60
+  w:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - shell: bash
+        env: { CC_wasm32_unknown_unknown: clang, AR_wasm32_unknown_unknown: llvm-ar }
+        run: |
+          sudo apt-get update -q >/dev/null; sudo apt-get install -y -q clang llvm >/dev/null; rustup target add wasm32-unknown-unknown
+          cd core; cargo check -p haven-web --target wasm32-unknown-unknown --locked > /tmp/b.txt 2>&1; grep -E "^error|^warning" -A14 /tmp/b.txt | head -80; tail -2 /tmp/b.txt

@@ -1,0 +1,46 @@
+name: tmp-parse
+on: { push: { branches: [tmp/background-posting-loop] } }
+permissions: { contents: read }
+jobs:
+  d:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - shell: bash
+        run: |
+          cd apple; for f in HavenApp/PostOutbox.swift HavenMacUnitTests/BackgroundPostingTests.swift; do swiftc -frontend -parse $f 2>&1 | grep error: && echo "BAD $f" || echo "parses $f"; done
+          mkdir -p /tmp/d; F=HavenApp/PostOutbox.swift
+          cat > /tmp/d/go.swift <<'S'
+          import Foundation
+          enum PostGroups { struct Member { let circleId: String; let eventId: String } }
+          struct Target { var circleId: String; var eventId: String? }
+          struct OutgoingPost { var id: String; var targets: [Target]; var tokens: [String] = [] }
+          @MainActor final class FeedStore { static let shared = FeedStore(); var back: [String] = []; func takeBack(_ e: String, circleId: String) { back.append(e + "@" + circleId) } }
+          enum PostingFiles { static func cancel(_ t: String) {} }
+          @MainActor final class BackgroundPosting { static let shared = BackgroundPosting(); func tookBack() {} }
+          @MainActor final class Box {
+              var posts: [OutgoingPost] = []
+              func remove(_ id: String) { posts.removeAll { $0.id == id } }
+          //DECL
+              func out(_ id: String, _ p: OutgoingPost) {
+          //TAIL
+              }
+          //DISCARD
+          }
+          @main @MainActor struct Go { static func main() {
+          let box = Box()
+          for i in 0..<30 { let p = OutgoingPost(id: "p\(i)", targets: [Target(circleId: "a", eventId: "e\(i)"), Target(circleId: "b", eventId: "f\(i)")]); box.posts.append(p); box.out(p.id, p) }
+          box.discard("p29"); box.discard("p29"); box.discard("p3"); box.discard("nobody")
+          precondition(FeedStore.shared.back == ["e29@a", "f29@b"], "\(FeedStore.shared.back)")
+          FeedStore.shared.back = []; box.posts = [OutgoingPost(id: "q", targets: [Target(circleId: "a", eventId: "x"), Target(circleId: "b", eventId: nil)])]; box.discard("q")
+          precondition(FeedStore.shared.back == ["x@a"] && box.posts.isEmpty)
+          print("RESULT ok")
+          } }
+          S
+          grep 'private var justOut' $F > /tmp/d/decl
+          sed -n '/let members = p.targets.compactMap/p;/justOut.append/,/^        remove(id)/p' $F > /tmp/d/tail
+          sed -n '/^    func discard/,/^    }/p' $F > /tmp/d/disc
+          sed -i -e '/^\/\/DECL/r /tmp/d/decl' -e '/^\/\/TAIL/r /tmp/d/tail' -e '/^\/\/DISCARD/r /tmp/d/disc' /tmp/d/go.swift
+          swiftc -parse-as-library -swift-version 5 -o /tmp/d/x /tmp/d/go.swift 2>&1 | { grep -E "error|warning" || true; } ; /tmp/d/x

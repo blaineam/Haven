@@ -7776,7 +7776,8 @@ final class FeedStore: ObservableObject {
         }
         // More is waiting than one pass takes: go on at once while someone is looking. A friend who had been away for a
         // few days, or a new one, got 200 files, waited 45 seconds, and got the next 200.
-        if MailboxIngest.goesOn(taken: mailboxTaken, backlog: SharedStore.anyOutstandingBacklog(), open: appIsForeground,
+        if !SharedStore.catchingUpPauses,
+           MailboxIngest.goesOn(taken: mailboxTaken, backlog: SharedStore.anyOutstandingBacklog(), open: appIsForeground,
                                 hosting: RelayHost.shared.serving, hot: ThermalPolicy.isSeriousOrWorse, passes: backlogPasses) {
             backlogPasses += 1
             pullMailboxQueued = true

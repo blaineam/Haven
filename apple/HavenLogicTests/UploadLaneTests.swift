@@ -222,27 +222,41 @@ final class UploadLaneTests: XCTestCase {
         XCTAssertFalse(two.note(at: t0.addingTimeInterval(300)), "twice is not again and again")
     }
 
-    func testRequestsNeverReachTheRelaysCeiling() {
+    /// Fifteen minutes of catching up on an endless history as fast as passes go, with someone scrolling through
+    /// photos and posting meanwhile.
+    func testRequestsNeverReachTheRelaysCeilingAndWhatIsLookedAtNeverWaits() {
         for ceiling in [4_096, 32_768] {
             var pace = RequestPace(); pace.allows(ceiling)
             let t0 = Date(timeIntervalSince1970: 1_000_000)
-            var now = t0, sent: [Double] = []
-            // Ten at a time, each asking again as soon as it is its turn.
-            while now.timeIntervalSince(t0) < 900 {
-                let wait = (0..<10).map { _ in pace.wait(at: now) }.max() ?? 0
-                now = now.addingTimeInterval(max(wait, 0.02))
-                sent += Array(repeating: now.timeIntervalSince(t0), count: 10)
+            var perSecond: [Int] = [], posts = 0
+            for second in 0..<900 {
+                let now = t0.addingTimeInterval(Double(second))
+                var sent = 0
+                // A pass a second while there is room, one every 45 seconds when there is none.
+                if !pace.spent(at: now) || second % 45 == 0 {
+                    let n = pace.take(2_000, at: now); posts += n; sent += n
+                }
+                // Two photos or videos a second, and a list or a part of a file every other second.
+                for _ in 0..<2 {
+                    XCTAssertTrue(pace.mayLook(at: now), "second \(second)")
+                    pace.sent(at: now); sent += 1
+                }
+                if second % 2 == 0 { pace.sent(at: now); sent += 1 }
+                perSecond.append(sent)
             }
-            var from = 0, most = 0
-            for (i, s) in sent.enumerated() { while s - sent[from] > 300 { from += 1 }; most = max(most, i - from + 1) }
-            XCTAssertLessThan(most, ceiling * 9 / 10, "room is left for what is posted meanwhile")
-            XCTAssertGreaterThan(most, ceiling * 7 / 10, "and it isn't slower than it need be")
+            let most = perSecond.indices.map { perSecond[$0...].prefix(301).reduce(0, +) }.max() ?? 0
+            XCTAssertLessThan(most, ceiling, "the relay never has to refuse")
+            XCTAssertGreaterThan(posts, ceiling, "and the history gets on")
         }
         var pace = RequestPace()
         let now = Date()
-        for _ in 0..<1_500 { XCTAssertEqual(pace.wait(at: now), 0, "a few days away come at once") }
-        pace.usedUp(at: now)
-        XCTAssertGreaterThan(pace.wait(at: now), 0)
-        XCTAssertEqual(pace.wait(at: now.addingTimeInterval(60)), 0)
+        XCTAssertEqual(pace.take(2_000, at: now), 2_000, "a few weeks away come at once")
+        for _ in 0..<3_000 { pace.sent(at: now) }
+        XCTAssertFalse(pace.mayLook(at: now))
+        XCTAssertEqual(pace.take(500, at: now), RequestPace.always, "news still gets through")
+        XCTAssertTrue(pace.mayLook(at: now.addingTimeInterval(320)))
+        pace = RequestPace(); pace.usedUp(at: now)
+        XCTAssertFalse(pace.mayLook(at: now)); XCTAssertTrue(pace.spent(at: now))
+        XCTAssertTrue(pace.mayLook(at: now.addingTimeInterval(16)))
     }
 }

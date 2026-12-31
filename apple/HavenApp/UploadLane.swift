@@ -83,36 +83,46 @@ enum UploadTrouble: Int, CaseIterable, Sendable {
 }
 
 /// A relay takes only so many requests from one device in five minutes. Asking for everything as fast as it goes used
-/// that up on a long absence, and then the relay turned down whatever came next, files just posted too. A good part
-/// may go at once, the rest at a speed that never reaches the ceiling, with room left for what is sent.
+/// that up on a long absence, and then the relay turned down whatever came next, files just posted too. So the posts of
+/// a long absence take a good half of it, what is looked at has its own share beyond that, and there is always room for
+/// what is sent and for the lists that bring news.
 struct RequestPace {
     static let window: TimeInterval = 300
+    private static let slotSeconds: TimeInterval = 10
     /// The ceiling of relays that don't say theirs (`X-Haven-Requests`).
     private(set) var ceiling = 4_096
-    private var left: Double, at: Date?
+    private var slots: [(began: Date, count: Int)] = []
+    private var restUntil = Date.distantPast
 
-    init() { left = 0; left = atOnce }
-    var atOnce: Double { Double(ceiling) * 3 / 8 }
-    var perSecond: Double { Double(ceiling) / 2 / Self.window }
+    var forCatchingUp: Int { ceiling * 6 / 10 }
+    var forLooking: Int { ceiling * 85 / 100 }
+    /// Posts a pass may always take, however many came before: news must not wait for an old backlog.
+    static let always = 20
 
-    private mutating func refill(_ now: Date) {
-        if let at { left = min(atOnce, left + max(0, now.timeIntervalSince(at)) * perSecond) }
-        at = now
+    private mutating func inWindow(_ now: Date) -> Int {
+        slots.removeAll { now.timeIntervalSince($0.began) > Self.window + Self.slotSeconds }
+        return slots.reduce(0) { $0 + $1.count }
     }
-    /// Seconds the next request has to wait for its turn.
-    mutating func wait(at now: Date) -> TimeInterval {
-        refill(now)
-        left -= 1
-        return left >= 0 ? 0 : -left / perSecond
+    mutating func sent(_ n: Int = 1, at now: Date) {
+        guard let last = slots.last, now.timeIntervalSince(last.began) < Self.slotSeconds else {
+            slots.append((now, n)); return
+        }
+        slots[slots.count - 1].count += n
     }
-    /// The relay says it is too much: nothing more at once, for now.
-    mutating func usedUp(at now: Date) { refill(now); left = min(left, 0) }
-    mutating func allows(_ n: Int) {
-        guard n >= 1_000, n != ceiling else { return }
-        let before = atOnce
-        ceiling = min(n, 1_000_000)
-        left += atOnce - before
+    /// How many of `wanted` waiting posts to fetch now. They count as asked for from here on.
+    mutating func take(_ wanted: Int, at now: Date) -> Int {
+        let room = now < restUntil ? 0 : forCatchingUp - inWindow(now)
+        let n = min(wanted, max(Self.always, room))
+        sent(n, at: now)
+        return n
     }
+    /// The share for catching up is used up: the next lot comes with a later poll, not at once.
+    mutating func spent(at now: Date) -> Bool { now < restUntil || inWindow(now) >= forCatchingUp }
+    /// Whether a photo, a video or a look at what the relay holds may be asked for now.
+    mutating func mayLook(at now: Date) -> Bool { now >= restUntil && inWindow(now) < forLooking }
+    /// The relay says it is too much.
+    mutating func usedUp(at now: Date) { restUntil = now.addingTimeInterval(15) }
+    mutating func allows(_ n: Int) { if n >= 1_000 { ceiling = min(n, 1_000_000) } }
 }
 
 /// A relay that turns files down, one after the other. Usually that ends by itself within seconds.

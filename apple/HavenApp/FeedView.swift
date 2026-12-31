@@ -536,6 +536,7 @@ struct FeedView: View {
                 #else
                 ToolbarItem(placement: .principal) { circlePicker }
                 #endif
+                PlansToolbarItem()
                 // Activity bell: everything that happened across your circles, with an unread
                 // badge cleared fleet-wide on open (seenAt syncs via SelfSync). Both platforms.
                 ToolbarItem(placement: .havenTrailing) {

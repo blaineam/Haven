@@ -10,6 +10,7 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 ## Unreleased
 
 ### Added
+- **A way to the plans on the main screen** (iPhone, iPad, Mac): bright until something is owned, then a quiet sparkle. The plans screen no longer waits forever on the App Store.
 - **Recover details shows what it is doing.** Each video has a bar with a percentage from the encoder itself, the top says how many are done and what they
   weighed before and weigh now, and one that stops moving says so and starts again by itself. A long video goes on where it was after leaving Haven.
   When a new copy isn't used, the row says what was measured, and Compare shows the copy in the post, the new one and the original at the same moment,

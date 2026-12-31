@@ -41,6 +41,36 @@ struct PlusRow: View {
     }
 }
 
+/// The way to the plans on the main screen: bright until something is owned, then a quiet sparkle.
+struct PlansToolbarItem: ToolbarContent {
+    @ToolbarContentBuilder var body: some ToolbarContent {
+        // The bright button brings its own shape: no toolbar glass around it.
+        if #available(iOS 26.0, macOS 26.0, *) {
+            item.sharedBackgroundVisibility(.hidden)
+        } else {
+            item
+        }
+    }
+
+    private var item: some ToolbarContent {
+        #if os(macOS)
+        // Leading holds the circle switcher there.
+        ToolbarItem(placement: .havenTrailing) { PlansButton() }
+        #else
+        ToolbarItem(placement: .havenLeading) { PlansButton() }
+        #endif
+    }
+
+    private struct PlansButton: View {
+        @ObservedObject private var store = PlusStore.shared
+        var body: some View {
+            SuitePlansButton(owned: store.entitled,
+                             colors: [Color(red: 0.247, green: 0.420, blue: 1.000), Color(red: 0.627, green: 0.169, blue: 0.878)],
+                             compact: true) { store.present(.general) }
+        }
+    }
+}
+
 /// Presents the paywall from whichever host view is TOPMOST (a sheet cannot present over a sheet that is
 /// already up, so the root, the emoji picker, the voice recorder and Settings each register as hosts and
 /// only the most recently appeared one presents).

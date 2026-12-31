@@ -16,6 +16,7 @@ final class FakeWireTests: XCTestCase {
         SharedStore.clearAllHttpUrlBad()
         RelayHealth.shared.resetBackoffs()
         adoptRelay()
+        await Harness.afterTheLastTest()
     }
     override func tearDown() async throws {
         let r = RelayMailboxStore.shared

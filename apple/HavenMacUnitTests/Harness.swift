@@ -31,6 +31,23 @@ enum Harness {
         return store
     }
 
+    /// Call once this test's fake relay is in place. Requests the test before left on the way fail within milliseconds, and
+    /// each marks its relay as away: let them, then start with a clean record.
+    static func afterTheLastTest() async {
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        SharedStore.clearAllHttpUrlBad()
+        RelayHealth.shared.resetBackoffs()
+    }
+    /// Wait until `count` has stood still for a while: what the store asks by itself is not what the test is about to measure.
+    static func quiet(_ count: @MainActor () -> Int) async {
+        var last = count(), since = Date()
+        let end = Date().addingTimeInterval(8)
+        while Date().timeIntervalSince(since) < 0.6, Date() < end {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            if count() != last { last = count(); since = Date() }
+        }
+    }
+
     /// Suspend until `predicate` holds, re-checking after every change the store publishes.
     /// Fails the test (rather than hanging) after `timeout` seconds.
     static func until(_ store: FeedStore, timeout: TimeInterval = 30, _ what: String = "condition",

@@ -112,6 +112,7 @@ final class FeedStorePushWakeTests: XCTestCase {
         for key in park(dee) { SharedPushHintWriter.append(c: "default", mk: key, mr: nil, p: nil) }
         SharedPushHintWriter.append(c: "", mk: "ignored-without-a-circle", mr: nil, p: nil)
         func mailboxLists() -> Int { wire.requests(method: "GET").filter { $0.path.hasPrefix("/l/haven/mailbox/") }.count }
+        await Harness.quiet(mailboxLists)
         let lists = mailboxLists()
         let got = await store.slimBackgroundSync(allowMailboxPull: false)
         XCTAssertTrue(got, "the hinted envelopes were fetched and ingested")

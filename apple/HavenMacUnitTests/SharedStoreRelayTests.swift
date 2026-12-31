@@ -31,6 +31,7 @@ final class SharedStoreRelayTests: XCTestCase {
             r.setHttpInterface(hex, urls: [base], token: "tok-\(hex.prefix(2))")
             RelayEnrollment.confirm(hex)
         }
+        await Harness.afterTheLastTest()
     }
     override func tearDown() async throws {
         let r = RelayMailboxStore.shared

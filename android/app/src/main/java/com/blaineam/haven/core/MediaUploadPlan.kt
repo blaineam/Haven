@@ -107,3 +107,144 @@ object MediaUploadPlan {
         return n
     }
 }
+
+/**
+ * How large the next part of an upload is, by how fast the parts before it went.
+ *
+ * A relay takes a part only whole, and drops one that takes longer than half a minute plus a second for every 128 KB
+ * (`body_deadline` in haven-net). An 8 MB part then needs 90 KB/s. On two bars of 5G no part was ever through in time,
+ * each try began it again, and the video never got anywhere (Dec 30, 2026).
+ *
+ * Readers go by the manifest or simply join what is there: parts need not be alike. The same numbers as in
+ * `MediaUploadPlan.swift` and `mediaresume.rs`.
+ */
+data class UploadParts(private val rate: Double? = null, private val atMost: Int = FIRST) {
+    /** The next part. */
+    val size: Int get() {
+        val r = rate ?: return minOf(atMost, FIRST)
+        var s = SMALLEST
+        while (s < LARGEST && s * 2.0 <= r * AIM_SECONDS) s *= 2
+        return minOf(s, atMost)
+    }
+
+    /** Whether a file goes as one: a photo needs no parts, unless the connection is known to be too slow for it. */
+    fun asOne(bytes: Int): Boolean = bytes <= LARGEST && (rate == null || bytes / rate <= limit(bytes) / 2)
+
+    /** A last scrap says more about the answer than about the speed. */
+    fun landed(bytes: Int, seconds: Double): UploadParts =
+        if (bytes < SMALLEST) this
+        else UploadParts(bytes / maxOf(0.01, seconds), maxOf(atMost, minOf(LARGEST.toLong(), bytes * 4L).toInt()))
+
+    /** Dropped or too slow, the next one is smaller either way. Cut off at once says nothing about the speed. */
+    fun failed(bytes: Int, seconds: Double): UploadParts {
+        val slower = if (seconds < 10) rate else minOf(rate ?: Double.MAX_VALUE, maxOf(1, bytes / 2) / seconds)
+        return UploadParts(slower, maxOf(SMALLEST, minOf(atMost, bytes / 2)))
+    }
+
+    companion object {
+        const val LARGEST = MediaUploadPlan.CHUNK_BYTES
+        /** 8 KB/s is enough for one of these. Not below the 64 KB a file's key is looked for in. */
+        const val SMALLEST = 256 * 1024
+        /** With nothing known yet: quickly through where the connection is good, and in time where it is poor. */
+        const val FIRST = 1024 * 1024
+        private const val AIM_SECONDS = 15.0
+        /** The longest a relay waits for all of a part. */
+        fun limit(bytes: Int): Double = 30 + bytes / 131_072.0
+    }
+}
+
+/**
+ * How far an upload in parts got on one destination, and how each part was cut. [sending]: the one that was on its way
+ * last. Its answer may be lost and the part there all the same, and another relay may have copied it by now: it must go
+ * again exactly as it was cut.
+ */
+data class PartRecord(val fp: String, val sizes: List<Int> = emptyList(), val sending: Int? = null) {
+    val done: Int get() = sizes.sum()
+
+    /** `<fp>:<parts>;1048576*1,8388608*70;<sending>`. An older version can't read it, and sends everything again. */
+    fun encode(): String {
+        val runs = ArrayList<Pair<Int, Int>>()
+        for (s in sizes) {
+            val last = runs.lastOrNull()
+            if (last?.first == s) runs[runs.size - 1] = s to last.second + 1 else runs.add(s to 1)
+        }
+        return "$fp:${sizes.size};${runs.joinToString(",") { "${it.first}*${it.second}" }};${sending ?: 0}"
+    }
+
+    companion object {
+        /** What [encode] wrote, or an older `<fp>:<windows>` with windows of 8 MB. Anything else is dropped, not guessed at. */
+        fun decode(v: String): PartRecord? {
+            val f = v.split(';')
+            val colon = f[0].lastIndexOf(':')
+            if (colon <= 0) return null
+            val fp = f[0].substring(0, colon)
+            val n = f[0].substring(colon + 1).toIntOrNull()?.takeIf { it in 0..100_000 } ?: return null
+            if (f.size == 1) return PartRecord(fp, List(n) { MediaUploadPlan.CHUNK_BYTES })
+            if (f.size != 3) return null
+            val sizes = ArrayList<Int>()
+            for (run in f[1].split(',').filter { it.isNotEmpty() }) {
+                val p = run.split('*').map { it.toIntOrNull() ?: return null }
+                if (p.size != 2 || p[0] <= 0 || p[1] <= 0 || sizes.size + p[1].toLong() > n) return null
+                repeat(p[1]) { sizes.add(p[0]) }
+            }
+            val sending = f[2].toIntOrNull() ?: return null
+            return if (sizes.size == n) PartRecord(fp, sizes, sending.takeIf { it > 0 }) else null
+        }
+    }
+}
+
+/** One upload in parts, without any network of its own. */
+object MediaPartsUpload {
+    /** Pauses before a part is sent again. */
+    private val RETRY_GAPS_MS = longArrayOf(400, 1_500)
+
+    /**
+     * Send [size] bytes in parts, going on where an earlier try ([prior]) stopped, and answer how it was cut: the manifest is
+     * the caller's, and last. [exists] says whether part i is there (null: no answer to that), [put] sends the bytes from..to
+     * as part i, [connection] whether an error is the way there and not the relay's word, [record] keeps what is known after
+     * each step. [seen] leading parts were put there minutes ago: no need to ask for each of a hundred at every try.
+     * [force]: nothing that is there may be trusted, it is what this upload came to replace.
+     */
+    suspend fun send(
+        size: Int, fp: String, force: Boolean, prior: PartRecord?, seen: Int = 0,
+        speed: () -> UploadParts, learned: (UploadParts) -> Unit,
+        exists: suspend (Int) -> Boolean?, put: suspend (Int, Int, Int) -> Result<Unit>, connection: (Throwable) -> Boolean,
+        record: (PartRecord) -> Unit, now: () -> Double, nap: suspend (Long) -> Unit,
+    ): Result<List<Int>> {
+        val known = prior?.takeIf { !force && fp.isNotEmpty() && it.fp == fp && it.sizes.sumOf { s -> s.toLong() } <= size }
+        val before = known?.sizes ?: emptyList()
+        var skip = 0
+        while (skip < before.size && (skip < seen || exists(skip) == true)) skip++
+        // Part `skip` as it was cut before, while it may be there: see [PartRecord].
+        var held = before.getOrNull(skip) ?: known?.sending
+        val sizes = ArrayList(before.take(skip))
+        var at = sizes.sum()
+        record(PartRecord(fp, sizes.toList()))
+        while (at < size) {
+            val i = sizes.size
+            if (held != null && exists(i) == false) held = null
+            var tries = 0
+            while (true) {
+                val length = minOf(held ?: speed().size, size - at)
+                record(PartRecord(fp, sizes.toList(), length))
+                val asked = now()
+                val r = put(i, at, at + length)
+                if (r.isSuccess) {
+                    learned(speed().landed(length, now() - asked))
+                    sizes.add(length); at += length
+                    break
+                }
+                val e = r.exceptionOrNull()!!
+                if (!connection(e)) return Result.failure(e)
+                learned(speed().failed(length, now() - asked))
+                if (tries == RETRY_GAPS_MS.size) return Result.failure(e)
+                nap(RETRY_GAPS_MS[tries++])
+                held = if (exists(i) == false) null else length
+            }
+            held = null
+            // After the part is on the far side, never before.
+            record(PartRecord(fp, sizes.toList()))
+        }
+        return Result.success(sizes)
+    }
+}

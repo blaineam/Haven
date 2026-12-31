@@ -9354,14 +9354,15 @@ object HavenNet : InboundListener {
     }
 
     /** Plain existence of one key (a chunk window), HEAD-first; GET only where HEAD is unsupported. */
-    internal fun relayHttpExists(base: String, token: String, key: String): Boolean =
+    internal fun relayHttpExists(base: String, token: String, key: String): Boolean? =   // null: no answer to that
         when (relayHttpHead(base, token, key)) {
             MediaHolding.Head.PRESENT -> true
+            MediaHolding.Head.ABSENT -> false
             MediaHolding.Head.UNSUPPORTED -> {
                 qaCountHttp(base, "probeGet")
-                relayHttpGet(base, token, key).getOrNull()?.isNotEmpty() == true
+                relayHttpGet(base, token, key).fold({ it?.isNotEmpty() == true }, { null })
             }
-            else -> false
+            else -> null
         }
 
     /** Does the relay behind [base] hold a COMPLETE copy of [ref]? HEAD-first ([MediaHolding.probe]);
@@ -9718,34 +9719,13 @@ object HavenNet : InboundListener {
      *  [sealFp] identifies the bytes being sent, so an interrupted upload can resume against them and
      *  only against them; see [MediaUploadPlan] for why "the relay already has window i" is not on its
      *  own a reason to skip it. */
-    internal suspend fun httpUploadMedia(e: RelayEntry, nodeHex: String, ref: String, key: String, blob: ByteArray,
-                                        chunked: Boolean, sealFp: String = "", force: Boolean = false): Result<Unit> {
+    internal suspend fun httpUploadMedia(e: RelayEntry, nodeHex: String, ref: String, blob: ByteArray,
+                                        sealFp: String = "", force: Boolean = false): Result<Unit> {
         var last: Result<Unit> = Result.failure(java.io.IOException("relay has no usable HTTP interface"))
         for (base in httpUrlsFor(e)) {
-            val r = if (chunked) {
-                val ranges = chunkOffsets(blob.size)
-                // A relay already holding the leading windows of an attempt that got cut short is asked
-                // rather than re-sent. The manifest is still written at the end — it is what makes the
-                // blob readable, and an interrupted attempt never got that far.
-                // HEAD, not GET: each resume question used to download the 8 MB window it asked about.
-                val skip = resumeSkip(nodeHex, ref, sealFp, ranges.size, force) { i ->
-                    relayHttpExists(base, e.httpToken, mediaChunkKey(ref, i))
-                }
-                val sizes = ArrayList<Int>()
-                var acc: Result<Unit> = Result.success(Unit)
-                for ((i, range) in ranges.withIndex()) {
-                    val (from, to) = range
-                    if (i >= skip) {
-                        acc = relayHttpPut(base, e.httpToken, mediaChunkKey(ref, i), blob.copyOfRange(from, to))
-                        if (acc.isFailure) break
-                    }
-                    sizes.add(to - from)
-                    recordUploaded(nodeHex, ref, sealFp, i + 1, ranges.size)
-                }
-                if (acc.isFailure) acc
-                else relayHttpPut(base, e.httpToken, key, makeManifest(sizes)).onSuccess { clearUploaded(nodeHex, ref) }
-            } else {
-                relayHttpPut(base, e.httpToken, key, blob)
+            // HEAD, not GET: each resume question used to download the 8 MB window it asked about.
+            val r = putMedia(nodeHex, ref, blob, sealFp, force, { relayHttpExists(base, e.httpToken, it) }) { k, d ->
+                relayHttpPut(base, e.httpToken, k, d)
             }
             if (r.isSuccess) return r
             last = r
@@ -10035,9 +10015,6 @@ object HavenNet : InboundListener {
         // recipient list that already excluded the asker.
         val blob = (if (reseal) resealFromPlaintext(circleId, ref) else null)
             ?: LocalMedia.rawSealed(ref) ?: return landed
-        val chunked = blob.size > mediaChunkBytes
-        val ranges = chunkOffsets(blob.size)
-        val sizes = ranges.map { it.second - it.first }
         // Identity of the exact bytes being uploaded. A destination's stored windows may only be
         // skipped if WE put them there from THESE bytes: the at-rest blob for a ref is not immutable
         // (re-storing the same plaintext, or repairing a blob that won't decrypt, re-seals it under
@@ -10045,47 +10022,23 @@ object HavenNet : InboundListener {
         // account may have uploaded the same ref from a seal of its own. Splicing across two seals
         // yields a blob of exactly the right length that decrypts to nothing — silently, and
         // permanently, since the key is content-addressed and write-once. See MediaUploadPlan.
-        val fp = if (chunked) MediaUploadPlan.sealFingerprint(blob) else ""
+        val fp = if (blob.size > mediaChunkBytes) MediaUploadPlan.sealFingerprint(blob) else ""
         for ((nodeHex, cfg) in uploadS3) {
-            runCatching {
-                if (chunked) {
-                    val skip = resumeSkip(nodeHex, ref, fp, ranges.size, force) { i ->
-                        uniffi.haven_ffi.s3Get(cfg, mediaChunkKey(ref, i)) != null
-                    }
-                    for ((i, r) in ranges.withIndex()) {
-                        if (i >= skip) uniffi.haven_ffi.s3Put(cfg, mediaChunkKey(ref, i), blob.copyOfRange(r.first, r.second))
-                        recordUploaded(nodeHex, ref, fp, i + 1, ranges.size)
-                    }
-                    uniffi.haven_ffi.s3Put(cfg, key, makeManifest(sizes))
-                    clearUploaded(nodeHex, ref)
-                } else {
-                    uniffi.haven_ffi.s3Put(cfg, key, blob)
-                }
+            putMedia(nodeHex, ref, blob, fp, force, { k -> runCatching { uniffi.haven_ffi.s3Get(cfg, k) != null }.getOrNull() }) { k, d ->
+                runCatching { uniffi.haven_ffi.s3Put(cfg, k, d); Unit }
             }.onSuccess { markRelaySeen(nodeHex); markBackedUp(nodeHex, ref); landed = true }
                 .onFailure { android.util.Log.d(TAG, "s3 media put failed ($nodeHex): ${it.message}") }
         }
         // Our OWN hosted relay: write straight into the local store.
         for (nodeHex in uploadLocal) {
-            runCatching {
-                if (chunked) {
-                    val skip = resumeSkip(nodeHex, ref, fp, ranges.size, force) { i ->
-                        relayHost?.localGet(mediaChunkKey(ref, i)) != null
-                    }
-                    for ((i, r) in ranges.withIndex()) {
-                        if (i >= skip) relayHost?.localPut(mediaChunkKey(ref, i), blob.copyOfRange(r.first, r.second))
-                        recordUploaded(nodeHex, ref, fp, i + 1, ranges.size)
-                    }
-                    relayHost?.localPut(key, makeManifest(sizes))
-                    clearUploaded(nodeHex, ref)
-                } else {
-                    relayHost?.localPut(key, blob)
-                }
+            putMedia(nodeHex, ref, blob, fp, force, { k -> relayHost?.localGet(k) != null }) { k, d ->
+                runCatching { relayHost?.localPut(k, d); Unit }
             }.onSuccess { markBackedUp(nodeHex, ref); landed = true }
         }
         // Relay HTTP interface — the DEFAULT cross-NAT path. Success = done for this relay
         // (the iroh path serves the same store); a mid-upload failure falls back to the iroh put.
         for ((nodeHex, entry) in uploadHttp) {
-            val r = httpUploadMedia(entry, nodeHex, ref, key, blob, chunked, fp, force)
+            val r = httpUploadMedia(entry, nodeHex, ref, blob, fp, force)
             if (r.isSuccess) {
                 markRelaySeen(nodeHex); markBackedUp(nodeHex, ref); landed = true
                 confirmEnrollment(nodeHex)
@@ -10102,19 +10055,9 @@ object HavenNet : InboundListener {
             relayClientFor(nodeHex)?.let { uploadDial.add(nodeHex to it) }
         }
         for ((nodeHex, client) in uploadDial) {
-            runCatching {
-                if (chunked) {
-                    // `has` is an exact, cheap existence check here — no download, unlike the S3/HTTP probes.
-                    val skip = resumeSkip(nodeHex, ref, fp, ranges.size, force) { i -> runCatching { client.has(mediaChunkKey(ref, i)) }.getOrDefault(false) }
-                    for ((i, r) in ranges.withIndex()) {
-                        if (i >= skip) client.put(mediaChunkKey(ref, i), blob.copyOfRange(r.first, r.second))
-                        recordUploaded(nodeHex, ref, fp, i + 1, ranges.size)
-                    }
-                    client.put(key, makeManifest(sizes))
-                    clearUploaded(nodeHex, ref)
-                } else {
-                    client.put(key, blob)
-                }
+            // `has` is an exact, cheap existence check here — no download, unlike the S3 probe.
+            putMedia(nodeHex, ref, blob, fp, force, { k -> runCatching { client.has(k) }.getOrNull() }) { k, d ->
+                runCatching { client.put(k, d); Unit }
             }
                 .onSuccess { markRelayOk(nodeHex); markBackedUp(nodeHex, ref); landed = true; confirmEnrollment(nodeHex) }
                 .onFailure { if (!(isForbiddenError(it) && absorbPendingRefusal(nodeHex))) relayFailed(nodeHex) }
@@ -10159,9 +10102,6 @@ object HavenNet : InboundListener {
         markScoped(nodeHex, ref, circleId); return true
     }
 
-    /** Byte ranges of each 8 MB chunk over a blob of [size] bytes: list of (from, toExclusive). */
-    private fun chunkOffsets(size: Int): List<Pair<Int, Int>> = MediaUploadPlan.windows(size)
-
     // ---- Resumable chunked upload (iOS SharedStore.putMediaFile parity) --------------------------
     //
     // Ask a destination which leading windows it already holds and send only the rest, so an upload
@@ -10196,20 +10136,59 @@ object HavenNet : InboundListener {
         }
         uploadProgressLoaded = true
     }
-    /** (fingerprint, windows) this destination was last given for [ref], or null if we have no record. */
-    private fun uploadedSoFar(node: String, ref: String): Pair<String, Int>? {
+    /** How large a part each destination takes in time, as the last ones went. */
+    private val partSpeeds = java.util.concurrent.ConcurrentHashMap<String, UploadParts>()
+    /** `"<node>|<ref>|<fp>"` -> leading parts put there, and when. */
+    private val partsSeen = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Long>>()
+
+    /**
+     * Put one sealed blob on [node]: in one, or in parts and then their manifest. Parts go by how fast this destination took
+     * the last ones, and an earlier try goes on where it stopped ([MediaPartsUpload]). [exists] asks for a key (null: no
+     * answer), [put] stores one.
+     */
+    private suspend fun putMedia(node: String, ref: String, blob: ByteArray, sealFp: String, force: Boolean,
+                                 exists: suspend (String) -> Boolean?, put: suspend (String, ByteArray) -> Result<Unit>): Result<Unit> {
+        fun speed() = partSpeeds[node] ?: UploadParts()
+        fun now() = System.nanoTime() / 1e9
+        // A relay that turned it down says nothing about the way there.
+        fun connection(e: Throwable) = e !is RelayForbidden && !isForbiddenError(e) && e !is kotlinx.coroutines.CancellationException
+        if (speed().asOne(blob.size)) {
+            val asked = now()
+            val r = put(mediaKey(ref), blob)
+            r.exceptionOrNull().let { e ->
+                if (e == null) partSpeeds[node] = speed().landed(blob.size, now() - asked)
+                else if (connection(e)) partSpeeds[node] = speed().failed(blob.size, now() - asked)
+            }
+            if (r.isSuccess || speed().asOne(blob.size)) return r
+            Log.i("MediaSync", "${ref.take(12)}: too slow for ${blob.size} bytes at once, going on in parts")
+        }
+        val fp = sealFp.ifEmpty { MediaUploadPlan.sealFingerprint(blob) }
+        val key = "$node|$ref|$fp"
+        partsSeen.entries.removeIf { now() - it.value.second > 600 }
         ensureUploadProgress()
-        val v = uploadProgress["$node|$ref"] ?: return null
-        val i = v.lastIndexOf(':')
-        if (i <= 0) return null
-        return v.substring(0, i) to (v.substring(i + 1).toIntOrNull() ?: return null)
+        val sizes = MediaPartsUpload.send(
+            blob.size, fp, force, uploadProgress["$node|$ref"]?.let(PartRecord::decode), partsSeen[key]?.first ?: 0,
+            speed = ::speed, learned = { partSpeeds[node] = it },
+            exists = { exists(mediaChunkKey(ref, it)) },
+            put = { i, from, to -> put(mediaChunkKey(ref, i), blob.copyOfRange(from, to)) },
+            connection = ::connection,
+            record = {
+                recordUploaded(node, ref, it, blob.size)
+                partsSeen[key] = it.sizes.size to now().toLong()
+            },
+            now = ::now, nap = { delay(it) },
+        ).getOrElse { return Result.failure(it) }
+        // The manifest is what makes the blob readable, so it is written last, and nothing is left to resume after it.
+        return put(mediaKey(ref), makeManifest(sizes)).onSuccess { clearUploaded(node, ref); partsSeen.remove(key) }
     }
-    private fun recordUploaded(node: String, ref: String, fp: String, windows: Int, total: Int) {
+
+    private fun recordUploaded(node: String, ref: String, r: PartRecord, total: Int) {
         // The notice under a held post. My own relay is a local copy: its progress says nothing
         // about when friends can play the video.
-        if (node != ownHostedRelayHex()) HeldPostStore.noteWindows(node, ref, windows, total)
+        if (node != ownHostedRelayHex()) HeldPostStore.noteWindows(node, ref, r.done, total)
         ensureUploadProgress()
-        if (uploadProgress.put("$node|$ref", "$fp:$windows") == "$fp:$windows") return
+        val v = r.encode()
+        if (uploadProgress.put("$node|$ref", v) == v) return
         // Bounded like every other durable record here. Eviction only costs a full re-upload of a
         // long-idle ref (the safe direction — see MediaUploadPlan), never correctness.
         while (uploadProgress.size > 2_000) { val it = uploadProgress.keys.iterator(); it.next(); it.remove() }
@@ -10249,33 +10228,6 @@ object HavenNet : InboundListener {
     }
     private const val UPLOAD_PROGRESS_SAVE_MS = 10_000L
     private val uploadProgressSaves = WriteCoalescer(UPLOAD_PROGRESS_SAVE_MS)
-
-    /**
-     * How many leading windows to SKIP for one destination: the ones we ourselves wrote there from
-     * these exact sealed bytes ([MediaUploadPlan.trustedPrefix]) AND that it still holds. The probe is
-     * the second half — a relay may have swept the chunks since — and it stops at the first miss, so
-     * with no prior progress this costs ONE probe. That is what makes it affordable on destinations
-     * (S3, a relay's HTTP interface) whose only existence check is a full GET.
-     *
-     * A probe that THROWS counts as a miss: an unreachable destination must re-send, never skip.
-     */
-    private suspend fun resumeSkip(node: String, ref: String, fp: String, total: Int, force: Boolean,
-                                   held: suspend (Int) -> Boolean): Int {
-        val prior = uploadedSoFar(node, ref)
-        val trusted = MediaUploadPlan.trustedPrefix(force, prior?.first, fp, prior?.second ?: 0, total)
-        if (trusted == 0) return 0
-        val probed = ArrayList<Boolean>()
-        for (i in 0 until trusted) {
-            val h = runCatching { held(i) }.getOrDefault(false)
-            probed.add(h)
-            if (!h) break
-        }
-        val skip = MediaUploadPlan.skipCount(probed)
-        if (skip > 0) {
-            android.util.Log.i("MediaSync", "resumed upload to ${node.take(8)}: $skip/$total windows already stored")
-        }
-        return skip
-    }
 
     /**
      * Refs whose stored copy was FOUND on a relay and could not be opened — the bytes are bad, not

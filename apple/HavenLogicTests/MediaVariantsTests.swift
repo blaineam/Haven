@@ -63,6 +63,16 @@ final class MediaVariantsTests: XCTestCase {
     }
 
     /// The camera file loaded on every friend's device, though it is only shown to whoever asks for it.
+    func testWhatIsBlurredAroundAPage() {
+        let video = MediaVariants.composeVideoMedia(poster: "img_p", optimized: "vid_v", original: "vid_o")
+            + [MediaVariants.thumbMarker(content: "img_p", thumb: "img_t")]
+        XCTAssertEqual(MediaVariants.backdropSources(for: "vid_v", in: video), ["img_p", "img_t", "vid_v"],
+                       "the stills that came with it, and a frame of its own when none of them is here")
+        XCTAssertEqual(MediaVariants.backdropSources(for: "vid_v", in: ["vid_v"]), ["vid_v"], "posted without a still")
+        XCTAssertEqual(MediaVariants.backdropSources(for: "img_a", in: ["img_a", MediaVariants.thumbMarker(content: "img_a", thumb: "img_s")]),
+                       ["img_a", "img_s"], "a photo is its own")
+    }
+
     func testOriginalsDoNotLoadByThemselves() {
         let media = MediaVariants.composeVideoMedia(poster: "img_p", optimized: "vid_v", original: "vid_o")
         let loads = MediaVariants.withoutOriginals(media)

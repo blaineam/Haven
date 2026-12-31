@@ -470,7 +470,7 @@ struct PostMediaView: View {
                 VideoStreams.shared.watch(ref, in: item.media)
                 feed.requestMedia(ref, circleId: feed.activeCircleId)
             }
-            .background { pageBackdrop(poster ?? ref, containerAspect: containerAspect) }
+            .background { blurredBackdrop(ref) }
         } else if hasVideo || early {
             // NO AVPlayer FOR A CARD THAT IS NOT CENTERED.
             //
@@ -500,7 +500,7 @@ struct PostMediaView: View {
                         .foregroundStyle(.white.opacity(0.85)).shadow(radius: 5)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background { pageBackdrop(poster ?? ref, containerAspect: containerAspect) }
+                .background { blurredBackdrop(ref) }
             } else if MediaKind(ref: ref) == .video, let player = playerFor(ref) {
                 // Data saver with local video: don't autoplay until the user asked (pending play
                 // from a poster tap, or a first tap on an already-local clip). Tap then toggles mute.
@@ -522,7 +522,7 @@ struct PostMediaView: View {
                     .aspectRatio(videoAspect, contentMode: .fit)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background {
-                        pageBackdrop(poster ?? ref, containerAspect: containerAspect)
+                        blurredBackdrop(ref)
                         if early { earlyBackground(ref, still: poster, aspect: videoAspect) }
                     }
                     .onAppear {
@@ -553,7 +553,7 @@ struct PostMediaView: View {
                 // the unchanged FeedImage path inside FeedMediaImage.
                 FeedMediaImage(ref: ref, circleId: feed.activeCircleId, maxDimension: 1200, contentMode: .fit) { mediaLoadingPlaceholder(ref) }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background { pageBackdrop(ref, containerAspect: containerAspect) }
+                    .background { blurredBackdrop(ref) }
             }
         } else {
             // Referenced but not here yet — it's still coming from the sender / mailbox.
@@ -565,17 +565,11 @@ struct PostMediaView: View {
             // braces: either half alone contains it, and a page that can be resized by its contents
             // is a card that can break the feed's width.
             //
-            // The backdrop comes from the THUMB companion, not the parent ref: the parent's bytes
-            // are by definition not on disk here, so blurring it would find nothing and the strip
-            // either side of a fitted thumb would be the card's flat surface. The thumb is what the
-            // placeholder is already drawing.
-            // Preview first, then thumb — the same order the placeholder itself uses, so the
-            // blurred backdrop and the fitted image on top are always the same picture.
-            let stills = MediaVariants.stills(for: ref, in: item.media)
-            let waitingThumb = stills.first { MediaStore.shared.hasLocalFile($0) } ?? stills.first
+            // The backdrop comes from the same small stills the placeholder draws, since the parent's bytes are by
+            // definition not on disk here (`backdropSources`).
             mediaLoadingPlaceholder(ref)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background { pageBackdrop(waitingThumb ?? ref, containerAspect: containerAspect) }
+                .background { blurredBackdrop(ref) }
         }
     }
 
@@ -599,12 +593,9 @@ struct PostMediaView: View {
         player.play()
     }
 
-    @ViewBuilder func blurredBackdrop(_ ref: String) -> some View {
-        BlurredMediaBackdrop(ref: ref)
-    }
-
-    @ViewBuilder func pageBackdrop(_ ref: String, containerAspect: CGFloat) -> some View {
-        blurredBackdrop(ref)
+    /// What fills the page around `ref`: its own picture, blurred.
+    func blurredBackdrop(_ ref: String) -> some View {
+        BlurredMediaBackdrop(refs: MediaVariants.backdropSources(for: ref, in: item.media))
     }
 
     /// Under a video that plays while it loads: its still until the first frame is drawn, and its place at the front of
@@ -822,15 +813,34 @@ struct MediaWidthKey: PreferenceKey {
 /// finished decode re-renders this one backdrop, never the feed. Loading is awaited via
 /// `thumbnailAsync`, which decodes off the main thread (and generates a video's poster off-thread),
 /// so the backdrop still never decodes on the scroll hot path.
+///
+/// ALWAYS ONE REAL VIEW. This was a `Group { if let img … }.task { … }`, and an empty Group is not a view: it is a list of
+/// none. Alone in a `.background { }` SwiftUI still builds it as one view and runs the task. Beside a sibling it asks each
+/// for its list, the empty one has nothing to hang the task on, and so nothing ever loads and nothing ever appears. The
+/// playing video got such a sibling in build 744 (its still while it streams), and every video in a set stood between
+/// plain black bars from then on. The soft color below is that view, and what shows until there is a picture.
 struct BlurredMediaBackdrop: View {
-    let ref: String
+    /// What may be blurred, best first (`MediaVariants.backdropSources`).
+    let refs: [String]
+    let load: @MainActor (String) async -> PlatformImage?
     @State private var img: PlatformImage?
-    /// Which ref `img` belongs to — a lazy cell reused for another post must not show the old blur.
-    @State private var loadedRef: String?
+    /// Which refs `img` belongs to — a lazy cell reused for another post must not show the old blur.
+    @State private var loaded: [String]?
+    @State private var asked = 0
+
+    init(refs: [String], load: @escaping @MainActor (String) async -> PlatformImage? = { ref in
+        await MediaStore.shared.thumbnailAsync(ref, maxDimension: 200)
+    }) {
+        self.refs = refs
+        self.load = load
+    }
+
+    private struct Ask: Equatable { let refs: [String]; let time: Int }
 
     var body: some View {
-        Group {
-            if let img, loadedRef == ref {
+        ZStack {
+            Rectangle().fill(Color(.secondarySystemFill))
+            if let img, loaded == refs {
                 // GeometryReader (not `Color.clear.overlay { … .scaledToFill() }`) so the fill size is
                 // COMPUTED and bounded — see `backdropFill`. `scaledToFill` let the layer size run away on a
                 // narrow source, and a runaway layer is exactly what made the backdrop vanish.
@@ -846,12 +856,16 @@ struct BlurredMediaBackdrop: View {
                 // Rasterize the blur ONCE instead of re-running it every scroll frame — a 24pt blur
                 // re-composited per frame is what made scrolling past a post chop.
                 .drawingGroup()
-                .allowsHitTesting(false)
             }
         }
-        .task(id: ref) {
-            if let cached = Self.cachedSource(ref) { img = cached; loadedRef = ref; return }
-            img = nil; loadedRef = nil
+        .allowsHitTesting(false)
+        // One of them landed after the last try below: look again. Changes nothing once there is a picture.
+        .onReceive(MediaArrivals.shared.$generation) { _ in
+            if loaded != refs, !MediaArrivals.shared.lastBatch.isDisjoint(with: refs) { asked += 1 }
+        }
+        .task(id: Ask(refs: refs, time: asked)) {
+            if let cached = Self.cachedSource(refs) { img = cached; loaded = refs; return }
+            img = nil; loaded = nil
             // A 200px bucket, NOT the 1200px one. This is a 24pt-blurred wash stretched to fill —
             // it cannot show detail, so decoding full-size for it buys nothing and costs plenty.
             // The old code took 1200px to share the front tile's decode, but it also RETAINS that
@@ -869,7 +883,7 @@ struct BlurredMediaBackdrop: View {
             // exactly as pressure-proof.
             //
             // RETRY UNTIL IT LANDS. This used to be a single attempt that, on failure, left
-            // `loadedRef` nil "so a later .task re-run retries" — a promise nothing kept. `.task(id:)`
+            // the bitmap nil "so a later .task re-run retries" — a promise nothing kept. `.task(id:)`
             // fires on appear and when its id changes, `ref` never changes, and this view observes
             // nothing, so there was no later run. Meanwhile the two ordinary ways to fail are both
             // TRANSIENT: `thumbnailAsync` returns nil the moment the bytes aren't on disk yet, and a
@@ -883,15 +897,17 @@ struct BlurredMediaBackdrop: View {
             // A widening delay, bounded. Each round is a cache peek plus one decode attempt, and only
             // for cards that have NO backdrop — a card that already drew one returned above. When the
             // card scrolls away the task is cancelled and the loop ends with it.
-            for attempt in 0..<Self.loadRetryDelays.count {
-                let decoded = await MediaStore.shared.thumbnailAsync(ref, maxDimension: 200)
-                guard !Task.isCancelled else { return }
-                if let found = Self.cachedSource(ref) ?? decoded {
-                    img = found; loadedRef = ref
-                    return
+            for delay in Self.loadRetryDelays {
+                for ref in refs {
+                    let decoded = await load(ref)
+                    guard !Task.isCancelled else { return }
+                    if let found = Self.cachedSource([ref]) ?? decoded {
+                        img = found; loaded = refs
+                        return
+                    }
                 }
                 // Nothing to blur YET. Wait and ask again — the media is very likely still downloading.
-                try? await Task.sleep(for: .seconds(Self.loadRetryDelays[attempt]))
+                try? await Task.sleep(for: .seconds(delay))
                 guard !Task.isCancelled else { return }
             }
         }
@@ -923,6 +939,11 @@ struct BlurredMediaBackdrop: View {
         return MediaStore.shared.cachedThumbnail(ref, maxDimension: 200)
             ?? MediaStore.shared.cachedThumbnail(ref, maxDimension: 1200)
             ?? MediaStore.shared.cachedThumbnail(ref, maxDimension: 64)
+    }
+
+    private static func cachedSource(_ refs: [String]) -> PlatformImage? {
+        for ref in refs { if let found = cachedSource(ref) { return found } }
+        return nil
     }
 
     /// How far past the container a uniform crop-to-fill may spill before we stretch instead.

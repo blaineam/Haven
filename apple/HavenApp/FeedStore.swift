@@ -8698,7 +8698,10 @@ final class FeedStore: ObservableObject {
         let destination: @Sendable () async -> URL? = { [weak self] in await self?.persistDestination(for: engine) }
         let saved = await StatePersister.shared.persist(engine: engine, reason: "\(#function):\(#line)", to: destination)
         for f in waiting { f(saved) }
-        if applied > 0 { refresh(); scheduleCircleSideEffects(circleId) }
+        if applied > 0 {
+            invalidateMessagesCache(circleId)   // an open post or thread reads what the page brought, like every other ingest
+            refresh(); scheduleCircleSideEffects(circleId)
+        }
         // Every page carries the source's device roster. Refresh the read model's own-device list so
         // the handoff's DIRECT media asks (live delivery to my other devices) can find the source —
         // on a freshly linked device that list is empty until something refills it.

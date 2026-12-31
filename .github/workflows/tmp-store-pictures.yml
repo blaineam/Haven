@@ -16,13 +16,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { repository: blaineam/ark, ref: "${{ env.ARK }}", path: apps/_shared, persist-credentials: false }
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with: { toolchain: 1.100.1 }
+        with: { toolchain: 1.100.1, targets: "aarch64-apple-ios,aarch64-apple-ios-sim,aarch64-apple-ios-macabi,aarch64-apple-darwin" }
       - name: Build the framework and the project
         run: |
           set -euo pipefail
           sudo mdutil -a -i off >/dev/null || true
           cd apps/Haven && Scripts/install-xcodegen.sh
-          cd apple && ./build-rust-xcframework.sh && xcodegen generate
+          export RUSTUP="$(command -v rustup)" CARGO="$(rustup which cargo)" RUSTC="$(rustup which rustc)"
+          mkdir -p apple/Generated && bash apple/build-rust-xcframework.sh && cd apple && xcodegen generate
       - name: Take the screenshots
         env: { CAP_LOCALES: '', CAP_VM: '0', SHOTS_LOG: "${{ runner.temp }}/xcodebuild.log" }
         run: apps/_shared/screenshots/ci/capture.sh apps/Haven iphone ipad mac

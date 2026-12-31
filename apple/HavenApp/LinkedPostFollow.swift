@@ -17,9 +17,11 @@ enum LinkedPostFollow {
     /// The same while the engine isn't up: a dead one can't leave the spinner turning forever.
     static let graceWithoutEngine: TimeInterval = 40
 
-    /// The pause after a look. A read decodes the whole circle, so while a backlog comes in it may take
-    /// a fifth of the time at most.
-    static func pause(afterReadOf seconds: TimeInterval) -> TimeInterval { max(every, seconds * 4) }
+    /// The pause after a look. A read decodes the whole circle, so while a backlog comes in it leaves the
+    /// engine to that for four times as long as it took. Never longer than `longest`: most of a slow read
+    /// is waiting for its turn, and what was tapped shouldn't wait for that a second time.
+    static func pause(afterReadOf seconds: TimeInterval) -> TimeInterval { min(max(every, seconds * 4), longest) }
+    static let longest: TimeInterval = 2
 
     /// Runs until its task is cancelled (the sheet closed).
     /// `changes` moves whenever anything in the circle may have changed; `read` is the engine's answer.

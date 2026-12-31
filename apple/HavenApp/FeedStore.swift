@@ -2428,7 +2428,7 @@ final class FeedStore: ObservableObject {
     func post(_ postId: String, in circleId: String) async -> FeedItemFfi? {
         guard let engine else { return nil }
         let nowMs = now()
-        return await engine.run(readOnly: true) { s in
+        return await engine.run(lane: .userInitiated, readOnly: true) { s in   // someone is looking at it
             let items = s.feed(circleId: circleId, nowMs: nowMs, viewerRetentionSecs: nil)
             return items.first { $0.id == postId }
                 ?? items.first { $0.comments.contains { $0.id == postId } }

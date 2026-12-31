@@ -125,4 +125,15 @@ final class LinkedPostFollowTests: XCTestCase {
         await c.open(for: 20)
         XCTAssertLessThanOrEqual(Double(c.reads) * c.readTakes, 20 / 5 + 0.5)
     }
+
+    func testAReadThatHadToWaitItsTurnDoesNotHoldUpTheNextOne() async {
+        let c = Circle()
+        c.post = []
+        c.readTakes = 8                 // starting up, behind everything that came in meanwhile
+        c.arrives("❤️", at: 3)
+        c.plan.append((8, { $0.readTakes = 0.05 }))
+        await c.open(for: 30)
+        XCTAssertEqual(c.shown.map(\.post), [[], ["❤️"]])
+        XCTAssertLessThan(c.shown.last?.at ?? 99, 8 + LinkedPostFollow.longest + 0.5)
+    }
 }

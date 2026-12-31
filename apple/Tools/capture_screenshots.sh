@@ -243,6 +243,7 @@ SWIFT
   # account used) and run an ad-hoc copy; the app falls back to a UserDefaults seed when the keychain is unavailable.
   local -a signargs=(DEVELOPMENT_TEAM="${HAVEN_TEAM_ID:-8ZVSPZYSVF}" CODE_SIGN_STYLE=Automatic -allowProvisioningUpdates)
   [ "${CAP_VM:-0}" = 1 ] && signargs=(CODE_SIGNING_ALLOWED=NO)
+  [ -n "${CI:-}" ] && signargs=(CODE_SIGNING_ALLOWED=NO)   # no account on a CI Mac
   if ! xcodebuild -project "$PROJECT" -scheme HavenMac \
       -destination "platform=macOS" -configuration Debug \
       -derivedDataPath "$derived" \
@@ -270,6 +271,7 @@ SWIFT
     CAP_VM_ENV="HAVEN_DEMO HAVEN_SKIP_ONBOARDING HAVEN_NO_NET HAVEN_TAB HAVEN_SCENE"   # forwarded to the guest process
     EXEC="$(cap_vm_bin "$BIN")"
   fi
+  [ -n "${CI:-}" ] && { codesign --force --deep --sign - "$APP" || return 1; }
   if pgrep -fl "Haven.app/Contents/MacOS/Haven" | grep -v -F "$BIN" | grep -q .; then
     echo "  !! another Haven is running (the owner's real app) — quit it first; not capturing." >&2
     return 1

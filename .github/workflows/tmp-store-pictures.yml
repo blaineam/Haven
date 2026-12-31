@@ -1,0 +1,66 @@
+# Temporary: take and frame the English store pictures. Uploads nothing to any store and writes nothing to the repository.
+name: tmp-store-pictures
+on:
+  push: { branches: [tmp/store-pictures-751] }
+permissions: { contents: read }
+env:
+  ARK: d2d8daeb8271681d6558acb94692870a846d5cf9
+  MONKR: 0291690355c3fabea90766bb4be3a7d06d67ec07
+jobs:
+  capture:
+    runs-on: xcode-27
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: apps/Haven, persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { repository: blaineam/ark, ref: "${{ env.ARK }}", path: apps/_shared, persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with: { toolchain: 1.100.1 }
+      - name: Build the framework and the project
+        run: |
+          set -euo pipefail
+          sudo mdutil -a -i off >/dev/null || true
+          cd apps/Haven && Scripts/install-xcodegen.sh
+          cd apple && ./build-rust-xcframework.sh && xcodegen generate
+      - name: Take the screenshots
+        env: { CAP_LOCALES: '', CAP_VM: '0', SHOTS_LOG: "${{ runner.temp }}/xcodebuild.log" }
+        run: apps/_shared/screenshots/ci/capture.sh apps/Haven iphone ipad mac
+      - name: Pack
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/raw"
+          cp -R apps/Haven/apple/screenshots/{iphone-6.9,ipad-13,mac} "$RUNNER_TEMP/raw/" 2>/dev/null || true
+          ls -R "$RUNNER_TEMP/raw"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: raw, path: "${{ runner.temp }}/raw", if-no-files-found: ignore, retention-days: 7 }
+  frame:
+    needs: capture
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env: { PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1' }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: apps/Haven, persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { repository: blaineam/ark, ref: "${{ env.ARK }}", path: apps/_shared, persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { repository: blaineam/Monkr, ref: "${{ env.MONKR }}", path: monkr, persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with: { node-version: 22 }
+      - run: |
+          cd monkr && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium && npm run build >/dev/null
+          python3 -m venv "$RUNNER_TEMP/py" && "$RUNNER_TEMP/py/bin/pip" install -q pillow
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: raw, path: raw }
+      - name: Frame
+        env: { MONKR_DIR: "${{ github.workspace }}/monkr" }
+        run: |
+          set -euo pipefail
+          APP=apps/Haven
+          for k in raw/*/; do k="$(basename "$k")"; rm -rf "$APP/apple/screenshots/$k"; mkdir -p "$APP/apple/screenshots"; cp -R "raw/$k" "$APP/apple/screenshots/$k"; done
+          node apps/_shared/screenshots/ci/frame.mjs "$APP" pictures --jobs 4 --py "$RUNNER_TEMP/py/bin/python"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: pictures, path: pictures, if-no-files-found: error, retention-days: 30 }

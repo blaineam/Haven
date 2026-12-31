@@ -31,6 +31,7 @@ final class SharedStoreRelayTests: XCTestCase {
             r.setHttpInterface(hex, urls: [base], token: "tok-\(hex.prefix(2))")
             RelayEnrollment.confirm(hex)
         }
+        await Harness.afterTheLastTest()
     }
     override func tearDown() async throws {
         let r = RelayMailboxStore.shared
@@ -83,10 +84,16 @@ final class SharedStoreRelayTests: XCTestCase {
         XCTAssertNotEqual(wire.relayData("haven/media/\(ref)", host: FakeWire.relay2Host), data, "relays only ever hold ciphertext")
 
         // Everyone holds it now: a second pass is a no-op that asks nobody.
-        let before = wire.requests().count
-        let again = await SharedStore.backup(ref: ref, circleId: self.circle, engine: try anyEngine())
-        XCTAssertTrue(again)
-        XCTAssertEqual(wire.requests().count, before, "a fully-confirmed blob costs no traffic")
+        // (The post itself may still be on its way to the relays: such a request in between says nothing, so look again.)
+        var asked = 1
+        for _ in 0..<20 where asked > 0 {
+            let before = wire.requests().count
+            let again = await SharedStore.backup(ref: ref, circleId: self.circle, engine: try anyEngine())
+            XCTAssertTrue(again)
+            asked = wire.requests().count - before
+            if asked > 0 { try await Task.sleep(nanoseconds: 100_000_000) }
+        }
+        XCTAssertEqual(asked, 0, "a fully-confirmed blob costs no traffic")
     }
 
     func testNothingToCopyFromIsAStallNotASuccess() async throws {

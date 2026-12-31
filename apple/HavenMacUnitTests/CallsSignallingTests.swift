@@ -27,6 +27,7 @@ final class CallsSignallingTests: XCTestCase {
         CallMediaBridge.suppressAudioEngineForTests = true
         wire.install()
         SharedStore.clearAllHttpUrlBad()
+        SharedStore.clearRefusals()   // and what earlier tests asked of the relay counts no more
         RelayHealth.shared.resetBackoffs()
         let r = RelayMailboxStore.shared
         r.add(circleId: "default", nodeHex: relayHex)

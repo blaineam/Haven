@@ -13,6 +13,7 @@ final class FeedStorePushWakeTests: XCTestCase {
         _ = await Harness.feed()
         wire.install()
         SharedStore.clearAllHttpUrlBad()
+        SharedStore.clearRefusals()   // and what earlier tests asked of the relay counts no more
         RelayHealth.shared.resetBackoffs()
         let r = RelayMailboxStore.shared
         r.add(circleId: "default", nodeHex: relayHex)
@@ -111,6 +112,7 @@ final class FeedStorePushWakeTests: XCTestCase {
         for key in park(dee) { SharedPushHintWriter.append(c: "default", mk: key, mr: nil, p: nil) }
         SharedPushHintWriter.append(c: "", mk: "ignored-without-a-circle", mr: nil, p: nil)
         func mailboxLists() -> Int { wire.requests(method: "GET").filter { $0.path.hasPrefix("/l/haven/mailbox/") }.count }
+        await Harness.quiet(mailboxLists)
         let lists = mailboxLists()
         let got = await store.slimBackgroundSync(allowMailboxPull: false)
         XCTAssertTrue(got, "the hinted envelopes were fetched and ingested")

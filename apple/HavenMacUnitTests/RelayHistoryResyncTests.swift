@@ -14,6 +14,7 @@ final class RelayHistoryResyncTests: XCTestCase {
         _ = await Harness.feed()
         wire.install()
         SharedStore.clearAllHttpUrlBad()
+        SharedStore.clearRefusals()   // and what earlier tests asked of the relay counts no more
         RelayHealth.shared.resetBackoffs()
         resync.cancel()
         await Harness.until(FeedStore.shared, timeout: 60, "an earlier run to finish") { !self.resync.progress.running }

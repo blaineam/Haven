@@ -726,6 +726,7 @@ final class BackgroundPostingTests: XCTestCase {
     private func startRelay() {
         FakeWire.shared.install()
         SharedStore.clearAllHttpUrlBad(); RelayHealth.shared.resetBackoffs()
+        SharedStore.clearRefusals()   // and what earlier tests asked of the relay counts no more
         RelayMailboxStore.shared.add(circleId: "default", nodeHex: relay)
         RelayMailboxStore.shared.setHttpInterface(relay, urls: [FakeWire.relayBase], token: "tok")
         RelayEnrollment.confirm(relay)

@@ -24,6 +24,7 @@ final class FriendOpensHavenTests: XCTestCase {
         _ = await Harness.feed()
         wire.install()
         SharedStore.clearAllHttpUrlBad()
+        SharedStore.clearRefusals()   // and what earlier tests asked of the relay counts no more
         RelayHealth.shared.resetBackoffs()
         let r = RelayMailboxStore.shared
         for (hex, base) in [(near, FakeWire.relayBase), (away, FakeWire.relay2Base)] {

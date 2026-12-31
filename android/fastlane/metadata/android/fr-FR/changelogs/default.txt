@@ -1,5 +1,6 @@
-2.4.4 — Votre historique est mieux protégé.
-• Corrige plusieurs cas où un appareil pouvait perdre des publications, des messages, des contacts ou des médias.
-• Ce que vous publiez ou écrivez sans connexion part dès qu’elle revient.
-• Les vidéos arrivent bien plus sûrement quand vous n’êtes pas chez vous.
-• Vous pouvez annuler l’envoi de vos commentaires.
+2.4.5 — Photos, vidéos et publications se chargent bien plus vite.
+• Ce qui est à l’écran se charge en premier, plusieurs fichiers à la fois, même avec une connexion lente.
+• Les publications s’affichent dès leur arrivée.
+• Publiez et quittez : l’envoi continue et reprend où il en était après une coupure.
+• Les vidéos sont plus nettes et restent légères.
+• Déplacez et zoomez votre photo de profil avant de l’utiliser.

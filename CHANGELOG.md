@@ -70,6 +70,13 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   the same by themselves once your iPhone has updated. Android and desktop still wait for the whole video.
 
 ### Fixed
+- **Photos, videos and posts load much sooner on Android.** Haven for Android loaded one file at a time, in the same line as its own uploads, and
+  oldest and newest alike: a photo on screen waited for a video going up and for every file before it, and one file a relay never answered for held
+  up all the rest. Uploads and downloads now have a line each, several files load at once, what is on screen goes first and just-arrived posts next, and an
+  older video lets them have the connection. One request that failed closed a relay for two minutes for everything; it is now asked again within seconds,
+  and a file that hangs no longer counts against a relay that is answering others. A request the network repeated by itself is signed again instead of being
+  taken for a refusal. Posts show as they are fetched, eight at a time and from every relay at once; before, one relay that was away or a long
+  absence held them all back until the end.
 - **Videos in a post with several photos or videos have their blurred picture around them again** (iPhone, iPad, Mac), not black bars.
 - **A post opened from a notification shows what the notification was about** (iPhone, iPad, Mac). Tapping "reacted to your post" opened the post as it
   was a moment before, and the reaction showed only after closing it and opening it again. The post still opens at once, and reactions, comments

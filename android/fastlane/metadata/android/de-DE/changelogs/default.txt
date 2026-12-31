@@ -1,5 +1,6 @@
-2.4.4 — Dein Verlauf ist besser geschützt.
-• Behebt mehrere Wege, auf denen ein Gerät Beiträge, Nachrichten, Kontakte oder Medien verlieren konnte.
-• Ein Beitrag oder eine Nachricht ohne Verbindung geht raus, sobald sie wieder da ist.
-• Videos kommen unterwegs deutlich zuverlässiger an.
-• Du kannst das Senden eigener Kommentare widerrufen.
+2.4.5 — Fotos, Videos und Beiträge laden viel schneller.
+• Was du gerade siehst, lädt zuerst, mehrere Dateien gleichzeitig, auch bei langsamer Verbindung.
+• Beiträge erscheinen, sobald sie da sind.
+• Posten und weggehen: Das Senden läuft weiter und macht nach einem Abbruch dort weiter, wo es war.
+• Videos sind klarer und bleiben klein.
+• Profilfoto vor dem Verwenden verschieben und zoomen.

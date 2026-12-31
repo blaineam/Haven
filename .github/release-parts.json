@@ -1,0 +1,7 @@
+{
+  "_": "What a version leaves out, read by release.yml and apple-store.yml at the release's own commit. A version not listed ships every part.",
+  "2.4.5": {
+    "without": ["apple", "relay"],
+    "why": "Android, Windows, Linux and the web first. The App Store version follows on its own, and relays stay on 2.4.4: nothing in this version changes what a relay does."
+  }
+}

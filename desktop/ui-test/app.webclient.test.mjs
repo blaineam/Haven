@@ -278,6 +278,52 @@ test('swiping a carousel stops the video on the slide left behind', async () => 
   assert.equal(app.ev('shownVideo(document.querySelector(".card[data-post=\\"p1\\"]"))'), videos[1], 'and autoplay now means the second');
 });
 
+const fillSet = async (over = {}) => {
+  const media = ['img_still', 'poster:vid_wide:img_still', 'vid_wide', 'vid_tall'];
+  const { app } = await boot({
+    state: { feeds: { default: [post({ media })] } },
+    be: { media_data_url: ({ reference }) => (over[reference] !== undefined ? over[reference] : `data:x/${reference};base64,AA`), media_evicted_size: null },
+  });
+  await app.timers.advance(100);
+  await app.settle();
+  const pages = app.qa('.card[data-post="p1"] .media-page');
+  // The shape a set's page has on screen; the stand-in page has none of its own.
+  for (const p of pages) { p.clientWidth = 300; p.clientHeight = 375; }
+  return { app, pages };
+};
+const decoded = async (app, v, w, h) => { v.videoWidth = w; v.videoHeight = h; v.dispatchEvent(new app.ctx.Event('loadedmetadata')); await app.settle(); };
+
+test('a wide video in a tall page has its still, blurred, around it', async () => {
+  const { app, pages } = await fillSet();
+  await decoded(app, pages[0].querySelector('video'), 1920, 1080);
+  assert.match(pages[0].querySelector('.media-backdrop')?.src || '', /img_still/);
+});
+
+test('a small video is drawn larger by its own box, so no black of its own covers what is around it', async () => {
+  const { app, pages } = await fillSet();
+  const [wide, tall] = pages.map((p) => p.querySelector('video'));
+  await decoded(app, wide, 160, 90);
+  await decoded(app, tall, 90, 160);
+  assert.deepEqual([wide.style.width, wide.style.height], ['300px', 'auto'], 'as wide as the page');
+  assert.deepEqual([tall.style.width, tall.style.height], ['211px', 'auto'], 'as tall as the page');
+  assert.ok(!wide.style.objectFit && !tall.style.objectFit);
+});
+
+test('a video still on its way has its still around the small picture too', async () => {
+  const { app, pages } = await fillSet({ vid_wide: null });
+  assert.ok(pages[0].querySelector('.media-evicted'), 'it is still loading');
+  assert.equal(pages[0].querySelector('.media-backdrop'), null);
+  pages[0].dispatchEvent(new app.ctx.Event('haven:still'));
+  await app.settle();
+  assert.match(pages[0].querySelector('.media-backdrop')?.src || '', /img_still/);
+});
+
+test('what shows around media before its backdrop is there is never black', () => {
+  const css = readFileSync(new URL('../ui/styles.css', import.meta.url), 'utf8');
+  const page = css.match(/\n\.post-media \.media-page \{[^}]*\}/)[0];
+  assert.doesNotMatch(page, /background:\s*(#000|black)/);
+});
+
 async function gridPost() {
   const refs = Array.from({ length: 12 }, (_, i) => `img_${i}`);
   const { app } = await boot({ state: { feeds: { default: [post({ media: refs })] } }, be: { media_data_url: 'data:image/jpeg;base64,AA' } });

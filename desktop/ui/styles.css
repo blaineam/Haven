@@ -489,7 +489,8 @@ input:focus, textarea:focus, select:focus {
    whatever the fit leaves over. Height-capped so a portrait item can't run a wide card off-screen —
    when the cap binds, the page just gets wider than the media and the backdrop covers the sides. */
 .post-media .media-page {
-  position: relative; overflow: hidden; background: #000;
+  /* A soft color, never black: it is what shows around the media until its backdrop is there. */
+  position: relative; overflow: hidden; background: var(--panel2);
   /* One number, used by the page AND by the media inside it — see the max-height note below for
      why the child cannot simply say 100%. */
   --page-cap: 460px;

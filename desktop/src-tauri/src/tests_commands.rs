@@ -188,6 +188,11 @@ async fn contact_request_commands_approve_dismiss_block() {
     assert_eq!(p[0].id_hex, a.node_id_hex());
     dismiss(st.clone(), p[0].id_hex.clone());
     assert!(pending(st.clone()).is_empty());
+    // An ignored request stays ignored: their app saying hello again doesn't bring it back.
+    hello_into(&b, &a);
+    assert!(pending(st.clone()).is_empty());
+    // Somebody else's request is approved as usual.
+    let (a, _) = new_engine(146);
     hello_into(&b, &a);
     approve(st.clone(), a.node_id_hex());
     let c = contacts(st.clone());

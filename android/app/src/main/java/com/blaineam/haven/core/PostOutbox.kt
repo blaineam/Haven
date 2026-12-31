@@ -241,8 +241,7 @@ object PostOutbox {
             if (f.name == "source.video") android.media.MediaMetadataRetriever().use { r ->
                 r.setDataSource(f.absolutePath)
                 r.getScaledFrameAtTime(0, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 360, 360)
-            } else loadAndDownscale(appContext, Uri.fromFile(f), maxDim = 360, quality = 70)
-                ?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }
+            } else loadStill(appContext, Uri.fromFile(f), maxDim = 360, quality = 70)
         }.getOrNull()
     }
 

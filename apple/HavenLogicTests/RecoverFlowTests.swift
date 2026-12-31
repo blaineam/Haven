@@ -320,6 +320,43 @@ final class RecoverFlowTests: XCTestCase {
         XCTAssertFalse(p.log.contains("encode"))
     }
 
+    // MARK: animated pictures that had become stills
+
+    private func moving(_ p: Phone, makes: Bool) -> RecoverFlow {
+        p.files.insert("img_still"); p.posts["gif"] = ["img_still"]
+        p.details["img_still"] = 0.999; p.details["img_new"] = 0.9
+        p.makes = .made(.init(ref: "img_new", poster: nil, bytes: 3_000_000))
+        var flow = p.flow()
+        flow.posted = { ref in p.files.contains(ref) ? .init(facts: .init(video: false, width: 480, height: 270, moves: ref == "img_new" && makes ? true : nil), bytes: 60_000) : nil }
+        return flow
+    }
+    private let gif = RecoverSource(place: .photos(id: "G", edited: true), facts: .init(video: false, width: 480, height: 270, moves: true))
+
+    /// Its first frame is as good as it was, and it takes far more bytes: neither counts.
+    func testAGifThatHadBecomeAStillMovesAgain() async {
+        let p = Phone(); p.photos = .found(gif)
+        let r = await moving(p, makes: true).recover("img_still")
+        XCTAssertEqual(r, .better(from: 60_000, to: 3_000_000))
+        XCTAssertEqual(p.posts["gif"], ["img_new"])
+    }
+
+    func testIfTheNewOneDoesntMoveEitherThePostIsLeftAlone() async {
+        let p = Phone(); p.photos = .found(gif)
+        _ = await moving(p, makes: false).recover("img_still")
+        XCTAssertEqual(p.posts["gif"], ["img_still"])
+    }
+
+    func testStillsThatWereSettledBeforeGifsKeptMovingAreLookedAtOnceMore() {
+        var l = RecoverLedger()
+        l.use(settings: "8")
+        l.settled = ["img_a": .fine, "vid_b": .fine, "img_c": .recovered]
+        l.use(settings: "8 \(RecoverLedger.moving)")
+        XCTAssertEqual(l.settled, ["vid_b": .fine, "img_c": .recovered])
+        l.settled["img_a"] = .fine
+        l.use(settings: "9 \(RecoverLedger.moving)")
+        XCTAssertEqual(l.settled["img_a"], .fine, "once")
+    }
+
     // MARK: Haven's own larger copies
 
     private func mine(_ longest: Int, _ bitrate: Int) -> RecoverSource {

@@ -891,6 +891,15 @@ targets:
     deploymentTarget: "14.0"
     sources:
       - path: HavenMacUnitTests
+      # Real animated pictures, the ones the shrinker itself is tested with.
+      - path: ../core/haven-anim/tests/fixtures/photo.gif
+        buildPhase: resources
+      - path: ../core/haven-anim/tests/fixtures/photo.webp
+        buildPhase: resources
+      - path: ../core/haven-anim/tests/fixtures/soft.png
+        buildPhase: resources
+      - path: ../core/haven-anim/tests/fixtures/sticker.gif
+        buildPhase: resources
     dependencies:
       - target: HavenMacUITestHost
     settings:

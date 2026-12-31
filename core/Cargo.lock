@@ -1652,6 +1652,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "haven-anim"
+version = "0.0.1"
+dependencies = [
+ "gif",
+ "image-webp",
+ "png",
+]
+
+[[package]]
 name = "haven-client"
 version = "0.0.1"
 dependencies = [
@@ -1661,6 +1670,7 @@ dependencies = [
  "dirs",
  "ed25519-dalek",
  "futures-util",
+ "haven-anim",
  "haven-net",
  "haven-p2p",
  "haven-s3",
@@ -1823,6 +1833,7 @@ version = "0.0.1"
 dependencies = [
  "blake3",
  "data-encoding",
+ "haven-anim",
  "haven-net",
  "haven-p2p",
  "haven-s3",

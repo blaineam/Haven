@@ -101,7 +101,7 @@ final class ShareViewController: UIViewController {
                         }
                     }
                 case .image:
-                    if let data = await loadData(provider, UTType.image.identifier) {
+                    if let data = await loadData(provider, ShareExtractionRules.imageType(provider.registeredTypeIdentifiers)) {
                         let name = ShareExtractionRules.imageName(index: fileIdx); fileIdx += 1
                         if let dst = ShareInbox.fileURL(name, in: shareId) {
                             try? data.write(to: dst)

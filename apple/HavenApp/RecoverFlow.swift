@@ -53,12 +53,15 @@ struct RecoverLedger: Codable, Equatable, Sendable {
 
     init() {}
 
-    /// With other settings a new copy may well look better: ask again.
+    /// With other settings a new copy may well look better: ask again. Before animated pictures were kept moving, one that
+    /// had become a still was settled as fine, since its first frame is.
     mutating func use(settings now: String) {
         guard settings != now else { return }
+        let stills = now.contains(Self.moving) && !settings.contains(Self.moving)
         settings = now
-        settled = settled.filter { $0.value != .noGain }
+        settled = settled.filter { $0.value != .noGain && !(stills && $0.value == .fine && $0.key.hasPrefix("img_")) }
     }
+    static let moving = "moving"
 
     static let limit = 2000
     mutating func trim() {
@@ -214,8 +217,10 @@ struct RecoverFlow {
         }
         defer { if original.lastPathComponent.hasPrefix(Self.scratch) { try? FileManager.default.removeItem(at: original) } }
 
+        // What was posted stands still and its original moves: then only that counts, and not how sharp the first frame is.
+        let wakes = source.facts.moves == true && now.facts.moves != true && !now.facts.video
         let before = await detail(ref, original)
-        if insists == nil, RecoverMatch.isFine(before) { return settle(ref, .fine, .fine) }
+        if insists == nil, !wakes, RecoverMatch.isFine(before) { return settle(ref, .fine, .fine) }
 
         var made: RecoverLedger.Made
         switch await encode(original, ref, source) {
@@ -237,7 +242,8 @@ struct RecoverFlow {
             return settle(ref, .noGain, .noGain(.init(old: before, new: before, oldBytes: now.bytes, newBytes: now.bytes, identical: true, source: source)))
         }
         let after = await detail(made.ref, original)
-        guard insists != nil || RecoverMatch.isWorthIt(old: before, new: after, oldBytes: now.bytes, newBytes: made.bytes) else {
+        let awake = wakes ? await posted(made.ref)?.facts.moves == true : false
+        guard insists != nil || awake || RecoverMatch.isWorthIt(old: before, new: after, oldBytes: now.bytes, newBytes: made.bytes) else {
             discard(made)
             let why = NoGain(old: before, new: after, oldBytes: now.bytes, newBytes: made.bytes, source: source)
             guard why.compared else { return .noGain(why) }       // not settled: next time they may be readable

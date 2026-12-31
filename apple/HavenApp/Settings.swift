@@ -213,10 +213,10 @@ enum PhotoSaver {
             ? CircleSettingsStore.shared.saveOwnToPhotos(circleId)
             : CircleSettingsStore.shared.saveOthersToPhotos(circleId)
         guard allowed else { return }
-        save(item, to: album)
+        save(item, to: album, file: MediaStore.shared.storagePath(for: item.id))
     }
 
-    static func save(_ item: MediaItem, to album: HavenAlbumKind) {
+    static func save(_ item: MediaItem, to album: HavenAlbumKind, file: URL? = nil) {
         PHPhotoLibrary.requestAuthorization(for: .readWrite) { status in
             guard status == .authorized || status == .limited else { return }
             HavenPhotoAlbums.shared.collection(for: album) { collection in
@@ -224,6 +224,8 @@ enum PhotoSaver {
                     let creation: PHAssetChangeRequest?
                     if item.kind == .video, let url = item.videoURL {
                         creation = PHAssetCreationRequest.creationRequestForAssetFromVideo(atFileURL: url)
+                    } else if item.kind == .image, let file, AnimatedMedia.isGIF(file) {
+                        creation = AnimatedMedia.saveGIF(file)
                     } else if let img = item.image {
                         creation = PHAssetCreationRequest.creationRequestForAsset(from: img)
                     } else {

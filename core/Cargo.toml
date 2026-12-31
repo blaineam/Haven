@@ -1,5 +1,5 @@
 [workspace]
-members = ["haven-p2p", "demo", "haven-ffi", "haven-net", "haven-relay", "haven-relay-sign", "haven-s3", "haven-web", "haven-client", "haven-agent"]
+members = ["haven-p2p", "demo", "haven-ffi", "haven-net", "haven-relay", "haven-relay-sign", "haven-s3", "haven-web", "haven-client", "haven-agent", "haven-anim"]
 resolver = "2"
 
 [profile.release]
@@ -10,6 +10,9 @@ codegen-units = 1
 # ML-DSA. Unoptimized, one receive() of a key commit takes seconds; the desktop workspace has
 # always optimized the core and its crypto in the dev profile for that reason, and the client
 # layer's tests moved here from there. Same list, same reason; these only recompile when they change.
+# Thousands of pixels a frame: unoptimized, one animated picture takes a minute.
+[profile.dev.package.haven-anim]
+opt-level = 3
 [profile.dev.package.haven-p2p]
 opt-level = 3
 [profile.dev.package.haven_ffi]

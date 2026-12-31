@@ -85,7 +85,7 @@ object KlipyGifs {
 
     /** The picked GIF, stored for [circleId] as an attachment. Call off main. */
     fun attach(circleId: String, item: KlipyLink.Item): Ingest =
-        KlipyLink.attach(item.sources, ::fetchMedia) { EmojiLibrary.stageForAttachment(circleId, it) }
+        KlipyLink.attach(item.sources, ::fetchMedia) { EmojiLibrary.stageForAttachment(circleId, it, untouched = true) }
 
     /** Cards load by themselves: accepted, and GIFs play automatically (Reduce Motion and the savers say no). */
     val loadsItself: Boolean get() = isOn && MotionPrefs.effective() == MotionSetting.AUTO

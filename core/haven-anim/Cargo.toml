@@ -1,0 +1,12 @@
+[package]
+name = "haven-anim"
+version = "0.0.1"
+edition = "2021"
+publish = false
+description = "Makes animated pictures (GIF, WebP, APNG) smaller while they go on moving"
+
+# Pure Rust, and already in the tree through `image` and the desktop app.
+[dependencies]
+gif = "0.14"
+image-webp = "0.2"
+png = "0.18"

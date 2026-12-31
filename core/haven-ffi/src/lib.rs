@@ -274,6 +274,34 @@ pub fn emoji_sniff_image(bytes: Vec<u8>) -> Option<EmojiImageInfoFfi> {
     })
 }
 
+/// What became of an animated picture (`haven_anim::Done`).
+#[derive(uniffi::Enum, Clone, Debug, PartialEq)]
+pub enum AnimatedImageFfi {
+    /// It doesn't move (or can't be read): treat it as a photo.
+    Still,
+    /// Nothing to win. The same picture, without its comments and camera data.
+    Kept { data: Vec<u8> },
+    Smaller { data: Vec<u8> },
+    /// Over `most` whatever is done.
+    TooLarge,
+}
+
+/// Makes a GIF, animated WebP or APNG smaller with all its frames, their timing, how often it repeats and what is
+/// see-through. Never answers with a still picture of it. `smaller` off: only what isn't picture comes out.
+/// `high_quality`: Haven Plus. Takes seconds for a long one: never on the main thread.
+#[uniffi::export]
+pub fn animated_image_prepare(bytes: Vec<u8>, smaller: bool, high_quality: bool, most: u64) -> AnimatedImageFfi {
+    use haven_anim::{Done, Options};
+    let most = most.min(usize::MAX as u64) as usize;
+    let options = if !smaller { Options::as_it_is(most) } else if high_quality { Options::fine(most) } else { Options::usual(most) };
+    match haven_anim::prepare(bytes, options) {
+        Done::Still => AnimatedImageFfi::Still,
+        Done::Kept(data) => AnimatedImageFfi::Kept { data },
+        Done::Smaller(data) => AnimatedImageFfi::Smaller { data },
+        Done::TooLarge => AnimatedImageFfi::TooLarge,
+    }
+}
+
 /// Is `reference` a well-formed, fetchable media ref that is safe to use as a file name or storage
 /// key? A known kind prefix (`img_` `vid_` `aud_` `file_` `i:` `v:` `a:`) followed by 1-128 chars of
 /// `[0-9A-Za-z_-]`, or a kindless lowercase sha-256 hex digest. Apps must check every peer-supplied

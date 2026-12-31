@@ -330,7 +330,7 @@ struct StoryViewer: View {
                         } else if displayRef(s) != nil, let ref = stillRef(s) {
                             // Screen-sized, decoded off-main — not the full-res original decoded on
                             // main at first draw.
-                            FeedImage(ref: ref, maxDimension: 2048, contentMode: fills ? .fill : .fit) { missing }
+                            FeedMediaImage(ref: ref, maxDimension: 2048, contentMode: fills ? .fill : .fit) { missing }
                         } else {
                             missing
                         }

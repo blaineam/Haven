@@ -129,7 +129,12 @@ enum MediaOptimizationTarget {
         var shape = Shape(bytes: bytes, maxDimension: maxDim, codec: shortType(type),
                           bitrate: 0, seconds: 0, aboveTargetReason: nil)
         guard bytes >= minimumInterestingBytes else { return shape }
-        if !type.hasSuffix("jpeg") {
+        if CGImageSourceGetCount(src) > 1, let head = firstBytes(url), AnimatedImageSniffer.isAnimated(head) {
+            // It never becomes a photo. One that Haven already made smaller, or a WebP, which is small for what it shows, has
+            // nothing left to win.
+            let done = isMarked(head) || (type.hasSuffix("webp") && bytes <= animatedWebPBytes)
+            shape.aboveTargetReason = done ? nil : "animated \(shape.codec)"
+        } else if !type.hasSuffix("jpeg") {
             // The optimized path ALWAYS writes JPEG. Anything else here came in verbatim.
             shape.aboveTargetReason = "not a JPEG (\(shape.codec))"
         } else if CGFloat(maxDim) > imageMaxDimension * dimensionSlack {
@@ -140,6 +145,15 @@ enum MediaOptimizationTarget {
         }
         return shape
     }
+
+    private static let animatedWebPBytes: Int64 = 2_000_000
+    private static func firstBytes(_ url: URL) -> Data? {
+        guard let h = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? h.close() }
+        return try? h.read(upToCount: 64 * 1024)
+    }
+    /// What `core/haven-anim` writes into a GIF it has made (`MARK`).
+    static func isMarked(_ head: Data) -> Bool { head.prefix(4096).range(of: Data("HAVENGIF1.0".utf8)) != nil }
 
     // MARK: Video
     //

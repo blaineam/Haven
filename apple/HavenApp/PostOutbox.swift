@@ -107,6 +107,8 @@ final class PostOutbox: ObservableObject {
     @Published private(set) var stills: [String: PlatformImage] = [:]
     private var preparing: Set<String> = []
     private var finishing: Set<String> = []
+    /// The last posts that went out, and what became of them. "Discard post" can be tapped in the very moment one does.
+    private var justOut: [(id: String, posted: [PostGroups.Member])] = []
     private let fileURL: URL
     /// The file exists but could not be read (locked device): never write over it.
     private var diskUnread = false
@@ -233,6 +235,8 @@ final class PostOutbox: ObservableObject {
         for t in p.targets where t.eventId != nil { for ref in p.flagged { store.flagSensitive(circleId: t.circleId, ref: ref) } }
         let members = p.targets.compactMap { t in t.eventId.map { PostGroups.Member(circleId: t.circleId, eventId: $0) } }
         if members.count > 1 { PostGroups.shared.register(members) }
+        justOut.append((id: id, posted: members))
+        if justOut.count > 10 { justOut.removeFirst() }
         remove(id)
     }
 
@@ -261,7 +265,11 @@ final class PostOutbox: ObservableObject {
     }
     /// Gone, wherever it was: nothing goes on being made, sent or asked about, and circles it has reached lose it again.
     func discard(_ id: String) {
-        guard let p = posts.first(where: { $0.id == id }) else { return }
+        guard let p = posts.first(where: { $0.id == id }) else {
+            guard let i = justOut.firstIndex(where: { $0.id == id }) else { return }
+            for m in justOut.remove(at: i).posted { FeedStore.shared.takeBack(m.eventId, circleId: m.circleId) }
+            return
+        }
         for t in p.tokens { PostingFiles.cancel(t) }
         remove(id)
         for t in p.targets { if let e = t.eventId { FeedStore.shared.takeBack(e, circleId: t.circleId) } }
@@ -297,7 +305,7 @@ final class PostOutbox: ObservableObject {
     }
 
     func wipe() {
-        posts = []; stills = [:]
+        posts = []; stills = [:]; justOut = []
         diskUnread = false
         SealedSidecar.remove(fileURL)
         PostingFiles.sweep(keeping: [])

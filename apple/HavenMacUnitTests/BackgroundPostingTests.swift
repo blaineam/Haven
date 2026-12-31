@@ -637,24 +637,35 @@ final class BackgroundPostingTests: XCTestCase {
         box.send(body, media: [token], track: nil, retentionSecs: nil, muteVideo: false, to: ["default"])
         await until("it is out") { self.mine(body).count == 1 && box.posts.isEmpty }
     }
-    /// In the moment it is sealed, whichever way that falls: afterwards it is in nobody's feed.
+    /// In the moment it is sealed, whichever way that falls: afterwards it is in nobody's feed. Also just after it went out,
+    /// when the outbox has let go of it and the feed doesn't show it yet.
     func testDiscardedWhileItIsSealed() async throws {
-        let box = PostOutbox.shared
+        let box = PostOutbox.shared, engine = try XCTUnwrap(FeedStore.shared.demoEngine)
         let photo = MediaStore.shared.addImage(NSImage(size: CGSize(width: 64, height: 48), flipped: false) { NSColor.systemOrange.setFill(); $0.fill(); return true })
         defer { MediaStore.shared.delete(photo) }
-        for pause in [0, 5, 20, 60] as [UInt64] {
+        for pause in [0, 5, 20, 60, nil] as [UInt64?] {
             let body = "sealing \(UUID().uuidString.prefix(6))", token = try pick(try await clip(seconds: 1))
             box.send(body, media: [token], track: nil, retentionSecs: nil, muteVideo: false, to: ["default"])
             let id = try XCTUnwrap(box.posts.first).id
             // The picker is done with it, and in the same moment it is sealed.
             DraftLanding.settle(token, with: [photo], in: .constant([]))
-            try await Task.sleep(nanoseconds: pause * 1_000_000)
-            let early = box.posts.contains { $0.id == id }
+            let moment = pause.map { "after \($0) ms" } ?? "just out"
+            if let pause { try await Task.sleep(nanoseconds: pause * 1_000_000) } else {
+                for _ in 0..<20_000 where !box.posts.isEmpty { try await Task.sleep(nanoseconds: 1_000_000) }
+            }
             box.discard(id)
-            if !early { for p in mine(body) { FeedStore.shared.unsend(p.id) } }
-            try await Task.sleep(nanoseconds: 1_500_000_000)
-            XCTAssertTrue(mine(body).allSatisfy(\.unsent), "after \(pause) ms")
-            XCTAssertTrue(box.posts.isEmpty)
+            XCTAssertTrue(box.posts.isEmpty, moment)
+            // Not only on screen, which is a moment behind: in the history that friends get.
+            var there = ["?"]
+            for _ in 0..<20 where !there.isEmpty {
+                try await Task.sleep(nanoseconds: 1_500_000_000)
+                there = await engine.run(readOnly: true) { s in
+                    s.feed(circleId: "default", nowMs: UInt64(Date().timeIntervalSince1970 * 1000), viewerRetentionSecs: nil)
+                        .filter { $0.body == body && !$0.unsent }.map(\.id)
+                }
+            }
+            XCTAssertEqual(there, [], moment)
+            await until("\(moment): off the screen") { self.mine(body).isEmpty }
         }
     }
     func testTakenBackWhileItUploads() async throws {

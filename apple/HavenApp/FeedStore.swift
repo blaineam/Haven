@@ -4026,6 +4026,19 @@ final class FeedStore: ObservableObject {
         applyMatrixQa(items)
     }
 
+    #if DEBUG
+    /// TEMPORARY, never merged: a tall video on its own, or first in a set of pictures.
+    func qaPostFill(_ kind: String, root: String) async {
+        var refs = await Self.qaBuildMediaRefs(photoPath: "", videoPath: root + "/desktop/src-tauri/demo-assets/video-cove.mp4", kind: "video")
+        if kind == "set" {
+            for p in ["photo-ridge", "photo-trail"] {
+                refs += await Self.qaBuildMediaRefs(photoPath: root + "/apple/HavenApp/DemoAssets/\(p).jpg", videoPath: "", kind: "photo")
+            }
+        }
+        await postNow("fill check \(kind)", media: refs)
+    }
+    #endif
+
     private func processMatrixQaEnvironment() {
         let e = ProcessInfo.processInfo.environment
         var items: [String: String] = [:]

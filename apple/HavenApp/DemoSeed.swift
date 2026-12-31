@@ -129,6 +129,10 @@ enum DemoSeeder {
         }
         #endif
         feed.demoPersist()
+        #if DEBUG
+        let fill = ProcessInfo.processInfo.environment
+        if let kind = fill["HAVEN_QA_FILL"], let root = fill["HAVEN_QA_FILL_ROOT"] { await feed.qaPostFill(kind, root: root) }
+        #endif
     }
 
     /// Kick off a demo group-call overlay (used by the `call` scene). Slight delay so the

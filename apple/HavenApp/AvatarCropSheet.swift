@@ -113,7 +113,8 @@ struct AvatarCropSheet: View {
 }
 
 private extension AvatarCrop {
-    var zoomText: Text { Text(zoom, format: .percent.precision(.fractionLength(0))) }
+    /// Formatted here: given the number and a format to apply, the Mac reports no value at all.
+    var zoomText: Text { Text(verbatim: zoom.formatted(.percent.precision(.fractionLength(0)))) }
 }
 
 /// The picture behind a round window. It fills whatever square it is given.

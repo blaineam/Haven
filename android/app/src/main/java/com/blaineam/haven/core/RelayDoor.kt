@@ -15,6 +15,11 @@ internal object RelayDoor {
     const val ANSWERED_RECENTLY_MS = 20_000L
     /** ...unless this many requests in a row have failed since. */
     const val FAILURES_DESPITE_ANSWERS = 4
+    /** A relay that answered this recently, and has not failed since, is asked for a file before the others. */
+    const val PROVEN_MS = 120_000L
+    /** How long one that has not is waited for while another could have the file. It can take the connection
+     *  and then say nothing, and the full thirty seconds of that went by before the next was asked. */
+    const val UNPROVEN_WAIT_MS = 6_000
 
     /** How long the [fails]-th failure in a row closes the address (1 = the first). */
     fun cooldownMs(fails: Int): Long = COOLDOWNS_MS[(fails - 1).coerceIn(0, COOLDOWNS_MS.size - 1)]
@@ -26,6 +31,9 @@ internal object RelayDoor {
         private var answeredAt = Long.MIN_VALUE / 2
 
         fun answered(nowMs: Long) { answeredAt = nowMs; fails = 0; since = 0 }
+
+        /** It answered moments ago and nothing has failed since. */
+        fun proven(nowMs: Long): Boolean = since == 0 && nowMs - answeredAt < PROVEN_MS
 
         /** Until when the address is closed after this failure, or null to keep using it. */
         fun failed(nowMs: Long): Long? {

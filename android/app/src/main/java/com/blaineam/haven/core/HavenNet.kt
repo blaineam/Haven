@@ -9260,6 +9260,11 @@ object HavenNet : InboundListener {
         synchronized(door) { door.answered(System.currentTimeMillis()) }
     }
 
+    private fun httpProven(url: String): Boolean {
+        val door = relayDoors[url] ?: return false
+        return synchronized(door) { door.proven(System.currentTimeMillis()) }
+    }
+
     /** One request to a relay, made once more where [RelayDoor.retryAfterMs] says that helps. */
     private inline fun <T> askRelay(base: String, once: () -> Result<T>): Result<T> {
         val first = once()
@@ -9385,15 +9390,15 @@ object HavenNet : InboundListener {
      */
     class RelayForbidden(val code: Int = 403) : java.io.IOException("relay refused (401/403)")
 
-    internal fun relayHttpGet(base: String, token: String, key: String): Result<ByteArray?> =
-        askRelay(base) { relayHttpGetOnce(base, token, key) }
+    internal fun relayHttpGet(base: String, token: String, key: String, waitMs: Int = 30_000): Result<ByteArray?> =
+        askRelay(base) { relayHttpGetOnce(base, token, key, waitMs) }
             .also { if (it.getOrNull() != null) baseAliveProbes.noteAlive(base) }   // its next miss is a real one
-    private fun relayHttpGetOnce(base: String, token: String, key: String): Result<ByteArray?> = runCatching {
+    private fun relayHttpGetOnce(base: String, token: String, key: String, waitMs: Int): Result<ByteArray?> = runCatching {
         if (HavenOffline.enabled) throw java.io.IOException("offline (haven_no_net)")
         relayDnsGuard(base)
         val auth = httpAuth(token, "GET", key, ByteArray(0)) ?: throw java.io.IOException("cannot sign relay GET")
         val c = openRelayConn(httpKeyUrl(base, key)).apply {
-            connectTimeout = connectTimeoutFor(base); readTimeout = 30000
+            connectTimeout = connectTimeoutFor(base); readTimeout = waitMs
             setRequestProperty("Authorization", auth)
         }
         try {
@@ -10699,7 +10704,11 @@ object HavenNet : InboundListener {
     internal suspend fun fetchMediaFromRelay(circleId: String, ref: String): Boolean {
         if (!MediaRefSafety.isSafe(ref)) return false
         val key = mediaKey(ref)   // "haven/media/<ref>" — matches the iOS S3 upload key
-        val relays = mediaRelaysFor(circleId)   // S3/HTTP first (default), iroh blob = fast-path
+        // S3/HTTP first (default), iroh blob = fast-path; among those, a relay that is answering now goes first.
+        val relays = mediaRelaysFor(circleId).let { all ->
+            val (answering, rest) = all.partition { hex -> relayEntries[hex]?.let { httpUrlsFor(it).any(::httpProven) } == true }
+            answering + rest
+        }
         val mineId = runCatching { node?.nodeIdHex() ?: social.myNodeHex() }.getOrNull()?.take(12)
         android.util.Log.i("MediaSync", "fetch ref=$ref circle=$circleId relays=${relays.map { it.take(12) }} mine=$mineId")
         fetchUnreachable.remove(ref); fetchRealMiss.remove(ref)
@@ -10727,7 +10736,9 @@ object HavenNet : InboundListener {
             var httpMiss = false
             var httpDone = false
             for (base in httpBases) {
-                val r = relayHttpGet(base, entry!!.httpToken, key)
+                val anotherCouldHaveIt = relays.size > 1 || httpBases.size > 1
+                val r = relayHttpGet(base, entry!!.httpToken, key,
+                    waitMs = if (anotherCouldHaveIt && !httpProven(base)) RelayDoor.UNPROVEN_WAIT_MS else 30_000)
                 // A REFUSAL is not a miss and not an outage: never markHttpUrlBad (the relay is
                 // healthy) and never set httpMiss (or the iroh fallback below is skipped too and a
                 // permissions failure is laundered into "nobody has it").

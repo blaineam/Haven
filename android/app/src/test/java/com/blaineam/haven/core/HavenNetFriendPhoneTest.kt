@@ -30,6 +30,8 @@ class HavenNetFriendPhoneTest {
     private val now = System.currentTimeMillis()
     private val seed = AtomicInteger()
     private var away: ServerSocket? = null
+    /** Held on to: a socket nobody refers to is closed with the next garbage collection, which is an answer. */
+    private val silent = java.util.concurrent.CopyOnWriteArrayList<java.net.Socket>()
 
     @Before fun setUp() {
         env.up()
@@ -42,7 +44,7 @@ class HavenNetFriendPhoneTest {
         env.social.feeds["default"] = feed
         HavenNet.contacts.add(Contact(peer, "Pat", "v"))
     }
-    @After fun tearDown() { away?.close(); env.down() }
+    @After fun tearDown() { away?.close(); silent.forEach { runCatching { it.close() } }; env.down() }
 
     /** [bytes] of media on the relay, whole when small, else in [parts] of different sizes behind a manifest. */
     private fun onRelay(kind: String, bytes: Int, parts: List<Int> = emptyList()): Pair<String, ByteArray> {
@@ -83,14 +85,18 @@ class HavenNetFriendPhoneTest {
         NetEnv.call("enqueueBackup", "default", mine, false, true, true)
     }
 
-    @Test fun posts_from_an_iphone_load_on_a_phone_that_fell_behind_on_a_slow_connection() {
-        behind()
-        // The other relay of the circle takes the connection and never says anything.
-        away = ServerSocket(0).also { s -> thread(isDaemon = true) { runCatching { while (true) s.accept() } } }
+    /** The circle's other relay, asked first, takes the connection and never says anything. */
+    private fun aSilentRelayFirst() {
+        away = ServerSocket(0).also { s -> thread(isDaemon = true) { runCatching { while (true) silent += s.accept() } } }
         val gone = "cd".repeat(32)
         env.entries()[gone] = HavenNet.RelayEntry(gone, "away", true, 0, false,
             httpUrls = listOf("http://127.0.0.1:${away!!.localPort}"), httpToken = env.token)
         env.bindCircleRelay("default", gone); env.bindCircleRelay("default")
+    }
+
+    @Test fun posts_from_an_iphone_load_on_a_phone_that_fell_behind_on_a_slow_connection() {
+        behind()
+        aSilentRelayFirst()
 
         // Sent from the iPhone meanwhile.
         val (poster, _) = onRelay("img_", 40_000)
@@ -121,6 +127,19 @@ class HavenNetFriendPhoneTest {
         assertTrue("the entry about its pieces is nothing to fetch", env.relay.hits.none { it.path.contains(",524288,") || it.path.contains("poster") })
         println("FRIEND posts=$posts stills=$stills photo=$pictures video=$playable ms")
         app.interrupt()
+    }
+
+    @Test fun a_relay_that_says_nothing_is_not_waited_for_when_another_has_the_photo() {
+        aSilentRelayFirst()
+        val (first, _) = onRelay("img_", 50_000)
+        val (next, _) = onRelay("img_", 60_000)
+        feed += item("p1", listOf(first), now); feed += item("p2", listOf(next), now)
+        val start = System.currentTimeMillis()
+        HavenNet.requestMediaOnView("default", first)
+        within(10_000, start, "a photo when nothing is known of either relay yet") { LocalMedia.has(first) }
+        val then = System.currentTimeMillis()
+        HavenNet.requestMediaOnView("default", next)
+        within(3_000, then, "a photo once one of them has answered") { LocalMedia.has(next) }
     }
 
     @Test fun one_file_the_relay_never_answers_for_holds_nothing_else_up() {

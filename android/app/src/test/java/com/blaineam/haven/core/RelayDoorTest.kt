@@ -1,7 +1,9 @@
 package com.blaineam.haven.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** One failed request is not a relay that is gone. */
@@ -25,6 +27,16 @@ class RelayDoorTest {
         r.answered(50_000L)
         repeat(RelayDoor.FAILURES_DESPITE_ANSWERS - 1) { assertNull(r.failed(51_000L)) }
         assertEquals("but it does close when nothing gets through any more", 56_000L, r.failed(51_000L))
+    }
+
+    @Test fun a_relay_that_answered_moments_ago_goes_first_until_it_fails() {
+        val r = RelayDoor.Record()
+        assertFalse("nothing known yet", r.proven(1_000L))
+        r.answered(1_000L)
+        assertTrue(r.proven(2_000L))
+        assertFalse("long ago", r.proven(1_000L + RelayDoor.PROVEN_MS))
+        r.failed(2_000L)
+        assertFalse(r.proven(2_001L))
     }
 
     @Test fun only_an_unverified_or_busy_answer_is_worth_asking_again_at_once() {

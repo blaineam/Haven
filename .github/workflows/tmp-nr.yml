@@ -51,7 +51,8 @@ jobs:
       - name: Compile
         working-directory: android
         env: { KLIPY_APP_KEY: ci-compile-only }
-        run: ./gradlew assembleDebug assembleDebugAndroidTest > g.txt 2>&1 || { grep -E "^e: |went wrong|BUILD" -A6 g.txt | head -60; exit 1; }
+        run: |
+          ./gradlew assembleDebug assembleDebugAndroidTest > g.txt 2>&1 || { grep -E "^e: |went wrong|BUILD" -A6 g.txt | head -60; exit 1; }
       - name: Emulator
         run: .github/qa/android-emulator.sh
       - name: The open post

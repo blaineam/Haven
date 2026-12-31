@@ -613,7 +613,7 @@ impl Engine {
         let Some((head, mut partial)) = self.http_get_tail(base, token, &Self::media_key(reference)).await? else {
             return Ok(None);
         };
-        let chunks = Self::parse_manifest(&head);
+        let (chunks, all_bytes) = (Self::parse_manifest(&head), Self::manifest_bytes(&head));
         let tail = match chunks {
             Some(count) => {
                 let key = Self::media_chunk_key(reference, count - 1);
@@ -640,7 +640,7 @@ impl Engine {
         // More recipients than the tail holds, or an old JSON envelope: read it whole, if it is of a
         // size to hold in memory.
         let whole = match chunks {
-            Some(count) if count > WHOLE_MAX_BYTES / (8 * 1024 * 1024) + 1 => return Ok(None),
+            Some(_) if all_bytes > WHOLE_MAX_BYTES as u64 => return Ok(None),
             Some(count) => {
                 let mut all: Vec<u8> = Vec::new();
                 for i in 0..count {

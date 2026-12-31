@@ -230,8 +230,8 @@ async fn http_primitives_map_every_status_to_the_outcome_callers_branch_on() {
     assert_eq!(e.http_get(&base, TOKEN, "haven/x").await.unwrap().unwrap(), b"v1");
     assert_eq!(e.http_head(&base, TOKEN, "haven/x").await, crate::mediaholding::Head::Present);
     assert_eq!(e.http_head(&base, TOKEN, "haven/none").await, crate::mediaholding::Head::Absent);
-    assert!(e.http_exists(&base, TOKEN, "haven/x").await);
-    assert!(!e.http_exists(&base, TOKEN, "haven/none").await);
+    assert_eq!(e.http_exists(&base, TOKEN, "haven/x").await, Some(true));
+    assert_eq!(e.http_exists(&base, TOKEN, "haven/none").await, Some(false));
 
     // Statuses that mean "refused", "unverifiable", "down".
     stub.force(Some(403));
@@ -255,8 +255,8 @@ async fn http_primitives_map_every_status_to_the_outcome_callers_branch_on() {
 
     // An old relay without HEAD: existence falls back to a GET.
     stub.knobs.lock().head_unsupported = true;
-    assert!(e.http_exists(&base, TOKEN, "haven/x").await, "HEAD refused, GET finds it");
-    assert!(!e.http_exists(&base, TOKEN, "haven/none").await);
+    assert_eq!(e.http_exists(&base, TOKEN, "haven/x").await, Some(true), "HEAD refused, GET finds it");
+    assert_eq!(e.http_exists(&base, TOKEN, "haven/none").await, Some(false));
     stub.knobs.lock().head_unsupported = false;
 
     // Nothing listening: a transport failure on every verb.

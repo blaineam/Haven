@@ -72,7 +72,7 @@ class MediaUploadPlanTest {
                 exists = { there.containsKey(it) }, put = { i, from, to -> put(i, blob.copyOfRange(from, to)) }, connection = { true },
                 record = { rec = PartRecord.decode(it.encode())!! }, now = { clock }, nap = {})
         }
-        fun joined(): ByteArray = java.io.ByteArrayOutputStream().also { o -> there.values.forEach(o::write) }.toByteArray()
+        fun joined() = java.nio.ByteBuffer.allocate(there.values.sumOf { it.size }).also { o -> there.values.forEach(o::put) }.array()!!
     }
     private fun video(n: Int) = ByteArray(n) { ((it * 31L + it / 977) % 251).toByte() }
 

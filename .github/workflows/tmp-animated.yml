@@ -84,3 +84,32 @@ jobs:
       - name: Unit tests
         working-directory: android
         run: ./gradlew testDebugUnitTest
+  device:
+    if: contains(github.event.head_commit.message, '[device]') || contains(github.event.head_commit.message, '[all]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with: { distribution: temurin, java-version: "17" }
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with: { packages: platform-tools }
+      - run: |
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.1.12297006" emulator "system-images;android-34;google_apis;x86_64" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.1.12297006" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with: { toolchain: 1.100.1, targets: "aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android" }
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with: { workspaces: core, key: android }
+      - run: cargo install cargo-ndk --version 4.1.2 --locked
+      - run: ABIS=x86_64 ./android/build-rust.sh
+      - name: On a device
+        working-directory: android
+        run: |
+          sudo chmod 666 /dev/kvm
+          echo no | avdmanager create avd -n t -k "system-images;android-34;google_apis;x86_64" --force
+          ($ANDROID_SDK_ROOT/emulator/emulator -avd t -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot > /tmp/emu.log 2>&1 &)
+          timeout 400 adb wait-for-device
+          timeout 400 bash -c 'until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; do sleep 3; done'
+          timeout 900 ./gradlew connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.blaineam.haven.AnimatedPicturesInstrumentedTest,com.blaineam.haven.MediaReoptimizeInstrumentedTest || { adb logcat -d | grep -i "TestRunner\|AssertionError\|haven" | tail -80; exit 1; }
+          grep -ho '<testsuite [^>]*\|<testcase [^>]*' $(find app/build/outputs/androidTest-results -name '*.xml')

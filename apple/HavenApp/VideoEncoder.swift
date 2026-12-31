@@ -361,6 +361,9 @@ enum VideoEncoder {
     private final class ProgressClock: @unchecked Sendable {
         private let lock = NSLock()
         private var shown = -1
+        private var counted = 0
+        /// Pictures seen so far, for the log when an encode does not finish.
+        var frames: Int { lock.lock(); defer { lock.unlock() }; return counted }
         private let from: Double, seconds: Double
         private let tell: @Sendable (Double) -> Void
         init(from: Double = 0, seconds: Double, tell: @escaping @Sendable (Double) -> Void) {
@@ -368,6 +371,7 @@ enum VideoEncoder {
         }
 
         func saw(_ time: Double) {
+            lock.lock(); counted += 1; lock.unlock()
             guard seconds > 0, time.isFinite else { return }
             let done = min(1, max(0, (time - from) / seconds))
             lock.lock()

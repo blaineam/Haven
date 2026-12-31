@@ -2749,10 +2749,12 @@ enum SharedStore {
     ///   ITSELF, same signature and all, when its connection drops before the answer: Haven suspended for a moment, or
     ///   Wi-Fi gone. The relay has seen that signature. So: sign again, ask once more.
     /// - 503 or 429, busy: wait a moment, then ask again.
-    private static func sendSigned(_ req: URLRequest, base: String, token: String, key: String,
+    /// `counted`: it was counted when its pass was planned (`RequestPace.take`).
+    private static func sendSigned(_ req: URLRequest, base: String, token: String, key: String, counted: Bool = false,
                                    body: Data? = nil, delegate: URLSessionTaskDelegate? = nil) async throws -> (Data, URLResponse) {
         var req = req, resigned = false, busyGaps = UploadPatience.busyGapsMs[...]
         while true {
+            if !counted { paces[token, default: RequestPace()].sent(at: Date()) }
             let got = body == nil ? try await HavenHTTP.session.data(for: req)
                 : try await HavenHTTP.session.upload(for: req, from: body!, delegate: delegate)
             switch (got.1 as? HTTPURLResponse)?.statusCode ?? 0 {
@@ -2776,17 +2778,23 @@ enum SharedStore {
 
     /// How fast this device may ask each relay, by the relay's token (one relay has several addresses).
     private static var paces: [String: RequestPace] = [:]
-    /// Wait for this question's turn. What someone sends, and the lists that bring news, are few and never wait.
+    /// Wait until this may be asked. What someone sends, and the lists that bring news, are few and never wait.
     private static func myTurn(_ token: String) async {
-        let wait = paces[token, default: RequestPace()].wait(at: Date())
-        if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+        while !Task.isCancelled, !paces[token, default: RequestPace()].mayLook(at: Date()) {
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+        }
+    }
+    /// Some relay has given all it may for now of a long absence.
+    static var catchingUpPauses: Bool {
+        let now = Date()
+        return paces.keys.contains { paces[$0]?.spent(at: now) == true }
     }
 
-    private static func httpGet(_ base: String, _ token: String, _ key: String) async -> Result<Data?, Error> {
+    private static func httpGet(_ base: String, _ token: String, _ key: String, counted: Bool = false) async -> Result<Data?, Error> {
         guard !HavenNet.httpOffline else { return .failure(URLError(.notConnectedToInternet)) }
         guard !(await relayNameRefused(base)) else { return .failure(URLError(.cannotFindHost)) }
         guard let url = httpKeyURL(base, key) else { return .failure(URLError(.badURL)) }
-        await myTurn(token)
+        if !counted { await myTurn(token) }
         guard let auth = httpAuth(token, "GET", key, Data()) else { return .failure(URLError(.userAuthenticationRequired)) }
         // 20s not 60s: a dead NAS / expired trycloudflare was burning a full minute *before*
         // the live Mac Cloudflare front door was tried, so media looked permanently stuck.
@@ -2794,7 +2802,7 @@ enum SharedStore {
         req.setValue(auth, forHTTPHeaderField: "Authorization")
         let asked = Date()
         do {
-            let (data, resp) = try await sendSigned(req, base: base, token: token, key: key)
+            let (data, resp) = try await sendSigned(req, base: base, token: token, key: key, counted: counted)
             answered(base)
             switch (resp as? HTTPURLResponse)?.statusCode ?? 0 {
             case 200...299: qaCount(base, "getOk"); return .success(data)
@@ -4685,8 +4693,9 @@ enum SharedStore {
                     }.value
                     let cap = MailboxIngest.fetchCap(open: FeedStore.shared.appIsForeground, hosting: RelayHost.shared.serving,
                                                      hot: ThermalPolicy.isSeriousOrWorse)
-                    let deferred = max(0, fresh.count - cap)
-                    if deferred > 0 { fresh = Array(fresh.prefix(cap)) }
+                    let taking = paces[http.token, default: RequestPace()].take(min(cap, fresh.count), at: Date())
+                    let deferred = max(0, fresh.count - taking)
+                    if deferred > 0 { fresh = Array(fresh.prefix(taking)) }
                     noteBacklog(node, cid, keys: keys.count, fresh: fresh.count, deferred: deferred)
                     // GETs run CONCURRENTLY (bounded): up to 200 awaited one-by-one meant a slow relay
                     // held the whole pass — every other circle and relay waited behind it. A key a
@@ -4700,7 +4709,7 @@ enum SharedStore {
                         from += slice.count
                         let got = await fanOut(slice, limit: Self.mailboxKeyFetchConcurrency) { key -> (Data?, Bool) in
                             if claims.has(cid, key) { return (nil, true) }
-                            if case .success(let data?) = await httpGet(base, token, key) {
+                            if case .success(let data?) = await httpGet(base, token, key, counted: true) {
                                 claims.add(cid, key)
                                 return (data, true)
                             }

@@ -38,6 +38,20 @@ enum SuiteGem {
     }
 }
 
+/// One piece of the gem as a shape. Shapes draw everywhere a button can sit; a `Canvas` came out empty in a toolbar.
+struct SuiteGemShape: Shape {
+    enum Piece { case facet([CGPoint]), sparkle }
+    var piece: Piece
+
+    func path(in rect: CGRect) -> Path {
+        let scale = min(rect.width, rect.height) / 48
+        return switch piece {
+        case .facet(let points): SuiteGem.polygon(points, scale: scale)
+        case .sparkle: SuiteGem.sparkle(scale: scale)
+        }
+    }
+}
+
 /// The way to the paywall from a screen people see often: a gem on a tile in the app's own colors, which wiggles now and
 /// then until the person has paid for anything. After that it is a small gray outline in the same place. No word is shown
 /// and no price. The app places it where it covers nothing, and leaves it out when it has nothing to sell.
@@ -80,21 +94,23 @@ public struct SuitePlansButton: View {
     public var body: some View {
         Button(action: action) {
             if owned {
-                Canvas { context, size in
-                    context.stroke(SuiteGem.polygon(SuiteGem.outline, scale: size.width / 48), with: .foreground,
-                                   style: StrokeStyle(lineWidth: 1.6, lineJoin: .round))
-                }
-                .frame(width: 30, height: 30).foregroundStyle(.secondary)
-                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                // A mid gray with a soft shadow reads on light and on dark screens alike, whatever the color scheme says.
+                SuiteGemShape(piece: .facet(SuiteGem.outline))
+                    .stroke(Color(white: 0.72), style: StrokeStyle(lineWidth: 1.8, lineJoin: .round))
+                    .frame(width: 30, height: 30)
+                    .shadow(color: .black.opacity(0.55), radius: 1.5)
+                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
             } else {
-                Canvas { context, size in
-                    let scale = size.width / 48
-                    for facet in SuiteGem.facets { context.fill(SuiteGem.polygon(facet.points, scale: scale), with: .color(onColor.opacity(facet.white))) }
-                    context.fill(SuiteGem.sparkle(scale: scale), with: .color(onColor))
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+                    ForEach(SuiteGem.facets.indices, id: \.self) { i in
+                        SuiteGemShape(piece: .facet(SuiteGem.facets[i].points)).fill(onColor.opacity(SuiteGem.facets[i].white))
+                    }
+                    SuiteGemShape(piece: .facet(SuiteGem.outline)).stroke(onColor, style: StrokeStyle(lineWidth: 1, lineJoin: .round))
+                    SuiteGemShape(piece: .sparkle).fill(onColor)
                 }
                 .frame(width: 44, height: 44)
-                .background(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing),
-                            in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .contentShape(Rectangle())
                 .rotationEffect(.degrees(angle))
             }

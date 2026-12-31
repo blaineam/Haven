@@ -7482,22 +7482,16 @@ object HavenNet : InboundListener {
         val ingest = Mutex()
         // The same envelope waits on several relays: once taken in, the others' copies are not fetched.
         val takenIn: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
-        var shownAtMs = 0L
-        var mediaAskedAtMs = 0L
+        val showFeed = Paced(scope, 700) { withContext(Dispatchers.Main) { feedVersion.value++ } }
+        val askForTheirMedia = Paced(scope, 1_500) { requestMissingMedia() }
         var savedAtMs = System.currentTimeMillis()
         /** SHOW WHAT IS HERE. Everything used to appear at the end of the whole pass, so one relay that was
          *  away, or a long backlog over a slow link, kept every post back. Call with [ingest] held. */
         suspend fun showProgress() {
             if (!changed) return
             val now = System.currentTimeMillis()
-            if (now - shownAtMs >= 700) {
-                shownAtMs = now
-                withContext(Dispatchers.Main) { feedVersion.value++ }
-            }
-            if (now - mediaAskedAtMs >= 3_000) {
-                mediaAskedAtMs = now
-                scope.launch { runCatching { requestMissingMedia() } }
-            }
+            showFeed.poke()
+            askForTheirMedia.poke()
             // Same order as at the end of the pass: the engine's state first, then what it covers is marked seen.
             // Every mark was added under this lock, so each one belongs to something the save holds.
             if (now - savedAtMs >= 5_000 && persist()) {
@@ -7737,20 +7731,22 @@ object HavenNet : InboundListener {
             else if (httpBase != null && freshDigest != null) pendingDigests.add(digestKey to freshDigest)
         }
         // On IO whoever asked: the requests block, and on a caller with one thread they would queue up again.
-        withContext(Dispatchers.IO) {
-            for ((nodeHex, targets) in relayTargets.groupBy({ it.second }, { it.first })) launch {
-                val gets = Semaphore(MAILBOX_FETCH_AT_ONCE)
-                val lists = Semaphore(MAILBOX_CIRCLES_AT_ONCE)
-                for (circleId in targets) launch {
-                    lists.withPermit {
-                        // One relay's or circle's trouble is its own.
-                        try { readTarget(circleId, nodeHex, gets) }
-                        catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                        catch (e: Throwable) { Log.w(TAG, "mailbox circle=${circleId.take(12)}: ${e.message}") }
+        try {
+            withContext(Dispatchers.IO) {
+                for ((nodeHex, targets) in relayTargets.groupBy({ it.second }, { it.first })) launch {
+                    val gets = Semaphore(MAILBOX_FETCH_AT_ONCE)
+                    val lists = Semaphore(MAILBOX_CIRCLES_AT_ONCE)
+                    for (circleId in targets) launch {
+                        lists.withPermit {
+                            // One relay's or circle's trouble is its own.
+                            try { readTarget(circleId, nodeHex, gets) }
+                            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                            catch (e: Throwable) { Log.w(TAG, "mailbox circle=${circleId.take(12)}: ${e.message}") }
+                        }
                     }
                 }
             }
-        }
+        } finally { showFeed.stop(); askForTheirMedia.stop() }   // the end of the pass does both itself
         // HTTP live-lane call frames when iroh dial is down.
         if (pollLiveCallFrames()) {
             changed = true

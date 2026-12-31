@@ -9,6 +9,11 @@ name: android-direct
 # platform is unchanged. Version = apple/project.yml MARKETING_VERSION (the single source of truth).
 on:
   workflow_dispatch:
+    inputs:
+      again:
+        description: "This version's direct build is already out: publish a newer one of it as android-direct-vX.Y.Z-2, -3, …"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -63,8 +68,14 @@ jobs:
           # Monotonic across versions, unique per run: (M*10000+m*100+p)*1000 + run number.
           VC=$(( (MA*10000 + MI*100 + PA) * 1000 + (${{ github.run_number }} % 1000) ))
           echo "name=$VN" >> "$GITHUB_OUTPUT"; echo "code=$VC" >> "$GITHUB_OUTPUT"
-          if gh release view "android-direct-v$VN" >/dev/null 2>&1; then echo "::error::release android-direct-v$VN already exists"; exit 1; fi
+          TAG="android-direct-v$VN"; N=2
+          while gh release view "$TAG" >/dev/null 2>&1; do
+            [ "$AGAIN" = true ] || { echo "::error::release $TAG already exists"; exit 1; }
+            TAG="android-direct-v$VN-$N"; N=$((N+1))
+          done
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
         env:
+          AGAIN: ${{ inputs.again }}
           GH_TOKEN: ${{ github.token }}
 
       - name: Decode release keystore (required, a debug-signed APK is never published)
@@ -118,9 +129,10 @@ jobs:
       - name: Create the android-direct release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.v.outputs.tag }}
         run: |
           VN="${{ steps.v.outputs.name }}"
-          gh release create "android-direct-v$VN" out/* \
+          gh release create "$TAG" out/* \
             --target "${{ github.sha }}" --title "Haven $VN for Android (direct download)" \
             --latest=false \
             --notes "Direct (sideload) build of Haven $VN. Not the Google Play build. Install unknown apps must be allowed for the app that opens this file. Verify with: gh attestation verify Haven-$VN-direct.apk --repo ${{ github.repository }}. Haven Plus, the optional extras, can be bought in this build (Settings), or unlocked with a licence code."

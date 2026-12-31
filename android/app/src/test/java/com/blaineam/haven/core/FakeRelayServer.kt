@@ -32,23 +32,19 @@ class FakeRelayServer {
     val getGate = ConcurrentHashMap<String, CountDownLatch>()
     /** Keys whose NEXT GET answers this status; the one after that is served. */
     val getStatusOnce = ConcurrentHashMap<String, Int>()
-    /** A slow connection: every request takes [latencyMs], and all of them share [bytesPerSecond]. */
-    class Link(val latencyMs: Long, val bytesPerSecond: Long) {
+    /** A slow connection: every request takes [latencyMs], and all of them share [bytesPerSecond]. Answers are
+     *  scheduled for when their last byte would arrive; nothing sleeps. */
+    class Link(private val latencyMs: Long, private val bytesPerSecond: Long) {
+        private val clock = java.util.concurrent.Executors.newScheduledThreadPool(4) { r -> Thread(r).apply { isDaemon = true } }
         private var freeAt = 0L
-        /** Time on the shared link for [bytes], in slices, so a small file does not wait for a whole big one. */
-        fun carry(bytes: Int) {
-            Thread.sleep(latencyMs)
-            var left = bytes
-            while (left > 0) {
-                val slice = minOf(left, 16 * 1024)
-                val wait = synchronized(this) {
-                    val now = System.currentTimeMillis()
-                    freeAt = maxOf(freeAt, now) + slice * 1000L / bytesPerSecond
-                    freeAt - now
-                }
-                if (wait > 0) Thread.sleep(wait)
-                left -= slice
-            }
+        fun carry(bytes: Int, then: () -> Unit) { clock.schedule({ slice(bytes, then) }, latencyMs, TimeUnit.MILLISECONDS) }
+        /** In slices, so a small file does not wait for the whole of a big one. */
+        private fun slice(left: Int, then: () -> Unit) {
+            if (left <= 0) { runCatching(then); return }
+            val now = System.currentTimeMillis()
+            val n = minOf(left, 16 * 1024)
+            val wait = synchronized(this) { freeAt = maxOf(freeAt, now) + n * 1000L / bytesPerSecond; freeAt - now }
+            clock.schedule({ slice(left - n, then) }, wait, TimeUnit.MILLISECONDS)
         }
     }
     @Volatile var link: Link? = null
@@ -115,12 +111,14 @@ class FakeRelayServer {
             }
             ex.requestMethod == "PUT" -> { putGate[key]?.await(10, TimeUnit.SECONDS); val forced = putStatus[key]; if (forced != null) status = forced else store[key!!] = body }
         }
-        link?.carry(maxOf(out.size, body.size))
-        if (ex.requestMethod == "HEAD") ex.sendResponseHeaders(status, -1)
-        else if (status == 204) ex.sendResponseHeaders(204, -1)
-        else { ex.sendResponseHeaders(status, if (out.isEmpty()) -1 else out.size.toLong()); if (out.isNotEmpty()) ex.responseBody.use { it.write(out) } }
-        ex.close()
-        if (ex.requestMethod == "PUT") puts.forEach { it.countDown() }
-        if (ex.requestMethod == "GET" && key != null) getWaiters.forEach { (part, l) -> if (key.contains(part)) l.countDown() }
+        val answer = {
+            if (ex.requestMethod == "HEAD") ex.sendResponseHeaders(status, -1)
+            else if (status == 204) ex.sendResponseHeaders(204, -1)
+            else { ex.sendResponseHeaders(status, if (out.isEmpty()) -1 else out.size.toLong()); if (out.isNotEmpty()) ex.responseBody.use { it.write(out) } }
+            ex.close()
+            if (ex.requestMethod == "PUT") puts.forEach { it.countDown() }
+            if (ex.requestMethod == "GET" && key != null) getWaiters.forEach { (part, l) -> if (key.contains(part)) l.countDown() }
+        }
+        link?.carry(maxOf(out.size, body.size), answer) ?: answer()
     }
 }

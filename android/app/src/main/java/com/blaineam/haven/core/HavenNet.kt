@@ -7735,7 +7735,8 @@ object HavenNet : InboundListener {
             // (nothing failed, held or deferred) and only after the seen-marks below have flushed.
             else if (httpBase != null && freshDigest != null) pendingDigests.add(digestKey to freshDigest)
         }
-        coroutineScope {
+        // On IO whoever asked: the requests block, and on a caller with one thread they would queue up again.
+        withContext(Dispatchers.IO) {
             for ((nodeHex, targets) in relayTargets.groupBy({ it.second }, { it.first })) launch {
                 val gets = Semaphore(MAILBOX_FETCH_AT_ONCE)
                 val lists = Semaphore(MAILBOX_CIRCLES_AT_ONCE)

@@ -122,12 +122,6 @@ Blaine
 ## review_last_name
 Miller
 
-## review_phone
-+16616177188
-
-## review_email
-blaine@wemiller.com
-
 ## availability
 <!-- Store policy — applied by: rocket territories "Haven" --apply   (_shared/rocket/docs/compliance.md)
      free download with optional Plus IAPs — stays in the EU as a non-trader; France (ANSSI crypto filing) and China (ICP filing) are out -->

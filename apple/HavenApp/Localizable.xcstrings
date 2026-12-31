@@ -365,6 +365,58 @@
         }
       }
     },
+    "It goes on by itself as soon as it can, and right away when you open Haven." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Es geht von selbst weiter, sobald es kann, und sofort, wenn du Haven öffnest."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continúa por sí sola en cuanto pueda, y al instante cuando abras Haven."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’envoi reprend tout seul dès que possible, et tout de suite quand vous ouvrez Haven."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Riprende da solo appena può, e subito quando apri Haven."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可能になりしだい自動で再開します。Havenを開くとすぐに再開します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "가능해지는 대로 저절로 이어지고, Haven을 열면 바로 이어집니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continua sozinha assim que puder, e na hora quando você abrir o Haven."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一有机会就会自动继续；打开 Haven 会立即继续。"
+          }
+        }
+      }
+    },
     "Keep them" : {
       "localizations" : {
         "de" : {
@@ -4169,6 +4221,58 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你的其他设备会在下次唤醒时将帖子、消息和圈子上传到你的中继（无需保持打开），此设备会在后台下载它们。"
+          }
+        }
+      }
+    },
+    "Your post isn't out yet" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dein Beitrag ist noch nicht raus"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu publicación aún no ha salido"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre publication n’est pas encore partie"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il tuo post non è ancora partito"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "投稿はまだ送信されていません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "게시물이 아직 전송되지 않았습니다"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sua publicação ainda não saiu"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的帖子还没有发出"
           }
         }
       }

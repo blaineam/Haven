@@ -84,12 +84,29 @@ enum EncodingRoute: String, Sendable {
     case direct
 }
 
-/// The bar iOS shows while Haven is away. It ends a job whose bar stands still, so this one moves with every bit of
+/// The ring iOS shows while Haven is away. It ends a job whose ring stands still, so this one moves with every bit of
 /// news and in between creeps towards the next piece it is waiting for, never past it.
+///
+/// Compressing is its first half and uploading the second. On Dec 30, 2026 the upload counted as good as done as long as
+/// nothing was in line for it, which is all the while a video is compressed: the ring was full before the upload began,
+/// and stood still from there on.
 struct PostingMeter: Equatable, Sendable {
     /// Many, so that creeping always shows: iOS ends a job whose count stood still for about half a minute.
     static let units: Int64 = 1_000_000
     private(set) var shown = 0.0
+    /// As far as it goes before everything is through. Beyond it only the last bit of creeping.
+    static let most = 0.98
+
+    /// How much of what is to upload is through, in bytes, and how much will be once the piece under way is.
+    /// `left` of `total` bytes are still to go, among them a file of `file` bytes: `done` (0…1) of it is there, and
+    /// `pulse` (0…1) of the next `part` (0…1 of the file) sent. Nothing in line: nothing sent, and nothing to expect.
+    static func sending(left: Int64, total: Int64, file: Int64 = 0, done: Double = 0, part: Double = 1, pulse: Double = 0) -> (sent: Double, next: Double) {
+        guard total > 0 else { return (0, 0) }
+        func unit(_ v: Double) -> Double { v.isNaN ? 0 : min(1, max(0, v)) }
+        let through = Double(max(0, total - left)), size = Double(max(0, min(file, left)))
+        func share(_ p: Double) -> Double { min(1, (through + size * unit(p)) / Double(total)) }
+        return (share(unit(done) + unit(part) * unit(pulse)), share(unit(done) + unit(part)))
+    }
 
     /// `preparing`: 0…1 through what is being compressed, nil when nothing is (any more). `hadVideos`: something was, so
     /// compressing is the first half of the bar. `sent`: 0…1 of what is to upload. `next`: where `sent` will be once the
@@ -100,12 +117,13 @@ struct PostingMeter: Equatable, Sendable {
             let small = clamp(preparing ?? 1)
             return 0.5 * small + 0.5 * small * clamp(s)
         }
-        let known = overall(sent), goal = min(0.99, max(known, overall(max(sent, next))))
+        let known = min(Self.most, overall(sent)), goal = min(Self.most, max(known, overall(max(sent, next))))
         if known > shown { shown = known }
-        // A twentieth of the way that is left, every second.
-        if goal > shown { shown += (goal - shown) * min(1, max(0, seconds) * 0.05) }
-        // ...and never quite still. Whether the work itself stands still is watched where it is done (`EncodeWatch`).
-        shown = min(shown + min(1, max(0, seconds)) * 0.000_01, 0.99)
+        // A hundredth of the way that is left, every second: over a bad connection a piece takes minutes.
+        if goal > shown { shown += (goal - shown) * min(1, max(0, seconds) * 0.01) }
+        // ...and never quite still, at the very end either. Whether the work itself stands still is watched where it is
+        // done (`EncodeWatch`).
+        shown += min(1, max(0, seconds)) * min(0.000_01, max(0, 0.999 - shown) * 0.001)
     }
     /// Something more was posted meanwhile: the bar goes on from where it is.
     var completed: Int64 { Int64((shown * Double(Self.units)).rounded(.down)) }
@@ -121,8 +139,11 @@ enum PostingEnd: Equatable, Sendable {
     /// It waits for its author.
     case needsAuthor
 
-    /// How long to stay off screen with nothing answering.
-    static let patienceSeconds = 90.0
+    /// How long to stay off screen with nothing answering, as long as iOS lets us. Between two tries Haven sleeps, and a
+    /// connection that is gone for a tunnel or a parking garage is no reason to give up: iOS then says that it failed.
+    static let patienceSeconds = 900.0
+    /// The same in a window iOS opens by itself, of which there is another one later.
+    static let patienceInWindow = 90.0
 
     struct Left: Equatable, Sendable {
         /// Posts still being prepared, and those that wait for their author.
@@ -134,10 +155,16 @@ enum PostingEnd: Equatable, Sendable {
         /// Seconds since anything was sent or prepared, while there is something to send and nobody answers.
         var silentFor = 0.0
     }
-    static func now(_ l: Left, open: Bool) -> PostingEnd {
+    static func now(_ l: Left, open: Bool, patience: Double = patienceSeconds) -> PostingEnd {
         if l.preparing == 0 || l.stuck, l.files == 0, l.events == 0 { return l.held > 0 || l.stuck ? .needsAuthor : .done }
-        if l.preparing == 0 || l.stuck, !open, l.silentFor >= patienceSeconds { return .nobodyThere }
+        if l.preparing == 0 || l.stuck, !open, l.silentFor >= patience { return .nobodyThere }
         return .goOn
+    }
+
+    /// Is it the connection that everything waits for? `still`: seconds since any of it got through. `retrying`: the last
+    /// try got no answer. While bytes move it is uploading, however often it had to be tried.
+    static func waitsForConnection(preparing: Bool, still: Double, retrying: Bool) -> Bool {
+        !preparing && still >= (retrying ? 5 : 20)
     }
 }
 

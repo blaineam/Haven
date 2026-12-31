@@ -239,4 +239,97 @@ final class MediaUploadPlanTests: XCTestCase {
         try? blob.write(to: url)
         XCTAssertEqual(MediaUploadPlan.sealFingerprint(fileURL: url), MediaUploadPlan.sealFingerprint(blob))
     }
+
+    // MARK: parts that fit the connection (Dec 30, 2026)
+
+    /// Two bars of 5G, as a clock: how long each part takes, which ones break off, and what the relay drops because it
+    /// took too long (`body_deadline`: 30 s and one more for each 128 KB).
+    private func send(_ bytes: Int, rate: (Int) -> Double, breaksOff: (Int) -> Bool = { _ in false }, within: Double,
+                      next: (UploadParts) -> Int = { $0.size }) -> (there: Int, sizes: [Int], tries: Int, seconds: Double) {
+        var parts = UploadParts(), clock = 0.0, there = 0, tries = 0, sizes: [Int] = []
+        while there < bytes, clock < within {
+            let n = min(next(parts), bytes - there), speed = rate(tries), needs = Double(n) / speed + 0.3
+            tries += 1
+            if breaksOff(tries) {
+                clock += needs / 2
+                parts.failed(n, sent: n / 2, seconds: needs / 2)
+            } else if needs > UploadParts.limit(n) {
+                clock += UploadParts.limit(n)
+                parts.failed(n, sent: Int(UploadParts.limit(n) * speed), seconds: UploadParts.limit(n))
+            } else {
+                clock += needs
+                parts.landed(n, seconds: needs)
+                sizes.append(n); there += n
+            }
+        }
+        return (there, sizes, tries, clock)
+    }
+    private let twoMinuteVideo = 95 * 1024 * 1024
+
+    /// A two minute video, by the clock: with 8 MB parts not one was through in a whole night. This is what was wrong.
+    func testEightMegabytePartsNeverMakeItOverASlowConnection() {
+        let r = send(twoMinuteVideo, rate: { _ in 60_000 }, within: 8 * 3600, next: { _ in MediaUploadPlan.chunkBytes })
+        XCTAssertEqual(r.there, 0)
+        XCTAssertGreaterThan(r.tries, 300)
+    }
+    /// 60 KB/s that swings between 25 and 110, and one part in seven breaks off half way: all of it gets there, in little
+    /// more than the time the connection needs for it.
+    func testATwoMinuteVideoGetsThereOverTwoBars() {
+        let swings: [Double] = [60_000, 110_000, 25_000, 45_000, 80_000]
+        let r = send(twoMinuteVideo, rate: { swings[($0 / 4) % 5] }, breaksOff: { $0 % 7 == 0 }, within: 3 * 3600)
+        XCTAssertEqual(r.there, twoMinuteVideo)
+        XCTAssertEqual(r.sizes.reduce(0, +), twoMinuteVideo, "nothing twice")
+        XCTAssertLessThan(r.seconds, 1.6 * Double(twoMinuteVideo) / 50_000)
+        XCTAssertTrue(r.sizes.dropLast().allSatisfy { $0 >= UploadParts.smallest && $0 <= UploadParts.largest })
+    }
+    func testAFastConnectionStillGetsLargeParts() {
+        let r = send(twoMinuteVideo, rate: { _ in 5_000_000 }, within: 3600)
+        XCTAssertEqual(r.there, twoMinuteVideo)
+        XCTAssertEqual(Array(r.sizes.prefix(4)), [1, 4, 8, 8].map { $0 * 1024 * 1024 })
+        XCTAssertLessThanOrEqual(r.sizes.count, 14)
+    }
+    /// It gets worse on the way, then better again; and at the edge of the network the smallest part still fits.
+    func testPartsFollowTheConnection() {
+        var p = UploadParts()
+        p.landed(1024 * 1024, seconds: 0.4); p.landed(4 * 1024 * 1024, seconds: 1.5)
+        XCTAssertEqual(p.size, UploadParts.largest)
+        p.failed(p.size, sent: 3_000_000, seconds: 94)
+        XCTAssertLessThanOrEqual(Double(p.size) / (3_000_000 / 94), UploadParts.aimSeconds)
+        for _ in 0..<4 { p.landed(p.size, seconds: 0.5) }
+        XCTAssertEqual(p.size, UploadParts.largest)
+        for _ in 0..<9 { p.failed(p.size, seconds: 0.1) }
+        XCTAssertEqual(p.size, UploadParts.smallest)
+        XCTAssertEqual(send(3_000_000, rate: { _ in 10_000 }, within: 3600).there, 3_000_000)
+        p.landed(700, seconds: 5)
+        XCTAssertEqual(p.size, UploadParts.smallest, "the last scrap says nothing")
+    }
+    func testAPhotoGoesInOneUnlessTheConnectionIsKnownToBeTooSlow() {
+        var p = UploadParts()
+        XCTAssertTrue(p.asOne(7_000_000)); XCTAssertFalse(p.asOne(9_000_000))
+        p.landed(300_000, seconds: 0.8)
+        XCTAssertTrue(p.asOne(7_000_000), "a short wait for the answer is no slow connection")
+        p.failed(7_000_000, sent: 4_000_000, seconds: 83)
+        XCTAssertFalse(p.asOne(7_000_000)); XCTAssertTrue(p.asOne(300_000))
+    }
+    /// What is there, and how it was cut, outlives the app; so does the part whose answer never came.
+    func testTheResumeRecordKnowsHowEachPartWasCut() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("parts-\(UUID().uuidString).txt")
+        defer { try? FileManager.default.removeItem(at: url) }
+        MediaUploadResume.resetForTesting(storeURL: url)
+        let mb = 1024 * 1024
+        MediaUploadResume.record(dest: "relay-a", ref: "dm:a:vid_1", fp: "f", sizes: [mb, 4 * mb, 4 * mb, 256 * 1024], sending: 512 * 1024)
+        MediaUploadResume.record(dest: "relay-b", ref: "vid_1", fp: "f", sizes: [], sending: mb)
+        MediaUploadResume.record(dest: "relay-c", ref: "vid_1", fp: "f", windows: 3)
+        MediaUploadResume.resetForTesting(storeURL: url)
+        XCTAssertEqual(MediaUploadResume.record(dest: "relay-a", ref: "dm:a:vid_1"),
+                       .init(fp: "f", sizes: [mb, 4 * mb, 4 * mb, 256 * 1024], sending: 512 * 1024))
+        XCTAssertEqual(MediaUploadResume.record(dest: "relay-b", ref: "vid_1"), .init(fp: "f", sizes: [], sending: mb))
+        XCTAssertEqual(MediaUploadResume.record(dest: "relay-c", ref: "vid_1")?.sizes, [8 * mb, 8 * mb, 8 * mb])
+        // From an earlier version, and torn ones.
+        try "r\told\tf\t2\nr\tbad\tf\t2\t8388608*1\t0\nr\tbad2\tf\t1\t-5*1\t0\nr\tbad3\tf\t1\t5*999999999\t0"
+            .write(to: url, atomically: true, encoding: .utf8)
+        MediaUploadResume.resetForTesting(storeURL: url)
+        XCTAssertEqual(MediaUploadResume.record(dest: "r", ref: "old"), .init(fp: "f", sizes: [8 * mb, 8 * mb], sending: nil))
+        for bad in ["bad", "bad2", "bad3"] { XCTAssertNil(MediaUploadResume.record(dest: "r", ref: bad), bad) }
+    }
 }

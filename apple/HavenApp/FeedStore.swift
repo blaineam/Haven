@@ -9565,6 +9565,7 @@ final class FeedStore: ObservableObject {
                 let envs = await engine.run { $0.exportMyEnvelopes(circleId: cid) }
                 guard await FeedStore.shared.durableKeyState(engine, within: FeedStore.keyStateBackground) else { return }
                 for env in envs {
+                    await MediaBackupQueue.shared.letFreshGoFirst()
                     await SharedStore.uploadEvent(circleId: cid, env: env)
                 }
                 // TOUCH the same refs on every relay so mailbox GC keeps them (uploadEvent is
@@ -9605,7 +9606,10 @@ final class FeedStore: ObservableObject {
             for cid in cids {
                 let envs = await engine.run { $0.exportMyEnvelopes(circleId: cid) }
                 guard await FeedStore.shared.durableKeyState(engine, within: FeedStore.keyStateBackground) else { return }
-                for env in envs { _ = await SharedStore.uploadEvent(circleId: cid, env: env) }
+                for env in envs {
+                    await MediaBackupQueue.shared.letFreshGoFirst()
+                    _ = await SharedStore.uploadEvent(circleId: cid, env: env)
+                }
             }
         }
     }

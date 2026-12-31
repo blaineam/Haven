@@ -130,6 +130,13 @@ final class BackgroundPosting: ObservableObject {
     }
     #if DEBUG
     private(set) var testAsked = 0
+    /// Hosted tests: what the ring and the line under it say after another `seconds`.
+    func testLook(after seconds: Double, new: Bool = false) -> (shown: Double, waits: Bool) {
+        if new { meter = PostingMeter(); hadVideos = false; moved = Date(); _ = MediaBackupQueue.shared.freshBytes(anew: true) }
+        lastTick = Date().addingTimeInterval(-seconds)
+        _ = tick()
+        return (meter.shown, waitsForConnection)
+    }
     #endif
 
     /// Its author took something back. A job with nothing left to do ends now, and doesn't say that it sent something.
@@ -222,22 +229,25 @@ final class BackgroundPosting: ObservableObject {
 
     /// How much of the uploads is through, and will be once the piece under way is.
     private var sending: (sent: Double, next: Double) {
-        let p = BackgroundUploader.shared.progress
-        let waiting = p.mediaPendingByCircle.values.reduce(0, +), total = max(waiting, p.mediaTotalByCircle.values.reduce(0, +))
-        guard total > 0 else { return (0, 1) }
-        let done = Double(total - waiting)
-        guard waiting > 0, let ref = MediaBackupQueue.shared.freshUploading else { return (done / Double(total), (done + 0.5) / Double(total)) }
-        let s = MediaUploadProgress.shared.state(ref), pieces = Double(max(1, s?.windows ?? 1))
-        let through = min(pieces, Double(s?.done ?? 0))
-        return ((done + min(1, (through + UploadPulse.fraction(of: ref)) / pieces)) / Double(total),
-                (done + min(1, (through + 1) / pieces)) / Double(total))
+        let queue = MediaBackupQueue.shared, b = queue.freshBytes()
+        guard let ref = queue.freshUploading else { return PostingMeter.sending(left: b.left, total: b.total) }
+        let s = MediaUploadProgress.shared.state(ref)
+        return PostingMeter.sending(left: b.left, total: b.total, file: queue.bytes(of: ref), done: s?.fraction ?? 0,
+                                    part: s.map { Double($0.part) / Double(max(1, $0.bytes)) } ?? 1, pulse: UploadPulse.fraction(of: ref))
+    }
+    /// When a bit of anything last got anywhere.
+    private var moved = Date(), movedTo = -1.0
+    private var waitsForConnection: Bool {
+        PostingEnd.waitsForConnection(preparing: PostOutbox.shared.posts.contains { $0.hold == nil && $0.waiting > 0 },
+                                      still: Date().timeIntervalSince(moved), retrying: BackgroundUploader.shared.progress.backingOff)
     }
 
     private func tick() -> PostingEnd {
         let now = Date(), videos = MediaProcessing.shared.videos
         let preparing = PostOutbox.shared.posts.contains { $0.hold == nil && $0.waiting > 0 } ? videos.fraction : nil
         if preparing != nil { hadVideos = true }
-        let s = sending
+        let s = sending, all = s.sent + (preparing ?? 0) + Double(PostOutbox.shared.posts.count)
+        if all != movedTo { movedTo = all; moved = now }
         meter.update(preparing: preparing, hadVideos: hadVideos, sent: s.sent, next: s.next, seconds: now.timeIntervalSince(lastTick))
         lastTick = now
         return PostingEnd.now(left(now: now), open: rights.open)
@@ -285,7 +295,8 @@ final class BackgroundPosting: ObservableObject {
         continued = true
         jobs += 1
         let mine = jobs
-        meter = PostingMeter(); hadVideos = false; lastTick = Date(); lastNews = lastTick; quiet = 0
+        meter = PostingMeter(); hadVideos = false; lastTick = Date(); lastNews = lastTick; moved = lastTick; quiet = 0
+        _ = MediaBackupQueue.shared.freshBytes(anew: true)
         job.progress.totalUnitCount = PostingMeter.units
         nonisolated(unsafe) let task = job
         // The person pressed Stop, or iOS needs the phone for something else. Both leave everything where it is.
@@ -305,7 +316,6 @@ final class BackgroundPosting: ObservableObject {
                 quiet = end == .goOn ? 0 : quiet + 1
                 if quiet >= 3 {
                     if end == .done { task.progress.completedUnitCount = PostingMeter.units }
-                    if end == .needsAuthor { tellAuthor() }
                     finish(task, mine, success: end == .done, "\(end)")
                     return
                 }
@@ -321,15 +331,20 @@ final class BackgroundPosting: ObservableObject {
         continued = false; asked = false
         changed()
         HavenLog.sync("posting: off-screen job over (\(why))")
+        if !success { tellAuthor() }
         job.setTaskCompleted(success: success)
         if !success { NotificationManager.shared.scheduleRefresh(); NotificationManager.shared.scheduleFinishPosts() }
     }
 
-    /// iOS only says that something failed. Nothing is lost: it goes on when Haven is opened, and that has to be said.
+    /// iOS only says that something failed, whether the connection was gone too long or it wanted the phone for something
+    /// else. Nothing is lost: it goes on, and that has to be said.
     private func tellAuthor() {
-        guard !rights.open, let p = PostOutbox.shared.posts.first(where: { $0.hold == nil }) else { return }
-        NotificationManager.shared.notify(title: String(localized: "Your post is waiting for you"),
-                                          body: String(localized: "Open Haven to finish it"), dedupeKey: "outbox.\(p.id).off-screen")
+        let l = left()
+        guard !rights.open, l.preparing + l.files + l.events > 0 else { return }
+        NotificationManager.shared.notify(title: l.stuck ? String(localized: "Your post is waiting for you") : String(localized: "Your post isn't out yet"),
+                                          body: l.stuck ? String(localized: "Open Haven to finish it")
+                                              : String(localized: "It goes on by itself as soon as it can, and right away when you open Haven."),
+                                          dedupeKey: "posting.\(askedId)")
     }
 
     private static var title: String { String(localized: "Sending your post") }
@@ -342,7 +357,7 @@ final class BackgroundPosting: ObservableObject {
             let v = MediaProcessing.shared.videos
             if v.busy, v.total > 1 { return String(localized: "Making video \(v.position) of \(v.total) smaller") }
             if v.busy { return String(localized: "Making your video smaller") }
-            return BackgroundUploader.shared.progress.backingOff ? String(localized: "Waiting for a connection") : String(localized: "Uploading")
+            return waitsForConnection ? String(localized: "Waiting for a connection") : String(localized: "Uploading")
         }
     }
     #endif
@@ -363,6 +378,11 @@ final class UploadPulse: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     static func fraction(of ref: String) -> Double {
         lock.lock(); defer { lock.unlock() }
         return latest.key.contains(ref) ? latest.fraction : 0
+    }
+    /// Bytes of the request for `key` that got away. nil when it was not followed.
+    static func sent(_ key: String, of bytes: Int) -> Int? {
+        lock.lock(); defer { lock.unlock() }
+        return latest.key == key ? Int(latest.fraction * Double(bytes)) : nil
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64,
                     totalBytesExpectedToSend: Int64) {

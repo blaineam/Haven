@@ -745,6 +745,96 @@ final class BackgroundPostingTests: XCTestCase {
         XCTAssertEqual(parts.count, Set(parts).count, "no part went twice")
     }
 
+    /// Build 748 on a real iPhone: left a second time at half of the compressing, the ring was full and stayed that way.
+    /// Here with the real queue: half full when the upload begins, further with each part, waiting said when it waits.
+    func testTheRingFollowsThePostFromTheFirstFrameToTheLastByte() async throws {
+        startRelay()
+        let me = BackgroundPosting.shared, wire = FakeWire.shared, body = "ring \(UUID().uuidString.prefix(6))"
+        wire.unreachable = true
+        let token = try pick(try await clip(seconds: 25))
+        DraftLanding.forgetAll()
+        PostOutbox.shared.send(body, media: [token], track: nil, retentionSecs: nil, muteVideo: false, to: ["default"])
+        await until("compressing") { MediaProcessing.shared.videos.fraction > 0.3 }
+        me.testRights = away
+        var look = me.testLook(after: 1, new: true)
+        for _ in 0..<200 { look = me.testLook(after: 1) }
+        XCTAssertLessThan(look.shown, 0.5 * MediaProcessing.shared.videos.fraction + 0.05, "no further than the compressing is")
+        XCTAssertFalse(look.waits)
+        await until("nothing answers", timeout: 120) { PostOutbox.shared.posts.isEmpty && BackgroundUploader.shared.progress.backingOff }
+        look = me.testLook(after: 1)
+        XCTAssertGreaterThan(MediaBackupQueue.shared.freshBytes().total, 1_000)
+        XCTAssertEqual(look.shown, 0.5, accuracy: 0.08, "the upload is all still to come")
+        try await Task.sleep(nanoseconds: 6_000_000_000)
+        look = me.testLook(after: 1)
+        XCTAssertTrue(look.waits, "and it says what it waits for")
+        XCTAssertEqual(PostingEnd.now(me.left(), open: false), .goOn, "which is no failure")
+        wire.unreachable = false
+        await until("it is through", timeout: 90) { PostingEnd.now(me.left(), open: false) == .done }
+        XCTAssertEqual(MediaBackupQueue.shared.freshBytes().left, 0)
+        XCTAssertEqual(mine(body).count, 1)
+    }
+
+    /// Two bars of 5G, Dec 30, 2026: the video had been "uploading" for half an hour and not one part of it was on the relay.
+    /// A part of 8 MB took longer than the relay waits for one, and every try began it again. Off screen, over 60 KB/s with
+    /// one part in seven breaking off, all of it gets there now, once, and the ring moves with it.
+    func testAVideoGetsThereOffScreenOverTwoBarsOnceAndTheRingMoves() async throws {
+        startRelay()
+        SharedStore.testParts(clockSpeed: 40)
+        defer { SharedStore.testParts(); FakeWire.shared.uplink = nil }
+        let wire = FakeWire.shared, me = BackgroundPosting.shared, body = "two bars \(UUID().uuidString.prefix(6))"
+        var data = Data(count: 24 * 1024 * 1024)
+        data.withUnsafeMutableBytes { _ = SecRandomCopyBytes(kSecRandomDefault, $0.count, $0.baseAddress!) }
+        let ref = MediaStore.contentRef(.video, data)
+        XCTAssertTrue(MediaStore.shared.store(ref, data))
+        defer { MediaStore.shared.delete(ref) }
+        wire.uplink = .init(rate: 60_000, speedup: 40, breaks: 7)
+        me.testRights = away
+        let id = await FeedStore.shared.postNow(body, media: [ref])
+        var look = me.testLook(after: 1, new: true), looks: [Double] = []
+        let began = Date()
+        while wire.relayData("haven/media/\(ref)") == nil, Date().timeIntervalSince(began) < 120 {
+            try await Task.sleep(nanoseconds: 250_000_000)
+            look = me.testLook(after: 0.25)
+            if let last = looks.last { XCTAssertGreaterThan(look.shown, last, "it never stands still, or iOS ends it") }
+            looks.append(look.shown)
+            XCTAssertNotEqual(PostingEnd.now(me.left(), open: false), .nobodyThere, "which iOS would call failed")
+        }
+        let manifest = try XCTUnwrap(wire.relayData("haven/media/\(ref)"), "it got there")
+        XCTAssertGreaterThan(wire.lost, 1, "parts were lost on the way")
+        // Between the first and the last bit it says how far it is, not "nearly done" all the time.
+        XCTAssertGreaterThan(looks.filter { $0 > 0.2 && $0 < 0.8 }.count, looks.count / 4, "\(looks)")
+        // Every part of the manifest is there, as long as it says, and they are the sealed file.
+        let sizes = try XCTUnwrap(VideoFront.sizes(manifest: manifest.dropFirst(SharedStore.manifestMagic.count)))
+        for (i, n) in sizes.enumerated() { XCTAssertEqual(wire.relayData("haven/media/\(ref).p/\(i)")?.count, n, "part \(i)") }
+        XCTAssertGreaterThan(sizes.reduce(0, +), data.count)
+        XCTAssertEqual(wire.requests(method: "PUT").filter { $0.path.contains("\(ref).p/") }.count, sizes.count + wire.lost, "only what was lost went again")
+        // Someone who gets it can open it.
+        wire.uplink = nil
+        MediaStore.shared.delete(ref)
+        let back = await SharedStore.restore(ref: ref, circleIds: ["default"], engine: try XCTUnwrap(FeedStore.shared.demoEngine))
+        XCTAssertNotNil(back)
+        XCTAssertEqual(MediaStore.shared.storagePath(for: ref).flatMap { try? Data(contentsOf: $0) }?.count, data.count)
+        await until("friends are told") { !HeldPostStore.shared.isHeld(id ?? "") && !BackgroundUploader.shared.hasAnyPending }
+        XCTAssertEqual(mine(body).count, 1)
+    }
+
+    /// A photo too large for the connection to carry in one go gets there as well.
+    func testAPhotoThatIsTooMuchAtOnceGoesInParts() async throws {
+        startRelay()
+        SharedStore.testParts(clockSpeed: 40)
+        defer { SharedStore.testParts(); FakeWire.shared.uplink = nil }
+        let wire = FakeWire.shared
+        var data = Data(count: 3 * 1024 * 1024)
+        data.withUnsafeMutableBytes { _ = SecRandomCopyBytes(kSecRandomDefault, $0.count, $0.baseAddress!) }
+        let ref = MediaStore.contentRef(.file, data)
+        XCTAssertTrue(MediaStore.shared.store(ref, data))
+        defer { MediaStore.shared.delete(ref) }
+        wire.uplink = .init(rate: 25_000, speedup: 40, breaks: 1_000)
+        _ = await FeedStore.shared.postNow("photo \(UUID().uuidString.prefix(6))", media: [ref])
+        await until("it is there") { wire.relayData("haven/media/\(ref)") != nil }
+        XCTAssertFalse(wire.relayKeys(prefix: "haven/media/\(ref).p/").isEmpty)
+    }
+
     /// In the half minute older versions give there is no time to sit out an outage: it stops, and nothing is lost.
     func testWithoutPermissionToStayAnOutageEndsTheTryAndOpeningHavenGoesOn() async throws {
         startRelay()

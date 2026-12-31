@@ -1112,6 +1112,13 @@ enum SharedStore {
         out.append((try? JSONSerialization.data(withJSONObject: json)) ?? Data("{}".utf8))
         return out
     }
+    /// How the file of a manifest was cut. Empty when it is none, or doesn't say.
+    private static func manifestSizes(_ blob: Data) -> [Int] {
+        guard blob.count > manifestMagic.count, blob.prefix(manifestMagic.count) == manifestMagic,
+              let obj = try? JSONSerialization.jsonObject(with: blob.dropFirst(manifestMagic.count)) as? [String: Any],
+              let sizes = obj["sizes"] as? [Int], sizes.allSatisfy({ (1...UploadParts.largest).contains($0) }) else { return [] }
+        return sizes
+    }
     /// If `blob` is a chunk manifest, return the parsed chunk count; else nil (legacy/small single blob).
     private static func parseManifest(_ blob: Data) -> Int? {
         guard blob.count > manifestMagic.count, blob.prefix(manifestMagic.count) == manifestMagic else { return nil }
@@ -1854,7 +1861,7 @@ enum SharedStore {
             do {
                 try await putMediaFile(ref: ref, dest: "s3", sealedURL: sealedURL, size: sealedSize,
                                        sealFp: sealFp, force: force,
-                                       exists: { await s3.headObjectExists(key: $0) }) {
+                                       exists: { await s3.headObjectExists(key: $0) }, read: { try? await s3.getObject(key: $0) }) {
                     try await s3.putObject(key: $0, data: $1)
                 }
                 HavenLog.sync("backup s3-put OK ref=\(ref) size=\(sealedSize) chunked=\(chunked)")
@@ -1882,7 +1889,7 @@ enum SharedStore {
                 do {
                     try await putMediaFile(ref: ref, dest: node, sealedURL: sealedURL, size: sealedSize,
                                            sealFp: sealFp, force: force,
-                                           exists: { RelayHost.shared.localHas($0) }) { k, d in
+                                           exists: { RelayHost.shared.localHas($0) }, read: { RelayHost.shared.localGet($0) }) { k, d in
                         guard RelayHost.shared.localPut(k, d) else { throw URLError(.cannotWriteToFile) }
                     }
                     MediaBackupLedger.mark(node, ref); landed = true
@@ -1895,7 +1902,8 @@ enum SharedStore {
                         ref: ref, dest: node, sealedURL: sealedURL, size: sealedSize,
                         sealFp: sealFp, force: force,
                         // HEAD, not GET: a resume probe used to download each 8 MB window it asked about.
-                        exists: { await httpExists(base, token, $0) }) { k, d in
+                        exists: { await httpExists(base, token, $0) },
+                        read: { (try? await httpGet(base, token, $0).get()) ?? nil }) { k, d in
                         if case .failure(let e) = await httpPut(base, token, k, d) { throw e }
                     }
                     RelayMailboxStore.shared.markSeen(node)
@@ -1931,7 +1939,7 @@ enum SharedStore {
                         try await putMediaFile(ref: ref, dest: node, sealedURL: sealedURL, size: sealedSize,
                                                sealFp: sealFp, force: force,
                                                // `has` is an exact, cheap existence check here — no download.
-                                               exists: { try? await c.has(key: $0) }) { try await c.put(key: $0, data: $1) }
+                                               exists: { try? await c.has(key: $0) }, read: { await c.get(key: $0) }) { try await c.put(key: $0, data: $1) }
                         RelayHealth.shared.recordSuccess(node); RelayMailboxStore.shared.markSeen(node)
                         tookFile(node, circleId)
                         HavenLog.sync("backup blob-dial OK ref=\(ref) relay=\(node.prefix(8)) size=\(sealedSize) — cross-NAT blob path WORKS")
@@ -1950,7 +1958,7 @@ enum SharedStore {
                     try await putMediaFile(ref: ref, dest: node, sealedURL: sealedURL, size: sealedSize,
                                            sealFp: sealFp, force: force,
                                            // `has` is an exact, cheap existence check here — no download.
-                                           exists: { try? await c.has(key: $0) }) { try await c.put(key: $0, data: $1) }
+                                           exists: { try? await c.has(key: $0) }, read: { await c.get(key: $0) }) { try await c.put(key: $0, data: $1) }
                     RelayHealth.shared.recordSuccess(node); RelayMailboxStore.shared.markSeen(node)
                     tookFile(node, circleId)
                     HavenLog.sync("backup blob-dial OK ref=\(ref) relay=\(node.prefix(8)) size=\(sealedSize) — cross-NAT blob path WORKS")
@@ -2291,11 +2299,26 @@ enum SharedStore {
     /// to THIS destination from THESE bytes may be asked about at all. See `MediaUploadPlan`, and its
     /// Android (`MediaUploadPlan.kt`) and desktop (`mediaresume.rs`) twins.
     ///
-    /// How large a part is goes by how fast this destination took the last ones (`UploadParts`).
+    /// How large a part is goes by how fast this destination took the last ones (`UploadParts`), unless the copy that is
+    /// there, cut as its manifest says, is missing some: `read` gets that manifest. Its other parts may still be there, or
+    /// with another relay that copied them, and parts cut in another way would not join with those.
     private static func putMediaFile(ref: String, dest: String, sealedURL: URL, size: Int,
                                      sealFp: String = "", force: Bool = false,
                                      exists: (String) async -> Bool?,
+                                     read: (String) async -> Data?,
                                      put rawPut: (String, Data) async throws -> Void) async throws {
+        // The same file twice at once (just posted, and asked for by a friend) would be cut twice, each in its own way,
+        // over the same keys: the second waits, and has nothing left to do when the first got it there.
+        let name = "\(dest)|\(ref)", lane = uploadLanes[name] ?? UploadTurn()
+        uploadLanes[name] = lane
+        lane.users += 1
+        defer { lane.users -= 1; if lane.users == 0 { uploadLanes[name] = nil } }
+        var waited = false
+        while lane.busy { waited = true; try await Task.sleep(nanoseconds: 200_000_000) }
+        lane.busy = true
+        defer { lane.busy = false }
+        if waited, !force, !sealFp.isEmpty, lane.done == sealFp { return }
+
         // What one part's fate says about the connection, for the next part and the next try.
         func timed(_ k: String, _ d: Data) async throws {
             let asked = Date()
@@ -2355,13 +2378,17 @@ enum SharedStore {
         var at = sizes.reduce(0, +)
         // Part `skip` as it was cut before, while it may be there: see `MediaUploadResume.Record`.
         var held = known.flatMap { skip < $0.sizes.count ? $0.sizes[skip] : $0.sending }
+        let there = await exists(key(ref)) == true ? await read(key(ref)) : nil
+        var layout = there.map(manifestSizes) ?? []
+        if layout.reduce(0, +) != size { layout = [] }
         MediaUploadProgress.shared.begin(ref, bytes: size, done: at)
         while at < size {
             let k = chunkKey(ref, sizes.count)
             var gaps = UploadPatience.partRetryGapsMs[...]
             if held != nil, await exists(k) == false { held = nil }
             while true {
-                let length = min(held ?? partSizes[dest, default: UploadParts()].size, size - at)
+                let asThere = layout.count > sizes.count && layout.starts(with: sizes) ? layout[sizes.count] : nil
+                let length = min(held ?? asThere ?? partSizes[dest, default: UploadParts()].size, size - at)
                 try fh.seek(toOffset: UInt64(at))
                 guard let slice = (try? fh.read(upToCount: length)) ?? nil, slice.count == length else {
                     throw URLError(.cannotOpenFile)
@@ -2371,6 +2398,7 @@ enum SharedStore {
                 do { try await timed(k, slice); sizes.append(length); break } catch {
                     try await again(error, &gaps)
                     held = await exists(k) == false ? nil : length
+                    layout = []   // cut like that it may never get there
                 }
             }
             held = nil
@@ -2389,7 +2417,10 @@ enum SharedStore {
         // done. Nothing left to resume.
         MediaUploadResume.clear(dest: dest, ref: ref)
         partsSeen["\(dest)|\(ref)|\(fp)"] = nil
+        lane.done = fp
     }
+    private final class UploadTurn { var busy = false, users = 0, done = "" }
+    private static var uploadLanes: [String: UploadTurn] = [:]
     private static var partsSeen: [String: (count: Int, at: Date)] = [:]
     /// How large a part each destination takes in time, as the last ones went.
     private static var partSizes: [String: UploadParts] = [:]

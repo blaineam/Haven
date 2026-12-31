@@ -818,6 +818,29 @@ final class BackgroundPostingTests: XCTestCase {
         XCTAssertEqual(mine(body).count, 1)
     }
 
+    /// A video just sent and asked for by a friend is uploaded by two at once, and each cuts it by the speed it saw last.
+    /// Over the same keys that left a relay with parts of both.
+    func testAVideoAskedForWhileItIsSentIsCutOnce() async throws {
+        startRelay()
+        SharedStore.testParts(clockSpeed: 40)
+        defer { SharedStore.testParts(); FakeWire.shared.uplink = nil }
+        let wire = FakeWire.shared, engine = try XCTUnwrap(FeedStore.shared.demoEngine)
+        var data = Data(count: 24 * 1024 * 1024)
+        data.withUnsafeMutableBytes { _ = SecRandomCopyBytes(kSecRandomDefault, $0.count, $0.baseAddress!) }
+        let ref = MediaStore.contentRef(.video, data)
+        XCTAssertTrue(MediaStore.shared.store(ref, data))
+        defer { MediaStore.shared.delete(ref) }
+        wire.uplink = .init(rate: 300_000, speedup: 40, breaks: 1_000)
+        async let first = SharedStore.backup(ref: ref, circleId: "default", engine: engine)
+        await until("it is on its way") { !wire.relayKeys(prefix: "haven/media/\(ref).p/").isEmpty }
+        async let second = SharedStore.backup(ref: ref, circleId: "default", engine: engine)
+        let both = await (first, second)
+        XCTAssertTrue(both.0 && both.1)
+        let sizes = try XCTUnwrap(VideoFront.sizes(manifest: XCTUnwrap(wire.relayData("haven/media/\(ref)")).dropFirst(SharedStore.manifestMagic.count)))
+        for (i, n) in sizes.enumerated() { XCTAssertEqual(wire.relayData("haven/media/\(ref).p/\(i)")?.count, n, "part \(i)") }
+        XCTAssertEqual(wire.requests(method: "PUT").filter { $0.path.contains("\(ref).p/") }.count, sizes.count, "no part twice")
+    }
+
     /// A photo too large for the connection to carry in one go gets there as well.
     func testAPhotoThatIsTooMuchAtOnceGoesInParts() async throws {
         startRelay()

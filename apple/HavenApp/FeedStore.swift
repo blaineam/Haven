@@ -2305,8 +2305,16 @@ final class FeedStore: ObservableObject {
             messagesGeneration[circleId, default: 0] &+= 1
         } else {
             for k in messagesCache.keys { messagesStale.insert(k); messagesGeneration[k, default: 0] &+= 1 }
+            allCirclesGeneration &+= 1
         }
         scheduleWatchedMessagesReload()
+    }
+    /// Counts the changes that may concern any circle, also one without a snapshot.
+    private var allCirclesGeneration: UInt64 = 0
+    /// Moves whenever something in this circle may have changed: what a single open post is followed by
+    /// (`LinkedPostFollow`), without reading the circle to find out.
+    func changes(in circleId: String) -> UInt64 {
+        (messagesGeneration[circleId] ?? 0) &+ allCirclesGeneration
     }
 
     /// Circles whose snapshot a view body read recently, with the read time (ms). Marking a
@@ -2420,7 +2428,7 @@ final class FeedStore: ObservableObject {
     func post(_ postId: String, in circleId: String) async -> FeedItemFfi? {
         guard let engine else { return nil }
         let nowMs = now()
-        return await engine.run { s in
+        return await engine.run(readOnly: true) { s in
             let items = s.feed(circleId: circleId, nowMs: nowMs, viewerRetentionSecs: nil)
             return items.first { $0.id == postId }
                 ?? items.first { $0.comments.contains { $0.id == postId } }
@@ -7589,6 +7597,23 @@ final class FeedStore: ObservableObject {
         }
         if inline { return await AlertHold.wait(seconds, every: 0.1) { [weak self] in self?.pushInboxBusy == 0 } }
         return true
+    }
+
+    /// A notification was tapped: get what it announced here, whatever became of it while Haven was away.
+    /// Mostly the extension has fetched it and this ends at once. When it could not (a slow link, a sender
+    /// whose upload was not done), coming to the front asks for it a single time, and after that only the
+    /// ordinary poll did, so what was tapped came many seconds later. Here it is asked for until it is in,
+    /// for at most `AlertHold.seconds`. Nothing waits for this: the post is on screen meanwhile.
+    func landTapped(_ hint: SharedPushHint?) async {
+        guard let hint, let mk = hint.mk, !mk.isEmpty else { return }   // coming to the front syncs anyway
+        // Haven was closed: the tap arrives before there is an engine to take anything in.
+        let up = await AlertHold.wait(60) { [weak self] in
+            guard let self else { return true }
+            return self.engine != nil && !self.circles.isEmpty
+        }
+        guard up else { return }
+        if await landPushedContent(hint, inline: false, within: 2) { return }
+        await prefetchPush(circleId: hint.c, mailboxKey: mk, mediaRefs: hint.mr ?? [], waitUpTo: AlertHold.seconds)
     }
 
     /// SLIM background sync for BG-refresh and content-available push wakes: push-inbox drain +

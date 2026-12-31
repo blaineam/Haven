@@ -65,6 +65,10 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   the same by themselves once your iPhone has updated. Android and desktop still wait for the whole video.
 
 ### Fixed
+- **A post opened from a notification shows what the notification was about** (iPhone, iPad, Mac). Tapping "reacted to your post" opened the post as it
+  was a moment before, and the reaction showed only after closing it and opening it again. The post still opens at once, and reactions, comments
+  and edits now appear in it as they arrive, for as long as it is open; your own reactions and comments there, too. When the connection was too
+  poor to fetch it before the alert, a tap keeps asking for it instead of once.
 - **Videos look much better, and still stay small** (iPhone, iPad, Mac; also Android, Windows and Linux). Clips with a lot going on, such as night
   lights, a crowd or a fast camera move, came out blocky: every video got the same few bits a second, and 60 or 120 frames a second shared them.
   A video now gets the size its picture needs, at 30 frames a second: calm ones are as small as before, busy ones get more. Five minutes are

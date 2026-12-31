@@ -240,8 +240,8 @@ struct PostLinkView: View {
     /// Retention-free lookup — see FeedStore.post(_:in:). Tapping a notification is an explicit
     /// request for THIS post; a "hide older than N days" display preference must not turn it
     /// into "unavailable" for something the feed is still showing. The same lookup resolves an
-    /// id that names a COMMENT to the post carrying it. Filled by the poll in `.task` (an engine
-    /// read, never from the body).
+    /// id that names a COMMENT to the post carrying it. Filled, and kept up to date, by the
+    /// `.task` (an engine read, never from the body).
     @State private var post: FeedItemFfi?
 
     /// Non-nil when the link named a comment rather than the post itself — a reaction on, or a reply
@@ -284,29 +284,29 @@ struct PostLinkView: View {
                 }
             }
             .task {
-                // Poll, don't guess. A notification tapped after the app was killed races the engine:
-                // every lookup answers "no such post" for a second or two purely because the engine
-                // hasn't opened yet, and the old blind 1.5s timer routinely expired inside that
-                // window — hence "Post unavailable" for a post that was sitting in the feed the
-                // moment you dismissed the sheet. The grace budget only burns down once the engine
-                // is actually up, so a slow cold launch spends startup time instead of the budget.
-                var graceLeft = 6.0            // seconds of "engine is up but the post hasn't landed"
-                var ticks = 0                  // absolute cap, so a dead engine can't spin forever
-                while graceLeft > 0, ticks < 160 {
-                    if let found = await store.post(postId, in: circleId) {
-                        post = found
-                        return                 // found it — never show the failure state
-                    }
-                    try? await Task.sleep(nanoseconds: 250_000_000)
-                    ticks += 1
-                    if store.engineReady { graceLeft -= 0.25 }
-                }
-                settled = true
+                // Followed for as long as it is open (see `LinkedPostFollow`): the reaction or comment a
+                // notification announced usually lands a moment AFTER the tap has opened the post.
+                //
+                // The time before "Post unavailable" only runs once the engine is up: a notification
+                // tapped after the app was killed races it, and every lookup answers "no such post" for a
+                // second or two purely because the engine hasn't opened yet.
+                await Self.follow(postId, in: circleId, store: store, show: { post = $0 }, missing: { settled = true })
             }
             .navigationTitle("Post")
             .havenInlineNavTitle()
             .toolbar { ToolbarItem(placement: .havenConfirmLeading) { Button("Done") { dismiss() }.havenToolbarPill() } }
         }
+    }
+}
+
+extension PostLinkView {
+    /// One post of a circle, shown as soon as it is known and again with everything that arrives for it.
+    @MainActor static func follow(_ postId: String, in circleId: String, store: FeedStore,
+                       show: @MainActor (FeedItemFfi) -> Void, missing: @MainActor () -> Void) async {
+        await LinkedPostFollow.run(ready: { store.engineReady },
+                                   changes: { store.changes(in: circleId) },
+                                   read: { await store.post(postId, in: circleId) },
+                                   show: show, missing: missing)
     }
 }
 

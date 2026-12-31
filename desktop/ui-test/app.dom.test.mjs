@@ -490,6 +490,23 @@ test('deep links: a link to a comment resolves to the post that carries it', asy
   assert.equal(app.ev('state.focusPost'), null, 'the focus is consumed by the render');
 });
 
+test('deep links: a reaction that lands after its notification was opened shows on the open post', async () => {
+  const mine = post({ id: 'mine1', body: 'the one they reacted to' });
+  const { app, s } = await boot({ state: { feeds: { default: [mine] } } });
+  await tab(app, 'you');
+  await app.emit('haven:notify', { title: 'Bo', body: 'Reacted', deepLink: 'haven://p/default/mine1' });
+  app.q('#toast').click();
+  await app.settle();
+  const card = () => app.q('.card[data-post="mine1"]');
+  assert.ok(card(), 'the post is open');
+  assert.doesNotMatch(card().textContent, /🦜/);
+  s.feeds.default = [{ ...mine, reactions: [{ emoji: '🦜', count: 1, mine: false, authors: [] }] }];
+  await app.emit('haven:changed');
+  await app.timers.advance(500);
+  await app.settle();
+  assert.match(card().textContent, /🦜/, 'without leaving the post');
+});
+
 test('deep links: haven://c/<circle> switches circles; an unknown one toasts', async () => {
   const { app } = await boot({ state: { circles: [{ id: 'default', name: 'My Circle', member_count: 1 }, { id: 'work', name: 'Work', member_count: 3 }], feeds: { default: [], work: [post({ id: 'w1', body: 'work post' })] } } });
   assert.equal(await app.ev('routeDeepLink("haven://c/work")'), 'circle');

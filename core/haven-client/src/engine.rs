@@ -14781,7 +14781,9 @@ impl Engine {
             let framed = wire::frame(t, &sealed);
             self.originate_relay_internet(std::slice::from_ref(dest), &framed);
             // …and on the relay's live lane, where the recipient's in-call poll picks it up.
-            self.upload_live_call_frame(dest.clone(), framed);
+            if crate::relayintro::uses_call_mailbox(t) {
+                self.upload_live_call_frame(dest.clone(), framed);
+            }
             sent += 1;
         }
         if sent == 0 {

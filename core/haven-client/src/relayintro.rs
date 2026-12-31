@@ -73,6 +73,15 @@ pub fn call_setup_forgives_dial(frame_type: u8) -> bool {
     matches!(frame_type, 10 | 11 | 21 | 22)
 }
 
+/// Whether a sealed frame also goes through the relays' call mailbox (`__live__`). A device reads that during
+/// a call and at no other time, so nobody ever fetched the frames that are not about one: a file is wanted, a
+/// file is there, my relays for my other devices. "A file is there" goes to everyone for each file of a post,
+/// and used up what a relay answers one device in five minutes. iOS/Android `usesCallMailbox` parity.
+pub fn uses_call_mailbox(frame_type: u8) -> bool {
+    use crate::wire;
+    !matches!(frame_type, wire::MEDIA_WANTED | wire::MEDIA_AVAILABLE | wire::RELAY_INTERFACE)
+}
+
 #[derive(Default)]
 pub struct RelayIntroduction {
     /// The last relay map seen (`circle → relays`, plus the default under [`ALL_CIRCLES`]); `None`
@@ -175,6 +184,16 @@ mod tests {
         }
         for t in [12u8, 13, 15, 16, 17, 18, 31, 32, 33] {
             assert!(!call_setup_forgives_dial(t), "type {t}");
+        }
+    }
+
+    #[test]
+    fn only_what_a_call_needs_goes_through_the_call_mailbox() {
+        for t in [10u8, 11, 12, 13, 15, 16, 17, 18, 21, 22, 30, 35] {
+            assert!(uses_call_mailbox(t), "type {t}");
+        }
+        for t in [31u8, 32, 37] {
+            assert!(!uses_call_mailbox(t), "type {t}");
         }
     }
 

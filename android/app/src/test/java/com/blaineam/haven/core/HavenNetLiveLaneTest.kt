@@ -90,6 +90,19 @@ class HavenNetLiveLaneTest {
             env.relay.store.keys.toSet())
     }
 
+    /** "The photo is there" used to be parked for every device of every friend, where nobody looks outside a call. */
+    @Test fun the_news_that_a_file_is_there_stays_out_of_the_call_mailbox() {
+        env.social.deviceIds[peer] = listOf(peerDevice)
+        HavenNet.sendCallFrame(Wire.MEDIA_AVAILABLE, byteArrayOf(1), peer)
+        HavenNet.sendCallFrame(Wire.MEDIA_WANTED, byteArrayOf(2), peer)
+        val latch = env.relay.latchForPuts(2)
+        HavenNet.sendCallFrame(CallWire.HANGUP, byteArrayOf(3), peer)
+        assertTrue(env.relay.awaitPuts(latch))
+        val h = sha(Wire.frame(CallWire.HANGUP, byteArrayOf(3)))
+        assertEquals(setOf("haven/mailbox/default/__live__/$peer/$h", "haven/mailbox/default/__live__/$peerDevice/$h"),
+            env.relay.store.keys.toSet())
+    }
+
     // ---- poll -----------------------------------------------------------------------------------
 
     private fun park(who: String, type: Int, vararg body: Int, name: String = "k${env.relay.store.size}"): String {

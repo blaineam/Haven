@@ -1410,6 +1410,8 @@ async fn a_call_frame_is_left_on_the_relays_live_lane_for_the_recipient() {
     assert!(a.live_call_circles().iter().all(|c| c == DEFAULT_CIRCLE || c.starts_with("dm:")));
 
     assert!(stub.keys_with("/__live__/").is_empty());
+    // "The photo is there" is not about a call: nobody would look for it here.
+    a.announce_media_landed(DEFAULT_CIRCLE, "img_0000000000000000000000000000000000000000000000000000000000000000");
     a.call_camera_state("sess-1".into(), true, vec![to.clone()]);
     let landed = bounded("the frame on the live lane", async {
         loop {
@@ -1428,6 +1430,8 @@ async fn a_call_frame_is_left_on_the_relays_live_lane_for_the_recipient() {
         landed.iter().any(|k| theirs.iter().any(|id| k.contains(&format!("/__live__/{id}/")))),
         "addressed to an id of the recipient's: {landed:?}"
     );
+    let kinds = |stub: &Stub| -> Vec<u8> { stub.store.lock().iter().filter(|(k, _)| k.contains("/__live__/")).map(|(_, v)| v[0]).collect() };
+    assert!(!kinds(&stub).contains(&wire::MEDIA_AVAILABLE), "only call frames: {:?}", kinds(&stub));
     // A different frame is a different slot; the same frame again is the same one.
     let n = stub.keys_with("/__live__/").len();
     a.call_camera_state("sess-1".into(), false, vec![to.clone()]);
@@ -1437,6 +1441,7 @@ async fn a_call_frame_is_left_on_the_relays_live_lane_for_the_recipient() {
         }
     })
     .await;
+    assert!(!kinds(&stub).contains(&wire::MEDIA_AVAILABLE), "only call frames: {:?}", kinds(&stub));
 }
 
 /// A browser asks for a photo as its tile appears. When that one attempt misses (the relay's

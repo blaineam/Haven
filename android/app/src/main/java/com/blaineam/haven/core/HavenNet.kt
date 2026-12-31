@@ -1841,6 +1841,7 @@ object HavenNet : InboundListener {
         if (dests.size <= 1) dests.addAll(deviceHintsFor(toNodeHex))
         if (dests.isEmpty()) dests.add(toNodeHex)
         originateRelayInternet(dests.toList(), frame)
+        if (!CallDialPolicy.usesCallMailbox(type)) return
         // HTTP live-lane when iroh dial is unreachable (mailbox __live__/<dest>/).
         // Only fan out to account + roster devices — not every historical hint (floods ICE/answer).
         val liveDests = LinkedHashSet<String>()

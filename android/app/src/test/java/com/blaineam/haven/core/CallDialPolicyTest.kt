@@ -20,4 +20,12 @@ class CallDialPolicyTest {
             assertFalse("type $t", CallDialPolicy.forgivesBackoff(t))
         }
     }
+
+    @Test fun onlyWhatACallNeedsGoesThroughTheCallMailbox() {
+        for (t in listOf(Wire.CALL_INVITE, Wire.CALL_ACCEPT, Wire.CALL_HANGUP, Wire.CALL_AUDIO, Wire.CALL_VIDEO,
+            Wire.SDP_OFFER, Wire.SDP_ANSWER, Wire.ICE, 21, 22, 30, 35)) assertTrue("type $t", CallDialPolicy.usesCallMailbox(t))
+        for (t in listOf(Wire.MEDIA_WANTED, Wire.MEDIA_AVAILABLE, Wire.RELAY_INTERFACE)) {
+            assertFalse("type $t", CallDialPolicy.usesCallMailbox(t))
+        }
+    }
 }

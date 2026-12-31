@@ -8512,6 +8512,17 @@ object HavenNet : InboundListener {
     private val thumbOfContent = java.util.Collections.synchronizedMap(HashMap<String, String>())
     fun thumbRefFor(ref: String): String? = thumbOfContent[ref]
 
+    /** The still a video came with (`poster:`), learned the same way. */
+    private val posterOfVideo = java.util.Collections.synchronizedMap(HashMap<String, String>())
+    /** The small picture that can stand in for [ref] until it can be drawn itself (Apple's `stills`). */
+    fun stillRefFor(ref: String): String? = thumbOfContent[ref] ?: posterOfVideo[ref]
+    internal fun learnStills(media: List<String>) {
+        for (m in media) {
+            MediaVariants.parseThumb(m)?.let { (content, thumb) -> thumbOfContent[content] = thumb }
+            MediaVariants.parsePoster(m)?.let { (video, poster) -> posterOfVideo[video] = poster }
+        }
+    }
+
     /** The bytes for [ref] just landed — clear every transient placeholder state it held. */
     private fun mediaArrived(ref: String) {
         scope.launch(Dispatchers.Main) {
@@ -8923,9 +8934,7 @@ object HavenNet : InboundListener {
                     (now - item.createdAt) > BACKFILL_LAZY_MS.toULong()
                 if (!backfill) item.media.forEach { consider(it) }
                 // Thumb companions: remember the pairing (feeds the blurred placeholder).
-                for (m in item.media) {
-                    MediaVariants.parseThumb(m)?.let { (content, thumb) -> thumbOfContent[content] = thumb }
-                }
+                learnStills(item.media)
                 // Small companions — previews, thumbs, posters — prefetch for EVERY post regardless of
                 // lane/data saver (≤32 KB by contract). Each is named only inside its marker, so the
                 // content walk above never asks for one. PREVIEWS lead: on a satellite link the preview

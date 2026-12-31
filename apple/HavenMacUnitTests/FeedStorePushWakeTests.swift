@@ -13,6 +13,7 @@ final class FeedStorePushWakeTests: XCTestCase {
         _ = await Harness.feed()
         wire.install()
         SharedStore.clearAllHttpUrlBad()
+        SharedStore.clearRefusals()   // and what earlier tests asked of the relay counts no more
         RelayHealth.shared.resetBackoffs()
         let r = RelayMailboxStore.shared
         r.add(circleId: "default", nodeHex: relayHex)

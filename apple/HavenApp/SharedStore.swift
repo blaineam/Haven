@@ -3496,9 +3496,13 @@ enum SharedStore {
         }
         // Relays whose HTTP interface answered 404: the iroh path serves the same store — skip dialing.
         var httpMissed = Set<String>()
+        // A file has one name whatever the circle, and every circle's list holds every relay (`mediaDests`): each relay is
+        // asked once. Once per circle, a handful of files nobody has used up what a relay takes from a device in five
+        // minutes (`RequestPace`), and until that was over no photo, video or older post came either.
+        var asked = Set<String>(), dialed = Set<String>()
         if head == nil {
             httpOuter: for cid in circleIds {
-                for node in mediaDests(cid) {
+                for node in mediaDests(cid) where asked.insert(node).inserted {
                     if RelayHost.shared.serving, node == RelayHost.shared.nodeId { continue }
                     guard let http = RelayMailboxStore.shared.httpInterface(node) else { continue }
                     var anyBase = false
@@ -3548,7 +3552,7 @@ enum SharedStore {
         }
         if head == nil {
             outer: for cid in circleIds {
-                for node in mediaDests(cid) {
+                for node in mediaDests(cid) where dialed.insert(node).inserted {
                     // Our own hosted relay was already consulted above; never dial ourselves.
                     if RelayHost.shared.serving, node == RelayHost.shared.nodeId { continue }
                     if httpMissed.contains(node) { continue }   // same store already said MISS over HTTP

@@ -14,6 +14,7 @@ final class SharedStoreMailboxEdgeTests: XCTestCase {
         _ = await Harness.feed()
         wire.install()
         SharedStore.clearAllHttpUrlBad()
+        SharedStore.clearRefusals()   // and what earlier tests asked of the relay counts no more
         RelayHealth.shared.resetBackoffs()
         let r = RelayMailboxStore.shared
         for (hex, base) in [(relayA, FakeWire.relayBase), (relayB, FakeWire.relay2Base)] {
@@ -101,6 +102,17 @@ final class SharedStoreMailboxEdgeTests: XCTestCase {
         let viaSecond = await SharedStore.fetchMailboxKey(circleId: "default", key: other)
         XCTAssertEqual(viaSecond, env, "a dead relay doesn't stop the next one answering")
         XCTAssertTrue(SharedStore.httpUrlBad(FakeWire.relayBase))
+    }
+
+    /// Every circle's list holds every relay, and a file has one name in all of them. Asked once per circle, a few files
+    /// nobody has used up what a relay takes from a device in five minutes, and then nothing loaded any more.
+    func testAFileNobodyHasIsAskedForOncePerRelayHoweverManyCircles() async throws {
+        let ref = MediaStore.contentRef(.image, Data(UUID().uuidString.utf8)), engine = try XCTUnwrap(FeedStore.shared.engineForUploads)
+        let got = await SharedStore.restore(ref: ref, circleIds: ["default", "ring-a", "ring-b", "ring-c", "ring-d"], engine: engine)
+        XCTAssertNil(got)
+        let asked = wire.requests(method: "GET").filter { $0.path.contains(ref) }.map(\.host)
+        XCTAssertEqual(asked.filter { $0 == FakeWire.relayHost }.count, 1, "\(asked)")
+        XCTAssertEqual(asked.filter { $0 == FakeWire.relay2Host }.count, 1, "\(asked)")
     }
 
     func testHistoryIsListedAndReadKeyByKey() async {

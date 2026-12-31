@@ -30,7 +30,7 @@ class PostOutboxTest {
         env.social.remembersAuthored = true
         PostOutbox.forgetForTest()
         PostOutbox.init(env.ctx)
-        PostOutbox.prepare = { file, _, _, _ -> started++; assertTrue(file.isFile); gate.await(); Prepared.Ready(listOf(video)) }
+        PostOutbox.prepare = { file, _, _, _, _ -> started++; assertTrue(file.isFile); gate.await(); Prepared.Ready(listOf(video)) }
     }
     @After fun tearDown() { PostOutbox.wipe(); PostOutbox.forgetForTest(); env.down() }
 
@@ -61,7 +61,7 @@ class PostOutboxTest {
         restart()
         assertEquals(listOf("hello"), PostOutbox.posts.value.map { it.body })
         assertEquals(1_767_000_000_123, PostOutbox.posts.value.single().targets.single().createdAt)
-        PostOutbox.prepare = { _, _, _, work -> assertNotNull("with the pieces that were finished", work); Prepared.Ready(listOf(video)) }
+        PostOutbox.prepare = { _, _, _, work, _ -> assertNotNull("with the pieces that were finished", work); Prepared.Ready(listOf(video)) }
         PostOutbox.resume()
         until { PostOutbox.posts.value.isEmpty() }
         assertEquals(1, posts().size)
@@ -86,7 +86,7 @@ class PostOutboxTest {
 
     @Test fun a_video_that_cannot_be_made_smaller_is_never_sent_at_full_size_unasked() {
         var full = 0
-        PostOutbox.prepare = { _, post, _, _ -> if (post?.fullSize == true) { full++; Prepared.Ready(listOf(video)) } else Prepared.TooLarge }
+        PostOutbox.prepare = { _, post, _, _, _ -> if (post?.fullSize == true) { full++; Prepared.Ready(listOf(video)) } else Prepared.TooLarge }
         val t = token(); keep(t)
         val p = PostOutbox.send("hello", listOf(t), null, null, false, listOf("default"))
         until { PostOutbox.posts.value.single().hold == OutgoingPost.Hold.FULL_SIZE }
@@ -111,6 +111,39 @@ class PostOutboxTest {
         runBlocking { kotlinx.coroutines.delay(200) }
         assertTrue(posts().isEmpty() && PostOutbox.posts.value.isEmpty())
         assertNull(PostingFiles(root).source(t))
+    }
+
+    /** "This video couldn't be made smaller" is no answer to taking it back, and the next post must not wait for it. */
+    @Test fun discarded_while_it_is_made_smaller_it_stops_asks_nothing_and_lets_the_next_one_in() {
+        var stoppedEarly = false
+        val first = token(); keep(first)
+        PostOutbox.prepare = { _, _, _, _, stopped ->
+            started++
+            if (started == 1) { withTimeout(10_000) { while (!stopped()) yield() }; stoppedEarly = true; Prepared.TooLarge }
+            else Prepared.Ready(listOf(video))
+        }
+        val p = PostOutbox.send("no, wait", listOf(first), null, null, false, listOf("default"))
+        until { started == 1 }
+        PostOutbox.discard(p.id)
+        val next = token(); keep(next)
+        PostOutbox.send("this one", listOf(next), null, null, false, listOf("default"))
+        until { PostOutbox.posts.value.isEmpty() && posts().size == 1 }
+        assertTrue(stoppedEarly && PostOutbox.failed.isEmpty())
+        assertNull(PostingFiles(root).source(first))
+        assertFalse(File(root, first.removePrefix(PendingAttachment.PREFIX)).exists())
+    }
+
+    @Test fun taken_back_from_the_circles_it_had_already_reached() {
+        env.social.circleList = listOf(CircleInfoFfi("default", "Home", 2u), CircleInfoFfi("two", "Two", 2u))
+        val t = token(); keep(t)
+        val p = PostOutbox.send("hello", listOf(t), null, null, false, listOf("default", "two"))
+        until { started == 1 }
+        // As after a kill between the two circles.
+        PostOutbox.posts.value = listOf(p.copy(targets = p.targets.map { if (it.circleId == "default") it.copy(done = true, eventId = "ev1") else it }))
+        PostOutbox.discard(p.id)
+        until { env.social.authored.any { it.verb == "unsend" } }
+        assertTrue(posts().isEmpty() && PostOutbox.posts.value.isEmpty())
+        gate.complete(Unit)
     }
 
     @Test fun drafts_that_were_never_sent_are_cleared_at_the_next_start_and_a_strange_name_is_no_path() {

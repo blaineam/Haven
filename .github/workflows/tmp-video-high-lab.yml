@@ -1,0 +1,12 @@
+name: tmp-video-high-lab
+on: { push: { branches: [tmp/video-high-lab] } }
+permissions: { contents: read }
+concurrency: { group: tmp-video-high-lab, cancel-in-progress: true }
+jobs:
+  lab:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - run: bash .github/video-lab/run6.sh

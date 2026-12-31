@@ -19,6 +19,7 @@ final class FeedStoreMediaFrameTests: XCTestCase {
         r.add(circleId: "default", nodeHex: relayHex)
         r.setHttpInterface(relayHex, urls: [FakeWire.relayBase], token: "tok")
         RelayEnrollment.confirm(relayHex)
+        await Harness.afterTheLastTest()
     }
     override func tearDown() async throws {
         let r = RelayMailboxStore.shared

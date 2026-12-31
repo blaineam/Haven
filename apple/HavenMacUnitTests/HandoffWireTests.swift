@@ -39,6 +39,7 @@ final class HandoffWireTests: XCTestCase {
         let r = RelayMailboxStore.shared
         r.add(circleId: "default", nodeHex: relayHex)
         r.setHttpInterface(relayHex, urls: [FakeWire.relayBase], token: "tok")
+        await Harness.afterTheLastTest()
         HistoryHandoff.shared.reset()
     }
     override func tearDown() async throws {

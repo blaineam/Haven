@@ -33,6 +33,7 @@ final class CallsSignallingTests: XCTestCase {
         r.add(circleId: "default", nodeHex: relayHex)
         r.setHttpInterface(relayHex, urls: [FakeWire.relayBase], token: "tok")
         RelayEnrollment.confirm(relayHex)
+        await Harness.afterTheLastTest()
         endAnyCall()
         try await findPeers()
     }

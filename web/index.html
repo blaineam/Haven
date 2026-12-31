@@ -464,7 +464,12 @@ var DOWNLOADS = {
     if (dot < 1) return null;
     var id = h.slice(0, dot), verify = h.slice(dot + 1);
     if (!id || !verify) return null;
-    return { kind: "invite", appUrl: "haven://invite#" + id + "." + verify };
+    // Beside the fragment, the app's links carry `d` (which devices to reach) and `t` (where a request
+    // can wait while the inviter is away). The app needs both; anything else in the query stays here.
+    var keep = location.search.replace(/^\?/, "").split("&").filter(function (kv) {
+      return /^d=[0-9A-Fa-f,]+$/.test(kv) || /^t=[A-Za-z0-9_-]+$/.test(kv);
+    });
+    return { kind: "invite", appUrl: "haven://invite" + (keep.length ? "?" + keep.join("&") : "") + "#" + id + "." + verify };
   }
 
   function openInApp(link, statusEl) {

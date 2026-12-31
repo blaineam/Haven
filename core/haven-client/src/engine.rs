@@ -16251,7 +16251,7 @@ const MAX_SAVED_REQUESTS: usize = 50;
 const FRIEND_RESEND_SECS: u64 = 7 * 24 * 3600;
 /// How long I keep asking somebody who never answers.
 const FRIEND_ASK_SECS: u64 = 90 * 24 * 3600;
-/// Requests one link accepts (a relay holds at most 64 blobs for one inviter).
+/// Requests one link has open at a time (a relay holds at most 64 blobs for one inviter).
 const MAX_LINK_GUESTS: usize = 64;
 
 fn load_friend_requests(prefs: &Prefs) -> Vec<PendingRequest> {
@@ -16528,7 +16528,7 @@ impl Engine {
             let p = self.prefs.lock();
             p.friend_invites_accepted
                 .iter()
-                .filter(|a| !a.granted && (!a.drop_landed || now.saturating_sub(a.landed_at) >= FRIEND_RESEND_SECS))
+                .filter(|a| !a.granted && (!a.drop_landed || !a.sealed || now.saturating_sub(a.landed_at) >= FRIEND_RESEND_SECS))
                 .cloned()
                 .collect()
         };
@@ -16546,8 +16546,7 @@ impl Engine {
                 continue;
             }
             let Some(hello) = self.invite_hello() else { continue };
-            // A request sent before slots existed gets one now: its shared key may have been
-            // overwritten by somebody else's since.
+            // A request sent before slots existed gets one now.
             a.shared |= a.slot.is_empty() && a.drop_landed;
             let slot = friend_invite_hex32(&a.slot).unwrap_or_else(fi::new_slot);
             a.slot = hex::encode(slot);
@@ -16559,7 +16558,7 @@ impl Engine {
                 let _ = p.save(&self.paths);
             }
             let expires = fi::blob_expires(now);
-            let blob = fi::slot_drop_wire(&t, &slot, expires, &hello);
+            let Ok(blob) = fi::owner_drop_wire(&t, &slot, expires, &hello) else { continue };
             let key = t.for_slot(&slot).drop_key();
             let mut landed = false;
             for relay in &t.relays {
@@ -16568,22 +16567,44 @@ impl Engine {
                 }
                 landed = true;
                 log::info!("friend-invite: drop landed on {}", &relay[..8.min(relay.len())]);
-                // An inviter on an older Haven looks only at the link's shared key. Use it when it is
-                // free (or already mine), never over somebody else's request.
-                if a.shared || self.invite_get(relay, &t.drop_key()).await.is_none() {
-                    a.shared |= self.invite_put(relay, &t.drop_key(), &fi::invite_drop_wire(&t, expires, &hello)).await;
+                // What an earlier version of this app left at the shared key goes, now that this is here.
+                if a.shared {
+                    self.friend_invite_empty_shared(&t, std::slice::from_ref(relay), &self.social.my_node_hex()).await;
                 }
             }
             if landed {
                 {
                     let mut p = self.prefs.lock();
                     if let Some(e) = p.friend_invites_accepted.iter_mut().find(|x| x.ticket == a.ticket) {
-                        (e.drop_landed, e.landed_at, e.shared) = (true, now, a.shared);
+                        (e.drop_landed, e.landed_at, e.sealed) = (true, now, true);
                     }
                     let _ = p.save(&self.paths);
                 }
                 // Wake the inviter (silent, no banner): if they can be woken, the request shows now.
                 self.push_wake(&inviter, None, None, true);
+            }
+        }
+    }
+
+    /// Empty the link's shared key where it still holds `sender`'s request — never somebody else's.
+    async fn friend_invite_empty_shared(self: &Arc<Self>, t: &haven_p2p::friend_invite::FriendTicket, relays: &[String], sender: &str) {
+        use haven_p2p::friend_invite as fi;
+        let now = friend_invite_now();
+        let theirs = |blob: Vec<u8>| {
+            fi::open_invite_blob(t, false, &blob, now)
+                .ok()
+                .and_then(|h| friend_invite_hello_sender(&h))
+                .is_some_and(|s| s.eq_ignore_ascii_case(sender))
+        };
+        let (key, empty) = (t.drop_key(), fi::invite_drop_wire(t, now + 3600, b""));
+        if let Some(h) = self.relay_host.lock().clone() {
+            if h.local_get(key.clone()).is_some_and(theirs) {
+                h.local_put(key.clone(), empty.clone());
+            }
+        }
+        for relay in relays {
+            if self.invite_get(relay, &key).await.is_some_and(theirs) {
+                self.invite_put(relay, &key, &empty).await;
             }
         }
     }
@@ -16596,7 +16617,9 @@ impl Engine {
         let mine = t.for_slot(&slot);
         let soon = friend_invite_now() + 3600;
         for relay in &t.relays {
-            self.invite_put(relay, &mine.drop_key(), &fi::slot_drop_wire(t, &slot, soon, b"")).await;
+            if let Ok(empty) = fi::owner_drop_wire(t, &slot, soon, b"") {
+                self.invite_put(relay, &mine.drop_key(), &empty).await;
+            }
             if self.invite_get(relay, &mine.grant_key()).await.is_some() {
                 self.invite_put(relay, &mine.grant_key(), &fi::invite_grant_wire(&mine, soon, b"")).await;
             }
@@ -16725,9 +16748,11 @@ impl Engine {
                 }
             }
             let Some(blob) = self.invite_get_any(&relays, &key).await else { continue };
-            let tickets: Vec<fi::FriendTicket> = links.iter().map(|(_, t)| t.clone()).collect();
-            let opened = fi::open_answer(&tickets, &key, &blob, now)
-                .map(|a| (a.link, a.slot.map(hex::encode).unwrap_or_default(), a.payload));
+            let tickets: Vec<String> = links.iter().map(|(i, _)| i.ticket.clone()).collect();
+            let opened = self
+                .social
+                .friend_invite_open_answer(tickets, key.clone(), blob, now)
+                .map(|a| (a.ticket_index as usize, hex::encode(a.slot), a.payload));
             let Some((l, slot, hello)) = opened else {
                 if shared.is_none() && known.is_none() {
                     let mut st = self.dyn_state.lock();
@@ -16743,13 +16768,28 @@ impl Engine {
                 continue;
             }
             let ticket = links[l].0.ticket.clone();
-            let guest = crate::store::InviteGuest { slot, acceptor_hex: acceptor, seen_at: now, granted_at: 0 };
+            let guest = crate::store::InviteGuest { slot, acceptor_hex: acceptor.clone(), seen_at: now, granted_at: 0 };
             self.friend_invite_answered(&ticket, links[l].0.issued_at, guest, &hello).await;
+            // A friend on an older Haven left this at the link's shared key. It has been read, and is
+            // kept here if it needs an answer: free the place, for the next one too.
+            if shared.is_some() && self.friend_request_is_settled_here(&acceptor) {
+                self.friend_invite_empty_shared(&links[l].1, &relays, &acceptor).await;
+            }
             // Later keys in this pass see what was just recorded.
             if let Some(i) = self.prefs.lock().friend_invites_issued.iter().find(|i| i.ticket == ticket) {
                 links[l].0 = i.clone();
             }
         }
+    }
+
+    /// Nothing is lost when this person's request leaves the relay: it is saved here, or needs no answer.
+    fn friend_request_is_settled_here(&self, hex: &str) -> bool {
+        let same = |x: &String| x.eq_ignore_ascii_case(hex);
+        let p = self.prefs.lock();
+        p.friend_requests.iter().any(|r| same(&r.id_hex))
+            || p.contacts.iter().any(|c| same(&c.id_hex))
+            || p.blocked.iter().any(same)
+            || p.friend_requests_ignored.keys().any(same)
     }
 
     /// Somebody answered one of my links: put their request on screen, or — when we are friends
@@ -16770,7 +16810,11 @@ impl Engine {
             let Some(iss) = p.friend_invites_issued.iter_mut().find(|i| i.ticket == ticket) else { return };
             if !iss.guests.iter().any(|g| g.slot == guest.slot && g.acceptor_hex == acceptor) {
                 if iss.guests.len() >= MAX_LINK_GUESTS {
-                    return;
+                    // A link can live for years: whoever was answered, or left unanswered for a month,
+                    // makes room. (Asking again, a friend is answered at once.)
+                    let old = |g: &crate::store::InviteGuest| g.granted_at != 0 || guest.seen_at.saturating_sub(g.seen_at) >= FRIEND_IGNORE_SECS;
+                    let Some(i) = iss.guests.iter().position(old) else { return };
+                    iss.guests.remove(i);
                 }
                 iss.guests.push(guest.clone());
                 let _ = p.save(&self.paths);

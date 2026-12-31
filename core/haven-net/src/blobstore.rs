@@ -5214,7 +5214,7 @@ mod tests {
         // stranger, listed for the inviter, and refused at anybody else's key.
         let slot = haven_p2p::friend_invite::new_slot();
         let mine = t.for_slot(&slot);
-        let sd = haven_p2p::friend_invite::slot_drop_wire(&t, &slot, 5_000, &[7u8; 7_000]);
+        let sd = haven_p2p::friend_invite::owner_drop_wire(&t, &slot, 5_000, &[7u8; 7_000]).unwrap();
         assert!(!blob_forbidden(&auth, &stranger, VERB_PUT, &mine.drop_key()));
         assert!(verify_invite_put(&mine.drop_key(), &sd, 100));
         assert!(verify_invite_put(&mine.grant_key(), &invite_grant_wire(&mine, 5_000, b"yes"), 100));

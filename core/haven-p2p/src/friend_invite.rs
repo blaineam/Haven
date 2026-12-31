@@ -30,18 +30,28 @@
 //! The two keys above are ONE pair per link, so a second friend's drop replaced the first one's and
 //! the first approval ended the link for everybody else. Each acceptance therefore gets a SLOT: 32
 //! random bytes the acceptor picks ([`new_slot`]), from which a per-friend ticket is derived
-//! ([`FriendTicket::for_slot`]) with its own secret, drop key, grant key, MAC and seals. The slot
-//! rides in the clear at the front of the drop's sealed field ([`slot_drop_wire`]), so the inviter
-//! can derive the same ticket from the link secret it kept ([`open_slot_drop`]). To a relay it is one
-//! more invite blob of exactly the same shape: no relay has to change. Another holder of the same
-//! link knows neither the slot nor the key, and only the inviter may LIST the prefix, so friends
-//! sharing a link can neither read nor replace each other's requests.
+//! ([`FriendTicket::for_slot`]) with its own secret, drop key, grant key, MAC and seals. To a relay it
+//! is one more invite blob of exactly the same shape: no relay has to change.
+//!
+//! ## Requests are sealed to the link's owner
+//!
+//! A link may be published. So the request itself, slot included, is sealed to the OWNER's own keys
+//! and not to the link: the account id the link names, and the device ids in its hints (a linked
+//! device without the account key can then open what answers a link it made). The keys are the
+//! X25519 forms of those Ed25519 ids — all a link has room for; the inviter's hybrid bundle is not
+//! known yet — mixed with the link's secret. The link alone opens nothing, finds no key, and, the
+//! slot being sealed, cannot read or write the answer either. See [`owner_drop_wire`].
+//!
+//! Two older shapes are still READ: a drop at the link's own key, and a slot drop sealed with the
+//! link's secret. Neither is written any more.
 
 use rand_core::OsRng;
 use rand_core::RngCore;
 
+use x25519_dalek::{PublicKey as XPublicKey, StaticSecret as XStaticSecret};
+
 use crate::crypto;
-use crate::identity::HavenId;
+use crate::identity::{node_agree, HavenId, Identity};
 use crate::{CoreError, Result};
 
 /// Text-form scheme for a standalone ticket (platforms may instead embed the same base64url
@@ -70,6 +80,14 @@ const SEAL_GRANT_DOMAIN: &[u8] = b"haven-invite-seal-grant-v1";
 /// Derives the per-friend secret from the link secret and the acceptor's slot.
 const SLOT_DOMAIN: &[u8] = b"haven-invite-slot-v1";
 
+/// First bytes of the sealed field of a drop addressed to the link's owner.
+const OWNER_MAGIC: &[u8; 4] = b"HVO1";
+const OWNER_DOMAIN: &[u8] = b"haven-invite-owner-v1";
+/// A sealed 32-byte key: nonce, key, tag.
+const WRAP_LEN: usize = 12 + 32 + 16;
+/// The account and up to this many of its devices.
+const MAX_OWNER_DEVICES: usize = 4;
+
 const MAC_LEN: usize = 32;
 const SLOT_LEN: usize = 32;
 
@@ -85,7 +103,7 @@ pub const MAX_INVITE_BLOB: usize = 16 * 1024;
 /// hello carries the sender's profile photo, and a detailed one took it past the cap: every relay
 /// refused the request, for good, with nothing on screen to say so. Past this, the apps send the
 /// hello without the photo — it arrives with the first ordinary hello once the two are friends.
-pub const MAX_INVITE_PAYLOAD: usize = MAX_INVITE_BLOB - 256;
+pub const MAX_INVITE_PAYLOAD: usize = MAX_INVITE_BLOB - 640;
 
 // ── Ticket ───────────────────────────────────────────────────────────────────────────────────
 
@@ -313,7 +331,81 @@ pub fn blob_expires(now: u64) -> u64 {
     now.saturating_add(DEFAULT_TTL_SECS)
 }
 
-/// The acceptance drop for one friend's slot, stored at `ticket.for_slot(slot).drop_key()`:
+/// The key that opens one copy of a request's content key: the owner's agreement and the link's
+/// secret are both needed.
+fn owner_key(link_secret: &[u8; 32], ephemeral: &[u8; 32], recipient: &[u8; 32], agreed: &[u8; 32]) -> [u8; 32] {
+    let mut h = blake3::Hasher::new_keyed(link_secret);
+    h.update(OWNER_DOMAIN);
+    h.update(ephemeral);
+    h.update(recipient);
+    h.update(agreed);
+    *h.finalize().as_bytes()
+}
+
+/// The acceptance drop, stored at `ticket.for_slot(slot).drop_key()`, that only the link's owner can
+/// open. An ordinary drop of the per-friend ticket whose sealed field is
+/// `"HVO1" ‖ ephemeral(32) ‖ n(1) ‖ AEAD(content key)*n ‖ AEAD(slot(32) ‖ payload)`, one copy of the
+/// content key for the account and for each device the link names.
+pub fn owner_drop_wire(ticket: &FriendTicket, slot: &[u8; 32], expires: u64, payload: &[u8]) -> Result<Vec<u8>> {
+    let mut eph = [0u8; 32];
+    OsRng.fill_bytes(&mut eph);
+    let eph = XStaticSecret::from(eph);
+    let eph_pub = XPublicKey::from(&eph).to_bytes();
+    let content_key = new_slot(); // 32 fresh random bytes
+    let copy = |to: &[u8; 32]| {
+        let k = owner_key(&ticket.secret, &eph_pub, to, &node_agree(to, &eph)?);
+        Some(crypto::seal(&k, &content_key))
+    };
+    let mut copies = vec![copy(&ticket.account_id).ok_or(CoreError::Crypto("friend ticket: unusable account id"))?];
+    copies.extend(ticket.device_hints.iter().filter(|d| **d != ticket.account_id).take(MAX_OWNER_DEVICES).filter_map(copy));
+
+    let mut body = Vec::with_capacity(SLOT_LEN + payload.len());
+    body.extend_from_slice(slot);
+    body.extend_from_slice(payload);
+    let mut sealed = OWNER_MAGIC.to_vec();
+    sealed.extend_from_slice(&eph_pub);
+    sealed.push(copies.len() as u8);
+    sealed.extend(copies.into_iter().flatten());
+    sealed.extend_from_slice(&crypto::seal(&content_key, &body));
+    let t = ticket.for_slot(slot);
+    Ok(wire_from_sealed(&t.secret, KIND_DROP, &t.account_id, expires, &sealed))
+}
+
+/// Inviter: open a drop made by [`owner_drop_wire`] for `ticket` with any of my identities.
+pub fn open_owner_drop(ticket: &FriendTicket, mine: &[&Identity], b: &[u8], now: u64) -> Result<([u8; 32], Vec<u8>)> {
+    const NOT_MINE: CoreError = CoreError::Crypto("invite blob: not addressed to me");
+    let h = parse_header(b)?;
+    let mut r = Reader::new(h.sealed, WIRE);
+    if r.take(4)? != OWNER_MAGIC {
+        return Err(NOT_MINE);
+    }
+    let eph = r.array32()?;
+    let n = r.u8()? as usize;
+    if n > 1 + MAX_OWNER_DEVICES {
+        return Err(NOT_MINE);
+    }
+    let copies = r.take(n * WRAP_LEN)?;
+    let content_key: [u8; 32] = mine
+        .iter()
+        .find_map(|id| {
+            let k = owner_key(&ticket.secret, &eph, &id.public().node_id_bytes(), &id.node_agreement(&eph)?);
+            copies.chunks_exact(WRAP_LEN).find_map(|c| crypto::open(&k, c).ok())
+        })
+        .and_then(|k| k.try_into().ok())
+        .ok_or(NOT_MINE)?;
+    let mut body = crypto::open(&content_key, r.rest())?;
+    if body.len() < SLOT_LEN {
+        return Err(CoreError::Encoding("invite blob: no slot"));
+    }
+    let payload = body.split_off(SLOT_LEN);
+    let slot: [u8; 32] = body.try_into().unwrap();
+    // Everything around the sealed part: the right slot's key, the MAC only its owner can make, the expiry.
+    open_header(&ticket.for_slot(&slot), false, &h, now)?;
+    Ok((slot, payload))
+}
+
+/// AS WRITTEN BY 2.4.4 TEST BUILDS — kept to read theirs, and for tests of that. The drop for one
+/// friend's slot, stored at `ticket.for_slot(slot).drop_key()`:
 /// an ordinary drop of the per-friend ticket whose sealed field is `slot(32) ‖ AEAD`.
 pub fn slot_drop_wire(ticket: &FriendTicket, slot: &[u8; 32], expires: u64, payload: &[u8]) -> Vec<u8> {
     let t = ticket.for_slot(slot);
@@ -348,12 +440,13 @@ pub struct Answer {
 
 /// Inviter: which of my links does the blob stored at `key` answer, and what does it say? `None`
 /// for a blob that answers none of them, sits at a key it does not belong to, is expired or altered.
-pub fn open_answer(links: &[FriendTicket], key: &str, blob: &[u8], now: u64) -> Option<Answer> {
+/// `mine`: my account's identity, this device's, or both — whichever this device holds.
+pub fn open_answer(links: &[FriendTicket], mine: &[&Identity], key: &str, blob: &[u8], now: u64) -> Option<Answer> {
     links.iter().enumerate().find_map(|(link, t)| {
         if t.drop_key() == key {
             return open_invite_blob(t, false, blob, now).ok().map(|payload| Answer { link, slot: None, payload });
         }
-        let (slot, payload) = open_slot_drop(t, blob, now).ok()?;
+        let (slot, payload) = open_owner_drop(t, mine, blob, now).or_else(|_| open_slot_drop(t, blob, now)).ok()?;
         (t.for_slot(&slot).drop_key() == key).then_some(Answer { link, slot: Some(slot), payload })
     })
 }
@@ -617,6 +710,10 @@ mod tests {
         let slot = new_slot();
         let st = t.for_slot(&slot);
         let body = vec![9u8; MAX_INVITE_PAYLOAD];
+        let mut many = t.clone();
+        many.device_hints = (1..=6u8).map(|i| Identity::from_seed(&[i; 32]).public().node_id_bytes()).collect();
+        let widest = owner_drop_wire(&many, &slot, 5_000, &body).unwrap();
+        assert!(verify_invite_blob_structure(&widest, &st.account_id, &st.token_id(), false, 100));
         assert!(verify_invite_blob_structure(&slot_drop_wire(&t, &slot, 5_000, &body), &st.account_id, &st.token_id(), false, 100));
         assert!(verify_invite_blob_structure(&invite_grant_wire(&st, 5_000, &body), &st.account_id, &st.token_id(), true, 100));
         let over = vec![9u8; MAX_INVITE_BLOB];
@@ -654,17 +751,17 @@ mod tests {
         let links = [ticket(), second];
         let slot = new_slot();
         let (key, d) = (links[1].for_slot(&slot).drop_key(), slot_drop_wire(&links[1], &slot, 5_000, b"hi"));
-        let a = open_answer(&links, &key, &d, 100).unwrap();
+        let a = open_answer(&links, &[], &key, &d, 100).unwrap();
         assert_eq!((a.link, a.slot, a.payload), (1, Some(slot), b"hi".to_vec()));
         let old = invite_drop_wire(&links[0], 5_000, b"old app");
-        let a = open_answer(&links, &links[0].drop_key(), &old, 100).unwrap();
+        let a = open_answer(&links, &[], &links[0].drop_key(), &old, 100).unwrap();
         assert_eq!((a.link, a.slot, a.payload), (0, None, b"old app".to_vec()));
         // A copy moved to another key is not a second request; an unknown link's is none at all.
-        assert!(open_answer(&links, &links[1].for_slot(&new_slot()).drop_key(), &d, 100).is_none());
-        assert!(open_answer(&links, &links[1].drop_key(), &d, 100).is_none());
-        assert!(open_answer(&links[..1], &key, &d, 100).is_none());
-        assert!(open_answer(&links, &key, &d, 5_000).is_none());
-        assert!(open_answer(&[], &key, &d, 100).is_none());
+        assert!(open_answer(&links, &[], &links[1].for_slot(&new_slot()).drop_key(), &d, 100).is_none());
+        assert!(open_answer(&links, &[], &links[1].drop_key(), &d, 100).is_none());
+        assert!(open_answer(&links[..1], &[], &key, &d, 100).is_none());
+        assert!(open_answer(&links, &[], &key, &d, 5_000).is_none());
+        assert!(open_answer(&[], &[], &key, &d, 100).is_none());
     }
 
     #[test]
@@ -675,6 +772,64 @@ mod tests {
         assert!(open_slot_drop(&t, &d, now + 29 * 24 * 3600).is_ok());
         assert!(open_slot_drop(&t, &d, now + 31 * 24 * 3600).is_err());
         assert_eq!(blob_expires(u64::MAX), u64::MAX);
+    }
+
+    fn me() -> Identity {
+        Identity::from_seed(&[7u8; 32])
+    }
+
+    #[test]
+    fn a_request_opens_for_the_links_owner_and_for_nobody_else_holding_the_link() {
+        let (t, slot) = (ticket(), new_slot());
+        let d = owner_drop_wire(&t, &slot, 5_000, b"Mum, 41, likes boats").unwrap();
+        let key = t.for_slot(&slot).drop_key();
+        let a = open_answer(&[t.clone()], &[&me()], &key, &d, 100).unwrap();
+        assert_eq!((a.slot, a.payload), (Some(slot), b"Mum, 41, likes boats".to_vec()));
+        // Everything the link gives: its secret, and so every key derived from it alone.
+        let other = Identity::from_seed(&[8u8; 32]);
+        assert!(open_answer(&[t.clone()], &[], &key, &d, 100).is_none());
+        assert!(open_answer(&[t.clone()], &[&other], &key, &d, 100).is_none());
+        assert!(open_slot_drop(&t, &d, 100).is_err() && open_invite_blob(&t, false, &d, 100).is_err());
+        // Nor does the blob give away the slot, which would open the answer.
+        assert!(!d.windows(32).any(|w| w == slot));
+        // The owner's keys without the link's secret: another link of mine, or a blob from nowhere.
+        let mut t2 = t.clone();
+        t2.secret = [43u8; 32];
+        assert!(open_owner_drop(&t2, &[&me()], &d, 100).is_err());
+        // Two requests never look alike, even the same one twice.
+        assert_ne!(d, owner_drop_wire(&t, &slot, 5_000, b"Mum, 41, likes boats").unwrap());
+    }
+
+    #[test]
+    fn a_linked_device_that_made_the_link_opens_the_request_with_its_own_key() {
+        let phone = Identity::from_seed(&[21u8; 32]);
+        let mut t = ticket();
+        t.device_hints = vec![[0u8; 32], t.account_id, phone.public().node_id_bytes()]; // one is no key at all
+        let slot = new_slot();
+        let d = owner_drop_wire(&t, &slot, 5_000, b"hi").unwrap();
+        assert_eq!(open_owner_drop(&t, &[&phone], &d, 100).unwrap(), (slot, b"hi".to_vec()));
+        assert_eq!(open_owner_drop(&t, &[&phone, &me()], &d, 100).unwrap().1, b"hi");
+    }
+
+    #[test]
+    fn an_owner_sealed_request_refuses_every_changed_byte_and_wrong_place() {
+        let (t, slot) = (ticket(), new_slot());
+        let d = owner_drop_wire(&t, &slot, 5_000, b"hi").unwrap();
+        for i in 0..d.len() {
+            let mut bad = d.clone();
+            bad[i] ^= 1;
+            assert!(open_owner_drop(&t, &[&me()], &bad, 100).is_err(), "byte {i}");
+        }
+        for n in 0..d.len() {
+            assert!(open_owner_drop(&t, &[&me()], &d[..n], 100).is_err());
+        }
+        assert!(open_owner_drop(&t, &[&me()], &d, 5_000).is_err(), "expired");
+        assert!(open_answer(&[t.clone()], &[&me()], &t.for_slot(&new_slot()).drop_key(), &d, 100).is_none());
+        // An ephemeral key that makes the agreement predictable is refused, not used.
+        assert!(me().node_agreement(&[0u8; 32]).is_none());
+        let mut weak = [0u8; 32];
+        weak[0] = 1;
+        assert!(owner_drop_wire(&FriendTicket { account_id: weak, ..t }, &slot, 5_000, b"").is_err());
     }
 
     #[test]

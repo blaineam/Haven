@@ -171,14 +171,14 @@ async fn sending_twice_asks_once_and_costs_nothing_while_it_waits() {
         assert!(mum.connect_by_link(link.clone(), true));
         mum.friend_invite_tick().await;
     }
-    assert_eq!(relay::keys(R).len(), 2, "her slot, and the shared key for an older inviter");
+    assert_eq!(relay::keys(R).len(), 1, "her slot");
     me.friend_invite_tick().await;
-    assert_eq!(names(&me), ["Mum"], "found in two places, asked about once");
+    assert_eq!(names(&me), ["Mum"], "asked about once");
     me.friend_invite_tick().await;
     relay::take_gets();
     me.friend_invite_tick().await;
     assert!(relay::take_gets().is_empty(), "a request on screen is not downloaded over and over");
-    // Approved: both places are answered, and she clears her own slot once she has the answer.
+    // Approved: it is answered, and she clears her own slot once she has the answer.
     let hex = mum.node_id_hex();
     me.approve(hex.clone());
     me.friend_invite_note_approved(&hex).await;
@@ -282,7 +282,7 @@ async fn both_directions_work_with_an_older_haven_on_the_other_side() {
     let (new, _) = person(103, "New", false);
     let link = me.invite_uri();
     let t = fi::FriendTicket::parse_text(&format!("haven-friend:{}", Engine::friend_invite_extract(&link).unwrap())).unwrap();
-    // An older app writes only the shared key, with an expiry counted from the link's date…
+    // An older app writes the shared key, with an expiry counted from the link's date…
     let shared = |who: &Arc<Engine>| fi::invite_drop_wire(&t, t.issued_at + fi::DEFAULT_TTL_SECS, &who.hello_payload(DEFAULT_CIRCLE).unwrap());
     assert_eq!(relay::put(R, &t.drop_key(), &shared(&old)), Some(true));
     // …and a newer friend on the same link does not write over it.
@@ -295,22 +295,22 @@ async fn both_directions_work_with_an_older_haven_on_the_other_side() {
     me.friend_invite_note_approved(&hex).await;
     let answer = relay::get(R, &t.grant_key()).unwrap().expect("answered where an older app looks");
     assert!(fi::open_invite_blob(&t, true, &answer, friend_invite_now()).is_ok());
-    // The next friend on an older app replaces the first one's request there; I still see it.
+    // Once read, it does not stay where every holder of the link can look…
+    let left = relay::get(R, &t.drop_key()).unwrap().expect("overwritten, not deleted");
+    assert_eq!(fi::open_invite_blob(&t, false, &left, friend_invite_now()).unwrap(), b"");
+    // …and the next friend on an older app gets through the same way.
     let (old2, _) = person(104, "Older", false);
     assert_eq!(relay::put(R, &t.drop_key(), &shared(&old2)), Some(true));
     relay::SKEW.with(|s| *s.borrow_mut() += 700);
     me.friend_invite_tick().await;
     assert_eq!(names(&me), ["New", "Older"]);
-    // An older inviter opens the shared copy a newer app leaves when the key is free.
+    // An answer at the shared key still completes a request an older version of my app sent there.
     let (me2, _) = person(105, "Me2", true);
     let link2 = me2.invite_uri();
     let t2 = fi::FriendTicket::parse_text(&format!("haven-friend:{}", Engine::friend_invite_extract(&link2).unwrap())).unwrap();
     assert!(new.connect_by_link(link2, true));
+    new.prefs.lock().friend_invites_accepted.last_mut().unwrap().shared = true;
     new.friend_invite_tick().await;
-    let seen = relay::get(R, &t2.drop_key()).unwrap().expect("left at the shared key");
-    let hello = fi::open_invite_blob(&t2, false, &seen, friend_invite_now()).unwrap();
-    assert_eq!(friend_invite_hello_sender(&hello), Some(new.node_id_hex().to_lowercase()));
-    // …and its answer at the shared key completes the friendship.
     let grant = fi::invite_grant_wire(&t2, fi::blob_expires(friend_invite_now()), &me2.hello_payload(DEFAULT_CIRCLE).unwrap());
     relay::put(R, &t2.grant_key(), &grant);
     new.friend_invite_tick().await;
@@ -339,7 +339,7 @@ async fn state_saved_by_an_older_version_carries_over() {
             i.insert("acceptor_hex".into(), mum.node_id_hex().into());
         } else {
             let a = v["friend_invites_accepted"][0].as_object_mut().unwrap();
-            for k in ["slot", "landed_at", "shared"] {
+            for k in ["slot", "landed_at", "shared", "sealed"] {
                 a.remove(k);
             }
             a.insert("drop_landed".into(), true.into());
@@ -354,6 +354,114 @@ async fn state_saved_by_an_older_version_carries_over() {
     me.friend_invite_note_approved(&hex).await;
     mum.friend_invite_tick().await;
     assert!(is_friend(&mum, &me));
+}
+
+#[tokio::test]
+async fn a_request_an_older_version_sent_is_sent_again_sealed_and_its_old_copy_goes() {
+    use haven_p2p::friend_invite as fi;
+    let (me, _) = person(161, "Me", true);
+    let (mum, _) = person(162, "Mum", false);
+    let (bo, _) = person(163, "Bo", false);
+    let link = me.invite_uri();
+    let t = fi::FriendTicket::parse_text(&format!("haven-friend:{}", Engine::friend_invite_extract(&link).unwrap())).unwrap();
+    for (n, who) in [&mum, &bo].into_iter().enumerate() {
+        assert!(who.connect_by_link(link.clone(), true));
+        // Sent an hour ago, by the version before this one: at the slot and at the shared key.
+        {
+            let mut p = who.prefs.lock();
+            let a = p.friend_invites_accepted.last_mut().unwrap();
+            (a.drop_landed, a.landed_at, a.shared) = (true, friend_invite_now() - 3600, true);
+        }
+        let hello = mum.hello_payload(DEFAULT_CIRCLE).unwrap();
+        if n == 0 {
+            relay::put(R, &t.drop_key(), &fi::invite_drop_wire(&t, fi::blob_expires(friend_invite_now()), &hello));
+        }
+    }
+    let at_shared = || fi::open_invite_blob(&t, false, &relay::get(R, &t.drop_key()).unwrap().unwrap(), friend_invite_now()).unwrap();
+    bo.friend_invite_tick().await;
+    assert!(!at_shared().is_empty(), "somebody else's request is left alone");
+    mum.friend_invite_tick().await;
+    assert!(at_shared().is_empty(), "her own old copy is gone at once, not next week");
+    me.friend_invite_tick().await;
+    assert_eq!(names(&me), ["Bo", "Mum"]);
+}
+
+#[tokio::test]
+async fn a_request_opens_only_for_the_links_owner_and_the_link_stays_good() {
+    use haven_p2p::friend_invite as fi;
+    let (me, _) = person(171, "Me", true);
+    let (mum, _) = person(172, "Mum", false);
+    let (eve, _) = person(173, "Eve", false);
+    let link = me.invite_uri();
+    assert!(mum.connect_by_link(link.clone(), true));
+    mum.friend_invite_tick().await;
+    // Every blob there is, against somebody else who has the link.
+    let text = format!("haven-friend:{}", Engine::friend_invite_extract(&link).unwrap());
+    let t = fi::FriendTicket::parse_text(&text).unwrap();
+    let held = relay::keys(R);
+    assert_eq!(held.len(), 1);
+    for key in &held {
+        let blob = relay::get(R, key).unwrap().unwrap();
+        let now = friend_invite_now();
+        assert!(eve.social.friend_invite_open_answer(vec![text.clone()], key.clone(), blob.clone(), now).is_none());
+        assert!(fi::open_invite_blob(&t, false, &blob, now).is_err() && fi::open_slot_drop(&t, &blob, now).is_err());
+        assert_eq!(hex::encode(me.social.friend_invite_open_answer(vec![text.clone()], key.clone(), blob, now).unwrap().payload),
+                   hex::encode(mum.invite_hello().unwrap()));
+    }
+    // Both ask, both are asked about, both are answered: one approval does not use the link up.
+    assert!(eve.connect_by_link(link.clone(), true));
+    eve.friend_invite_tick().await;
+    me.friend_invite_tick().await;
+    assert_eq!(names(&me), ["Eve", "Mum"]);
+    for friend in [&mum, &eve] {
+        let hex = friend.node_id_hex();
+        me.approve(hex.clone());
+        me.friend_invite_note_approved(&hex).await;
+        friend.friend_invite_tick().await;
+        assert!(is_friend(friend, &me));
+    }
+    assert_eq!(me.invite_uri(), link);
+}
+
+#[tokio::test]
+async fn a_link_made_long_ago_still_takes_a_request() {
+    use haven_p2p::friend_invite as fi;
+    let (me, _) = person(181, "Me", true);
+    let (mum, _) = person(182, "Mum", false);
+    // Whether a link is still good is its owner's setting, which the link does not carry.
+    let bundle = haven_p2p::identity::HavenId::from_bytes(&me.account_bundle()).unwrap();
+    let t = fi::FriendTicket::issue(&bundle, friend_invite_now() - 111 * 24 * 3600, vec![R.into()], vec![]);
+    let text = t.encode_text();
+    let base = me.invite_uri();
+    let link = format!("{}?t={}{}", &base[..base.find('?').unwrap()], text.strip_prefix("haven-friend:").unwrap(), &base[base.find('#').unwrap()..]);
+    assert!(mum.connect_by_link(link, true));
+    mum.friend_invite_tick().await;
+    let key = relay::keys(R).pop().expect("the relay took it");
+    let blob = relay::get(R, &key).unwrap().unwrap();
+    let a = me.social.friend_invite_open_answer(vec![text], key, blob, friend_invite_now() + 29 * 24 * 3600).unwrap();
+    assert_eq!(friend_invite_hello_sender(&a.payload), Some(mum.node_id_hex().to_lowercase()));
+}
+
+#[tokio::test]
+async fn a_link_that_many_people_have_used_takes_the_next_one() {
+    let (me, _) = person(191, "Me", true);
+    let (mum, _) = person(192, "Mum", false);
+    let link = me.invite_uri();
+    let now = friend_invite_now();
+    let full = |granted_at: u64, seen_at: u64| -> Vec<crate::store::InviteGuest> {
+        (0..MAX_LINK_GUESTS)
+            .map(|n| crate::store::InviteGuest { slot: format!("{n:064x}"), acceptor_hex: format!("{:064x}", n + 1000), seen_at, granted_at })
+            .collect()
+    };
+    me.prefs.lock().friend_invites_issued[0].guests = full(0, now);
+    assert!(mum.connect_by_link(link, true));
+    mum.friend_invite_tick().await;
+    me.friend_invite_tick().await;
+    assert!(me.pending().is_empty(), "64 are waiting for an answer already");
+    me.prefs.lock().friend_invites_issued[0].guests = full(now, now);
+    me.friend_invite_tick().await;
+    assert_eq!(names(&me), ["Mum"]);
+    assert_eq!(me.prefs.lock().friend_invites_issued[0].guests.len(), MAX_LINK_GUESTS);
 }
 
 #[tokio::test]

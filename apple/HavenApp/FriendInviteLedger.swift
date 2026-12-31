@@ -38,8 +38,10 @@ struct FriendInviteAccepted: Codable, Equatable {
     var slot: String? = nil
     /// When the request last reached one of their relays.
     var landedAt: UInt64? = nil
-    /// The link's shared key also holds my request, for an inviter whose Haven predates slots.
+    /// An earlier version also left my request at the link's shared key: an answer may come there.
     var shared: Bool? = nil
+    /// What is parked can be opened by the link's owner only (nil = sent by an earlier version).
+    var sealed: Bool? = nil
 }
 
 enum FriendInviteRules {
@@ -61,7 +63,7 @@ enum FriendInviteRules {
     static let resendSecs: UInt64 = 7 * day
     /// How long I keep asking somebody who never answers.
     static let askSecs: UInt64 = 90 * day
-    /// Requests one link accepts (a relay holds at most 64 blobs for one inviter).
+    /// Requests one link has open at a time (a relay holds at most 64 blobs for one inviter).
     static let maxGuests = 64
 
     static let linkPrefix = "haven-friend:"
@@ -128,7 +130,7 @@ enum FriendInviteRules {
 
     static func dueToSend(_ a: FriendInviteAccepted, now: UInt64) -> Bool {
         guard !a.granted else { return false }
-        return !a.dropLanded || now - min(a.landedAt ?? 0, now) >= resendSecs
+        return !a.dropLanded || a.sealed != true || now - min(a.landedAt ?? 0, now) >= resendSecs
     }
 
     enum Recheck: Equatable { case no, now, every(UInt64) }
@@ -165,14 +167,20 @@ enum FriendInviteRules {
         }
     }
 
-    /// Record who answered a link. Nil when it is full; otherwise the entry (new or known).
+    /// Record who answered a link. Nil when `maxGuests` are waiting for an answer already (a link can
+    /// live for years: whoever was answered, or left unanswered for a month, makes room); otherwise the
+    /// entry (new or known).
     static func noteGuest(_ issued: inout [FriendInviteIssued], ticket: String, slot: String,
                           acceptorHex: String, now: UInt64) -> FriendInviteGuest? {
         guard let i = issued.firstIndex(where: { $0.ticket == ticket }) else { return nil }
         let hex = acceptorHex.lowercased()
-        let guests = issued[i].guests ?? []
+        var guests = issued[i].guests ?? []
         if let g = guests.first(where: { $0.slot == slot && $0.acceptorHex == hex }) { return g }
-        guard guests.count < maxGuests else { return nil }
+        if guests.count >= maxGuests {
+            guard let old = guests.firstIndex(where: { $0.grantedAt != nil || now - min($0.seenAt, now) >= ignoreSecs })
+            else { return nil }
+            guests.remove(at: old)
+        }
         let g = FriendInviteGuest(slot: slot, acceptorHex: hex, seenAt: now)
         issued[i].guests = guests + [g]
         return g

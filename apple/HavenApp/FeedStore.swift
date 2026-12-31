@@ -6929,6 +6929,14 @@ final class FeedStore: ObservableObject {
         helloSenderBundle(body).flatMap { try? bundleNodeHex(bundleBytes: $0) }
     }
 
+    /// Open what somebody parked for one of my friend links: sealed to my keys, so the engine does it.
+    func openInviteAnswer(tickets: [String], key: String, blob: Data, now: UInt64) async -> FriendInviteAnswerFfi? {
+        guard let engine else { return nil }
+        return await engine.run(readOnly: true) {
+            $0.friendInviteOpenAnswer(tickets: tickets, key: key, blob: blob, now: now)
+        }
+    }
+
     /// The sender's full bundle inside a hello body.
     func helloSenderBundle(_ body: Data) -> Data? {
         var off = 0

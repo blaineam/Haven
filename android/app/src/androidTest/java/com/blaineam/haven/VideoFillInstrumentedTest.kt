@@ -62,15 +62,15 @@ class VideoFillInstrumentedTest {
         return listOf(img, "poster:$vid:$img", vid)
     }
 
-    /** How bright the page is, 0 to 255, just inside each edge: up, down, left, right. */
-    private fun edges(name: String): List<Int> {
+    /** The color of the page just inside each edge: up, down, left, right. */
+    private fun edges(name: String): List<List<Int>> {
         val b = rule.onNodeWithTag("post").fetchSemanticsNode().boundsInWindow
         // The screen itself: a TextureView is not in a picture that Compose draws.
         val shot = inst.uiAutomation.takeScreenshot().copy(Bitmap.Config.ARGB_8888, false)
         val off = IntArray(2).also { a -> rule.runOnUiThread { view!!.rootView.getLocationOnScreen(a) } }
         val l = b.left.toInt() + off[0]; val t = b.top.toInt() + off[1]; val w = b.width.toInt(); val h = b.height.toInt()
         File(ctx.getExternalFilesDir(null), "fill-$name.png").outputStream().use { Bitmap.createBitmap(shot, l, t, w, h).compress(Bitmap.CompressFormat.PNG, 90, it) }
-        fun at(x: Int, y: Int) = shot.getPixel(l + x, t + y).let { maxOf(android.graphics.Color.red(it), android.graphics.Color.green(it), android.graphics.Color.blue(it)) }
+        fun at(x: Int, y: Int) = shot.getPixel(l + x, t + y).let { listOf(android.graphics.Color.red(it), android.graphics.Color.green(it), android.graphics.Color.blue(it)) }
         return listOf(at(w / 2, h / 20), at(w / 2, h * 9 / 10), at(w / 20, h / 2), at(w * 19 / 20, h / 2))
     }
     private var view: android.view.View? = null
@@ -97,7 +97,9 @@ class VideoFillInstrumentedTest {
             val name = "$state-${shapes[first].first}-${if (alone) "alone" else "set"}"
             val e = edges(name)
             android.util.Log.i("VideoFill", "$name $e")
-            if (e.any { it < 60 }) wrong += "$name $e"
+            // Playing: a frame of the clip. Not played yet, or not here: the orange still, and not the card's own white.
+            val fine = { c: List<Int> -> if (state == "playing") c.max() >= 60 && c.min() < 250 else c[0] > 150 && c[2] < 120 }
+            if (!e.all(fine)) wrong += "$name $e"
         }
         assertTrue("plain bars: $wrong", wrong.isEmpty())
     }

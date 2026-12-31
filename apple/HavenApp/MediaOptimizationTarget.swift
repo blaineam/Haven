@@ -129,7 +129,7 @@ enum MediaOptimizationTarget {
         var shape = Shape(bytes: bytes, maxDimension: maxDim, codec: shortType(type),
                           bitrate: 0, seconds: 0, aboveTargetReason: nil)
         guard bytes >= minimumInterestingBytes else { return shape }
-        if CGImageSourceGetCount(src) > 1, let head = head(url), AnimatedImageSniffer.isAnimated(head) {
+        if CGImageSourceGetCount(src) > 1, let head = firstBytes(url), AnimatedImageSniffer.isAnimated(head) {
             // It never becomes a photo. One that Haven already made smaller, or a WebP, which is small for what it shows, has
             // nothing left to win.
             let done = isMarked(head) || (type.hasSuffix("webp") && bytes <= animatedWebPBytes)
@@ -147,7 +147,7 @@ enum MediaOptimizationTarget {
     }
 
     private static let animatedWebPBytes: Int64 = 2_000_000
-    private static func head(_ url: URL) -> Data? {
+    private static func firstBytes(_ url: URL) -> Data? {
         guard let h = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? h.close() }
         return try? h.read(upToCount: 64 * 1024)

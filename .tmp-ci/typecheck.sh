@@ -17,6 +17,13 @@ open(D+'/GifPart.swift','w').write('import Foundation\n'+g[i:j].replace('String(
 r=open(A+'MediaReoptimize.swift').read()
 i=r.index('                // One that moves goes on moving'); j=r.index('                guard let img = MediaStore.shared.item(candidate.ref)')
 open(D+'/ReoptPart.swift','w').write('import Foundation\n@MainActor func encodePart(src: URL) async -> String? {\n'+r[i:j]+'return nil\n}\n')
+t=open(A+'MediaOptimizationTarget.swift').read()
+i=t.index('    private static func probeImage('); j=t.index('    // MARK: Video\n')
+open(D+'/TargetPart.swift','w').write('import Foundation\nextension MediaOptimizationTarget {\n'+strip(t[i:j])+'}\n')
+r=open(A+'RecoverPhotos.swift').read()
+i=r.index('    struct Measured: Sendable'); j=r.index('        let asset = AVURLAsset(url: url)',i)
+open(D+'/MeasurePart.swift','w').write('import Foundation\nenum MeasurePart {\n'+strip(r[i:j])+'return nil }\n}\n')
+import shutil; shutil.copy(A+'RecoverMatch.swift',D+'/RecoverMatch.swift'); shutil.copy(A+'VideoEncoderTargets.swift',D+'/VideoEncoderTargets.swift')
 P
 swiftc -typecheck -swift-version 5 .tmp-ci/Stubs.swift "$D"/*.swift
 for f in $(git diff --name-only origin/testflight-750 HEAD -- 'apple/*.swift' 2>/dev/null || true); do swiftc -frontend -parse "$f"; done

@@ -41,7 +41,10 @@ struct PlatformImage { init(cgImage: CGImage) {}; init?(data: Data) {} }
 enum PlusTier { static let highQualityImageMaxDimension: CGFloat = 1, highQualityImageQuality: CGFloat = 1; static func highQualityAllowed(entitled: Bool) -> Bool { true } }
 enum PlusStore { static let entitledSnapshot = true }
 enum PreviewCodec { static let maxBytes = 1; static func encode(_ c: CGImage) -> Data? { nil } }
-enum MediaOptimizationTarget { static let requiredShrinkFactor = 0.9, imageMaxDimension: CGFloat = 1, imageQuality: CGFloat = 1 }
+enum MediaOptimizationTarget { static let requiredShrinkFactor = 0.9, imageMaxDimension: CGFloat = 1, imageQuality: CGFloat = 1, minimumInterestingBytes: Int64 = 1, dimensionSlack: CGFloat = 1, imageBytesPerPixelCeiling = 1.0
+    static func shortType(_ s: String) -> String { s }
+    struct Shape { var bytes: Int64, maxDimension: Int, codec: String, bitrate: Int, seconds: Double, aboveTargetReason: String? } }
+let kCGImagePropertyOrientation = "n"
 @MainActor final class CircleSettingsStore { static let shared = CircleSettingsStore(); func autoOptimize(_ s: String) -> Bool { true } }
 @MainActor final class FeedStore { static let shared = FeedStore(); var activeCircleId = ""; static var qaLastGif: [String: Any] = [:] }
 extension MediaStore {

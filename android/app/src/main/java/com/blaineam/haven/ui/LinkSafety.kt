@@ -1,5 +1,6 @@
 package com.blaineam.haven.ui
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.InputStream
 import java.net.Inet4Address
 import java.net.Inet6Address
@@ -90,6 +91,28 @@ object LinkSafety {
     fun isHttpsUrl(raw: String?): Boolean = raw != null && vetSyntax(raw) != null
 
     /**
+     * True for album art on Apple's own image hosts (mzstatic.com and below), over HTTPS.
+     *
+     * A song's artwork URL is written by whoever posted it and is fetched with no tap, as the chip
+     * scrolls into view. On any other host that fetch tells the author's server who looked and when, so
+     * those are never asked. Same rule as the desktop and web app. Read by the parser that dials.
+     */
+    fun isAppleArtwork(raw: String?): Boolean {
+        val url = raw?.toHttpUrlOrNull() ?: return false
+        return url.isHttps && url.port == 443 && (url.host == "mzstatic.com" || url.host.endsWith(".mzstatic.com"))
+    }
+
+    /**
+     * The artwork to show for a song: the author's when it is on Apple's image hosts, otherwise what this
+     * device's own lookup found. A TrackRef has no field for a story's chosen section, so Apple's app
+     * writes it into the URL as "start:<ms>" or "start:<ms>;<url>"; that part is taken off here.
+     */
+    fun artworkUrl(author: String?, looked: String? = null): String? =
+        listOf(author, looked)
+            .map { if (it != null && it.startsWith("start:")) it.substringAfter(';', "") else it }
+            .firstOrNull { isAppleArtwork(it) }
+
+    /**
      * Resolve [url]'s host and require EVERY address it answers with to be publicly routable.
      *
      * Every, not any: a host that returns one public and one private A record would otherwise pass
@@ -112,10 +135,12 @@ object LinkSafety {
      * one flag: it lets a perfectly public host answer 302 to 169.254.169.254 and the platform
      * chases it without ever consulting us. Each hop is re-vetted as if it were the original link.
      */
-    fun openVetted(raw: String, maxBytes: Int, accept: String): ByteArray? {
+    fun openVetted(raw: String, maxBytes: Int, accept: String, allow: (String) -> Boolean = { true }): ByteArray? {
         var current = vetSyntax(raw) ?: return null
         var hops = 0
         while (true) {
+            // Every hop, like the checks below: a redirect must not lead where the first URL couldn't.
+            if (!allow(current.toString())) return null
             // IP-literal hosts never reach the resolver below, so they are vetted here.
             if (!resolvesPublicly(current)) return null
             val request = runCatching {

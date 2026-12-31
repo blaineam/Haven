@@ -169,7 +169,7 @@ private fun StorySongPill(
     modifier: Modifier = Modifier,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val art = rememberArtwork(music.artworkUrl.ifBlank { resolved?.artworkUrl })
+    val art = rememberArtwork(music.artworkUrl, resolved?.artworkUrl)
     // The store link when the author's client sent one (iOS sends a catalog id, desktop a URL),
     // otherwise the resolved preview's, otherwise a search for the title and artist.
     val q = remember(music.title, music.artist) {

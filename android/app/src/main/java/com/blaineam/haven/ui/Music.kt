@@ -62,18 +62,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 private val artCache = mutableStateMapOf<String, ImageBitmap?>()
 
 @Composable
-fun rememberArtwork(raw: String?): ImageBitmap? {
-    // TrackRef has no field for a story's chosen section, so Apple encodes it into artworkUrl as
-    // "start:<ms>" — and, since suggestions started carrying real artwork, as "start:<ms>;<url>".
-    // A URL can neither begin with "start:" nor contain an unescaped ";", so the split is
-    // unambiguous. Stripped HERE because every caller goes through this one function: without it a
-    // story song authored on an iPhone hands us a string that is not a URL, URL() throws, and the
-    // chip silently shows no art.
-    val url = raw?.let {
-        if (!it.startsWith("start:")) it
-        else it.substringAfter(';', "")
-    }
-    if (url.isNullOrBlank()) return null
+fun rememberArtwork(raw: String?, looked: String? = null): ImageBitmap? {
+    // Every caller goes through here, so this is where the author's URL is cleaned and held to Apple's
+    // image hosts; [looked] is what this device's own lookup found. See LinkSafety.artworkUrl.
+    val url = LinkSafety.artworkUrl(raw, looked) ?: return null
     var bmp by remember(url) { mutableStateOf(artCache[url]) }
     LaunchedEffect(url) {
         if (artCache.containsKey(url)) { bmp = artCache[url]; return@LaunchedEffect }
@@ -99,7 +91,7 @@ private const val ARTWORK_TARGET_PX = 512
 private fun fetchArtwork(url: String): ImageBitmap? {
     // The URL rides in someone else's post or story: same public-HTTPS-only, byte-capped, re-vetted
     // redirect path as a link preview — never a raw openStream on whatever scheme it names.
-    val raw = LinkSafety.openVetted(url, ARTWORK_MAX_BYTES, "image/*") ?: return null
+    val raw = LinkSafety.openVetted(url, ARTWORK_MAX_BYTES, "image/*", allow = LinkSafety::isAppleArtwork) ?: return null
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
     val w = bounds.outWidth
@@ -494,7 +486,7 @@ fun MusicChip(music: TrackRefFfi, modifier: Modifier = Modifier, autoPlay: Boole
     LaunchedEffect(music.title, music.artist) {
         preview = withContext(Dispatchers.IO) { MusicSearch.resolve(music.title, music.artist) }
     }
-    val art = rememberArtwork(music.artworkUrl.ifBlank { preview?.artworkUrl })
+    val art = rememberArtwork(music.artworkUrl, preview?.artworkUrl)
     val previewUrl = preview?.previewUrl
     val isPlaying = previewUrl != null && MusicPlayer.playingUrl == previewUrl
 

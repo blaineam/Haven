@@ -73,7 +73,23 @@ object CircleLock {
     fun needsUnlock(circleId: String): Boolean =
         isLocked(circleId) && synchronized(unlocked) { !unlocked.contains(circleId) }
 
-    fun setLocked(context: Context, circleId: String, on: Boolean) {
+    /**
+     * Change a circle's lock from the UI. Turning it on applies at once; turning it off first asks the
+     * device owner, so whoever holds the unlocked phone cannot simply switch the lock off.
+     */
+    fun requestLocked(context: Context, circleId: String, on: Boolean) {
+        val activity = context as? FragmentActivity
+        val hasScreenLock = context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceSecure != false
+        when (CircleLockPolicy.change(isLocked(circleId), on, hasScreenLock, canAsk = activity != null)) {
+            CircleLockPolicy.Change.NONE, CircleLockPolicy.Change.REFUSE -> return
+            CircleLockPolicy.Change.APPLY -> setLocked(context, circleId, on)
+            CircleLockPolicy.Change.REQUIRES_AUTHENTICATION ->
+                activity?.let { authenticate(it, circleId) { setLocked(context, circleId, false) } }
+        }
+    }
+
+    /** Applies the change with no check, so it stays private: every screen goes through [requestLocked]. */
+    private fun setLocked(context: Context, circleId: String, on: Boolean) {
         if (!ready) return
         val s = locked()
         if (on) s.add(circleId) else { s.remove(circleId); synchronized(unlocked) { unlocked.add(circleId) } }

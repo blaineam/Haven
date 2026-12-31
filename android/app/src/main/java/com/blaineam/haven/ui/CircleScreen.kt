@@ -1996,6 +1996,11 @@ private fun CircleSwitcher(activeId: String, circlesVersion: Int, modifier: Modi
     var showManage by remember { mutableStateOf(false) }
     val circles = remember(circlesVersion) { HavenNet.feedCircles() }
     val name = remember(activeId, circlesVersion) { HavenNet.circleName(activeId) }
+    // This menu sits above the lock screen, so what it offers for a locked circle follows the lock.
+    val lockV by com.blaineam.haven.core.CircleLock.version
+    val canManage = remember(activeId, lockV) {
+        com.blaineam.haven.core.CircleLockPolicy.managementVisible(com.blaineam.haven.core.CircleLock.needsUnlock(activeId))
+    }
     Box(modifier) {
         Row(verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { menu = true }) {
@@ -2020,14 +2025,16 @@ private fun CircleSwitcher(activeId: String, circlesVersion: Int, modifier: Modi
                 )
             }
             androidx.compose.material3.HorizontalDivider(color = HavenTheme.cardBorder)
-            androidx.compose.material3.DropdownMenuItem(
-                text = { Text(stringResource(R.string.circle_settings_menu_item), color = HavenTheme.textPrimary) },
-                onClick = { menu = false; showManage = true },
-            )
+            if (canManage) {
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text(stringResource(R.string.circle_settings_menu_item), color = HavenTheme.textPrimary) },
+                    onClick = { menu = false; showManage = true },
+                )
+            }
             val locked = com.blaineam.haven.core.CircleLock.isLocked(activeId)
             androidx.compose.material3.DropdownMenuItem(
                 text = { Text(if (locked) stringResource(R.string.circle_unlock_circle_menu) else stringResource(R.string.circle_lock_circle_menu), color = HavenTheme.textPrimary) },
-                onClick = { com.blaineam.haven.core.CircleLock.setLocked(context, activeId, !locked); menu = false },
+                onClick = { com.blaineam.haven.core.CircleLock.requestLocked(context, activeId, !locked); menu = false },
             )
             val anyHidden = com.blaineam.haven.core.HiddenStore.hidden.size
             val showingHidden by com.blaineam.haven.core.HiddenStore.showHidden
@@ -2043,7 +2050,9 @@ private fun CircleSwitcher(activeId: String, circlesVersion: Int, modifier: Modi
             )
         }
     }
-    if (showManage) CircleManageSheet(activeId) { showManage = false }
+    // Also when the circle locks again while the sheet is open: it closes and stays closed.
+    LaunchedEffect(canManage) { if (!canManage) showManage = false }
+    if (showManage && canManage) CircleManageSheet(activeId) { showManage = false }
     if (showCreate) {
         var nm by remember { mutableStateOf("") }
         androidx.compose.material3.AlertDialog(

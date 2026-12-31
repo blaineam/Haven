@@ -112,5 +112,7 @@
   "your-relay-does-the.6610c9": "重活交给 Relay <span class=\"badge ok\">2.0 新增</span>",
   "open-haven-in-your.b1f525": "在浏览器中打开 Haven",
   "every-emoji-and-gifs.7c2e91": "从全部表情符号中挑选，添加圈子里所有人都能使用的自定义表情，或直接从键盘发送 GIF。GIF 会播放几秒后停下，轻点才会重播，让动态保持清爽。",
-  "custom-emoji-how.7c2e92": "自定义表情是经过加密封装的圈子事件，因此每位成员拥有同一套表情；图片在显示前会按哈希值校验。Haven 不使用任何 GIF 服务，也从不抓取粘贴的链接。中继运营者还可以发布带签名的表情包，供该中继的成员读取。"
+  "custom-emoji-how.7c2e92": "自定义表情是经过加密封装的圈子事件，因此每位成员拥有同一套表情；图片在显示前会按哈希值校验。Haven 不使用任何 GIF 服务，也从不抓取粘贴的链接。中继运营者还可以发布带签名的表情包，供该中继的成员读取。",
+  "how-haven-makes-videos.6c98c8": "Haven 如何缩小视频又不毁掉画质",
+  "video-quality.baf4d0": "视频画质"
 }

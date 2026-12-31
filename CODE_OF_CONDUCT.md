@@ -1,4 +1,16 @@
-# Contributor Covenant Code of Conduct
+# Code of conduct
+
+**Be kind, be curious, and assume the other person means well.** Everyone is welcome here, whether you are sending your first bug report or your hundredth pull request.
+
+## The short version
+
+- **Yes, please:** questions of every size, honest feedback said gently, patience with people who are still learning, and thanking someone who helped.
+- **No, thank you:** harassment, insults, sexual comments, trolling, or sharing someone's private details.
+- **If something goes wrong:** tell us privately. Open this repository's **Security** tab, choose **Report a vulnerability**, and title it "Conduct report". It goes to the maintainer privately and is taken seriously.
+
+The full version below is the [Contributor Covenant](https://www.contributor-covenant.org), which many open-source projects share. It says the same thing with more care.
+
+---
 
 ## Our Pledge
 
@@ -36,7 +48,7 @@ This Code of Conduct applies within all community spaces, and also applies when 
 
 ## Enforcement
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the community leaders responsible for enforcement by reporting it privately through GitHub (Security > Report a vulnerability, title it "Conduct report"). All complaints will be reviewed and investigated promptly and fairly.
+Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the community leaders responsible for enforcement by reporting it privately through GitHub (**Security** > **Report a vulnerability**, titled "Conduct report"). All complaints will be reviewed and investigated promptly and fairly.
 
 All community leaders are obligated to respect the privacy and security of the reporter of any incident.
 

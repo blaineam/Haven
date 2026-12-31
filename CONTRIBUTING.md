@@ -1,8 +1,12 @@
-# Contributing to Haven
+# Come and help
 
-Haven is a private, end‑to‑end‑encrypted, peer‑to‑peer social network. Contributions are
-welcome — the bar is that every change keeps the product trustworthy for the people whose
-family photos ride on it.
+Thanks for looking under the hood of Haven. Bug reports, ideas, translations and code are all welcome, and you don't need to be an expert. There is one high bar: people trust Haven with their family photos, so every change has to keep it worthy of that.
+
+**Found a bug or have an idea?** [Open an issue](https://github.com/blaineam/Haven/issues). Say what you did, what you expected and what happened instead. A screenshot helps a lot.
+
+**Found a security problem?** Please don't open an issue. Use **Report a vulnerability** on the repository's **Security** tab, so it can be fixed before it's public.
+
+**Want to change the code?** The rest of this page is for you. Everyone here follows the [code of conduct](CODE_OF_CONDUCT.md). The short version: be kind.
 
 ## License and what it means for you
 
@@ -25,6 +29,8 @@ it or otherwise have the right to submit it.
 Official Haven builds on the App Store, Google Play, and Microsoft Store are published by
 the copyright holder. Third parties may not re‑list Haven or derivatives on app stores
 under this license's terms without complying with it in full.
+
+The name, icon and artwork are not part of the license: see [TRADEMARKS.md](TRADEMARKS.md).
 
 ## How contributions are accepted
 

@@ -41,7 +41,7 @@ struct PlusRow: View {
     }
 }
 
-/// The way to the plans on the main screen: bright until something is owned, then a quiet sparkle.
+/// The way to the plans on the main screen: a gem in the screen's own colors until something is paid for, then a quiet outline.
 struct PlansToolbarItem: ToolbarContent {
     @ToolbarContentBuilder var body: some ToolbarContent {
         // The bright button brings its own shape: no toolbar glass around it.
@@ -63,10 +63,11 @@ struct PlansToolbarItem: ToolbarContent {
 
     private struct PlansButton: View {
         @ObservedObject private var store = PlusStore.shared
+        @ObservedObject private var calls = CallManager.shared
         var body: some View {
-            SuitePlansButton(owned: store.entitled,
-                             colors: [Color(red: 0.247, green: 0.420, blue: 1.000), Color(red: 0.627, green: 0.169, blue: 0.878)],
-                             compact: true) { store.present(.general) }
+            SuitePlansButton(owned: store.entitled, colors: [HavenTheme.violet, HavenTheme.pink], still: calls.inCall) {
+                store.present(.general)
+            }
         }
     }
 }

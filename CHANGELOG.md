@@ -10,6 +10,11 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 ## Unreleased
 
 ### Added
+- **GIFs go on moving when Haven makes them smaller, on every platform.** On iPhone, iPad and Mac a GIF picked from the photo library, dropped from Files,
+  shared to Haven or imported became a still, and re-optimizing did the same to GIFs that were shared already (also on Windows, Linux and in the
+  browser). Now GIFs, animated WebP and APNG, and HEIC sequences keep every frame and their timing and get 25 to 90% smaller. When a post already
+  lost its animation, Recover details finds the GIF in your photo library, or the copy Haven still has, and the same post moves again. GIFs also move
+  in stories on iPhone and Mac, and "Save to Photos" saves them as GIFs.
 - **Recover details stops looking after 10 seconds** (iPhone, iPad, Mac). When the original wasn't in your photo library, Haven read up to four longer
   videos from start to end, one bar after the other. Now it is one search with one bar: the likeliest first, longer videos are only sampled, and without a
   match it says that no original was found. Recovering everything you shared leaves such a post out until your photo library changes.

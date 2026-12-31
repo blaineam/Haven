@@ -974,11 +974,10 @@ struct FeedView: View {
                         DraftLanding.settle(token, with: refs, in: draft)
                     }
                 }
-            } else if p.hasItemConformingToTypeIdentifier(UTType.gif.identifier) || p.hasItemConformingToTypeIdentifier(UTType.webP.identifier) {
-                // An animated image dropped in keeps its frames: ingest the ORIGINAL bytes, never a flattened bitmap.
+            } else if let type = AnimatedMedia.movingType(p.registeredTypeIdentifiers) {
+                // An animated image dropped in keeps its frames: ingest the file's bytes, never a flattened bitmap.
                 handled = true
-                let type = p.hasItemConformingToTypeIdentifier(UTType.gif.identifier) ? UTType.gif : UTType.webP
-                _ = p.loadDataRepresentation(forTypeIdentifier: type.identifier) { data, _ in
+                _ = p.loadDataRepresentation(forTypeIdentifier: type) { data, _ in
                     guard let data else { return }
                     Task { @MainActor in if case .success(let r) = await AnimatedAttachment.ingest(data) { attachedMedia.append(r.ref) } }
                 }

@@ -73,6 +73,9 @@ pub const DIMENSION_SLACK: f64 = 1.02;
 /// edit event plus a re-download. Apple parity.
 pub const MINIMUM_INTERESTING_BYTES: u64 = 200_000;
 
+/// An animated WebP up to this size is left alone.
+pub const ANIMATED_WEBP_BYTES: u64 = 2_000_000;
+
 /// A re-encode that doesn't clearly win is worse than no re-encode: the whole circle re-downloads for
 /// nothing. New bytes must be at least this much smaller to be adopted. Apple parity.
 pub const REQUIRED_SHRINK_FACTOR: f64 = 0.90;
@@ -152,6 +155,14 @@ pub fn probe_image(bytes: &[u8]) -> Option<ImageShape> {
 
     // Small files are left exactly as they are: the win doesn't pay for the circle-wide re-download.
     if len < MINIMUM_INTERESTING_BYTES {
+        return Some(shape);
+    }
+    // An animated picture is never made a photo: it stays in its format, and one that was already made smaller, or a WebP
+    // (which is small for what it shows), has nothing left to win.
+    if haven_p2p::emoji::sniff_image(bytes).is_some_and(|i| i.animated) {
+        if !haven_anim::is_marked(bytes) && (format != "webp" || len > ANIMATED_WEBP_BYTES) {
+            shape.above_target_reason = Some(format!("animated {format}"));
+        }
         return Some(shape);
     }
 

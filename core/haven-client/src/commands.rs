@@ -1102,6 +1102,35 @@ pub struct ImageSniffDto {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnimatedPictureDto {
+    pub animated: bool,
+    /// Over the limit whatever is done.
+    pub too_large: bool,
+    pub bytes: u64,
+    pub data_base64: Option<String>,
+}
+
+async fn smaller_animation(bytes: Vec<u8>, high_quality: bool, most: usize) -> haven_anim::Done {
+    let options = if high_quality { haven_anim::Options::fine(most) } else { haven_anim::Options::usual(most) };
+    #[cfg(not(target_arch = "wasm32"))]
+    return crate::rt::spawn_blocking(move || haven_anim::prepare(bytes, options)).await.unwrap_or(haven_anim::Done::Still);
+    // A tab has one thread: a picture at a time, and the page gets its turn in between.
+    #[cfg(target_arch = "wasm32")]
+    {
+        let mut job = haven_anim::Job::new(bytes, options);
+        let mut since = web_time::Instant::now();
+        loop {
+            if let Some(done) = job.step() { return done; }
+            if since.elapsed().as_millis() > 40 {
+                crate::rt::sleep(std::time::Duration::from_millis(1)).await;
+                since = web_time::Instant::now();
+            }
+        }
+    }
+}
+
+#[derive(Serialize)]
 pub struct StagedGifDto {
     #[serde(rename = "ref")]
     pub reference: String,
@@ -2228,6 +2257,24 @@ pub fn stage_gif(engine: Eng, circle_id: String, data_base64: String, max_bytes:
     Ok(StagedGifDto { reference, animated, bytes })
 }
 
+/// An animated picture made ready to share: smaller, with all its frames and their timing, and without its comments and
+/// camera data. `animated: false`: it doesn't move, treat it as a photo. `data_base64` is `null` when nothing changed.
+pub async fn animated_prepare(_engine: Eng<'_>, data_base64: String, high_quality: Option<bool>) -> R<AnimatedPictureDto> {
+    let bytes = decode_b64(&data_base64)?;
+    let most = haven_p2p::emoji::MAX_GIF_COMMENT_BYTES as usize;
+    let (animated, too_large, data) = match smaller_animation(bytes.clone(), high_quality.unwrap_or(false), most).await {
+        haven_anim::Done::Still => (false, false, None),
+        haven_anim::Done::TooLarge => (true, true, None),
+        haven_anim::Done::Kept(d) | haven_anim::Done::Smaller(d) => (true, false, Some(d).filter(|d| *d != bytes)),
+    };
+    Ok(AnimatedPictureDto {
+        animated,
+        too_large,
+        bytes: data.as_ref().map_or(bytes.len(), Vec::len) as u64,
+        data_base64: data.map(|d| base64::engine::general_purpose::STANDARD.encode(d)),
+    })
+}
+
 /// React with a GIF (`gif:<ref>`, at most 2 MB, must be animated).
 pub fn gif_react(engine: Eng, circle_id: String, target: String, data_base64: String) -> R<()> {
     let cid = if circle_id.is_empty() { DEFAULT_CIRCLE.to_string() } else { circle_id };
@@ -2540,7 +2587,7 @@ mod dispatch_tests {
     async fn custom_emoji_commands_round_trip_through_dispatch() {
         let (e, _) = new_engine(202);
         let eng = Eng(&e);
-        for must in ["add_emoji", "remove_emoji", "circle_emoji", "emoji_sniff", "emoji_add_image", "stage_gif", "gif_react", "motion_mode", "set_motion_mode", "emoji_motion_report", "relay_emoji_packs", "relay_emoji_refresh", "relay_emoji_trust", "relay_emoji_image", "comment_media"] {
+        for must in ["add_emoji", "remove_emoji", "circle_emoji", "emoji_sniff", "emoji_add_image", "stage_gif", "animated_prepare", "gif_react", "motion_mode", "set_motion_mode", "emoji_motion_report", "relay_emoji_packs", "relay_emoji_refresh", "relay_emoji_trust", "relay_emoji_image", "comment_media"] {
             assert!(NAMES.contains(&must), "{must} is not dispatchable");
         }
         assert_eq!(dispatch(eng, "circle_emoji", &json!({ "circleId": "" })).await.unwrap(), json!([]));
@@ -2588,6 +2635,32 @@ mod dispatch_tests {
 
     fn b64(b: &[u8]) -> String {
         base64::engine::general_purpose::STANDARD.encode(b)
+    }
+
+    #[tokio::test]
+    async fn an_animated_picture_gets_smaller_and_goes_on_moving() {
+        let (e, _) = new_engine(205);
+        let eng = Eng(&e);
+        let photo = include_bytes!("../../haven-anim/tests/fixtures/photo.gif");
+        let got = dispatch(eng, "animated_prepare", &json!({ "dataBase64": b64(photo) })).await.unwrap();
+        assert_eq!((got["animated"].as_bool(), got["tooLarge"].as_bool()), (Some(true), Some(false)));
+        let small = decode_b64(got["dataBase64"].as_str().unwrap()).unwrap();
+        assert_eq!(got["bytes"], small.len());
+        assert!(small.len() * 10 < photo.len() * 9, "{}", small.len());
+        assert!(haven_p2p::emoji::sniff_image(&small).unwrap().animated);
+        // Nothing is left to win from it, and the scan for oversized pictures leaves it alone.
+        assert!(crate::reoptimize::probe_image(photo).unwrap().above_target());
+        assert!(!crate::reoptimize::probe_image(&small).unwrap().above_target());
+        let again = dispatch(eng, "animated_prepare", &json!({ "dataBase64": b64(&small) })).await.unwrap();
+        assert_eq!((again["animated"].as_bool(), again["dataBase64"].is_null()), (Some(true), true));
+        // Small ones stay as they are, stills are none of its business.
+        let little = dispatch(eng, "animated_prepare", &json!({ "dataBase64": b64(&gif(64, 64, 2)) })).await.unwrap();
+        assert_eq!((little["animated"].as_bool(), little["dataBase64"].is_null()), (Some(true), true));
+        assert_eq!(dispatch(eng, "animated_prepare", &json!({ "dataBase64": b64(&png()) })).await.unwrap()["animated"], false);
+        // A still never takes the place of a moving picture that was shared.
+        let shared = e.add_local_media(DEFAULT_CIRCLE, photo, false);
+        assert_eq!(e.reoptimize_accept(DEFAULT_CIRCLE.into(), shared.clone(), png()), None);
+        assert!(e.reoptimize_accept(DEFAULT_CIRCLE.into(), shared, small).is_some());
     }
 
     #[tokio::test]

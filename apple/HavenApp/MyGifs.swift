@@ -21,14 +21,19 @@ enum AnimatedAttachment {
 
     struct Result: Equatable { let ref: String; let animated: Bool; let bytes: Int }
 
-    /// Stage image bytes as a media attachment. Animated images keep their original bytes (≤ 16 MB);
-    /// a still goes through the normal photo path (optimised like any picked photo). Animation is
+    /// Stage image bytes as a media attachment. An animated one goes on moving with fewer bytes (≤ 16 MB; `untouched`:
+    /// exactly as it is); a still goes through the normal photo path (optimised like any picked photo). Animation is
     /// decided by the CORE's sniffer (`emojiSniffImage`) — the same one every platform uses.
     @MainActor
-    static func ingest(_ data: Data, limit: Int = EmojiLimits.attachmentBytes) async -> Swift.Result<Result, Failure> {
-        let info = await Task.detached(priority: .userInitiated) { emojiSniffImage(bytes: data) }.value
-        guard let info else { return .failure(.notAnImage) }
-        if info.animated {
+    static func ingest(_ source: Data, limit: Int = EmojiLimits.attachmentBytes, untouched: Bool = false) async -> Swift.Result<Result, Failure> {
+        let optimize = CircleSettingsStore.shared.autoOptimize(FeedStore.shared.activeCircleId)
+        let (info, ready) = await Task.detached(priority: .userInitiated) {
+            (emojiSniffImage(bytes: source), untouched ? .still : AnimatedMedia.ready(source, smaller: optimize, limit: limit))
+        }.value
+        var data = source
+        if case .moving(let made) = ready { data = made }
+        guard info != nil || ready != .still else { return .failure(.notAnImage) }
+        if info?.animated == true || ready != .still {
             guard data.count <= limit else { FeedStore.qaLastGif = ["animated": true, "bytes": data.count, "attached": false]; return .failure(.tooLarge(limit: limit)) }
             guard let ref = await MediaStore.shared.addAnimatedImage(data: data) else { return .failure(.notAnImage) }
             FeedStore.qaLastGif = ["animated": true, "bytes": data.count, "attached": true]

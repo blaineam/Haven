@@ -27,8 +27,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.blaineam.haven.core.AnimatedPictures
 import com.blaineam.haven.core.CircleEmojiStore
-import com.blaineam.haven.core.EmojiCaps
 import com.blaineam.haven.core.EmojiLibrary
 import com.blaineam.haven.core.EmojiTokens
 import com.blaineam.haven.core.HavenNet
@@ -79,7 +79,7 @@ fun Modifier.keyboardImageReceiver(context: Context, onImage: (ByteArray) -> Uni
             for (i in 0 until clip.itemCount) {
                 val uri: Uri = clip.getItemAt(i).uri ?: continue
                 val bytes = runCatching {
-                    context.contentResolver.openInputStream(uri)?.use { it.readNBytes((EmojiCaps.GIF_COMMENT_BYTES + 1).toInt()) }
+                    context.contentResolver.openInputStream(uri)?.use { it.readNBytes((AnimatedPictures.SOURCE_BYTES + 1).toInt()) }
                 }.getOrNull() ?: continue
                 onImage(bytes)
                 consumed = true

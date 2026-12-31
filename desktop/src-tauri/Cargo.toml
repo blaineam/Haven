@@ -133,6 +133,8 @@ custom-protocol = ["tauri/custom-protocol"]
 # longer cycle than the mobile legs" (a 6× budget multiplier in the harness) actually came from.
 # Optimize the core and its crypto in the dev profile; the desktop crate itself stays unoptimized
 # (fast incremental builds, full debug info). These only recompile when they change.
+[profile.dev.package.haven-anim]
+opt-level = 3
 [profile.dev.package.haven-p2p]
 opt-level = 3
 [profile.dev.package.haven_ffi]

@@ -476,3 +476,40 @@ test('my GIFs in a browser: signing out closes the open library, so its deletion
     MyGifs.dbp = null; await MyGifs.db(); db.onversionchange(); return JSON.stringify([closed, MyGifs.dbp]); })()`);
   assert.deepEqual(JSON.parse(closed), [1, null]);
 });
+
+const gifFile = (g, name = 'r.gif') => ({ type: 'image/gif', name, size: g.length, arrayBuffer: async () => new Uint8Array(g).buffer, slice: (a, b) => ({ arrayBuffer: async () => new Uint8Array(g.slice(a, b)).buffer }) });
+const paste = async (app, file) => {
+  const ev = new (app.ctx.Event)('paste', { bubbles: true });
+  ev.clipboardData = { files: [file] };
+  app.q('.card[data-post="bp1"] .reply-row input').dispatchEvent(ev);
+  await app.settle();
+};
+const staged = (app) => app.calls.filter((c) => c.cmd === 'stage_gif').map((c) => c.args.dataBase64);
+const withReply = (be) => boot({ state: { feeds: { default: [BO_POST()] } }, be: { stage_gif: { ref: 'img_replyref', animated: true, bytes: 5 }, media_data_url: 'data:image/gif;base64,AAAA', ...be } });
+
+test('an animated picture is shared smaller; one that cannot be is shared as it is, never as a still', async () => {
+  const g = gif(2, 10), whole = Buffer.from(g).toString('base64');
+  const smaller = (await withReply({ animated_prepare: { animated: true, tooLarge: false, bytes: 3, dataBase64: 'R0lG' } })).app;
+  await paste(smaller, gifFile(g));
+  assert.equal(lastCall(smaller, 'animated_prepare').args.dataBase64, whole);
+  assert.deepEqual(staged(smaller), ['R0lG']);
+  for (const be of [{ animated_prepare: { animated: true, tooLarge: false, bytes: 5, dataBase64: null } }, { animated_prepare: { animated: false, tooLarge: false, bytes: 5, dataBase64: null } }, { animated_prepare: () => { throw new Error('no'); } }]) {
+    const { app } = await withReply(be);
+    await paste(app, gifFile(g));
+    assert.deepEqual(staged(app), [whole]);
+    assert.equal(app.calls.filter((c) => c.cmd === 'add_media').length, 0);
+  }
+  const over = (await withReply({ animated_prepare: { animated: true, tooLarge: true, bytes: 5, dataBase64: null } })).app;
+  await paste(over, gifFile(g));
+  assert.deepEqual(staged(over), []);
+  assert.equal(over.calls.filter((c) => c.cmd === 'add_media').length, 0, 'too large is said, not flattened');
+});
+
+test('re-optimize makes an animated picture smaller without a canvas, and leaves it alone when there is nothing to win', async () => {
+  const url = 'data:image/gif;base64,' + Buffer.from(gif(2, 10)).toString('base64');
+  const { app, be } = await boot({ be: { animated_prepare: { animated: true, tooLarge: false, bytes: 3, dataBase64: 'R0lG' } } });
+  assert.equal(await app.ev(`smallerSharedImage(${JSON.stringify(url)})`), 'R0lG');
+  be.animated_prepare = { animated: true, tooLarge: false, bytes: 3, dataBase64: null };
+  await assert.rejects(app.ev(`smallerSharedImage(${JSON.stringify(url)})`));
+  assert.equal(await app.ev(`smallerSharedImage("data:image/jpeg;base64,AAAA")`), 'AAAA', 'a photo still becomes a smaller photo');
+});

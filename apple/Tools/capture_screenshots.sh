@@ -110,14 +110,17 @@ capture_sim() {
 
   local derived="/tmp/haven-shots-dd-$key"
   mkdir -p "$derived"
-  echo "  Building $SCHEME…"
+  echo "  Building ${SCHEME}…"
   # MUST be SIGNED: an unsigned build has no data-protection keychain entitlement, so no identity
   # persists, FeedStore builds no social engine, and DemoSeed's `let main = feed.demoEngine` guard
   # returns early — every scene captures as an empty "No messages yet" shell.
+  local -a simsign=(DEVELOPMENT_TEAM="${HAVEN_TEAM_ID:-8ZVSPZYSVF}" CODE_SIGN_STYLE=Automatic -allowProvisioningUpdates)
+  # A CI Mac has no account: signed to run locally, which keeps the simulator's entitlements.
+  [ -n "${CI:-}" ] && simsign=(CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= -skipPackagePluginValidation -skipMacroValidation)
   if ! xcodebuild -project "$PROJECT" -scheme "$SCHEME" \
       -destination "platform=iOS Simulator,id=$udid" -configuration Debug \
       -derivedDataPath "$derived" \
-      DEVELOPMENT_TEAM="${HAVEN_TEAM_ID:-8ZVSPZYSVF}" CODE_SIGN_STYLE=Automatic -allowProvisioningUpdates build \
+      "${simsign[@]}" build \
       >"$derived/build.log" 2>&1; then
     echo "  build failed; tail of log:" >&2
     tail -40 "$derived/build.log" >&2
@@ -243,7 +246,7 @@ SWIFT
   # account used) and run an ad-hoc copy; the app falls back to a UserDefaults seed when the keychain is unavailable.
   local -a signargs=(DEVELOPMENT_TEAM="${HAVEN_TEAM_ID:-8ZVSPZYSVF}" CODE_SIGN_STYLE=Automatic -allowProvisioningUpdates)
   [ "${CAP_VM:-0}" = 1 ] && signargs=(CODE_SIGNING_ALLOWED=NO)
-  [ -n "${CI:-}" ] && signargs=(CODE_SIGNING_ALLOWED=NO)   # no account on a CI Mac
+  [ -n "${CI:-}" ] && signargs=(CODE_SIGNING_ALLOWED=NO -skipPackagePluginValidation -skipMacroValidation)   # no account on a CI Mac
   if ! xcodebuild -project "$PROJECT" -scheme HavenMac \
       -destination "platform=macOS" -configuration Debug \
       -derivedDataPath "$derived" \

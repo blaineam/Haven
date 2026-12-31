@@ -27,18 +27,48 @@ jobs:
           cd apps/Haven
           export RUSTUP="$(command -v rustup)" CARGO="$(rustup which cargo)" RUSTC="$(rustup which rustc)"
           mkdir -p apple/Generated && bash apple/build-rust-xcframework.sh && cd apple && xcodegen generate
-      - name: Take the screenshots
+      # With no extra languages the shared script stops after the first device: its loop reads a folder that isn't there.
+      - name: Let the shared script run without extra languages
+        run: |
+          python3 -I - apps/_shared/screenshots/ci/capture.sh <<'PY'
+          import sys
+          p = sys.argv[1]
+          s = open(p).read()
+          a = '[ "$l" = framed ] && continue'
+          assert s.count(a) == 1, "the shared script changed"
+          open(p, "w").write(s.replace(a, '{ [ "$l" = framed ] || [ ! -d "$d" ]; } && continue'))
+          PY
+      - name: Take the iPhone and iPad screenshots
         env: { CAP_LOCALES: '', CAP_VM: '0', SHOTS_LOG: "${{ runner.temp }}/xcodebuild.log" }
-        run: apps/_shared/screenshots/ci/capture.sh apps/Haven iphone ipad mac
-      - name: Pack
+        run: apps/_shared/screenshots/ci/capture.sh apps/Haven iphone ipad
+      - name: Pack iPhone and iPad
         if: always()
         run: |
-          mkdir -p "$RUNNER_TEMP/raw"
-          cp -R apps/Haven/apple/screenshots/{iphone-6.9,ipad-13,mac} "$RUNNER_TEMP/raw/" 2>/dev/null || true
-          ls -R "$RUNNER_TEMP/raw"
+          mkdir -p "$RUNNER_TEMP/raw-ios"
+          for k in iphone-6.9 ipad-13; do [ -d "apps/Haven/apple/screenshots/$k" ] && cp -R "apps/Haven/apple/screenshots/$k" "$RUNNER_TEMP/raw-ios/"; done
+          ls -R "$RUNNER_TEMP/raw-ios"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
-        with: { name: raw, path: "${{ runner.temp }}/raw", if-no-files-found: ignore, retention-days: 7 }
+        with: { name: raw-ios, path: "${{ runner.temp }}/raw-ios", if-no-files-found: ignore, retention-days: 7 }
+      # The Mac set comes second and by itself: taking it clears the other folders, which are saved by now.
+      - name: Take the Mac screenshots
+        if: ${{ !cancelled() }}
+        env: { CAP_LOCALES: '', CAP_VM: '0', SHOTS_LOG: "${{ runner.temp }}/xcodebuild-mac.log" }
+        run: apps/_shared/screenshots/ci/capture.sh apps/Haven mac
+      - name: Pack Mac
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/raw-mac" "$RUNNER_TEMP/logs"
+          [ -d apps/Haven/apple/screenshots/mac ] && cp -R apps/Haven/apple/screenshots/mac "$RUNNER_TEMP/raw-mac/"
+          cp "$RUNNER_TEMP"/xcodebuild*.log "$RUNNER_TEMP/logs/" 2>/dev/null || true
+          for d in /tmp/haven-shots-dd-*; do cp "$d"/*build.log "$RUNNER_TEMP/logs/$(basename "$d").log" 2>/dev/null || true; done
+          ls -R "$RUNNER_TEMP/raw-mac"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: raw-mac, path: "${{ runner.temp }}/raw-mac", if-no-files-found: ignore, retention-days: 7 }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with: { name: build-logs, path: "${{ runner.temp }}/logs", if-no-files-found: ignore, retention-days: 7 }
   frame:
     needs: capture
     if: ${{ !cancelled() }}
@@ -58,9 +88,9 @@ jobs:
           cd monkr && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium && npm run build >/dev/null
           python3 -m venv "$RUNNER_TEMP/py" && "$RUNNER_TEMP/py/bin/pip" install -q pillow
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { name: raw, path: raw }
+        with: { pattern: 'raw-*', path: raw, merge-multiple: true }
       - name: Frame
-        env: { MONKR_DIR: "${{ github.workspace }}/monkr" }
+        env: { MONKR_DIR: "${{ github.workspace }}/monkr", VERSION: '2.4.4', SOURCE: "${{ github.sha }}" }
         run: |
           set -euo pipefail
           APP=apps/Haven

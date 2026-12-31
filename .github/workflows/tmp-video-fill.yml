@@ -30,7 +30,10 @@ jobs:
         run: |
           set -euo pipefail
           cd apps/Haven/apple
-          udid=$(xcrun simctl list devices available | grep -m1 -E '^ +iPhone 1[67] Pro \(' | grep -oE '[0-9A-F-]{36}')
+          runtime=$(xcrun simctl list runtimes available | grep -oE 'com\.apple\.CoreSimulator\.SimRuntime\.iOS-[0-9-]+' | tail -1)
+          type=$(xcrun simctl list devicetypes | grep -oE 'com\.apple\.CoreSimulator\.SimDeviceType\.iPhone-[0-9]+-Pro\)' | tr -d ')' | tail -1)
+          echo "runtime=$runtime type=$type"
+          udid=$(xcrun simctl create fill "$type" "$runtime")
           xcodebuild test -project Haven.xcodeproj -scheme Haven -destination "platform=iOS Simulator,id=$udid" \
             -only-testing:HavenUITests/VideoFillShotTests -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/dd" \
             CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \

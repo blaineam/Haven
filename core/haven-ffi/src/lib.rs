@@ -288,7 +288,7 @@ pub enum AnimatedImageFfi {
 
 /// Makes a GIF, animated WebP or APNG smaller with all its frames, their timing, how often it repeats and what is
 /// see-through. Never answers with a still picture of it. `smaller` off: only what isn't picture comes out.
-/// `high_quality`: Haven Plus. Takes seconds for a long one: never on the main thread.
+/// `high_quality`: the finer picture, chosen per post. Takes seconds for a long one: never on the main thread.
 #[uniffi::export]
 pub fn animated_image_prepare(bytes: Vec<u8>, smaller: bool, high_quality: bool, most: u64) -> AnimatedImageFfi {
     use haven_anim::{Done, Options};

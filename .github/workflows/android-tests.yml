@@ -1,9 +1,9 @@
 name: android-tests
 
 # Android's own tests: every unit test, and the tests that need a phone, on an Android 16 emulator. Linux only,
-# builds nothing for a store. The GIF search
-# test asks Klipy for real, with the key the app is built with; without it (a fork) that test skips itself. Push the commit to a `tests/…` branch to test exactly that
-# commit, or start it by hand.
+# publishes nothing. The GIF search test
+# asks Klipy for real, with the key the app is built with; without a key it skips itself. Push the commit to a
+# `tests/…` branch to test exactly that commit, or start it by hand.
 on:
   push: { branches: ["tests/**"] }
   workflow_dispatch:
@@ -78,6 +78,14 @@ jobs:
           print('tests', n)
           P
           [ -z "$F" ]
+      # The package Google Play gets says nothing of a paid edition. The release checks that too, but only then: a
+      # comment on a Rust function ends up in the core library, and 2.4.5 was stopped by one.
+      - name: The Google Play edition names nothing paid
+        working-directory: android
+        shell: bash
+        run: |
+          ./gradlew bundleRelease > b.txt 2>&1 || { grep -A14 "went wrong" b.txt; exit 1; }
+          node ../Scripts/check-play-artifact.mjs app/build/outputs/bundle/release/*.aab
 
   phone:
     runs-on: ubuntu-latest

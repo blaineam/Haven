@@ -145,7 +145,7 @@ final class HavenMacUITests: XCTestCase {
         adjust.click()
         let photo = element(app, "avatarCropPhoto")
         XCTAssertTrue(photo.waitForExistence(timeout: 10))
-        XCTAssertEqual(photo.value as? String, "100%")
+        XCTAssertTrue(wait(photo, until: "value == %@", "100%"), "not zoomed yet, got \(String(describing: photo.value))")
         app.typeKey("=", modifierFlags: [])
         XCTAssertTrue(wait(photo, until: "value == %@", "125%"), "the keyboard zooms, got \(String(describing: photo.value))")
         app.typeKey(.leftArrow, modifierFlags: [])
@@ -153,7 +153,7 @@ final class HavenMacUITests: XCTestCase {
         XCTAssertTrue(photo.waitForNonExistence(timeout: 10))
         adjust.click()
         XCTAssertTrue(photo.waitForExistence(timeout: 10))
-        XCTAssertEqual(photo.value as? String, "125%", "the crop is where it was left")
+        XCTAssertTrue(wait(photo, until: "value == %@", "125%"), "the crop is where it was left, got \(String(describing: photo.value))")
     }
 
     /// You ▸ Settings: blocked people, relays (with the Add relay sheet), and Advanced's privacy check.

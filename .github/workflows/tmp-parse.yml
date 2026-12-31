@@ -1,0 +1,22 @@
+name: tmp-parse
+on: { push: { branches: [tmp/video-stream-parse] } }
+permissions: { contents: read }
+jobs:
+  p:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - shell: bash
+        run: |
+          swift --version
+          cd apple
+          for f in HavenApp/{SharedStore,ReachPolicy,FeedStore}.swift HavenMacUnitTests/FeedStoreMediaFrameTests.swift HavenLogicTests/ReachPolicyTests.swift; do swiftc -frontend -parse "$f" 2>&1 | grep error: && echo "BAD $f" || echo "parses $f"; done
+          mkdir -p /tmp/p/Sources/L /tmp/p/Tests/T
+          python3 - <<'P'
+          t=open('HavenApp/ReachPolicy.swift').read(); i=t.index('enum CallDialPolicy'); open('/tmp/p/Sources/L/a.swift','w').write(t[i:t.index('\n}\n',i)+3])
+          t=open('HavenLogicTests/ReachPolicyTests.swift').read(); i=t.index('    func testCallSetupFrames'); open('/tmp/p/Tests/T/T.swift','w').write('import XCTest\n@testable import L\nfinal class T: XCTestCase {\n'+t[i:])
+          P
+          printf '// swift-tools-version:5.9\nimport PackageDescription\nlet package = Package(name: "p", targets: [.target(name: "L"), .testTarget(name: "T", dependencies: ["L"])])\n' > /tmp/p/Package.swift
+          cd /tmp/p && swift test 2>&1 | tail -20

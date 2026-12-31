@@ -109,11 +109,11 @@ final class FeedStorePushWakeTests: XCTestCase {
         let body = "hinted \(UUID().uuidString.prefix(6))"
         _ = try dee.engine.post(circleId: "default", body: body, media: [], music: nil, retentionSecs: nil, story: false,
                                 muteVideo: false, createdAt: UInt64(Date().timeIntervalSince1970 * 1000))
+        func mailboxLists() -> Int { wire.requests(method: "GET").filter { $0.path.hasPrefix("/l/haven/mailbox/") }.count }
+        await Harness.quiet(mailboxLists)
         // The push handler appends one hint per key it was told about; the wake drains them.
         for key in park(dee) { SharedPushHintWriter.append(c: "default", mk: key, mr: nil, p: nil) }
         SharedPushHintWriter.append(c: "", mk: "ignored-without-a-circle", mr: nil, p: nil)
-        func mailboxLists() -> Int { wire.requests(method: "GET").filter { $0.path.hasPrefix("/l/haven/mailbox/") }.count }
-        await Harness.quiet(mailboxLists)
         let lists = mailboxLists()
         let got = await store.slimBackgroundSync(allowMailboxPull: false)
         XCTAssertTrue(got, "the hinted envelopes were fetched and ingested")

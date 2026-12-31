@@ -34,6 +34,7 @@ final class FriendOpensHavenTests: XCTestCase {
         }
         FeedStore.shared.setActiveCircle("default")
         FeedStore.shared.debugAssumeTransport = true
+        await Harness.afterTheLastTest()
     }
     override func tearDown() async throws {
         FeedStore.shared.debugAssumeTransport = false

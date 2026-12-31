@@ -21,6 +21,7 @@ final class RelayBackgroundUploaderTests: XCTestCase {
         r.add(circleId: circle, nodeHex: relayHex)
         r.setHttpInterface(relayHex, urls: [FakeWire.relayBase], token: "tok")
         RelayEnrollment.confirm(relayHex)
+        await Harness.afterTheLastTest()
         await drain()
     }
 

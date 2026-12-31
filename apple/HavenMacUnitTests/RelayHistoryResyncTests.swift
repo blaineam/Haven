@@ -19,6 +19,7 @@ final class RelayHistoryResyncTests: XCTestCase {
         resync.cancel()
         await Harness.until(FeedStore.shared, timeout: 60, "an earlier run to finish") { !self.resync.progress.running }
         resync.dismiss()
+        await Harness.afterTheLastTest()
     }
 
     override func tearDown() async throws {

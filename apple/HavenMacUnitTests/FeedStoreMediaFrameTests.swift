@@ -148,4 +148,36 @@ final class FeedStoreMediaFrameTests: XCTestCase {
         await until("the photo arrives once it is back", timeout: 60) { MediaStore.shared.hasLocalFile(ref) }
         XCTAssertFalse(store.waitingForSenderMedia.contains(ref), "no longer waiting")
     }
+
+    /// A relay keeps a file under one name whichever circle it is in. It got the same question once for every circle and
+    /// conversation, so a few hundred missing photos used up what it answers one device in five minutes.
+    func testARelayIsAskedOnceForAFileHoweverManyCirclesThereAre() async throws {
+        let store = await Harness.feed()
+        let engine = try XCTUnwrap(store.engineForUploads)
+        let (ref, _) = jpeg("nowhere")
+        let found = await SharedStore.restore(ref: ref, circleIds: ["default", "ask-1", "ask-2", "ask-3"], engine: engine)
+        XCTAssertNil(found)
+        XCTAssertEqual(wire.requests(method: "GET").filter { $0.path == "/k/haven/media/\(ref)" }.count, 1)
+    }
+
+    /// "The photo is there" went to every device of every friend through the relay's call mailbox too, which nobody reads
+    /// outside a call. What a call needs still goes there.
+    func testTheNewsThatAFileIsThereStaysOutOfTheCallMailbox() async throws {
+        let store = await Harness.feed()
+        let dot = Peer(byte: 0x41, name: "Dot")
+        await dot.befriend(store)
+        store.setActiveCircle("default")
+        let (ref, data) = jpeg("news")
+        XCTAssertTrue(MediaStore.shared.store(ref, data))
+        defer { MediaStore.shared.delete(ref) }
+        _ = await store.postNow("news \(ref.suffix(6))", media: [ref])
+        await until("the photo is on the relay") { self.wire.relayData("haven/media/\(ref)") != nil }
+        store.announceMediaLanded(ref: ref, circleId: "default")
+        store.sendCallFrame(12, Data(store.myNodeHex.utf8), to: dot.hex)
+        func inCallMailbox() -> [UInt8] {
+            wire.relayKeys(prefix: "haven/mailbox/default/__live__/").compactMap { wire.relayData($0)?.first }
+        }
+        await until("what a call needs is there") { inCallMailbox().contains(12) }
+        XCTAssertFalse(inCallMailbox().contains(32))
+    }
 }

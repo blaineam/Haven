@@ -494,4 +494,9 @@ final class RelayIntroductionTests: XCTestCase {
         // hangup, audio, video, SDP offer/answer, ICE, and the sealed media frames 31/32/33
         for t: UInt8 in [12, 13, 15, 16, 17, 18, 31, 32, 33] { XCTAssertFalse(CallDialPolicy.forgivesBackoff(t), "type \(t)") }
     }
+
+    func testOnlyWhatACallNeedsGoesThroughTheCallMailbox() {
+        for t: UInt8 in [10, 11, 12, 13, 15, 16, 17, 18, 21, 22] { XCTAssertTrue(CallDialPolicy.usesCallMailbox(t), "type \(t)") }
+        for t: UInt8 in [31, 32, 37] { XCTAssertFalse(CallDialPolicy.usesCallMailbox(t), "type \(t)") }
+    }
 }

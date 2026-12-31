@@ -1288,6 +1288,16 @@ enum SharedStore {
         }
         return nodes + preferLiveRelays(extra)
     }
+    /// The relays that may hold a file one of these circles names, each of them once. A relay keeps a file under one
+    /// name, whichever circle it is in. Asked circle by circle, the same relay got the same question for each of them:
+    /// with fifteen circles and conversations fifteen times for every photo that is not there, and "Load history" over a
+    /// few hundred of those used up what it answers one device in five minutes.
+    private static func mediaRelays(_ circleIds: [String]) -> [String] {
+        var seen = Set<String>()
+        return circleIds.flatMap { mediaDests($0) }.filter {
+            !(RelayHost.shared.serving && $0 == RelayHost.shared.nodeId) && seen.insert($0).inserted
+        }
+    }
     /// This device's OWN S3 bucket (the owner uses its credentials directly).
     static func ownerS3() -> S3Client? { S3Client(StorageStore.shared) }
     private static func isOwner(_ circleId: String) -> Bool {
@@ -2454,23 +2464,16 @@ enum SharedStore {
            circleIds.contains(where: { relayNodes($0).contains(RelayHost.shared.nodeId) }) {
             out.append(.ownRelay)
         }
-        var httpSeen = Set<String>()
-        for cid in circleIds {
-            for node in mediaDests(cid) where httpSeen.insert(node).inserted {
-                if RelayHost.shared.serving, node == RelayHost.shared.nodeId { continue }
-                if let http = RelayMailboxStore.shared.httpInterface(node),
-                   let base = http.urls.first(where: { !httpUrlBad($0) }) {
-                    out.append(.http(base, http.token, node))
-                }
+        let relays = mediaRelays(circleIds)
+        for node in relays {
+            if let http = RelayMailboxStore.shared.httpInterface(node),
+               let base = http.urls.first(where: { !httpUrlBad($0) }) {
+                out.append(.http(base, http.token, node))
             }
         }
         if let s3 = circleIds.compactMap({ mediaS3(for: $0) }).first { out.append(.s3(s3)) }
-        var dialSeen = Set<String>()
-        for cid in circleIds {
-            for node in mediaDests(cid) where dialSeen.insert(node).inserted {
-                if RelayHost.shared.serving, node == RelayHost.shared.nodeId { continue }
-                if let c = await RelayClients.client(node) { out.append(.relay(c, node)) }
-            }
+        for node in relays {
+            if let c = await RelayClients.client(node) { out.append(.relay(c, node)) }
         }
         return out
     }
@@ -3497,66 +3500,60 @@ enum SharedStore {
         // Relays whose HTTP interface answered 404: the iroh path serves the same store — skip dialing.
         var httpMissed = Set<String>()
         if head == nil {
-            httpOuter: for cid in circleIds {
-                for node in mediaDests(cid) {
-                    if RelayHost.shared.serving, node == RelayHost.shared.nodeId { continue }
-                    guard let http = RelayMailboxStore.shared.httpInterface(node) else { continue }
-                    var anyBase = false
-                    var nodeFailedAll = true
-                    for base in http.urls where !httpUrlBad(base) {
-                        anyBase = true
-                        switch await httpGet(base, http.token, key(ref)) {
-                        case .success(let s):
-                            nodeFailedAll = false
-                            // Reachable over HTTP = proof-of-life (green in Storage).
-                            RelayHealth.shared.recordSuccess(node)
-                            // A 200 with an EMPTY body counts as a miss (RelayMediaBody), never as
-                            // a stored copy that "failed to open" and gets blacklisted.
-                            if let s = RelayMediaBody.usable(s) {
-                                RelayMailboxStore.shared.markSeen(node)
-                                head = s; chosen = .http(base, http.token, node); src = "http:\(node.prefix(8))"
-                                break httpOuter
-                            }
-                            httpMissed.insert(node)   // reachable, doesn't hold it
-                            noteRestore(ref, unreachable: false)
-                        case .failure(is RelayForbidden):
-                            nodeFailedAll = false
-                            // NOT a miss: never add to `httpMissed`, or the iroh fallback below is
-                            // skipped too and a refusal is laundered into "nobody has it".
-                            noteRefused(node, "media fetch \(ref.prefix(10))")
-                            continue
-                        case .failure:
-                            if onlyOneFileHung(base) { nodeFailedAll = false }   // nor is it a mark against the relay
-                            markHttpUrlBad(base)
-                            noteRestore(ref, unreachable: true)
-                            continue
+            httpOuter: for node in mediaRelays(circleIds) {
+                guard let http = RelayMailboxStore.shared.httpInterface(node) else { continue }
+                var anyBase = false
+                var nodeFailedAll = true
+                for base in http.urls where !httpUrlBad(base) {
+                    anyBase = true
+                    switch await httpGet(base, http.token, key(ref)) {
+                    case .success(let s):
+                        nodeFailedAll = false
+                        // Reachable over HTTP = proof-of-life (green in Storage).
+                        RelayHealth.shared.recordSuccess(node)
+                        // A 200 with an EMPTY body counts as a miss (RelayMediaBody), never as
+                        // a stored copy that "failed to open" and gets blacklisted.
+                        if let s = RelayMediaBody.usable(s) {
+                            RelayMailboxStore.shared.markSeen(node)
+                            head = s; chosen = .http(base, http.token, node); src = "http:\(node.prefix(8))"
+                            break httpOuter
                         }
-                        break   // reached the relay (miss) → don't try its other URLs
+                        httpMissed.insert(node)   // reachable, doesn't hold it
+                        noteRestore(ref, unreachable: false)
+                    case .failure(is RelayForbidden):
+                        nodeFailedAll = false
+                        // NOT a miss: never add to `httpMissed`, or the iroh fallback below is
+                        // skipped too and a refusal is laundered into "nobody has it".
+                        noteRefused(node, "media fetch \(ref.prefix(10))")
+                        continue
+                    case .failure:
+                        if onlyOneFileHung(base) { nodeFailedAll = false }   // nor is it a mark against the relay
+                        markHttpUrlBad(base)
+                        noteRestore(ref, unreachable: true)
+                        continue
                     }
-                    // Dead front door (stale trycloudflare / offline NAS): backoff so we stop
-                    // burning 60s timeouts before the live Mac tunnel on every restore.
-                    if anyBase && nodeFailedAll {
-                        RelayHealth.shared.recordFailure(node)
-                    }
-                    // Every front door of this relay is parked from an earlier failure: not looked at, not a miss.
-                    if !anyBase && !http.urls.isEmpty { noteRestore(ref, unreachable: true) }
+                    break   // reached the relay (miss) → don't try its other URLs
                 }
+                // Dead front door (stale trycloudflare / offline NAS): backoff so we stop
+                // burning 60s timeouts before the live Mac tunnel on every restore.
+                if anyBase && nodeFailedAll {
+                    RelayHealth.shared.recordFailure(node)
+                }
+                // Every front door of this relay is parked from an earlier failure: not looked at, not a miss.
+                if !anyBase && !http.urls.isEmpty { noteRestore(ref, unreachable: true) }
             }
         }
         if head == nil, let s3 = circleIds.compactMap({ mediaS3(for: $0) }).first {
             if let s = RelayMediaBody.usable(try? await s3.getObject(key: key(ref))) { head = s; chosen = .s3(s3); src = "s3" }
         }
         if head == nil {
-            outer: for cid in circleIds {
-                for node in mediaDests(cid) {
-                    // Our own hosted relay was already consulted above; never dial ourselves.
-                    if RelayHost.shared.serving, node == RelayHost.shared.nodeId { continue }
-                    if httpMissed.contains(node) { continue }   // same store already said MISS over HTTP
-                    guard let c = await RelayClients.client(node) else { noteRestore(ref, unreachable: true); continue }
-                    let raw = await c.get(key: key(ref))
-                    if raw == nil { noteRestore(ref, unreachable: true) } else if RelayMediaBody.usable(raw) == nil { noteRestore(ref, unreachable: false) }
-                    if let s = RelayMediaBody.usable(raw) { RelayHealth.shared.recordSuccess(node); RelayMailboxStore.shared.markSeen(node); head = s; chosen = .relay(c, node); src = "dial:\(node.prefix(8))"; break outer }
-                }
+            // Our own hosted relay was already consulted above; it is not among these.
+            outer: for node in mediaRelays(circleIds) {
+                if httpMissed.contains(node) { continue }   // same store already said MISS over HTTP
+                guard let c = await RelayClients.client(node) else { noteRestore(ref, unreachable: true); continue }
+                let raw = await c.get(key: key(ref))
+                if raw == nil { noteRestore(ref, unreachable: true) } else if RelayMediaBody.usable(raw) == nil { noteRestore(ref, unreachable: false) }
+                if let s = RelayMediaBody.usable(raw) { RelayHealth.shared.recordSuccess(node); RelayMailboxStore.shared.markSeen(node); head = s; chosen = .relay(c, node); src = "dial:\(node.prefix(8))"; break outer }
             }
         }
         guard let head, let source = chosen else {
@@ -3583,11 +3580,7 @@ enum SharedStore {
                 // (rotated tunnel / never learned): the blob may sit on a relay we only failed to
                 // ASK properly. Try to fetch each dest relay's self-published interface over iroh —
                 // if one lands, the retry path finds the blob and the URL gets re-announced.
-                for cid in circleIds {
-                    for node in mediaDests(cid) where !(RelayHost.shared.serving && node == RelayHost.shared.nodeId) {
-                        FeedStore.shared.refreshRelayInterfaceIfNeeded(node)
-                    }
-                }
+                for node in mediaRelays(circleIds) { FeedStore.shared.refreshRelayInterfaceIfNeeded(node) }
             } else {
                 HavenLog.relay("media restore \(ref.prefix(12)): REFUSED by \(rosterNeeded.count) relay(s) — not missing; re-publishing our roster so the retry is allowed")
             }

@@ -10675,6 +10675,7 @@ final class FeedStore: ObservableObject {
             }
         }
         originateRelayInternet(dests: dests, inner: wire)
+        guard CallDialPolicy.usesCallMailbox(type) else { return }
         // HTTP live-lane: account + roster devices only (avoid flooding every historical hint).
         let liveDests = dests
         // ONLY circles the destination is actually in.

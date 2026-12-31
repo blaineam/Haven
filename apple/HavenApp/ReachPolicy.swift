@@ -495,4 +495,13 @@ enum CallDialPolicy {
     static func forgivesBackoff(_ type: UInt8) -> Bool {
         type == invite || type == accept || type == groupInvite || type == groupJoin
     }
+
+    /// Frames that travel sealed like a call's but are not about one: a file is wanted (31), a file is there (32), my
+    /// relays for my other devices (37).
+    private static let outsideCalls: Set<UInt8> = [31, 32, 37]
+    /// Whether the frame also goes through the relays' call mailbox. A device reads that during a call and at no other
+    /// time, so nobody ever fetched the others; and "a file is there" goes to everyone for each file of a post. A post
+    /// with ten videos to thirty friends left hundreds of them, and used up what the relay answers one device in five
+    /// minutes: from then on this device's own downloads waited.
+    static func usesCallMailbox(_ type: UInt8) -> Bool { !outsideCalls.contains(type) }
 }

@@ -509,6 +509,7 @@ function syncingPlaceholder(circleId, ref, isVideo, original) {
       box.style.border = "0";
       box.prepend(pic);
       front.style.display = "none";   // the picture is the status; no caption over it
+      box.closest?.(".media-page")?.dispatchEvent(new Event("haven:still"));
     }).catch(() => {});
   };
   setTimeout(showThumb, 0);   // after the caller has put the box on the page
@@ -2925,7 +2926,8 @@ function onFirstFrame(v, fn) {
 // layer is a compositing cost per post for nothing.
 function applyBackdrop(p) {
   const pw = p.page.clientWidth, ph = p.page.clientHeight;
-  const gap = p.aspect > 0 && pw > 0 && ph > 0 && Math.abs(p.aspect - pw / ph) > 0.02;
+  // Not loaded yet, so its shape is not known: its small picture may already stand between bars.
+  const gap = pw > 0 && ph > 0 && (p.aspect > 0 ? Math.abs(p.aspect - pw / ph) > 0.02 : true);
   if (!gap) {
     if (p.backdrop) { p.backdrop.remove(); p.backdrop = null; }
     return;
@@ -2953,12 +2955,12 @@ function applyBackdrop(p) {
     p.page.prepend(p.backdrop);
     return;
   }
-  if (!isVideo) return;
-  const posterRef = PosterIndex.posterFor(p.ref);
+  const posterRef = isVideo ? PosterIndex.posterFor(p.ref) || ThumbIndex.thumbFor(p.ref) : ThumbIndex.thumbFor(p.ref);
   if (!posterRef || p.backdropPending) return;
   p.backdropPending = true;
   const img = el("img", { class: "media-backdrop", alt: "", "aria-hidden": "true" });
-  invoke("media_data_url", { circleId: state.activeCircle, reference: posterRef })
+  const circleId = p.page.closest?.("[data-media-circle]")?.dataset.mediaCircle || state.activeCircle;
+  invoke("media_data_url", { circleId, reference: posterRef })
     .then((url) => {
       // The page may have been rebuilt while this resolved; adding to a detached node is harmless
       // but pointless, and a second backdrop would stack.
@@ -2969,6 +2971,16 @@ function applyBackdrop(p) {
     })
     .catch(() => {})
     .finally(() => { p.backdropPending = false; });
+}
+
+// A clip smaller than its page is drawn as large as the page allows, by the size of its own box. Stretching the box over the
+// page and fitting the picture inside it (object-fit) is not the same: a <video> paints black into the rest of its box, over
+// the backdrop.
+function growSmall(p) {
+  const pw = p.page.clientWidth, ph = p.page.clientHeight;
+  if (!p.small || !(p.aspect > 0) || !pw || !ph) return;
+  p.node.style.width = Math.round(Math.min(pw, ph * p.aspect)) + "px";
+  p.node.style.height = "auto";
 }
 
 // Build the fitted pages for `refs`. `onAspects` fires as items decode, so the caller can settle the
@@ -2986,9 +2998,10 @@ function buildMediaPages(refs, container, onAspects) {
     // settles on load exactly as it used to.
     return { ref, node, page, aspect: knownAspect(ref), poster: posterCache.get(ref) || null, backdrop: null };
   });
-  const sync = () => pages.forEach(applyBackdrop);
+  const sync = () => pages.forEach((p) => { growSmall(p); applyBackdrop(p); });
   for (const p of pages) {
     const isVid = p.node.tagName === "VIDEO";
+    p.page.addEventListener("haven:still", sync);   // its small picture is here before it is
     // Shape comes from the metadata; a photo can give its still right away, a video only later.
     p.node.addEventListener(isVid ? "loadedmetadata" : "load", () => {
       const w = isVid ? p.node.videoWidth : p.node.naturalWidth;
@@ -3002,13 +3015,9 @@ function buildMediaPages(refs, container, onAspects) {
       // Done here rather than in CSS on purpose: filling the page unconditionally would put a
       // page-sized box under every video, and in the height-capped portrait case a <video> paints
       // its own opaque black into the unfilled part, covering the very backdrop this exists to
-      // show. Only the genuinely-too-small case is changed.
+      // show. Only the genuinely-too-small case is changed (`growSmall`).
       const pw = p.page.clientWidth, ph = p.page.clientHeight;
-      if (pw > 0 && ph > 0 && w < pw && h < ph) {
-        p.node.style.width = "100%";
-        p.node.style.height = "100%";
-        p.node.style.objectFit = "contain";
-      }
+      if (pw > 0 && ph > 0 && w < pw && h < ph) p.small = true;
       if (!isVid && !p.poster) p.poster = posterFor(p.ref, p.node);
       sync();
     }, { once: true });

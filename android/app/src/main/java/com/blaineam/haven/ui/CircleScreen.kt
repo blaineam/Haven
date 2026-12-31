@@ -1212,7 +1212,7 @@ private fun MediaBitmapContent(circleId: String, ref: String, bmp: ImageBitmap?,
         // Finished loading with no bitmap AND the bytes aren't on disk → the graceful placeholder
         // (a "Download N" affordance for a deliberately-evicted blob, a spinner while it's fetching,
         // or "No longer available"), NOT a perpetual blank spinner.
-        done && !hasBytes -> MissingMediaPlaceholder(circleId, ref, LocalMedia.isVideo(ref), modifier)
+        done && !hasBytes -> MissingMediaPlaceholder(circleId, ref, LocalMedia.isVideo(ref), modifier, whole = contentScale == ContentScale.Fit)
         // Finished with bytes present but no bitmap (video with no poster yet, or too big to decode
         // here) → a plain tile. MediaThumb/MediaPage overlay the play glyph for videos.
         done -> Box(modifier.background(HavenTheme.card))
@@ -1234,7 +1234,7 @@ private fun MediaBitmapContent(circleId: String, ref: String, bmp: ImageBitmap?,
  *  Rendered over the post's `thumb:` companion when its tiny bytes are held, so the card has real
  *  shape + color instead of a grey box. */
 @Composable
-private fun MissingMediaPlaceholder(circleId: String, ref: String, isVideo: Boolean, modifier: Modifier) {
+private fun MissingMediaPlaceholder(circleId: String, ref: String, isVideo: Boolean, modifier: Modifier, whole: Boolean = false) {
     val context = LocalContext.current
     // Observe live download state + the evicted-store version so the tile reacts to taps/timeouts.
     com.blaineam.haven.core.EvictedMediaStore.version.value
@@ -1258,7 +1258,7 @@ private fun MissingMediaPlaceholder(circleId: String, ref: String, isVideo: Bool
     // prefetched unconditionally, so the loading card usually looks like the photo.
     val fv = com.blaineam.haven.core.HavenNet.feedVersion.value
     val thumbBmp = remember(ref, fv) {
-        com.blaineam.haven.core.HavenNet.thumbRefFor(ref)
+        com.blaineam.haven.core.HavenNet.stillRefFor(ref)
             ?.takeIf { LocalMedia.has(it) }
             ?.let { LocalMedia.imageBitmap(circleId, it, reqDim = 512)?.asImageBitmap() }
     }
@@ -1267,9 +1267,11 @@ private fun MissingMediaPlaceholder(circleId: String, ref: String, isVideo: Bool
             // SHARP, and with nothing over it. The thumb IS the picture, just smaller — blurring it
             // and dropping a scrim + a status line on top made a post that was loading fine look
             // broken. It sits here until the full-res bytes arrive. Apple parity.
+            // On a page of a post it is shown whole over its own blur, as the full one will be (`whole`).
+            if (whole) MediaBackdrop(thumbBmp, Modifier.matchParentSize())
             Image(thumbBmp, contentDescription = null,
                 modifier = Modifier.matchParentSize(),
-                contentScale = ContentScale.Crop)
+                contentScale = if (whole) ContentScale.Fit else ContentScale.Crop)
         }
         when {
             // Present but the parent still had us on screen — show the blurred thumb with NO chrome;
@@ -1523,6 +1525,22 @@ internal fun MediaBackdrop(source: ImageBitmap, modifier: Modifier = Modifier) {
     )
 }
 
+/** The still a video came with, for as long as there is no frame of its own: one that hasn't been played here isn't
+ *  decrypted, so it has none, and its page was a plain card. */
+@Composable
+private fun rememberVideoStill(circleId: String, ref: String, wanted: Boolean): ImageBitmap? {
+    var still by remember(ref, circleId) { mutableStateOf<ImageBitmap?>(null) }
+    val fv = com.blaineam.haven.core.HavenNet.feedVersion.value
+    LaunchedEffect(ref, circleId, wanted, if (still == null) fv else 0) {
+        if (!wanted || still != null) return@LaunchedEffect
+        still = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            com.blaineam.haven.core.HavenNet.stillRefFor(ref)?.takeIf { LocalMedia.has(it) }
+                ?.let { LocalMedia.displayBitmap(circleId, it, 0, 0, com.blaineam.haven.core.BitmapSizing.Fit.FIT)?.asImageBitmap() }
+        }
+    }
+    return if (wanted) still else null
+}
+
 /** A tiny copy of a bitmap — the pre-31 blur stand-in, where the upscale itself IS the blur. */
 private fun ImageBitmap.downscaled(maxDim: Int): ImageBitmap {
     // Feed bitmaps are HARDWARE (LocalMedia.displayBitmap); scaling one needs a readable copy.
@@ -1583,8 +1601,9 @@ private fun MediaPage(circleId: String, ref: String, containerAspect: Float?, pl
     // silently drop out from under media that IS showing. Re-asked once `vid` lands: that decrypt is
     // precisely what turns a video's poster from null into a real frame.
     val pageBox = remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
-    val (bmp, done) = rememberMediaBitmap(circleId, ref, reloadKey = vid, box = pageBox.value,
+    val (frame, done) = rememberMediaBitmap(circleId, ref, reloadKey = vid, box = pageBox.value,
         fit = com.blaineam.haven.core.BitmapSizing.Fit.FIT)
+    val bmp = frame ?: rememberVideoStill(circleId, ref, wanted = isVideo && hasBytes && frame == null)
     // `containerAspect` MUST be the page's real (measured) shape, never the media's own — comparing the
     // media against itself always yields ~0 and the backdrop could never draw. null = draw it regardless
     // (the single-media path: if the media does fill the page, the backdrop is simply covered).

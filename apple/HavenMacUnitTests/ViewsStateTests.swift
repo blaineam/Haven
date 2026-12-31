@@ -37,8 +37,8 @@ final class ViewsStateTests: XCTestCase {
         XCTAssertEqual(SyncBadgeState.synced.color, .green)
         XCTAssertEqual(SyncBadgeState.deviceOnly.color, .red)
         XCTAssertEqual(SyncBadgeState.retrying(pending: 2).color, .orange)
-        XCTAssertEqual(SyncBadgeState.sending(done: 1, total: 3).color, .yellow)
-        XCTAssertEqual(SyncBadgeState.queued(pending: 4).color, .yellow)
+        XCTAssertEqual(SyncBadgeState.sending(done: 1, total: 3).color, HavenTheme.pink)
+        XCTAssertEqual(SyncBadgeState.queued(pending: 4).color, HavenTheme.pink)
 
         XCTAssertEqual(SyncBadgeState.synced.label, "Synced")
         XCTAssertEqual(SyncBadgeState.deviceOnly.label, "On this device only")

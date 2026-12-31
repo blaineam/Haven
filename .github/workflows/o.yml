@@ -7,9 +7,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with: { name: originals, path: o, run-id: 52853705791, github-token: "${{ github.token }}" }
+        with: { name: originals, path: o, run-id: 52859015120, github-token: "${{ github.token }}" }
       - run: |
           pip -q install imageio-ffmpeg --break-system-packages; F="$(python3 -c 'import imageio_ffmpeg as i;print(i.get_ffmpeg_exe())')"; ls -la o; mkdir out
-          "$F" -hide_banner -loglevel error -i o/meadow.mov -an -c:v libx264 -preset slow -crf 13 -pix_fmt yuv420p -profile:v high -movflags +faststart out/meadow-original.mp4
-          cd out; ls -la; git init -q -b tmp/plans-compare-out-orig; git add -A; git -c user.name=Claude -c user.email=noreply@anthropic.com commit -qm "Made-up scene before compression (temporary, never merged)"
-          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" tmp/plans-compare-out-orig
+          "$F" -hide_banner -loglevel error -i o/meadow.mov -an -c:v libx264 -preset slow -crf 9 -g 30 -pix_fmt yuv420p -movflags +faststart out/plans-video-source.mp4
+          cd out; ls -la; git init -q -b tmp/plans-compare-out-calm; git add -A; git -c user.name=Claude -c user.email=noreply@anthropic.com commit -qm "Made-up scene before compression (temporary, never merged)"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" tmp/plans-compare-out-calm

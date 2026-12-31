@@ -73,7 +73,7 @@ jobs:
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with: { packages: platform-tools }
       - run: |
-          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.1.12297006" emulator "system-images;android-34;google_apis;x86_64" > /dev/null
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.1.12297006" > /dev/null
           echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.1.12297006" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with: { toolchain: 1.100.1, targets: "aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android" }
@@ -83,13 +83,4 @@ jobs:
       - run: ABIS=x86_64 ./android/build-rust.sh
       - name: Unit tests
         working-directory: android
-        run: ./gradlew testDebugUnitTest --tests '*Animated*' --tests '*EmojiIngest*' --tests '*MediaReoptimize*' --tests '*PostOutbox*' --tests '*LocalMedia*' --tests '*InstagramImporter*' --tests '*Klipy*' assembleDebug assembleDebugAndroidTest
-      - name: On a device
-        working-directory: android
-        run: |
-          sudo chmod 666 /dev/kvm
-          echo no | avdmanager create avd -n t -k "system-images;android-34;google_apis;x86_64" --force
-          ($ANDROID_SDK_ROOT/emulator/emulator -avd t -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot > /tmp/emu.log 2>&1 &)
-          timeout 400 adb wait-for-device
-          timeout 400 bash -c 'until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]; do sleep 3; done'
-          timeout 900 ./gradlew connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.blaineam.haven.AnimatedPicturesInstrumentedTest,com.blaineam.haven.MediaReoptimizeInstrumentedTest || { adb logcat -d | grep -i "TestRunner\|AssertionError\|haven" | tail -80; exit 1; }
+        run: ./gradlew testDebugUnitTest

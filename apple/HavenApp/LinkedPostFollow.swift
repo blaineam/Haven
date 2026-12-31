@@ -48,7 +48,8 @@ enum LinkedPostFollow {
                 readAt = changes()   // before the read: what comes in during it is read again
                 let start = now()
                 let found = await read()
-                took = now() - start
+                let end = now()
+                took = end - start   // uptime in seconds: never steps back, never below zero
                 if Task.isCancelled { return }
                 // Gone meanwhile (its circle was left, it expired): what is on screen stays.
                 if let found, found != shown {

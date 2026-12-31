@@ -111,7 +111,7 @@ class FakeRelayServer {
             }
             ex.requestMethod == "PUT" -> { putGate[key]?.await(10, TimeUnit.SECONDS); val forced = putStatus[key]; if (forced != null) status = forced else store[key!!] = body }
         }
-        val answer = {
+        val answer: () -> Unit = {
             if (ex.requestMethod == "HEAD") ex.sendResponseHeaders(status, -1)
             else if (status == 204) ex.sendResponseHeaders(204, -1)
             else { ex.sendResponseHeaders(status, if (out.isEmpty()) -1 else out.size.toLong()); if (out.isNotEmpty()) ex.responseBody.use { it.write(out) } }

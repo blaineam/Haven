@@ -1088,7 +1088,8 @@ final class MediaStore: ObservableObject {
     /// `orNothing`: what is there already is better than a copy that could not be made small: then this is empty.
     /// `stop`: set when its author takes it back. Then nothing comes of it, and nobody is asked anything.
     func prepareVideo(url src: URL, forceOptimize: Bool = false, highQuality: Bool = false,
-                      alsoOriginal: Bool? = nil, quiet: Bool = false, orNothing: Bool = false, work kept: URL? = nil, stop: StopFlag? = nil) async -> PreparedVideo {
+                      alsoOriginal: Bool? = nil, quiet: Bool = false, orNothing: Bool = false, work kept: URL? = nil, stop: StopFlag? = nil,
+                      turn: UUID = UUID()) async -> PreparedVideo {
         let empty = PreparedVideo(videoRef: "", posterRef: nil, originalRef: nil, mediaRefs: [])
         // Transcode into scratch first: the ref is the digest of the FINAL bytes, so it can only be
         // known once the export has produced them.
@@ -1097,7 +1098,6 @@ final class MediaStore: ObservableObject {
         var ok = false
         // Tell the UI something is happening. Attaching a video takes tens of seconds; without this
         // the composer sits blank and "working on it" is indistinguishable from "it didn't take".
-        let turn = UUID()
         if !quiet { MediaProcessing.shared.begin("video") }
         defer { if !quiet { MediaProcessing.shared.end("video", turn) } }
         // HARD LIMIT first: no amount of encoding makes a feature film reasonable to hand a circle,
@@ -1665,8 +1665,12 @@ final class MediaStore: ObservableObject {
     private static func reportProgress(of export: AVAssetExportSession, turn: UUID) -> Task<Void, Never> {
         nonisolated(unsafe) let session = export   // `progress` is documented as safe to read while exporting
         return Task.detached {
+            var last = -1.0, moved = ProcessInfo.processInfo.systemUptime
             while !Task.isCancelled {
-                let done = Double(session.progress)
+                let done = Double(session.progress), now = ProcessInfo.processInfo.systemUptime
+                if done != last { last = done; moved = now }
+                // One that stopped without failing would hold up this video and every one behind it.
+                if now - moved > 90 { session.cancelExport(); return }
                 await MainActor.run { MediaProcessing.shared.report(done, of: turn) }
                 try? await Task.sleep(nanoseconds: 300_000_000)
             }

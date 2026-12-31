@@ -136,12 +136,35 @@ final class RecoverMatchTests: XCTestCase {
         let good = try XCTUnwrap(RecoverMatch.detail(original: original, copy: blurred(0.1), width: w, height: h))
         let bad = try XCTUnwrap(RecoverMatch.detail(original: original, copy: blurred(0.7), width: w, height: h))
         XCTAssertEqual(same, 1, accuracy: 0.0001)
-        XCTAssertTrue(RecoverMatch.isFine(good)); XCTAssertFalse(RecoverMatch.isFine(bad))
+        XCTAssertTrue(RecoverMatch.isFine(kept(good))); XCTAssertFalse(RecoverMatch.isFine(kept(bad)))
         XCTAssertNil(RecoverMatch.detail(original: original, copy: [], width: w, height: h))
-        XCTAssertTrue(RecoverMatch.isWorthIt(old: 0.86, new: 0.97, oldBytes: 1, newBytes: 1))
-        XCTAssertFalse(RecoverMatch.isWorthIt(old: 0.96, new: 0.965, oldBytes: 1, newBytes: 9), "larger, and nobody would see it")
-        XCTAssertFalse(RecoverMatch.isWorthIt(old: 0.96, new: 0.90, oldBytes: 1, newBytes: 9), "worse")
+        XCTAssertTrue(RecoverMatch.isWorthIt(old: kept(0.86), new: kept(0.97), oldBytes: 1, newBytes: 1))
+        XCTAssertFalse(RecoverMatch.isWorthIt(old: kept(0.96), new: kept(0.965), oldBytes: 1, newBytes: 9), "larger, and nobody would see it")
+        XCTAssertFalse(RecoverMatch.isWorthIt(old: kept(0.96), new: kept(0.90), oldBytes: 1, newBytes: 9), "worse")
         XCTAssertFalse(RecoverMatch.isWorthIt(old: nil, new: nil, oldBytes: 100, newBytes: 110))
+    }
+
+    private func kept(_ d: Double?) -> RecoverMatch.Kept? { d.map { .init(mean: $0, worst: $0) } }
+
+    func testAVideoThatIsOnlyBlockyWhereItMovesFastIsWorthIt() throws {
+        let old = try XCTUnwrap(RecoverMatch.Kept([0.99, 0.992, 0.991, 0.99, 0.993, 0.80, 0.82, 0.99, 0.99]))
+        let new = try XCTUnwrap(RecoverMatch.Kept([0.99, 0.992, 0.991, 0.99, 0.993, 0.95, 0.96, 0.99, 0.99]))
+        XCTAssertFalse(RecoverMatch.isFine(old))
+        XCTAssertTrue(RecoverMatch.isWorthIt(old: old, new: new, oldBytes: 1, newBytes: 1))
+        XCTAssertFalse(RecoverMatch.isWorthIt(old: new, new: old, oldBytes: 1, newBytes: 9))
+        let calm = try XCTUnwrap(RecoverMatch.Kept([0.99, 0.991, 0.992, 0.99, 0.99])), blocky = try XCTUnwrap(RecoverMatch.Kept([0.985, 0.99, 0.95, 0.985, 0.985, 0.99]))
+        XCTAssertTrue(RecoverMatch.isFine(calm))
+        XCTAssertFalse(RecoverMatch.isFine(blocky))
+        XCTAssertNil(RecoverMatch.Kept([]))
+    }
+
+    func testTheBusiestSecondsAreLookedAtToo() {
+        var perSecond = [Int](repeating: 100, count: 60)
+        perSecond[7] = 900; perSecond[8] = 890; perSecond[33] = 700; perSecond[50] = 600
+        XCTAssertEqual(RecoverMatch.busiest(perSecond, count: 3), [7.5, 33.5, 50.5], "not the same place twice")
+        XCTAssertEqual(RecoverMatch.busiest(perSecond, count: 2, taken: [7.2]), [33.5, 50.5])
+        XCTAssertEqual(RecoverMatch.busiest([], count: 3), [])
+        XCTAssertEqual(RecoverMatch.momentCount(10), 5); XCTAssertEqual(RecoverMatch.momentCount(900), 10)
     }
 
     func testNothingFarOverWhatANewPostMayWeighIsWithinTheLimit() {

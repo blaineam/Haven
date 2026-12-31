@@ -613,6 +613,7 @@ targets:
       # Recover details: finding the original of a posted photo or video, and the order of the steps. Foundation only.
       - path: HavenApp/RecoverMatch.swift
       - path: HavenApp/RecoverFlow.swift
+      - path: HavenApp/RecoverPace.swift
       # Byte-identical device-roster re-deliveries (receive() reports a known roster as applied).
       - path: HavenApp/RosterEcho.swift
       # Own-relay poll plan + which received envelopes fan out / push (the /notify storm).

@@ -34,7 +34,7 @@ final class RecoverFlowTests: XCTestCase {
                 own: { _, _ in self.own },
                 photos: { _, _ in self.did("photos"); return self.photos },
                 open: { _, _ in self.opens },
-                detail: { ref, _ in self.details[ref] },
+                detail: { ref, _ in self.details[ref].map { .init(mean: $0, worst: $0) } },
                 encode: { _, _, _ in
                     if case .made(let m) = self.makes, !self.closed { self.files.insert(m.ref) }
                     self.did("encode")
@@ -140,10 +140,85 @@ final class RecoverFlowTests: XCTestCase {
     func testANewCopyThatIsNoBetterIsThrownAway() async {
         let p = Phone(); p.photos = .found(camera); p.details["vid_new"] = 0.83
         let r = await p.flow().recover("vid_small")
-        XCTAssertEqual(r, .noGain)
+        let old = RecoverMatch.Kept(mean: 0.82, worst: 0.82), new = RecoverMatch.Kept(mean: 0.83, worst: 0.83)
+        XCTAssertEqual(r, .noGain(.init(old: old, new: new, oldBytes: 3_600_000, newBytes: 9_000_000, source: camera)))
         XCTAssertFalse(p.files.contains("vid_new"))
         XCTAssertEqual(p.posts["post"], ["vid_small", "img_other"])
         XCTAssertEqual(p.ledger.settled["vid_small"], .noGain)
+    }
+
+    // MARK: a new copy that isn't used
+
+    func testUseTheNewOneAnywayPutsItInThePost() async {
+        let p = Phone(); p.details["vid_new"] = 0.83       // no longer found by itself: the source is remembered
+        p.ledger.insisted = ["vid_small": camera]
+        let r = await p.flow().recover("vid_small")
+        XCTAssertEqual(r, .better(from: 3_600_000, to: 9_000_000))
+        XCTAssertEqual(p.posts["post"], ["vid_new", "img_other"])
+        XCTAssertEqual(p.log, ["encode", "apply"])
+        XCTAssertEqual(p.ledger.insisted, [:])
+    }
+
+    func testEvenThenItMayNotBeFarTooLarge() async {
+        let p = Phone(); p.bytes["vid_new"] = 50_000_000
+        p.ledger.insisted = ["vid_small": camera]
+        let r = await p.flow().recover("vid_small")
+        XCTAssertEqual(r, .tooLarge)
+        XCTAssertEqual(p.posts["post"], ["vid_small", "img_other"])
+    }
+
+    func testTheSameFileAgainIsSaidToBeThat() async {
+        let p = Phone(); p.photos = .found(camera)
+        p.makes = .made(.init(ref: "vid_small", poster: nil, bytes: 3_600_000))
+        guard case .noGain(let why) = await p.flow().recover("vid_small") else { return XCTFail() }
+        XCTAssertTrue(why.identical)
+        XCTAssertTrue(p.files.contains("vid_small"), "it is the one in the post")
+    }
+
+    func testWhatCouldNotBeComparedIsNotSaidToBeCompared() async {
+        let p = Phone(); p.photos = .found(camera); p.details = [:]; p.bytes["vid_new"] = 3_700_000
+        p.makes = .made(.init(ref: "vid_new", poster: nil, bytes: 3_700_000))
+        guard case .noGain(let why) = await p.flow().recover("vid_small") else { return XCTFail() }
+        XCTAssertFalse(why.compared)
+        XCTAssertNil(p.ledger.settled["vid_small"], "it is tried again another time")
+    }
+
+    // MARK: progress
+
+    func testABarOnlyMovesOnWhatWasMeasured() {
+        var p = RecoverPace(now: 100)
+        XCTAssertNil(p.fraction)
+        p.report(0.1, pass: 1, now: 104); p.report(0.08, pass: 1, now: 105)
+        XCTAssertEqual(p.fraction, 0.1)
+        XCTAssertFalse(p.isQuiet(now: 120)); XCTAssertTrue(p.isQuiet(now: 135))
+        p.report(0.2, pass: 1, now: 136)
+        XCTAssertFalse(p.isQuiet(now: 137))
+        // Too large: once more from the start.
+        p.report(1, pass: 1, now: 150); p.report(0.01, pass: 2, now: 152)
+        XCTAssertEqual(p.pass, 2); XCTAssertEqual(p.fraction, 0.01)
+        p.report(0.99, pass: 1, now: 152)
+        XCTAssertEqual(p.fraction, 0.01, "a last word of the first round")
+        p.report(1, pass: 3, now: 170)
+        XCTAssertEqual(p.pass, 2); XCTAssertEqual(p.fraction, 1)
+        // Haven was left and it started over.
+        p.report(0, pass: 1, now: 200)
+        XCTAssertEqual(p.pass, 1); XCTAssertEqual(p.fraction, 0)
+    }
+
+    func testTimeLeftIsOnlySaidWhenItIsSteady() {
+        var p = RecoverPace(now: 0)
+        p.report(0.05, pass: 1, now: 10); XCTAssertNil(p.left)
+        for i in 2...6 { p.report(Double(i) * 0.05, pass: 1, now: Double(i) * 10) }
+        XCTAssertEqual(try XCTUnwrap(p.left), 140, accuracy: 1)
+        p.report(0.31, pass: 1, now: 160)
+        XCTAssertNil(p.left, "it slowed down: nobody knows")
+    }
+
+    func testTheTallyCountsWhatIsThroughAndWhatItWeighs() {
+        let t = RecoverTally(order: ["a", "b", "c", "d", "e"], waiting: ["d", "e"],
+                             results: ["a": .better(from: 10, to: 25), "b": .gone, "c": .corrected(from: 900, to: 90)], bytes: ["b": 7, "d": 1])
+        XCTAssertEqual(t.done, 3); XCTAssertEqual(t.total, 5)
+        XCTAssertEqual(t.before, 917); XCTAssertEqual(t.after, 122)
     }
 
     // MARK: copies that come out far too large (seen on a phone, Dec 30, 2026: 122 MB for half a minute)

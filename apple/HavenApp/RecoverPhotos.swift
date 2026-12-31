@@ -85,7 +85,7 @@ enum RecoverFrames {
     }
 
     /// The whole video as `fps` small grey pictures a second.
-    static func strip(_ url: URL, fps: Double) async -> [RecoverMatch.Look] {
+    static func strip(_ url: URL, fps: Double, progress: (@MainActor @Sendable (Double) -> Void)? = nil) async -> [RecoverMatch.Look] {
         let asset = AVURLAsset(url: url)
         guard let track = try? await asset.loadTracks(withMediaType: .video).first,
               let turn = try? await track.load(.preferredTransform),
@@ -97,8 +97,10 @@ enum RecoverFrames {
         reader.add(out)
         let quarters = Int((atan2(Double(turn.b), Double(turn.a)) / (.pi / 2)).rounded())
         nonisolated(unsafe) let r = reader, o = out
+        let seconds = (try? await asset.load(.duration).seconds) ?? 0
         return await Task.detached(priority: .utility) {
             guard r.startReading() else { return [] }
+            var told = 0
             var looks: [RecoverMatch.Look] = []
             var begin: Double?
             while !Task.isCancelled {
@@ -112,12 +114,39 @@ enum RecoverFrames {
                     guard slot >= looks.count, let l = small(pixels) else { return true }
                     let upright = l.turned(quarters)
                     while looks.count <= slot { looks.append(upright) }
+                    if let progress, seconds > 0, Int((t - zero) / seconds * 50) > told {
+                        told = Int((t - zero) / seconds * 50)
+                        let p = min(1, Double(told) / 50)
+                        Task { @MainActor in progress(p) }
+                    }
                     return true
                 }
                 if !more { break }
             }
             r.cancelReading()
             return looks
+        }.value
+    }
+
+    /// How many bytes the video has in each second, without decoding any of it.
+    static func bytesPerSecond(_ url: URL) async -> [Int] {
+        let asset = AVURLAsset(url: url)
+        guard let track = try? await asset.loadTracks(withMediaType: .video).first, let reader = try? AVAssetReader(asset: asset) else { return [] }
+        let out = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+        out.alwaysCopiesSampleData = false
+        guard reader.canAdd(out) else { return [] }
+        reader.add(out)
+        nonisolated(unsafe) let r = reader, o = out
+        return await Task.detached(priority: .utility) {
+            guard r.startReading() else { return [] }
+            var all: [Int] = []
+            while let b = o.copyNextSampleBuffer() {
+                let t = CMSampleBufferGetPresentationTimeStamp(b).seconds
+                guard t.isFinite, t >= 0, t < 36_000 else { continue }
+                while all.count <= Int(t) { all.append(0) }
+                all[Int(t)] += CMSampleBufferGetTotalSampleSize(b)
+            }
+            return all
         }.value
     }
 

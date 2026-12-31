@@ -220,6 +220,11 @@ steps and what survives quitting, `RecoverDetails.swift` does the work, `Recover
 - **Match**: seven moments as 48 by 48 grey pictures, compared whatever their brightness. Sure enough: swapped. Nearly: both are shown
   and the person decides. A colour difference (a filter) always asks. A trimmed clip is searched for inside longer videos.
 - **Worth it**: detail kept in 8 by 8 squares, old and new copy against the original. Nothing is sent unless a fifth of the loss is won back.
+- **Where it is compared**: five to ten moments spread over the video, and up to four more in the seconds that got the most bits (they move the most).
+  The mean counts, and so does the worst third. When a new copy isn't used, stills of the moment at which the posted one is at its worst are kept
+  until Haven closes, for the Compare sheet; the copy itself is deleted, and made again for "Use the new one anyway" (`ledger.insisted`).
+- **Progress**: `RecoverPace` takes the encoder's own reports (`MediaProcessing.follow`). Nothing for 30 seconds is said on the row; the encoder gives up
+  after 45 without a frame and is tried again. `RecoverTally` counts what is done and weighs it.
 - **Settings**: `MediaStore.prepareVideo` / `prepareImage`, the same as a new attachment. This feature has none of its own.
 - **Swap**: `FeedStore.applyReoptimized`, the silent edit held until the new file is on a relay. The old file stays until then.
 - **Size**: `RecoverMatch.isWithinLimit`, the ceiling of a new post plus 15 %, measured on the finished file and again before a copy made earlier

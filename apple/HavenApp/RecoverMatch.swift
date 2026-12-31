@@ -239,22 +239,51 @@ enum RecoverMatch {
         return total / Double(squares)
     }
 
-    /// Nothing worth recovering.
-    static let fineDetail = 0.985
-    static func isFine(_ detail: Double?) -> Bool { (detail ?? 0) >= fineDetail }
-
-    /// The new copy goes out only when it has clearly more detail: everyone loads it again.
-    static func isWorthIt(old: Double?, new: Double?, oldBytes: Int, newBytes: Int) -> Bool {
-        guard let old, let new else { return Double(newBytes) >= Double(oldBytes) * 1.3 }
-        return new > old && (1 - new) <= (1 - old) * 0.8
+    /// How much detail a copy has kept over all the moments that were looked at, and in the worst third of them: a long video
+    /// can be fine for the most part and all blocks where it moves fast.
+    struct Kept: Equatable, Sendable {
+        var mean: Double, worst: Double
+        init(mean: Double, worst: Double) { self.mean = mean; self.worst = worst }
+        init?(_ moments: [Double]) {
+            guard !moments.isEmpty else { return nil }
+            let low = moments.sorted().prefix(max(1, moments.count / 3))
+            mean = moments.reduce(0, +) / Double(moments.count)
+            worst = low.reduce(0, +) / Double(low.count)
+        }
     }
+
+    /// Nothing worth recovering.
+    static let fineDetail = 0.985, fineWorst = 0.965
+    static func isFine(_ kept: Kept?) -> Bool { kept.map { $0.mean >= fineDetail && $0.worst >= fineWorst } ?? false }
+
+    /// The new copy goes out only when it has clearly more detail, overall or where the old one was at its worst: everyone
+    /// loads it again. Where the two could not be compared, the one that was given clearly more is taken.
+    static func isWorthIt(old: Kept?, new: Kept?, oldBytes: Int, newBytes: Int) -> Bool {
+        guard let old, let new else { return Double(newBytes) >= Double(oldBytes) * 1.3 }
+        func won(_ a: Double, _ b: Double) -> Bool { b > a && (1 - b) <= (1 - a) * 0.8 }
+        return won(old.mean, new.mean) || (won(old.worst, new.worst) && new.mean >= old.mean)
+    }
+
+    /// The seconds in which a video got the most bits, and so moves the most, at least `apart` seconds from each other and
+    /// from `taken`. `perSecond`: bytes of each second.
+    static func busiest(_ perSecond: [Int], count: Int, apart: Double = 1.5, taken: [Double] = []) -> [Double] {
+        var out: [Double] = []
+        for (i, bytes) in perSecond.enumerated().sorted(by: { ($0.element, $1.offset) > ($1.element, $0.offset) }) {
+            guard out.count < count, bytes > 0 else { break }
+            let t = Double(i) + 0.5
+            if (out + taken).allSatisfy({ abs($0 - t) >= apart }) { out.append(t) }
+        }
+        return out.sorted()
+    }
+    /// How many moments to compare: a longer video has more places to go wrong.
+    static func momentCount(_ seconds: Double) -> Int { seconds.isFinite ? min(10, max(5, 5 + Int(seconds / 30))) : 5 }
 
     /// May a recovered copy weigh this much? What a new post of this length may weigh, and a little more for an encoder that
     /// runs over. Photos have their size from their pixels.
     static func isWithinLimit(_ f: Facts, bytes: Int) -> Bool {
         guard f.video else { return true }
         guard f.seconds.isFinite, f.seconds > 0 else { return false }
-        return Double(bytes) * 8 / f.seconds <= Double(VideoEncoderTargets.ceiling(seconds: f.seconds)) * 1.15 + 8 * 200_000 / f.seconds
+        return Double(bytes) * 8 / f.seconds <= Double(VideoEncoderTargets.ceiling(seconds: f.seconds)) * 1.15 + 8 * 300_000 / f.seconds
     }
 
     /// Videos worth looking at when all posts are gone through: made by Haven, at a rate earlier versions used.

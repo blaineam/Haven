@@ -109,7 +109,7 @@ jobs:
       # bump MARKETING_VERSION and re-tag. Downstream stamping uses the clean X.Y.Z (an rc stamps the version it is
       # a candidate for). See docs/RELEASING.md.
       - id: channel
-        uses: blaineam/ark/release@3544e916508da947d5d74025fa80f7341bc4aabf # release-tags
+        uses: blaineam/ark/release@cb2c02467cbaa81522fa9689d54d8cbef1cb8a65 # release-tags
         with:
           ref: refs/tags/${{ steps.v.outputs.tag }}
           version: ${{ steps.v.outputs.project }}

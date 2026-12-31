@@ -115,7 +115,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions: { contents: read, actions: write }   # reads the test runs of the tagged commit, and starts the ones it lacks
     steps:
-      - uses: blaineam/ark/release@3544e916508da947d5d74025fa80f7341bc4aabf # release-tags
+      - uses: blaineam/ark/release@cb2c02467cbaa81522fa9689d54d8cbef1cb8a65 # release-tags
         with:
           prefix: v
 
@@ -217,7 +217,7 @@ jobs:
         id: project
         run: echo "version=$(grep -m1 -E 'MARKETING_VERSION:' apple/project.yml | sed -E 's/.*"([^"]+)".*/\1/')" >> "$GITHUB_OUTPUT"
       - id: channel
-        uses: blaineam/ark/release@3544e916508da947d5d74025fa80f7341bc4aabf # release-tags
+        uses: blaineam/ark/release@cb2c02467cbaa81522fa9689d54d8cbef1cb8a65 # release-tags
         with:
           version: ${{ steps.project.outputs.version }}
           stages: 'false'   # the stages job waited for them

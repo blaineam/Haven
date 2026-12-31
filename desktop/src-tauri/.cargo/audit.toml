@@ -1,5 +1,4 @@
 # `cargo audit` settings for the desktop crate. Mirrors deny.toml next to this directory.
 [advisories]
 # curve25519-dalek 4.x AVX-512 backend: nightly-only, never compiled in Haven's stable builds.
-# zbus 5.x D-Bus denial of service: no patched 5.x; see deny.toml, whose ban keeps 6.x fixed.
-ignore = ["RUSTSEC-2026-0620", "RUSTSEC-2026-0724"]
+ignore = ["RUSTSEC-2026-0620"]

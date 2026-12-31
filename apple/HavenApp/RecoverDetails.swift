@@ -553,7 +553,7 @@ final class RecoverDetails: ObservableObject {
 
     /// Find the posted clip inside a longer one, then compare there, to within a frame.
     private func part(of url: URL, looks: [RecoverMatch.Look?], at: [Double], seconds: Double,
-                      progress: @escaping @MainActor @Sendable (Double) -> Void) async -> (RecoverMatch.Verdict, Double?) {
+                      progress: @escaping @MainActor @Sendable (Double) -> Void = { _ in }) async -> (RecoverMatch.Verdict, Double?) {
         let fps = 15.0
         let strip = await RecoverFrames.strip(url, fps: fps, progress: progress)
         let rough = await Task.detached(priority: .utility) { RecoverMatch.place(posted: looks, at: at, in: strip, fps: fps, seconds: seconds) }.value

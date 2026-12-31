@@ -34,8 +34,8 @@ enum VideoEncoder {
     /// `look`: what everyone sends, or the finer one of Haven Plus. `progress`: 0…1 through the encode under way, and which one it is.
     /// `stopped`: Haven left the screen meanwhile, so there is no point in trying another way.
     static func encode(_ src: URL, to dst: URL, look: VideoEncoderTargets.Look = .standard, maxDimension: CGFloat = 1920,
-                       stopped: @escaping @Sendable () async -> Bool = { false },
-                       progress: @escaping @Sendable (Double, Int) -> Void = { _, _ in }) async -> Encoded? {
+                       progress: @escaping @Sendable (Double, Int) -> Void = { _, _ in },
+                       stopped: @escaping @Sendable () async -> Bool = { false }) async -> Encoded? {
         typealias Targets = VideoEncoderTargets
         try? FileManager.default.removeItem(at: dst)
         let seconds = await length(src), bytes = size(src)
@@ -58,9 +58,14 @@ enum VideoEncoder {
             way.append(aim.said + (direct ? " direct" : "") + (done == nil ? " failed" : " \(got / 1000) KB"))
             guard let done else { try? FileManager.default.removeItem(at: file); return nil }
             if aim.bitrate == nil { QualitySetting.doubt(overall(file, seconds: seconds), look: look, seconds: seconds) }
-            return .init(made: (done, file), bytes: got, seconds: seconds > 0 ? seconds : await length(file))
+            var lasts = seconds
+            if lasts <= 0 { lasts = await length(file) }
+            return VideoLadder.Go(made: (done, file), bytes: got, seconds: lasts)
         }
-        note("video made: \(await about(src)) → \(made == nil ? "NOTHING" : await about(made!.made.1)), \(look), limit \(Targets.mostBytes(seconds: seconds, look: look) / 1000) KB: \(way.joined(separator: ", "))")
+        let before = await about(src)
+        var after = "NOTHING"
+        if let made { after = await about(made.made.1) }
+        note("video made: \(before) → \(after), \(look), limit \(Targets.mostBytes(seconds: seconds, look: look) / 1000) KB: \(way.joined(separator: ", "))")
         guard let made else { return nil }
         do { try FileManager.default.moveItem(at: made.made.1, to: dst) } catch { try? FileManager.default.removeItem(at: made.made.1); return nil }
         return made.made.0

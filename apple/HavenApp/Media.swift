@@ -1270,7 +1270,7 @@ final class MediaStore: ObservableObject {
             }
         }
         if done == nil {
-            done = await VideoEncoder.encode(src, to: scratch, look: look, stopped: { await MainActor.run { AppPresence.shared.timesLeft != left } }, progress: tell)
+            done = await VideoEncoder.encode(src, to: scratch, look: look, progress: tell, stopped: { await MainActor.run { AppPresence.shared.timesLeft != left } })
         }
         if let done {
             keep(done)
@@ -1289,7 +1289,9 @@ final class MediaStore: ObservableObject {
             try? FileManager.default.removeItem(at: scratch)
             let made = await Self.optimizeVideo(src, to: scratch, preset: preset, turn: turn)
             let bytes = VideoEncoder.size(scratch)
-            let keeps = bytes > 0 && bytes <= VideoEncoderTargets.mostBytes(seconds: length > 0 ? length : await VideoEncoder.length(scratch), look: look)
+            var seconds = length
+            if seconds <= 0 { seconds = await VideoEncoder.length(scratch) }
+            let keeps = bytes > 0 && bytes <= VideoEncoderTargets.mostBytes(seconds: seconds, look: look)
             HavenLog.sync("video made: system export \(preset.suffix(9)) \(made ? "\(bytes / 1000) KB of \(Int(length)) s\(keeps ? "" : ", TOO LARGE")" : "failed")")
             if made, keeps { return true }
         }

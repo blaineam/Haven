@@ -82,8 +82,11 @@ final class PlusUITests: HavenUITestCase {
         XCTAssertTrue(found, "a paid group should show as locked, not vanish")
         locked.tap()
         assertPaywall(app, "locked emoji group")
-        // Either answer can arrive late: the store has to say what it sells, or that it can't be reached, first.
-        let offer = element(app, "SuiteOffer.haven.plus.lifetime"), unavailable = text(app, containing: "Prices are not available")
+        // The store may answer late or never. The paywall gives it 12 seconds, then says "Prices haven't loaded from the App
+        // Store"; a store that answers with nothing gets "Prices are not available right now".
+        let offer = element(app, "SuiteOffer.haven.plus.lifetime")
+        let unavailable = app.staticTexts.matching(identifier: "SuiteShowcaseMessage")
+            .matching(NSPredicate(format: "label BEGINSWITH %@", "Prices ")).firstMatch
         let answered = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in offer.exists || unavailable.exists }, object: nil)
         XCTAssertEqual(XCTWaiter().wait(for: [answered], timeout: 45), .completed,
                        "the paywall shows the products, or says prices are unavailable")

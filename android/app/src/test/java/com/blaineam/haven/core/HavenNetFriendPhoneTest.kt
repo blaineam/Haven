@@ -70,7 +70,7 @@ class HavenNetFriendPhoneTest {
 
     private fun within(ms: Long, since: Long, what: String, cond: () -> Boolean): Long {
         while (!cond()) {
-            assertTrue("$what took more than ${ms / 1000} seconds", System.currentTimeMillis() - since < ms)
+            assertTrue("$what took more than ${ms / 1000} seconds; the relay was asked: " + env.relay.hits.takeLast(12).map { it.method + " " + it.path.takeLast(24) }, System.currentTimeMillis() - since < ms)
             runBlocking { delay(20) }
         }
         return System.currentTimeMillis() - since
@@ -136,10 +136,21 @@ class HavenNetFriendPhoneTest {
         feed += item("p1", listOf(first), now); feed += item("p2", listOf(next), now)
         val start = System.currentTimeMillis()
         HavenNet.requestMediaOnView("default", first)
-        within(10_000, start, "a photo when nothing is known of either relay yet") { LocalMedia.has(first) }
+        within(5_000, start, "a photo when nothing is known of either relay yet") { LocalMedia.has(first) }
         val then = System.currentTimeMillis()
         HavenNet.requestMediaOnView("default", next)
         within(3_000, then, "a photo once one of them has answered") { LocalMedia.has(next) }
+    }
+
+    @Test fun a_slow_relay_that_alone_has_the_photo_is_still_given_its_time() {
+        // The other one answers at once and does not have it; this one takes longer than the first wait.
+        val quick = FakeRelayServer().start()
+        val other = "ef".repeat(32)
+        env.entries()[other] = HavenNet.RelayEntry(other, "quick", true, 0, false, httpUrls = listOf(quick.base), httpToken = env.token)
+        env.bindCircleRelay("default"); env.bindCircleRelay("default", other)
+        val (photo, _) = onRelay("img_", 30_000)
+        env.relay.link = FakeRelayServer.Link(latencyMs = RelayDoor.QUIET_MS + 1_000, bytesPerSecond = 1_000_000)
+        try { assertTrue(NetEnv.call("fetchAndAccept", "default", photo) as Boolean) } finally { quick.stop() }
     }
 
     @Test fun one_file_the_relay_never_answers_for_holds_nothing_else_up() {

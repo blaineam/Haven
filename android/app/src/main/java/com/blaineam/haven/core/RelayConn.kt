@@ -81,7 +81,8 @@ internal class RelayConn(private val url: String, private val dns: okhttp3.Dns) 
     private var body: ByteArray? = null
     private var out: ByteArrayOutputStream? = null
     private var response: okhttp3.Response? = null
-    private var call: okhttp3.Call? = null
+    @Volatile private var call: okhttp3.Call? = null
+    @Volatile private var abandoned = false
 
     fun setRequestProperty(name: String, value: String) { headers[name] = value }
     /** The request body, for a method that sends one (PUT). */
@@ -101,11 +102,14 @@ internal class RelayConn(private val url: String, private val dns: okhttp3.Dns) 
         }
         val req = rb.method(requestMethod, reqBody).build()
         val c = client.newCall(req).also { call = it }
+        if (abandoned) c.cancel()
         return try { c.execute().also { response = it } } catch (e: IOException) { throw e } catch (e: RuntimeException) { throw IOException(e) }
     }
 
     val responseCode: Int get() = execute().code
     fun getHeaderField(name: String): String? = execute().header(name)
     val inputStream: InputStream get() = execute().body.byteStream()
+    /** Stop waiting for it, from another thread. */
+    fun abandon() { abandoned = true; call?.cancel() }
     fun disconnect() { runCatching { response?.close() }; runCatching { call?.cancel() } }
 }

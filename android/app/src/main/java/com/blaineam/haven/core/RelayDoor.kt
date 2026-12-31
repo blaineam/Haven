@@ -17,9 +17,11 @@ internal object RelayDoor {
     const val FAILURES_DESPITE_ANSWERS = 4
     /** A relay that answered this recently, and has not failed since, is asked for a file before the others. */
     const val PROVEN_MS = 120_000L
-    /** How long one that has not is waited for while another could have the file. It can take the connection
-     *  and then say nothing, and the full thirty seconds of that went by before the next was asked. */
-    const val UNPROVEN_WAIT_MS = 6_000
+    /** How long a relay that has not is waited for before another is asked for the file: it can take the
+     *  connection and then say nothing. It is not given up: when nobody else has the file it gets its full time. */
+    const val QUIET_MS = 3_000L
+    /** ...and when one of the others is known to be answering. */
+    const val QUIET_BESIDE_PROVEN_MS = 1_500L
 
     /** How long the [fails]-th failure in a row closes the address (1 = the first). */
     fun cooldownMs(fails: Int): Long = COOLDOWNS_MS[(fails - 1).coerceIn(0, COOLDOWNS_MS.size - 1)]

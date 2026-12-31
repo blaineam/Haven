@@ -25,6 +25,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import uniffi.haven_ffi.CircleUpgradeOffer
@@ -9390,19 +9391,37 @@ object HavenNet : InboundListener {
      */
     class RelayForbidden(val code: Int = 403) : java.io.IOException("relay refused (401/403)")
 
-    internal fun relayHttpGet(base: String, token: String, key: String, waitMs: Int = 30_000): Result<ByteArray?> =
-        askRelay(base) { relayHttpGetOnce(base, token, key, waitMs) }
+    /** One request that may be left when nothing at all comes back. */
+    internal class Asking { @Volatile var conn: RelayConn? = null; @Volatile var answered = false }
+
+    /** A GET that is left (null) once [leave] says so and not a word has come back; an answer under way is always
+     *  read to its end, however slow. */
+    private suspend fun relayHttpGetOrLeave(base: String, token: String, key: String, leave: (quietMs: Long) -> Boolean): Result<ByteArray?>? {
+        val asking = Asking()
+        val since = System.nanoTime()
+        val got = scope.async(Dispatchers.IO) { relayHttpGet(base, token, key, asking) }
+        while (withTimeoutOrNull(100) { got.join() } == null) {
+            if (!asking.answered && leave((System.nanoTime() - since) / 1_000_000)) { asking.conn?.abandon(); return null }
+        }
+        return got.await()
+    }
+
+    internal fun relayHttpGet(base: String, token: String, key: String, asking: Asking? = null): Result<ByteArray?> =
+        askRelay(base) { relayHttpGetOnce(base, token, key, asking) }
             .also { if (it.getOrNull() != null) baseAliveProbes.noteAlive(base) }   // its next miss is a real one
-    private fun relayHttpGetOnce(base: String, token: String, key: String, waitMs: Int): Result<ByteArray?> = runCatching {
+    private fun relayHttpGetOnce(base: String, token: String, key: String, asking: Asking?): Result<ByteArray?> = runCatching {
         if (HavenOffline.enabled) throw java.io.IOException("offline (haven_no_net)")
         relayDnsGuard(base)
         val auth = httpAuth(token, "GET", key, ByteArray(0)) ?: throw java.io.IOException("cannot sign relay GET")
         val c = openRelayConn(httpKeyUrl(base, key)).apply {
-            connectTimeout = connectTimeoutFor(base); readTimeout = waitMs
+            connectTimeout = connectTimeoutFor(base); readTimeout = 30000
             setRequestProperty("Authorization", auth)
         }
+        asking?.conn = c
         try {
-            when (c.responseCode) {
+            val status = c.responseCode
+            asking?.answered = true
+            when (status) {
                 in 200..299 -> c.inputStream.use { it.readBytes() }.also { qaCountHttp(base, "getOk") }
                 404 -> null.also { qaCountHttp(base, "getMiss") }
                 401, 403 -> {
@@ -10705,15 +10724,16 @@ object HavenNet : InboundListener {
         if (!MediaRefSafety.isSafe(ref)) return false
         val key = mediaKey(ref)   // "haven/media/<ref>" — matches the iOS S3 upload key
         // S3/HTTP first (default), iroh blob = fast-path; among those, a relay that is answering now goes first.
-        val relays = mediaRelaysFor(circleId).let { all ->
-            val (answering, rest) = all.partition { hex -> relayEntries[hex]?.let { httpUrlsFor(it).any(::httpProven) } == true }
-            answering + rest
-        }
+        fun answering(hex: String) = relayEntries[hex]?.let { httpUrlsFor(it).any(::httpProven) } == true
+        val relays = mediaRelaysFor(circleId).sortedByDescending(::answering)
         val mineId = runCatching { node?.nodeIdHex() ?: social.myNodeHex() }.getOrNull()?.take(12)
         android.util.Log.i("MediaSync", "fetch ref=$ref circle=$circleId relays=${relays.map { it.take(12) }} mine=$mineId")
         fetchUnreachable.remove(ref); fetchRealMiss.remove(ref)
         // Try each relay in turn; the first that has the (manifest or) blob wins (graceful fallback).
-        for (nodeHex in relays) {
+        val inLine = ArrayDeque(relays)
+        val leftOnce = HashSet<String>()   // said nothing the first time; its second turn is its full time
+        while (inLine.isNotEmpty()) {
+            val nodeHex = inLine.removeFirst()
             // S3-BUCKET relay: fetch via the S3 FFI. relayClientFor can't dial an "s3:" pseudo-node, so
             // WITHOUT this branch media stored in S3 was NEVER fetched per-ref — the mailbox poll has an
             // S3 branch (so posts synced) but this media fetch did not, so videos + large photos that
@@ -10732,13 +10752,24 @@ object HavenNet : InboundListener {
             // is a real MISS: the iroh blob path serves the SAME store, so skip the doomed ~30s dial
             // for this relay and move on. Only an UNREACHABLE URL falls through to the iroh dial.
             val entry = relayEntries[nodeHex]
-            val httpBases = entry?.let { httpUrlsFor(it) } ?: emptyList()
+            val httpBases = entry?.let { httpUrlsFor(it).sortedByDescending(::httpProven) } ?: emptyList()
             var httpMiss = false
             var httpDone = false
-            for (base in httpBases) {
-                val anotherCouldHaveIt = relays.size > 1 || httpBases.size > 1
-                val r = relayHttpGet(base, entry!!.httpToken, key,
-                    waitMs = if (anotherCouldHaveIt && !httpProven(base)) RelayDoor.UNPROVEN_WAIT_MS else 30_000)
+            var saidNothing = false
+            for ((at, base) in httpBases.withIndex()) {
+                val otherDoors = httpBases.drop(at + 1)
+                val token = entry!!.httpToken
+                val lastHope = nodeHex in leftOnce || (inLine.isEmpty() && otherDoors.isEmpty())
+                val r = if (lastHope || httpProven(base)) relayHttpGet(base, token, key)
+                    else relayHttpGetOrLeave(base, token, key) { quiet ->
+                        quiet >= RelayDoor.QUIET_MS ||
+                            (quiet >= RelayDoor.QUIET_BESIDE_PROVEN_MS && (otherDoors.any(::httpProven) || inLine.any(::answering)))
+                    }
+                if (r == null) {
+                    android.util.Log.i("MediaSync", "  http $base says nothing yet — asking elsewhere first")
+                    saidNothing = true
+                    continue
+                }
                 // A REFUSAL is not a miss and not an outage: never markHttpUrlBad (the relay is
                 // healthy) and never set httpMiss (or the iroh fallback below is skipped too and a
                 // permissions failure is laundered into "nobody has it").
@@ -10795,6 +10826,7 @@ object HavenNet : InboundListener {
                 break
             }
             if (httpDone) return true
+            if (saidNothing && !httpMiss) { leftOnce.add(nodeHex); inLine.addLast(nodeHex); continue }
             if (httpMiss) { android.util.Log.i("MediaSync", "  node=${nodeHex.take(12)} http MISS — skipping iroh dial"); continue }
             // BOUNDED: this runs on the serialized media lane, so an unbounded dial/GET stalls every
             // restore AND upload behind it (RelayDialBound).

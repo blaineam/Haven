@@ -204,8 +204,12 @@ struct MessagesView: View {
             if let staged = DMDraftStore.shared.openThread { openStaged(staged) }
             // Screenshot harness: open the first DM thread for its hero shot.
             if DemoEnv.scene == .thread {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                    if pushedDM == nil, let id = store.dmCircles.first?.id { pushedDM = id }
+                // The demo threads may not be seeded yet on a slow machine: look again until one is there.
+                Task { @MainActor in
+                    for _ in 0..<20 where pushedDM == nil {
+                        try? await Task.sleep(nanoseconds: 400_000_000)
+                        if let id = store.dmCircles.first?.id { pushedDM = id }
+                    }
                 }
             }
         }

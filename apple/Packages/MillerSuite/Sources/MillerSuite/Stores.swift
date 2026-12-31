@@ -14,11 +14,19 @@ public protocol SuiteEntitlementStore: Sendable {
     /// honouring older copies. A store that does not implement these keeps none.
     func loadRevocations() async throws -> [String]
     func saveRevocations(_ transactions: [String]) async throws
+    /// The best plan that covers `family`, kept beside the one entitlement: a Miller Suite and a Player Won plan can both
+    /// be running, and one record cannot carry both to the other apps. A store that does not implement these keeps none.
+    func load(family: AppFamily) async throws -> SuiteEntitlement?
+    func save(_ entitlement: SuiteEntitlement, family: AppFamily) async throws
+    func clear(family: AppFamily) async throws
 }
 
 extension SuiteEntitlementStore {
     public func loadRevocations() async throws -> [String] { [] }
     public func saveRevocations(_ transactions: [String]) async throws {}
+    public func load(family: AppFamily) async throws -> SuiteEntitlement? { nil }
+    public func save(_ entitlement: SuiteEntitlement, family: AppFamily) async throws {}
+    public func clear(family: AppFamily) async throws {}
 }
 
 public actor InMemoryEntitlementStore: SuiteEntitlementStore {
@@ -32,6 +40,10 @@ public actor InMemoryEntitlementStore: SuiteEntitlementStore {
     private var revocations: [String] = []
     public func loadRevocations() async throws -> [String] { revocations }
     public func saveRevocations(_ transactions: [String]) async throws { revocations = transactions }
+    private var families: [AppFamily: SuiteEntitlement] = [:]
+    public func load(family: AppFamily) async throws -> SuiteEntitlement? { families[family] }
+    public func save(_ e: SuiteEntitlement, family: AppFamily) async throws { families[family] = e }
+    public func clear(family: AppFamily) async throws { families[family] = nil }
 }
 
 /// Keychain item shared by every suite app through an access group (`<TeamID>.<shared group>`).
@@ -66,6 +78,16 @@ public struct KeychainEntitlementStore: SuiteEntitlementStore {
 
     public func save(_ e: SuiteEntitlement) async throws { try write(e.encoded(), account: "current") }
 
+    public func load(family: AppFamily) async throws -> SuiteEntitlement? {
+        try read(account: "family.\(family.rawValue)").map(SuiteEntitlement.decode)
+    }
+
+    public func save(_ e: SuiteEntitlement, family: AppFamily) async throws {
+        try write(e.encoded(), account: "family.\(family.rawValue)")
+    }
+
+    public func clear(family: AppFamily) async throws { try delete(account: "family.\(family.rawValue)") }
+
     public func loadRevocations() async throws -> [String] {
         try read(account: "revoked").map { try JSONDecoder().decode([String].self, from: $0) } ?? []
     }
@@ -94,8 +116,10 @@ public struct KeychainEntitlementStore: SuiteEntitlementStore {
         guard status == errSecSuccess else { throw SuiteError.store("keychain add \(status)") }
     }
 
-    public func clear() async throws {
-        let status = SecItemDelete(query() as CFDictionary)
+    public func clear() async throws { try delete(account: "current") }
+
+    private func delete(account: String) throws {
+        let status = SecItemDelete(query(account: account) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw SuiteError.store("keychain delete \(status)") }
     }
 }
@@ -138,6 +162,18 @@ public struct CloudKitEntitlementStore: SuiteEntitlementStore {
 
     public func save(_ e: SuiteEntitlement) async throws { try await write(e.encoded(), to: recordID) }
 
+    private func familyID(_ family: AppFamily) -> CKRecord.ID { CKRecord.ID(recordName: "family.\(family.rawValue)") }
+
+    public func load(family: AppFamily) async throws -> SuiteEntitlement? {
+        try await read(familyID(family)).map(SuiteEntitlement.decode)
+    }
+
+    public func save(_ e: SuiteEntitlement, family: AppFamily) async throws {
+        try await write(e.encoded(), to: familyID(family))
+    }
+
+    public func clear(family: AppFamily) async throws { try await delete(familyID(family)) }
+
     public func loadRevocations() async throws -> [String] {
         try await read(revocationID).map { try JSONDecoder().decode([String].self, from: $0) } ?? []
     }
@@ -161,9 +197,11 @@ public struct CloudKitEntitlementStore: SuiteEntitlementStore {
         _ = try await db.save(record)
     }
 
-    public func clear() async throws {
+    public func clear() async throws { try await delete(recordID) }
+
+    private func delete(_ id: CKRecord.ID) async throws {
         guard enabled else { return }
-        do { _ = try await db.deleteRecord(withID: recordID) } catch let e as CKError where e.code == .unknownItem {}
+        do { _ = try await db.deleteRecord(withID: id) } catch let e as CKError where e.code == .unknownItem {}
     }
 }
 #endif

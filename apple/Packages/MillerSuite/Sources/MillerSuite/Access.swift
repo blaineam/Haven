@@ -33,19 +33,24 @@ public actor SuiteAccess {
     private let own: SuiteOwnSource?
     private let catalog: SuiteCatalog
     private let clock: @Sendable () -> Date
+    /// The plan this app runs on: the best one that covers its family, or the best of all when none does.
     public private(set) var current: SuiteEntitlement?
-    /// The best real purchase, when `current` is a test one (TestFlight and debug builds accept both).
-    private var production: SuiteEntitlement?
+    /// Every plan that verified in the last refresh. Plans of different families run side by side, and in TestFlight and
+    /// debug builds a real purchase can sit beside a longer test one, so access is never decided by one of them alone.
+    private var plans: [SuiteEntitlement] = []
+    private let family: AppFamily?
     public private(set) var lastErrors: [String] = []
 
     public init(verifier: SuiteVerifier, stores: [SuiteEntitlementStore], own: SuiteOwnSource? = nil,
-                catalog: SuiteCatalog, clock: @escaping @Sendable () -> Date = { Date() }) {
+                catalog: SuiteCatalog, family: AppFamily? = nil, clock: @escaping @Sendable () -> Date = { Date() }) {
         self.verifier = verifier; self.stores = stores; self.own = own; self.catalog = catalog; self.clock = clock
+        self.family = family ?? Bundle.main.bundleIdentifier.flatMap(catalog.family(of:))
     }
 
     func setInstallLookup(_ lookup: @escaping @Sendable () async -> SuiteEnvironment?) { install = lookup }
 
-    /// Re-reads every source, drops what fails verification, keeps the best, and writes it back to stores that are behind.
+    /// Re-reads every source, drops what fails verification, and writes the best plans back to stores that are behind.
+    /// Returns `current`.
     @discardableResult
     public func refresh() async -> SuiteEntitlement? {
         // An unreadable answer is asked again next time; a sandbox install stays one.
@@ -55,8 +60,7 @@ public actor SuiteAccess {
         let verifier = self.verifier
         let now = clock()
         var errors: [String] = []
-        var best: SuiteEntitlement?
-        var real: SuiteEntitlement?
+        var verified: [SuiteEntitlement] = []
 
         // Refunds first: they decide which copies still count.
         var revoked: [String: Date] = [:]
@@ -80,6 +84,8 @@ public actor SuiteAccess {
         /// `unknownSeller` marks an Apple-signed one this app's registry cannot accept.
         struct Read {
             var store: SuiteEntitlementStore
+            /// nil is the one record every version of the package reads; the others are kept per family.
+            var slot: AppFamily?
             var loaded = false
             var held: SuiteEntitlement?
             var stored: SuiteEntitlement?
@@ -90,8 +96,7 @@ public actor SuiteAccess {
         func consider(_ tx: String, _ renewal: String?) throws -> SuiteEntitlement {
             let e = try verifier.verify(transactionJWS: tx, renewalJWS: renewal, at: now)
             if verifier.isStale(e, revoked: revoked) { throw SuiteError.revoked }
-            if best == nil || e.isBetter(than: best!) { best = e }
-            if e.environment == .production, real == nil || e.isBetter(than: real!) { real = e }
+            verified.append(e)
             return e
         }
 
@@ -102,57 +107,66 @@ public actor SuiteAccess {
             if let kept = known[index], !proofs.allSatisfy(kept.contains) {
                 do { try await store.saveRevocations(proofs) } catch { errors.append("\(store.name) save: \(error)") }
             }
-            var read = Read(store: store)
-            do {
-                let stored = try await store.load()
-                read.loaded = true
-                if let stored, verifier.isStale(stored, revoked: revoked) {
-                    errors.append("verify: \(SuiteError.revoked)")
-                    do { try await store.clear() } catch { errors.append("\(store.name) save: \(error)") }
-                } else if let stored {
-                    read.stored = stored
-                    do { read.held = try consider(stored.transactionJWS, stored.renewalJWS) }
-                    catch {
-                        errors.append("verify: \(error)")
-                        if case SuiteError.wrongBundle = error { read.unknownSeller = true }
+            for slot: AppFamily? in [nil, .utility, .game] {
+                var read = Read(store: store, slot: slot)
+                do {
+                    let stored: SuiteEntitlement?
+                    if let slot { stored = try await store.load(family: slot) } else { stored = try await store.load() }
+                    read.loaded = true
+                    if let stored, verifier.isStale(stored, revoked: revoked) {
+                        errors.append("verify: \(SuiteError.revoked)")
+                        do {
+                            if let slot { try await store.clear(family: slot) } else { try await store.clear() }
+                        } catch { errors.append("\(store.name) save: \(error)") }
+                    } else if let stored {
+                        read.stored = stored
+                        do { read.held = try consider(stored.transactionJWS, stored.renewalJWS) }
+                        catch {
+                            errors.append("verify: \(error)")
+                            if case SuiteError.wrongBundle = error { read.unknownSeller = true }
+                        }
                     }
-                }
-            } catch { errors.append("\(store.name): \(error)") }
-            reads.append(read)
-        }
-        // A real purchase is what gets passed on, even beside a longer test one.
-        if let share = real ?? best {
-            for read in reads {
-                if share.environment != .production {
-                    // A test purchase never replaces a real record, nor one that could not be read.
-                    guard read.loaded, read.stored?.environment != .production else { continue }
-                }
-                if let held = read.held, !share.isBetter(than: held),
-                   !(share.environment == .production && held.environment != .production) { continue }
-                // An app with an older registry must not replace a better purchase with a lesser one.
-                if read.unknownSeller, let other = read.stored, other.isActive(at: now), other.isBetter(than: share),
-                   other.environment == share.environment { continue }
-                do { try await read.store.save(share) } catch { errors.append("\(read.store.name) save: \(error)") }
+                } catch { errors.append("\(store.name): \(error)") }
+                reads.append(read)
             }
         }
-        production = real
-        current = best
+        func best(of plans: [SuiteEntitlement]) -> SuiteEntitlement? {
+            plans.reduce(nil) { best, plan in best.map { plan.isBetter(than: $0) ? plan : $0 } ?? plan }
+        }
+        let real = verified.filter { $0.environment == .production }
+        for read in reads {
+            // A real purchase is what gets passed on, even beside a longer test one.
+            let fits: (SuiteEntitlement) -> Bool = { plan in read.slot.map(plan.tier.covers) ?? true }
+            guard let share = best(of: real.filter(fits)) ?? best(of: verified.filter(fits)) else { continue }
+            if share.environment != .production {
+                // A test purchase never replaces a real record, nor one that could not be read.
+                guard read.loaded, read.stored?.environment != .production else { continue }
+            }
+            if let held = read.held, !share.isBetter(than: held),
+               !(share.environment == .production && held.environment != .production) { continue }
+            // An app with an older registry must not replace a better purchase with a lesser one.
+            if read.unknownSeller, let other = read.stored, other.isActive(at: now), other.isBetter(than: share),
+               other.environment == share.environment { continue }
+            do {
+                if let slot = read.slot { try await read.store.save(share, family: slot) } else { try await read.store.save(share) }
+            } catch { errors.append("\(read.store.name) save: \(error)") }
+        }
+        plans = verified
+        let mine = family.map { family in verified.filter { $0.tier.covers(family) } } ?? []
+        current = best(of: mine) ?? best(of: verified)
         lastErrors = errors
-        return best
+        return current
     }
 
     /// Whether the suite entitlement covers the app with this bundle id right now.
     public func covers(bundleID: String) -> Bool {
         guard let family = catalog.family(of: bundleID) else { return false }
-        return [current, production].contains { $0?.covers(family: family, at: clock()) == true }
+        return plans.contains { $0.covers(family: family, at: clock()) }
     }
 
     /// Whether the current entitlement carries a benefit (e.g. Neon Club in Parlor).
     public func grants(_ benefit: SuiteBenefit) -> Bool {
-        [current, production].contains {
-            guard let entitlement = $0, entitlement.isActive(at: clock()) else { return false }
-            return benefit.isGranted(by: entitlement.tier)
-        }
+        plans.contains { $0.isActive(at: clock()) && benefit.isGranted(by: $0.tier) }
     }
 
     // Deliberately no join/guest API: multiplayer checks happen only when the STARTER creates a game

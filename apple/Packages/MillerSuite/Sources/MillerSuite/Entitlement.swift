@@ -108,7 +108,8 @@ public struct SuiteEntitlement: Codable, Equatable, Sendable {
         return now >= expiresAt.addingTimeInterval(-TimeInterval(Self.refreshHintDays * 86_400))
     }
 
-    /// Which of two verified entitlements to keep: later end first, then higher tier.
+    /// Which of two verified entitlements to keep: later end first, then higher tier. It does not look at what they cover,
+    /// so only compare two that cover the same family.
     public func isBetter(than other: SuiteEntitlement) -> Bool {
         if accessEndsAt != other.accessEndsAt { return accessEndsAt > other.accessEndsAt }
         return tier > other.tier

@@ -226,7 +226,8 @@ extension SuiteAccess {
     /// `bundleID` is this app's; it is accepted as a seller even if the bundled registry has not caught up.
     public static func standard(bundleID: String, catalog: SuiteCatalog, trust: SuiteTrust, cloud: Bool = true) -> SuiteAccess {
         SuiteAccess(verifier: .forThisBuild(trust: trust, allowedBundleIDs: catalog.sellingBundleIDs.union([bundleID])),
-                    stores: SuiteSharing.stores(cloud: cloud), own: StoreKitSuiteSource(bundleID: bundleID), catalog: catalog)
+                    stores: SuiteSharing.stores(cloud: cloud), own: StoreKitSuiteSource(bundleID: bundleID), catalog: catalog,
+                    family: catalog.family(of: bundleID))
     }
 }
 #endif

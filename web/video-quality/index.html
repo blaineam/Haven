@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How Haven shrinks your videos</title>
+<meta name="description" content="Haven's video compression, measured and rebuilt: what made videos blocky, what changed, and the results side by side, with sizes, scores and limits.">
+<link rel="canonical" href="https://wemiller.com/apps/haven/video-quality/">
+<link rel="icon" href="media/icon.png">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Haven">
+<meta property="og:title" content="How Haven shrinks your videos">
+<meta property="og:description" content="What made videos blocky, what changed, and the results side by side.">
+<meta property="og:url" content="https://wemiller.com/apps/haven/video-quality/">
+<meta property="og:image" content="https://wemiller.com/apps/haven/video-quality/media/night.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#140a24">
+<link rel="stylesheet" href="../../_shared/sell.css">
+<style>
+:root{color-scheme:dark;--s-bg:#140a24;--s-bg2:#21123a;--s-ink:#fff;--s-soft:#cfc3e2;--s-line:rgba(255,255,255,.15);--s-hot:#7c3aed;--s-hot2:#d0217f;--s-glow:#4a1d86;--s-display:ui-rounded,"SF Pro Rounded",system-ui,-apple-system,"Segoe UI",sans-serif;
+ --old:#d98a1f;--free:#e8579f;--high:#8b7cf6;--orig:#e9e3f3}
+.v-top{background:radial-gradient(70% 60% at 50% 0,var(--s-glow),transparent 75%),var(--s-bg);padding-block:clamp(1.6rem,4vw,3rem) clamp(2.4rem,5vw,4rem)}
+.v-top h1{font-size:clamp(2.2rem,5vw,3.9rem);max-width:17em;margin-inline:auto;text-align:center}
+.v-top .lead{max-width:41rem;margin:1rem auto clamp(1.4rem,3vw,2.2rem);text-align:center;color:var(--s-soft);font-size:clamp(1.06rem,1.7vw,1.22rem);text-wrap:pretty}
+/* the comparison */
+.v-bar{display:flex;flex-wrap:wrap;gap:.6rem .8rem;justify-content:center;align-items:center}
+.v-seg{display:flex;padding:4px;border-radius:999px;background:var(--s-bg2);border:1px solid var(--s-line)}
+.v-seg button{min-height:44px;padding:.4rem 1.05rem;border:0;border-radius:999px;background:none;color:var(--s-soft);font:600 1rem/1.2 var(--s-text);cursor:pointer;white-space:nowrap}
+.v-seg [aria-pressed=true]{background:#fff;color:#140a24}
+.v-stage{margin:1rem auto;display:grid;gap:8px;grid-template-columns:minmax(0,1fr);max-width:1120px}
+.v-stage.is-four{grid-template-columns:repeat(2,minmax(0,1fr))}
+.v-view{position:relative;overflow:hidden;border-radius:20px;background:#0a0514;aspect-ratio:var(--r,16/9);user-select:none;-webkit-user-select:none;touch-action:pan-y;cursor:ew-resize}
+.is-four .v-view{border-radius:14px;cursor:crosshair}
+.v-view video,.v-view img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform-origin:0 0;pointer-events:none}
+.v-pill{position:absolute;bottom:12px;left:12px;display:flex;flex-wrap:wrap;gap:0 .55em;align-items:center;max-width:calc(50% - 18px);padding:.34rem .85rem;border-radius:18px;background:#0a0514e6;font-weight:650;font-size:1rem;line-height:1.35;pointer-events:none}
+.is-four .v-pill{max-width:calc(100% - 20px)}
+.v-pill.r{left:auto;right:12px}.v-pill i{width:11px;height:11px;border-radius:50%;background:var(--c)}.v-pill span{font-weight:450;color:var(--s-soft)}
+.v-edge{position:absolute;top:0;bottom:0;width:52px;margin-left:-26px;cursor:ew-resize;touch-action:none}
+.v-edge::before{content:"";position:absolute;left:25px;top:0;bottom:0;width:2.5px;background:#fff;box-shadow:0 0 8px #0006}
+.v-edge::after{content:"";position:absolute;left:3px;top:50%;margin-top:-23px;width:46px;height:46px;border-radius:50%;box-shadow:0 2px 12px #0007;background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='46' height='46' fill='none' stroke='%237c3aed' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m18 16-7 7 7 7M28 16l7 7-7 7'/%3E%3C/svg%3E")}
+.v-scrub{display:flex;align-items:center;gap:.9rem;max-width:1120px;margin:0 auto 1rem}
+.v-play{flex:none;width:48px;height:48px;border:0;border-radius:50%;background:#fff;color:#140a24;display:grid;place-items:center;cursor:pointer}
+input[type=range]{flex:1;appearance:none;-webkit-appearance:none;height:44px;margin:0;background:none;cursor:pointer}
+input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:linear-gradient(90deg,#fff var(--p,0%),#ffffff38 var(--p,0%))}
+input[type=range]::-moz-range-track{height:6px;border-radius:3px;background:linear-gradient(90deg,#fff var(--p,0%),#ffffff38 var(--p,0%))}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;margin-top:-8px;border-radius:50%;background:#fff}
+input[type=range]::-moz-range-thumb{width:22px;height:22px;border:0;border-radius:50%;background:#fff}
+.v-pick{display:flex;gap:.6rem;align-items:center;color:var(--s-soft)}
+.v-pick select{appearance:none;-webkit-appearance:none;min-height:48px;padding:0 2.3rem 0 1rem;border-radius:999px;border:1px solid var(--s-line);color:#fff;font:600 1rem var(--s-text);background:var(--s-bg2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='m1 1.500 5 5 5-5'/%3E%3C/svg%3E") no-repeat right 15px center}
+#say{margin-inline:auto}
+.v-top .v-next{margin:-.6rem auto clamp(1.3rem,3vw,2rem);text-align:center;color:#fff;font-weight:600}
+.v-say{max-width:47rem;margin:1.1rem auto 0;text-align:center;color:var(--s-soft);font-size:1rem;text-wrap:pretty}
+/* text */
+.v-text{max-width:43rem;margin-inline:auto}.v-text p,.v-text li{color:var(--s-soft);font-size:1.1rem;line-height:1.65;text-wrap:pretty}.v-text p+p{margin-top:1rem}.v-text h2{margin-bottom:1.1rem}
+.v-text b,.v-text strong{color:#fff;font-weight:650}
+.v-two{display:grid;gap:clamp(1.8rem,5vw,4.5rem);align-items:center}@media(min-width:900px){.v-two{grid-template-columns:minmax(0,1fr) minmax(0,1.05fr)}}.v-two .v-text{margin:0}
+.v-frames{display:grid;gap:1.5rem}.v-fr{display:grid;gap:.5rem}.v-fr p{font-weight:600}.v-fr p span{color:var(--s-soft);font-weight:450}
+.v-cells{display:grid;grid-template-columns:repeat(30,minmax(0,1fr));gap:2px}.v-cells i{aspect-ratio:1/2.2;border-radius:2px;background:linear-gradient(to top,var(--c) var(--f),#ffffff17 var(--f))}
+.v-kb{font:700 clamp(2.2rem,5vw,3.2rem)/1 var(--s-display)}
+.v-steps{display:grid;gap:1rem}@media(min-width:760px){.v-steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.v-steps article{padding:clamp(1.3rem,3vw,1.9rem);border-radius:24px;background:var(--s-bg2);border:1px solid var(--s-line)}.v-steps h3{font-size:1.3rem;margin-bottom:.5rem}.v-steps p{color:var(--s-soft)}
+/* results */
+.v-key{display:flex;flex-wrap:wrap;gap:.5rem 1.4rem;justify-content:center;margin-bottom:1.6rem;color:var(--s-ink)}.v-key span{display:inline-flex;align-items:center;gap:.5rem}.v-key i,.v-dot{width:14px;height:14px;border-radius:50%;background:var(--c)}
+.v-key i.o,.v-dot.o{border-radius:3px;transform:rotate(45deg) scale(.86)}
+.v-rows{display:grid;gap:0}.v-row{display:grid;grid-template-columns:minmax(0,13rem) minmax(0,1fr) minmax(0,1fr);gap:.4rem 2rem;align-items:center;padding:.8rem 0;border-top:1px solid var(--s-line)}
+.v-row.head{border:0;padding-bottom:.3rem;font-weight:650}.v-row.head small{display:block;font-weight:450;color:var(--s-soft);font-size:.94rem}
+.v-row b{font-weight:600}.v-row b small{display:block;font-weight:450;color:var(--s-soft);font-size:.94rem}
+.v-track{position:relative;height:44px;outline-offset:2px}.v-track::before{content:"";position:absolute;inset:21px 0 auto;height:2px;background:#ffffff24}
+.v-dot{position:absolute;top:15px;margin-left:-7px;box-shadow:0 0 0 2px var(--s-bg)}.v-n{position:absolute;font-size:.86rem;line-height:1;color:var(--s-soft);transform:translateX(-50%);white-space:nowrap;font-variant-numeric:tabular-nums}
+@media(max-width:760px){.v-row{grid-template-columns:minmax(0,1fr);gap:0 1rem}.v-row.head{display:none}.v-track::after{content:attr(data-l);position:absolute;right:0;top:0;font-size:.86rem;line-height:1;color:var(--s-soft)}.v-track{height:50px;margin-top:.4rem}}
+.v-tip{position:fixed;z-index:60;pointer-events:none;padding:.6rem .85rem;border-radius:12px;background:#fff;color:#140a24;font-size:.94rem;line-height:1.45;max-width:23rem;box-shadow:0 10px 30px #0008}.v-tip b{display:block}
+.v-scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}caption{text-align:left;color:var(--s-soft);padding-bottom:.6rem}th,td{padding:.65rem .7rem;text-align:right;border-top:1px solid var(--s-line);white-space:nowrap}th:first-child,td:first-child{text-align:left;padding-left:0;white-space:normal;min-width:8.5rem}thead th{color:var(--s-soft);font-weight:600;border:0}
+details.v-more{margin-top:1.6rem}details.v-more summary{cursor:pointer;min-height:44px;font-weight:650}
+.v-list{display:grid;gap:1.1rem;padding:0;margin:0;list-style:none}.v-list li{padding-left:1.4rem;position:relative}.v-list li::before{content:"";position:absolute;left:0;top:.68em;width:8px;height:8px;border-radius:50%;background:var(--free)}
+.s-last img{border-radius:24px}
+@media(max-width:700px){.v-view{border-radius:16px}.v-seg button{padding:.4rem .85rem;font-size:.96rem}.v-pill{font-size:.88rem;padding:.28rem .65rem;bottom:8px;left:8px}.v-pill.r{right:8px}.is-four .v-pill{font-size:.82rem}.v-stage{margin-inline:calc(-1*var(--s-pad) + 8px)}.is-four .v-view{border-radius:10px}.v-seg#scenes{width:100%}.v-seg#scenes button{flex:1 1 auto;padding:.4rem .3rem;font-size:.9rem;white-space:normal}.v-pick{width:100%}.v-pick select{flex:1;padding-left:.9rem}}
+[hidden]{display:none!important}
+</style>
+</head>
+<body class="s">
+<header class="s-nav"><div class="s-wrap">
+  <a class="s-brand" href="../"><img src="media/icon.png" alt="" width="256" height="256">Haven</a>
+  <nav aria-label="On this page"><a href="#why">The problem</a><a href="#change">What changed</a><a href="#results">Results</a><a href="#limits">Limits</a></nav>
+  <a class="s-btn" href="../#download">Get Haven</a>
+</div></header>
+<main>
+<section class="v-top" id="compare"><div class="s-wrap">
+  <h1>How Haven makes videos small without wrecking them</h1>
+  <p class="lead">Haven is encrypted end to end, so no server can see your video or tidy it up later. Your phone gets one chance to shrink it well. That step has been measured and rebuilt. Drag to see it.</p>
+  <p class="v-next">Coming with Haven's next update.</p>
+  <div class="v-bar">
+    <div class="v-seg" role="group" aria-label="Scene" id="scenes"></div>
+    <div class="v-seg" role="group" aria-label="View"><button id="two">Slide</button><button id="four">All four</button></div>
+    <div class="v-seg" role="group" aria-label="Zoom" id="zooms"></div>
+  </div>
+  <div class="v-stage" id="stage"></div>
+  <div class="v-scrub"><button class="v-play" id="play" aria-label="Pause"></button><input type="range" id="seek" min="0" max="1000" value="0" aria-label="Position in the clip"></div>
+  <div class="v-bar"><div class="v-pick" id="picks"><select id="left" aria-label="Left side"></select><span>against</span><select id="right" aria-label="Right side"></select></div></div>
+  <p class="v-say" id="say"></p>
+</div></section>
+
+<section class="s-band" id="why"><div class="s-wrap v-two">
+  <div class="v-text"><h2>Every video got the same allowance</h2>
+    <p>Until now Haven gave every clip the same budget, <b>2.4 megabits for each second</b>, whether it showed a sleeping cat or a street full of lights. It was chosen for a sensible reason: 15 minutes had to stay under 300 MB.</p>
+    <p>Two things went wrong. Phones film at up to 120 frames a second, and the budget was split over all of them. That left about 2.5 KB for a frame with two million dots in it. And when a busy scene didn't fit, the app tried again with even less, so the hardest clips ended with the fewest bits.</p>
+    <p>When an encoder runs out of bits, it stops drawing detail and fills in squares. Those are the blocks.</p></div>
+  <div class="v-frames" role="img" aria-label="One second of video. Over 120 frames, 2.4 megabits leave 2.5 KB for each frame. Over 30 frames, they leave 10 KB.">
+    <div class="v-fr" style="--c:var(--old);--f:25%"><p class="v-kb">2.5 KB</p><p>for each of 120 frames <span>in one second</span></p><div class="v-cells" id="c120"></div></div>
+    <div class="v-fr" style="--c:var(--free);--f:100%"><p class="v-kb">10 KB</p><p>for each of 30 frames <span>from the same budget</span></p><div class="v-cells" id="c30"></div></div>
+  </div>
+</div></section>
+
+<section class="s-band s-tight" id="change"><div class="s-wrap">
+  <div class="s-head"><h2>What changed</h2></div>
+  <div class="v-steps">
+    <article><h3>A steady look instead of a steady size</h3><p>The encoder now holds the picture quality and lets the size follow the scene. A calm clip gets smaller than before. A busy one gets what it needs.</p></article>
+    <article><h3>Frames that earn their place</h3><p>Everyone sends up to 30 frames a second, so each frame gets a fair share. High quality, part of Haven Plus, keeps up to 60 and, in all but the very busiest clips, draws each of them finer.</p></article>
+    <article><h3>A ceiling, so nobody waits all day</h3><p>Free videos run up to 3 minutes and stay under about 120 MB, usually far under. High quality runs up to 15 minutes and stays under 400 MB. A clip that would go over gets the rate that fits, and a smaller picture only as a last step.</p></article>
+    <article><h3>Color that plays everywhere</h3><p>iPhones often film in HDR, with extra bright highlights. Haven converts that to ordinary color, as it always has, so a video looks right on every device. Next to an HDR original it looks a little lighter. That is the conversion, not the compression, so this page compares everything in ordinary color.</p></article>
+  </div>
+</div></section>
+
+<section class="s-band s-tight" id="results"><div class="s-wrap">
+  <div class="s-head"><h2>The size moves now, and the quality holds</h2><p>Eight scenes that video engineers have used for years, through Haven's encoder on a Mac. The old way kept every size the same and let the quality fall where it may.</p></div>
+  <div class="v-key"><span style="--c:var(--old)"><i class="o"></i>Old Haven</span><span style="--c:var(--free)"><i></i>New free</span><span style="--c:var(--high)"><i></i>New high quality</span></div>
+  <div class="v-rows" id="rows"></div>
+  <p class="s-fine s-note">Quality is VMAF, a score made by Netflix to match what people see. 100 means it can't be told from the original. Old Haven stands for its fixed budget at 30 frames a second. On 120 frame clips it did worse than this.</p>
+  <details class="v-more"><summary>The same numbers as a table</summary><div class="v-scroll" id="table"></div></details>
+</div></section>
+
+<section class="s-band s-tight"><div class="s-wrap v-two" style="align-items:start">
+  <div class="v-text" id="limits"><h2>Where it still falls short</h2>
+    <ul class="v-list">
+      <li><b>A running crowd is too much.</b> Hundreds of moving people need about three times the ceiling. Free went from 25 to 50 there, which is better and still not good.</li>
+      <li><b>Two calm scenes score lower than before.</b> The station and the sunflower are smaller now, and free lost 4 to 7 points on average. Their worst moments got better.</li>
+      <li><b>In the busiest clips, high quality trades detail for motion.</b> It spreads its bits over 60 frames instead of 30. Pause either scene at the top, and one frame of it is softer than the free one.</li>
+      <li><b>Long, busy high quality clips drop to 30 frames</b> to stay under their ceiling.</li>
+      <li><b>Android, Windows and Linux can't do all of this.</b> Some Android phones and the desktop apps still work with one fixed rate, a little higher than the old one.</li>
+    </ul></div>
+  <div class="v-text"><h2>Tried, and left out</h2>
+    <ul class="v-list">
+      <li><b>HEVC</b> made files 30 to 50 percent smaller at the same quality. Some friends on Linux, Windows and in browsers couldn't have played them, and a video nobody can open is no use.</li>
+      <li><b>A smaller picture for everything</b> has no blocks but is softer. At the same size, the full picture scored better.</li>
+      <li><b>Two passes, looking ahead and rarer key frames</b> gained nothing on Apple's hardware.</li>
+    </ul></div>
+</div></section>
+
+<section class="s-band s-tight"><div class="s-wrap"><div class="v-text">
+  <h2>Check it yourself</h2>
+  <p>The two scenes at the top are drawn by a computer, so nobody's private videos are on this page. They are harder than nearly anything people film, because that is where compression shows. A script makes them, adds a camera's grain and a shaky hand, and Haven's own encoder does the rest. What you see are its files, untouched. The one marked "Before compression" is a lightly compressed copy, because the real one is too large for a web page.</p>
+  <p>Haven's code is public, the encoder and its settings included: <a href="https://github.com/blaineam/haven">github.com/blaineam/haven</a>.</p>
+</div></div></section>
+
+<section class="s-band s-last"><div class="s-wrap">
+  <img src="media/icon.png" alt="" width="256" height="256"><h2>Send the good version</h2>
+  <p class="s-free">Haven is free, and so is receiving everything in full, high quality included.</p>
+  <a class="s-btn" href="../#download">Get Haven</a>
+</div></section>
+</main>
+<script src="data.js"></script>
+<script>
+{
+const $ = q => document.querySelector(q), KIND = {original: ['Before compression', '--orig'], old: ['Old Haven', '--old'], free: ['New free', '--free'], high: ['New high quality', '--high']}
+const D = window.SCENES, reduce = matchMedia('(prefers-reduced-motion:reduce)').matches
+let scene = 0, four = false, left = 'old', right = 'free', split = .5, z = 1, cx = .5, cy = .5, playing = !reduce, live = [], waiting = false, scrub = false
+const size = b => (b / 1e6).toFixed(1) + ' MB', pool = new Map()
+const video = k => { const f = D[scene].files[k].src; let e = pool.get(f); if (!e) { e = document.createElement('video'); e.muted = e.playsInline = true; e.setAttribute('muted', ''); e.setAttribute('playsinline', ''); e.preload = 'auto'; e.poster = D[scene].poster; e.src = f; pool.set(f, e) } return e }
+const pill = (k, r) => `<div class="v-pill ${r ? 'r' : ''}" style="--c:var(${KIND[k][1]})"><i></i>${KIND[k][0]}${D[scene].files[k].bytes ? `<span>${size(D[scene].files[k].bytes)}</span>` : ''}</div>`
+function draw() {
+  const s = D[scene], at = live[0] ? live[0].currentTime : 0, st = $('#stage'), keys = four ? Object.keys(KIND) : [left, right]
+  live.forEach(e => e.pause()); live = []; st.className = 'v-stage' + (four ? ' is-four' : ''); st.style.setProperty('--r', s.ratio)
+  st.innerHTML = four ? keys.map(k => `<div class="v-view">${pill(k)}</div>`).join('') : `<div class="v-view">${pill(left)}${pill(right, true)}<div class="v-edge" role="slider" tabindex="0" aria-label="Divider between the two versions" aria-valuemin="0" aria-valuemax="100"></div></div>`
+  keys.forEach((k, i) => { const e = video(k), v = four ? st.children[i] : st.firstChild; e.style.clipPath = ''; if (live.includes(e)) return; four ? v.prepend(e) : i ? v.prepend(e) : v.insertBefore(e, v.firstChild); live.push(e) })
+  if (!four && live[1]) st.firstChild.prepend(live[1])
+  pool.forEach((e, f) => { if (!live.includes(e)) { e.pause(); if (!Object.values(s.files).some(x => x.src == f)) { e.removeAttribute('src'); e.load(); pool.delete(f) } } })
+  live.forEach(e => { if (Math.abs(e.currentTime - at) > .02 && at < s.seconds) e.currentTime = at }); waiting = playing; place(); controls()
+}
+function place() {
+  const h = .5 / z; cx = Math.min(1 - h, Math.max(h, cx)); cy = Math.min(1 - h, Math.max(h, cy))
+  live.forEach(e => e.style.transform = z == 1 ? '' : `translate(${(.5 - cx * z) * 100}%,${(.5 - cy * z) * 100}%) scale(${z})`)
+  if (!four) { const g = $('.v-edge'); g.style.left = split * 100 + '%'; g.setAttribute('aria-valuenow', Math.round(split * 100)); if (live[1]) live[0].style.clipPath = `inset(0 ${100 - ((split - .5) / z + cx) * 100}% 0 0)`; $('.v-pill').style.opacity = split < .14 ? 0 : 1; $('.v-pill.r').style.opacity = split > .86 ? 0 : 1 }
+}
+function controls() {
+  $('#scenes').innerHTML = D.map((s, i) => `<button value="${i}" aria-pressed="${i == scene}">${s.name}</button>`).join('')
+  $('#zooms').innerHTML = [1, 2, 4].map(n => `<button value="${n}" aria-pressed="${n == z}">${n}×</button>`).join('')
+  $('#two').setAttribute('aria-pressed', !four); $('#four').setAttribute('aria-pressed', four); $('#picks').hidden = four
+  for (const [id, now] of [['#left', left], ['#right', right]]) $(id).innerHTML = Object.keys(KIND).map(k => `<option value="${k}"${k == now ? ' selected' : ''}>${KIND[k][0]}</option>`).join('')
+  $('#play').innerHTML = playing ? '<svg width="18" height="18" fill="currentColor"><rect x="3" y="2" width="4" height="14" rx="1"/><rect x="11" y="2" width="4" height="14" rx="1"/></svg>' : '<svg width="18" height="18" fill="currentColor"><path d="M5 2v14l11-7z"/></svg>'; $('#play').setAttribute('aria-label', playing ? 'Pause' : 'Play')
+  $('#say').textContent = D[scene].say
+}
+// nobody starts until all are ready; then the first leads and the others follow by a hair faster or slower
+const ready = () => live.length && live.every(e => e.readyState >= 3 && !e.seeking), end = () => Math.min(...live.map(e => e.duration || 1e9))
+const seekAll = t => { live.forEach(e => { e.pause(); e.currentTime = t }); waiting = playing }
+function tick() {
+  const a = live[0]
+  if (a) {
+    if (waiting && ready()) { waiting = false; live.forEach(e => { e.playbackRate = 1; e.play().catch(x => { if (x.name == 'NotAllowedError') { playing = false; controls() } }) }) }
+    if (playing && !waiting && !scrub) { if (a.ended || a.currentTime > end() - .035) seekAll(0); else for (const e of live.slice(1)) { const o = e.currentTime - a.currentTime; if (Math.abs(o) > .35) { seekAll(a.currentTime); break } e.playbackRate = Math.abs(o) < .012 ? 1 : 1 - Math.max(-.12, Math.min(.12, o * 1.5)) } }
+    if (!scrub && end() < 1e9) { const p = a.currentTime / end(); $('#seek').value = p * 1000; $('#seek').style.setProperty('--p', p * 100 + '%') }
+  }
+  requestAnimationFrame(tick)
+}
+const press = (id, f) => $(id).onclick = e => { const b = e.target.closest('button'); if (b) f(b.value) }
+press('#scenes', v => { scene = +v; z = 1; cx = cy = split = .5; draw() }); press('#zooms', v => { z = +v; place(); controls() }); press('#two', () => { four = false; draw() }); press('#four', () => { four = true; draw() })
+press('#play', () => { playing = !playing; playing ? waiting = true : live.forEach(e => e.pause()); controls() })
+$('#left').onchange = e => { left = e.target.value; draw() }; $('#right').onchange = e => { right = e.target.value; draw() }
+$('#seek').oninput = e => { scrub = true; const t = e.target.value / 1000 * (end() - .05); e.target.style.setProperty('--p', e.target.value / 10 + '%'); live.forEach(v => { v.pause(); if (!v.seeking) v.currentTime = t }) }
+$('#seek').onchange = e => { scrub = false; seekAll(e.target.value / 1000 * (end() - .05)) }
+let hand = null; const st = $('#stage')
+st.addEventListener('pointerdown', e => { const v = e.target.closest('.v-view'); if (!v || e.button) return; const r = v.getBoundingClientRect(); hand = {r, x: e.clientX, y: e.clientY, cx, cy, edge: !four && (z == 1 || !!e.target.closest('.v-edge')), id: e.pointerId}; if (hand.edge) { v.setPointerCapture(e.pointerId); split = Math.min(.985, Math.max(.015, (e.clientX - r.left) / r.width)); place() } else if (z > 1) v.setPointerCapture(e.pointerId) })
+st.addEventListener('pointermove', e => { if (!hand || e.pointerId != hand.id) return; const {r} = hand; if (hand.edge) split = Math.min(.985, Math.max(.015, (e.clientX - r.left) / r.width)); else if (z > 1) { cx = hand.cx - (e.clientX - hand.x) / r.width / z; cy = hand.cy - (e.clientY - hand.y) / r.height / z } place() })
+for (const n of ['pointerup', 'pointercancel']) st.addEventListener(n, () => hand = null)
+st.addEventListener('keydown', e => { if (e.target.matches('.v-edge') && /Left|Right/.test(e.key)) { split = Math.min(.985, Math.max(.015, split + (e.key == 'ArrowLeft' ? -.03 : .03))); place(); e.preventDefault() } })
+document.addEventListener('visibilitychange', () => { if (document.hidden) live.forEach(e => e.pause()); else waiting = playing })
+new IntersectionObserver(([x]) => { if (x.isIntersecting) waiting = playing; else live.forEach(e => e.pause()) }).observe(st)
+draw(); requestAnimationFrame(tick)
+
+for (const [id, n] of [['#c120', 120], ['#c30', 30]]) $(id).innerHTML = '<i></i>'.repeat(n)
+const R = window.RESULTS, MAX = 7, K = [['old', 'Old Haven', 'o'], ['free', 'New free', ''], ['high', 'New high quality', '']]
+// a number under a mark only where it has room: the largest and the smallest of a row always, the middle one when it is clear of both
+const track = (r, get, max, unit, label) => { const v = K.map(([k]) => ({k, v: get(r[k])})).sort((a, b) => a.v - b.v), w = x => x / max * 100, near = 9
+  const show = v.map((x, i) => i != 1 || (w(v[1].v) - w(v[0].v) > near && w(v[2].v) - w(v[1].v) > near)); if (w(v[2].v) - w(v[0].v) < near) show[0] = false
+  return `<div class="v-track" tabindex="0" data-l="${label}" data-tip="${r.id}">${K.map(([k, , c]) => `<i class="v-dot ${c}" style="--c:var(--${k});left:${w(get(r[k]))}%"></i>`).join('')}${v.map((x, i) => show[i] ? `<span class="v-n" style="left:${Math.min(97, Math.max(3, w(x.v)))}%;top:34px">${unit ? x.v.toFixed(1) : Math.round(x.v)}</span>` : '').join('')}</div>` }
+$('#rows').innerHTML = `<div class="v-row head"><span></span><span>Size<small>megabits a second, less is smaller</small></span><span>Quality<small>0 to 100, more is better</small></span></div>` + R.map(r => `<div class="v-row"><b>${r.name}<small>${r.what}</small></b>${track(r, x => x[0], MAX, 1, 'Mbit/s')}${track(r, x => x[1], 100, 0, 'quality')}</div>`).join('')
+const tip = document.createElement('div'); tip.className = 'v-tip'; tip.hidden = true; document.body.append(tip)
+const showTip = (t, x, y) => { const r = R.find(r => r.id == t.dataset.tip); tip.innerHTML = `<b>${r.name}</b>` + K.map(([k, n]) => `${n}: ${r[k][0].toFixed(1)} Mbit/s, quality ${Math.round(r[k][1])}`).join('<br>'); tip.hidden = false; const w = tip.offsetWidth, h = tip.offsetHeight; tip.style.left = Math.max(8, Math.min(innerWidth - w - 8, x - w / 2)) + 'px'; tip.style.top = (y - h - 16 < 8 ? y + 20 : y - h - 16) + 'px' }
+$('#rows').addEventListener('pointermove', e => { const t = e.target.closest('.v-track'); t ? showTip(t, e.clientX, e.clientY) : tip.hidden = true }); $('#rows').addEventListener('pointerleave', () => tip.hidden = true)
+$('#rows').addEventListener('focusin', e => { const b = e.target.getBoundingClientRect(); showTip(e.target, b.left + b.width / 2, b.top) }); $('#rows').addEventListener('focusout', () => tip.hidden = true)
+$('#table').innerHTML = `<table><caption>1080p, picture only, without sound. "Worst" is the average of the lowest tenth of the frames.</caption><thead><tr><th>Scene</th>${K.map(([, n]) => `<th>${n}, Mbit/s</th><th>Quality</th><th>Worst</th>`).join('')}</tr></thead><tbody>${R.map(r => `<tr><td>${r.name}</td>${K.map(([k]) => `<td>${r[k][0].toFixed(1)}</td><td>${Math.round(r[k][1])}</td><td>${Math.round(r[k][2])}</td>`).join('')}</tr>`).join('')}</tbody></table>`
+}
+</script>
+</body>
+</html>

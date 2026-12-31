@@ -4,6 +4,8 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -13,6 +15,7 @@ import uniffi.haven_ffi.httpAuthHeader
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -154,15 +157,15 @@ class HavenNetRelayHttpTest {
 
     @Test fun existence_uses_head_and_falls_back_to_get_only_where_head_is_unsupported() {
         store["haven/media/x.p/0"] = byteArrayOf(9)
-        assertTrue(net.relayHttpExists(base, token, "haven/media/x.p/0"))
-        assertFalse(net.relayHttpExists(base, token, "haven/media/x.p/1"))
+        assertEquals(true, net.relayHttpExists(base, token, "haven/media/x.p/0"))
+        assertEquals(false, net.relayHttpExists(base, token, "haven/media/x.p/1"))
         assertTrue("only HEADs so far", hits.all { it.method == "HEAD" })
         headStatus = 405
-        assertTrue(net.relayHttpExists(base, token, "haven/media/x.p/0"))
-        assertFalse(net.relayHttpExists(base, token, "haven/media/x.p/1"))
+        assertEquals(true, net.relayHttpExists(base, token, "haven/media/x.p/0"))
+        assertEquals(false, net.relayHttpExists(base, token, "haven/media/x.p/1"))
         assertTrue(hits.any { it.method == "GET" })
         headStatus = 403
-        assertFalse("a refusal is not 'held'", net.relayHttpExists(base, token, "haven/media/x.p/0"))
+        assertNull("a refusal says neither 'held' nor 'gone'", net.relayHttpExists(base, token, "haven/media/x.p/0"))
     }
 
     // ---- LIST (delta) ----------------------------------------------------------------------------
@@ -193,22 +196,23 @@ class HavenNetRelayHttpTest {
     /** A 5xx marks the URL bad for two minutes (the cool-down); a test that retries must lift it first. */
     private fun liftCooldown() = (HavenNet::class.java.getDeclaredField("httpUrlBad").apply { isAccessible = true }.get(HavenNet) as MutableMap<*, *>).clear()
 
-    private fun upload(blob: ByteArray, chunked: Boolean, fp: String = "fp", force: Boolean = false, e: HavenNet.RelayEntry = entry()) =
-        runBlocking { net.httpUploadMedia(e, node, "vid_x", "haven/media/vid_x", blob, chunked, fp, force) }
+    private fun upload(blob: ByteArray, fp: String = "fp", force: Boolean = false, e: HavenNet.RelayEntry = entry()) =
+        runBlocking { net.httpUploadMedia(e, node, "vid_x", blob, fp, force) }
 
     @Test fun a_small_blob_is_one_put_under_its_key() {
         val blob = ByteArray(1000) { 5 }
-        assertTrue(upload(blob, chunked = false).isSuccess)
+        assertTrue(upload(blob).isSuccess)
         assertArrayEquals(blob, store["haven/media/vid_x"])
         assertEquals(1, hits.count { it.method == "PUT" })
     }
 
     @Test fun a_large_blob_goes_up_in_windows_then_a_manifest() {
         val blob = ByteArray(MediaUploadPlan.CHUNK_BYTES * 2 + 1234) { (it % 251).toByte() }
-        assertTrue(upload(blob, chunked = true).isSuccess)
-        assertEquals(3, store.keys.count { it.startsWith("haven/media/vid_x.p/") })
-        assertEquals(3, HavenKeys.parseManifest(store["haven/media/vid_x"]!!))
-        val joined = (0 until 3).map { store["haven/media/vid_x.p/$it"]!! }.reduce { a, b -> a + b }
+        assertTrue(upload(blob).isSuccess)
+        val n = store.keys.count { it.startsWith("haven/media/vid_x.p/") }
+        assertEquals(n, HavenKeys.parseManifest(store["haven/media/vid_x"]!!))
+        assertTrue(n > 1)
+        val joined = (0 until n).map { store["haven/media/vid_x.p/$it"]!! }.reduce { a, b -> a + b }
         assertArrayEquals(blob, joined)
         assertEquals("the manifest is written LAST", "/k/haven/media/vid_x", hits.last { it.method == "PUT" }.path)
     }
@@ -216,47 +220,65 @@ class HavenNetRelayHttpTest {
     @Test fun an_interrupted_upload_resumes_after_the_windows_the_relay_already_holds() {
         val blob = ByteArray(MediaUploadPlan.CHUNK_BYTES * 2 + 100) { (it % 199).toByte() }
         failPutsFrom = 2                                           // the third window dies
-        assertTrue(upload(blob, chunked = true).isFailure)
+        assertTrue(upload(blob).isFailure)
         assertNull("no manifest over a partial blob", store["haven/media/vid_x"])
         failPutsFrom = null; hits.clear(); liftCooldown()
-        assertTrue(upload(blob, chunked = true).isSuccess)
+        assertTrue(upload(blob).isSuccess)
         val putChunks = hits.filter { it.method == "PUT" && it.path.contains(".p/") }.map { it.path.substringAfterLast('/') }
-        assertEquals("only the missing window is re-sent", listOf("2"), putChunks)
-        assertTrue("the earlier windows were confirmed with HEAD, not re-downloaded", hits.any { it.method == "HEAD" })
-        assertEquals(3, HavenKeys.parseManifest(store["haven/media/vid_x"]!!))
+        assertFalse("what is there is not sent again: $putChunks", putChunks.any { it == "0" || it == "1" })
+        assertFalse("nor downloaded to look", hits.any { it.method == "GET" })
+        assertEquals(putChunks.size + 2, HavenKeys.parseManifest(store["haven/media/vid_x"]!!))
     }
 
     @Test fun a_different_seal_never_resumes_from_another_seals_windows() {
         val blob = ByteArray(MediaUploadPlan.CHUNK_BYTES + 50) { 1 }
         failPutsFrom = 1
-        assertTrue(upload(blob, chunked = true, fp = "seal-A").isFailure)
+        assertTrue(upload(blob, fp = "seal-A").isFailure)
         failPutsFrom = null; hits.clear(); liftCooldown()
-        assertTrue(upload(blob, chunked = true, fp = "seal-B").isSuccess)
-        assertEquals("everything re-sent", 2, hits.count { it.method == "PUT" && it.path.contains(".p/") })
+        assertTrue(upload(blob, fp = "seal-B").isSuccess)
+        assertEquals("everything re-sent", HavenKeys.parseManifest(store["haven/media/vid_x"]!!), hits.count { it.method == "PUT" && it.path.contains(".p/") })
     }
 
     @Test fun force_re_sends_every_window() {
         val blob = ByteArray(MediaUploadPlan.CHUNK_BYTES + 50) { 2 }
-        assertTrue(upload(blob, chunked = true).isSuccess)
+        assertTrue(upload(blob).isSuccess)
         hits.clear()
-        assertTrue(upload(blob, chunked = true, force = true).isSuccess)
-        assertEquals(2, hits.count { it.method == "PUT" && it.path.contains(".p/") })
+        assertTrue(upload(blob, force = true).isSuccess)
+        assertEquals(HavenKeys.parseManifest(store["haven/media/vid_x"]!!), hits.count { it.method == "PUT" && it.path.contains(".p/") })
+    }
+
+    @Test fun a_video_uploaded_twice_at_once_is_cut_once() {
+        val blob = ByteArray(MediaUploadPlan.CHUNK_BYTES * 2 + 1234) { (it % 249).toByte() }
+        runBlocking(Dispatchers.IO) {
+            List(2) { async { net.httpUploadMedia(entry(), node, "vid_x", blob, "fp", false) } }.awaitAll()
+        }.forEach { assertTrue(it.isSuccess) }
+        assertEquals("no part twice", store.keys.count { it.contains(".p/") }, hits.count { it.method == "PUT" && it.path.contains(".p/") })
+    }
+
+    @Test fun a_copy_with_a_part_missing_is_mended_the_way_it_was_cut() {
+        val blob = ByteArray(MediaUploadPlan.CHUNK_BYTES * 2 + 1234) { (it % 251).toByte() }
+        assertTrue(upload(blob).isSuccess)
+        val manifest = store["haven/media/vid_x"]!!
+        store.remove("haven/media/vid_x.p/1")
+        assertTrue(upload(blob).isSuccess)
+        assertArrayEquals("another relay may hold the other parts", manifest, store["haven/media/vid_x"])
+        assertNotNull(store["haven/media/vid_x.p/1"])
     }
 
     @Test fun a_refusing_relay_is_not_marked_bad_but_a_broken_one_is() {
         val bad = HavenNet::class.java.getDeclaredField("httpUrlBad").apply { isAccessible = true }.get(HavenNet) as MutableMap<*, *>
         bad.clear()
         forceStatus = 403
-        assertTrue(upload(byteArrayOf(1), chunked = false).exceptionOrNull() is HavenNet.RelayForbidden)
+        assertTrue(upload(byteArrayOf(1)).exceptionOrNull() is HavenNet.RelayForbidden)
         assertTrue("reachable and healthy: it just does not know us yet", bad.isEmpty())
         forceStatus = 500
-        assertTrue(upload(byteArrayOf(1), chunked = false).isFailure)
+        assertTrue(upload(byteArrayOf(1)).isFailure)
         assertTrue(bad.containsKey(base))
         bad.clear()
     }
 
     @Test fun an_entry_with_no_usable_interface_fails_without_a_request() {
-        val r = upload(byteArrayOf(1), chunked = false, e = entry().copy(httpToken = ""))
+        val r = upload(byteArrayOf(1), e = entry().copy(httpToken = ""))
         assertEquals("relay has no usable HTTP interface", r.exceptionOrNull()!!.message)
         assertTrue(hits.isEmpty())
     }

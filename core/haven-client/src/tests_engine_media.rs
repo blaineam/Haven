@@ -1208,18 +1208,19 @@ async fn the_backup_ledger_answers_where_each_attachment_is_stored() {
 #[tokio::test]
 async fn upload_progress_only_ever_understates_and_is_bounded() {
     let (e, paths) = new_engine(152);
+    let parts = |fp: &str, n: usize| crate::mediaresume::PartRecord { fp: fp.into(), sizes: vec![1 << 20; n], sending: None };
     assert!(e.media_upload_progress(R1, "img_a").is_none());
-    e.record_media_upload_progress(R1, "img_a", "fp1", 3);
+    e.record_media_parts(R1, "img_a", Some(&parts("fp1", 3)));
     assert_eq!(e.media_upload_progress(R1, "img_a"), Some(("fp1".to_string(), 3)));
-    e.record_media_upload_progress(R1, "img_a", "fp1", 3);                 // unchanged: no rewrite
-    e.record_media_upload_progress(R1, "img_a", "fp2", 1);
+    e.record_media_parts(R1, "img_a", Some(&parts("fp1", 3)));                 // unchanged: no rewrite
+    e.record_media_parts(R1, "img_a", Some(&parts("fp2", 1)));
     assert_eq!(e.media_upload_progress(R1, "img_a"), Some(("fp2".to_string(), 1)));
-    assert_eq!(std::fs::read_to_string(paths.root.join("media-upload-progress.txt")).unwrap(), format!("{R1}|img_a\tfp2:1"));
-    e.record_media_upload_progress(R1, "img_a", "", 0);                    // finished: the record is cleared
+    assert_eq!(std::fs::read_to_string(paths.root.join("media-upload-progress.txt")).unwrap(), format!("{R1}|img_a\tfp2:1;1048576*1;0"));
+    e.record_media_parts(R1, "img_a", None);                    // finished: the record is cleared
     assert!(e.media_upload_progress(R1, "img_a").is_none());
-    e.record_media_upload_progress(R1, "img_never", "", 0);                // clearing nothing is harmless
+    e.record_media_parts(R1, "img_never", None);                // clearing nothing is harmless
     for i in 0..2_050 {
-        e.record_media_upload_progress(R1, &format!("img_{i}"), "fp", 1);
+        e.record_media_parts(R1, &format!("img_{i}"), Some(&parts("fp", 1)));
     }
     assert!(e.dyn_state.lock().media_upload_progress.len() <= 2_000);
     let again = Engine::new(paths, [152u8; 32]).unwrap();
@@ -1557,19 +1558,19 @@ async fn rescoping_never_moves_a_private_circle_onto_the_relay_of_a_wider_circle
 fn a_browser_leaves_large_media_on_the_relay_until_it_is_asked_for() {
     let chunk = MEDIA_CHUNK_BYTES as u64;
     let limit_chunks = (Engine::WEB_LARGE_MEDIA_BYTES / chunk) as usize;
-    assert_eq!(Engine::web_large_deferred(limit_chunks, false), None, "exactly at the limit is fetched");
-    assert_eq!(Engine::web_large_deferred(1, false), None, "an ordinary video is fetched");
+    assert_eq!(Engine::web_large_deferred(limit_chunks as u64 * chunk, false), None, "exactly at the limit is fetched");
+    assert_eq!(Engine::web_large_deferred(chunk, false), None, "an ordinary video is fetched");
     assert_eq!(
-        Engine::web_large_deferred(limit_chunks + 1, false),
+        Engine::web_large_deferred((limit_chunks as u64 + 1) * chunk, false),
         Some((limit_chunks as u64 + 1) * chunk),
         "over the limit it becomes a placeholder that carries its size"
     );
-    assert_eq!(Engine::web_large_deferred(limit_chunks + 50, true), None, "asked for: fetched whatever its size");
+    assert_eq!(Engine::web_large_deferred((limit_chunks as u64 + 50) * chunk, true), None, "asked for: fetched whatever its size");
 
     // Outside a browser nothing is ever deferred, and asking is remembered only until the blob is
     // released again.
     let (e, _) = new_engine(91);
-    assert!(!e.web_defers_large("vid_big", limit_chunks + 50));
+    assert!(!e.web_defers_large("vid_big", (limit_chunks as u64 + 50) * chunk));
     assert!(e.evicted_size("vid_big").is_none());
     e.media_download("vid_big".into());
     assert!(e.dyn_state.lock().web_large_asked.contains("vid_big"));

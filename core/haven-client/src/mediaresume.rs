@@ -334,7 +334,7 @@ fn parse_line(line: &str) -> Option<(String, Reassembly)> {
 //   * another device of the same account uploaded the same ref. Same plaintext, same ref, an entirely
 //     different seal — and own-device media sync makes that ordinary, not a corner case.
 //
-// So a window is skipped only when WE wrote it, from THESE bytes: `trusted_prefix` caps the skip at the
+// So a window is skipped only when WE wrote it, from THESE bytes: `trusted` caps the skip at the
 // high-water mark recorded for that destination under this exact fingerprint, and the probe then
 // confirms the bytes are still there (a relay may have swept them). Both must agree. The asymmetry is
 // the whole point — a cap that is too LOW costs a re-upload of bytes that were fine, one that is too
@@ -343,18 +343,6 @@ fn parse_line(line: &str) -> Option<(String, Reassembly)> {
 /// 8 MB — well under the relay's 256 MB MAX_BLOB, and identical on iOS/Android so the three platforms
 /// slice the same sealed blob into the same chunk keys.
 pub const UPLOAD_CHUNK_BYTES: usize = 8 * 1024 * 1024;
-
-/// Byte ranges of each window over a blob of `size` bytes: `(from, to_exclusive)`, in wire order.
-pub fn upload_windows(size: usize, chunk: usize) -> Vec<(usize, usize)> {
-    let mut out = Vec::new();
-    let mut off = 0;
-    while off < size {
-        let end = (off + chunk).min(size);
-        out.push((off, end));
-        off = end;
-    }
-    out
-}
 
 /// Identity of the exact sealed bytes an upload is made of. Hashing a few hundred MB costs about a
 /// second — trivial next to the tens of windows of network this decision gates, and it runs only when
@@ -366,32 +354,219 @@ pub fn seal_fingerprint(blob: &[u8]) -> String {
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// How many leading windows a destination may be ASKED about — the count we ourselves wrote to it from
-/// these exact sealed bytes, and nothing beyond. Windows past this point may well be present; they are
-/// simply not provably ours (see the two YES-you-must-not-trust cases above).
+/// How large the next part of an upload is, by how fast the parts before it went.
 ///
-/// `force` is the recovery path, whose whole purpose is to OVERWRITE what is stored, so it trusts
-/// nothing. A destination with no record for this ref (first attempt, another device's upload, or an
-/// eviction from the bounded record) also trusts nothing and re-sends everything — the safe direction,
-/// and the only one that is safe.
-pub fn trusted_prefix(
-    force: bool,
-    recorded_fp: Option<&str>,
-    current_fp: &str,
-    recorded_windows: usize,
-    total: usize,
-) -> usize {
-    if force || recorded_fp != Some(current_fp) {
-        return 0;
-    }
-    recorded_windows.min(total)
+/// A relay takes a part only whole, and drops one that takes longer than half a minute plus a second for every 128 KB
+/// (`body_deadline` in haven-net). An 8 MB part then needs 90 KB/s. On two bars of 5G no part was ever through in time,
+/// each try began it again, and the video never got anywhere (Dec 30, 2026).
+///
+/// Readers go by the manifest or simply join what is there: parts need not be alike. The same numbers as in
+/// `MediaUploadPlan.swift` and `MediaUploadPlan.kt`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UploadParts {
+    /// Bytes a second.
+    rate: Option<f64>,
+    at_most: usize,
 }
 
-/// Index of the first window that still has to be sent, given the probe answers gathered so far.
-/// Anything after the first miss is ignored even if it is `true`: a gap means the "progress is a
-/// prefix" invariant did not hold, and re-sending is the safe reading of that.
-pub fn upload_skip_count(probed: &[bool]) -> usize {
-    probed.iter().take_while(|held| **held).count()
+impl Default for UploadParts {
+    fn default() -> Self {
+        UploadParts { rate: None, at_most: Self::FIRST }
+    }
+}
+
+impl UploadParts {
+    pub const LARGEST: usize = UPLOAD_CHUNK_BYTES;
+    /// 8 KB/s is enough for one of these. Not below the 64 KB a file's key is looked for in.
+    pub const SMALLEST: usize = 256 * 1024;
+    /// With nothing known yet: quickly through where the connection is good, and in time where it is poor.
+    pub const FIRST: usize = 1024 * 1024;
+    const AIM_SECONDS: f64 = 15.0;
+
+    /// The longest a relay waits for all of a part.
+    pub fn limit(bytes: usize) -> f64 {
+        30.0 + bytes as f64 / 131_072.0
+    }
+
+    /// The next part.
+    pub fn size(&self) -> usize {
+        let Some(rate) = self.rate else { return self.at_most.min(Self::FIRST) };
+        let mut s = Self::SMALLEST;
+        while s < Self::LARGEST && (s * 2) as f64 <= rate * Self::AIM_SECONDS {
+            s *= 2;
+        }
+        s.min(self.at_most)
+    }
+
+    /// Whether a file goes as one: a photo needs no parts, unless the connection is known to be too slow for it.
+    pub fn as_one(&self, bytes: usize) -> bool {
+        bytes <= Self::LARGEST && self.rate.is_none_or(|r| bytes as f64 / r <= Self::limit(bytes) / 2.0)
+    }
+
+    pub fn landed(&mut self, bytes: usize, seconds: f64) {
+        if bytes < Self::SMALLEST {
+            return; // a last scrap says more about the answer than about the speed
+        }
+        self.rate = Some(bytes as f64 / seconds.max(0.01));
+        self.at_most = self.at_most.max((bytes * 4).min(Self::LARGEST));
+    }
+
+    /// Dropped or too slow, the next one is smaller either way.
+    pub fn failed(&mut self, bytes: usize, seconds: f64) {
+        self.at_most = self.at_most.min(bytes / 2).max(Self::SMALLEST);
+        if seconds >= 10.0 {
+            // Cut off at once says nothing about the speed.
+            let r = (bytes / 2).max(1) as f64 / seconds;
+            self.rate = Some(self.rate.map_or(r, |k| k.min(r)));
+        }
+    }
+}
+
+/// How far a chunked upload got on one destination, and how each part was cut. `sending`: the one that was on its way
+/// last. Its answer may be lost and the part there all the same, and another relay may have copied it by now: it must go
+/// again exactly as it was cut.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PartRecord {
+    pub fp: String,
+    pub sizes: Vec<usize>,
+    pub sending: Option<usize>,
+}
+
+impl PartRecord {
+    pub fn done(&self) -> usize {
+        self.sizes.iter().sum()
+    }
+
+    /// `<fp>:<parts>;1048576*1,8388608*70;<sending>`. An older version can't read it, and sends everything again.
+    pub fn encode(&self) -> String {
+        let mut runs: Vec<(usize, usize)> = Vec::new();
+        for s in &self.sizes {
+            match runs.last_mut() {
+                Some((size, n)) if size == s => *n += 1,
+                _ => runs.push((*s, 1)),
+            }
+        }
+        let cuts: Vec<String> = runs.iter().map(|(s, n)| format!("{s}*{n}")).collect();
+        format!("{}:{};{};{}", self.fp, self.sizes.len(), cuts.join(","), self.sending.unwrap_or(0))
+    }
+
+    /// What `encode` wrote, or an older `<fp>:<windows>` with windows of 8 MB. Anything else is dropped, not guessed at.
+    pub fn decode(v: &str) -> Option<PartRecord> {
+        let mut f = v.split(';');
+        let (fp, n) = f.next()?.rsplit_once(':')?;
+        let n: usize = n.parse().ok().filter(|n| *n <= 100_000)?;
+        if fp.is_empty() {
+            return None;
+        }
+        let Some(cuts) = f.next() else {
+            return Some(PartRecord { fp: fp.into(), sizes: vec![UPLOAD_CHUNK_BYTES; n], sending: None });
+        };
+        let mut sizes = Vec::new();
+        for run in cuts.split(',').filter(|r| !r.is_empty()) {
+            let (s, k) = run.split_once('*')?;
+            let (s, k): (usize, usize) = (s.parse().ok()?, k.parse().ok()?);
+            if s == 0 || k == 0 || sizes.len() + k > n {
+                return None;
+            }
+            sizes.extend(std::iter::repeat_n(s, k));
+        }
+        let sending = f.next()?.parse::<usize>().ok()?;
+        (sizes.len() == n).then(|| PartRecord { fp: fp.into(), sizes, sending: (sending > 0).then_some(sending) })
+    }
+}
+
+/// What an earlier try left at a destination, as far as it may be ASKED about: the parts we ourselves wrote there from these
+/// exact sealed bytes, and nothing beyond (see the two YES-you-must-not-trust cases above). `force` is the recovery path,
+/// which came to OVERWRITE what is stored. No record, another seal or more bytes than there are: everything goes again.
+pub fn trusted(force: bool, prior: Option<PartRecord>, fp: &str, size: usize) -> PartRecord {
+    prior.filter(|p| !force && !fp.is_empty() && p.fp == fp && p.done() <= size).unwrap_or_default()
+}
+
+/// One upload in parts, as a state machine without any network of its own: `send_parts` drives it.
+pub struct PartsUpload<'a> {
+    pub size: usize,
+    pub fp: &'a str,
+    /// Nothing that is there may be trusted: it is what this upload came to replace.
+    pub force: bool,
+    pub prior: Option<PartRecord>,
+    /// Leading parts put there minutes ago, so there is no need to ask for each of a hundred at every try.
+    pub seen: usize,
+    /// How the copy that is there was cut, when it is one of a file this long. Its other parts may still be there, or with
+    /// another relay that copied them: parts cut in another way would not join with those.
+    pub layout: Vec<usize>,
+}
+
+/// Pauses before a part is sent again.
+pub const PART_RETRY_GAPS_MS: [u64; 2] = [400, 1_500];
+
+/// Send `u` in parts, going on where an earlier try stopped, and answer how it was cut: the manifest is the caller's, and
+/// last. `exists` says whether part `i` is there (`None`: no answer to that), `put` sends bytes `from..to` as part `i`,
+/// `connection` whether an error is the way there and not the relay's word, `record` keeps what is known after each step.
+#[allow(clippy::too_many_arguments)]
+pub async fn send_parts<Er, X, XF, P, PF, N, NF>(
+    u: PartsUpload<'_>,
+    speed: &mut UploadParts,
+    exists: X,
+    put: P,
+    connection: fn(&Er) -> bool,
+    mut record: impl FnMut(&PartRecord),
+    now: impl Fn() -> f64,
+    nap: N,
+) -> Result<Vec<usize>, Er>
+where
+    X: Fn(usize) -> XF,
+    XF: std::future::Future<Output = Option<bool>>,
+    P: Fn(usize, usize, usize) -> PF,
+    PF: std::future::Future<Output = Result<(), Er>>,
+    N: Fn(u64) -> NF,
+    NF: std::future::Future<Output = ()>,
+{
+    let known = trusted(u.force, u.prior, u.fp, u.size);
+    let mut skip = 0;
+    while skip < known.sizes.len() && (skip < u.seen || exists(skip).await == Some(true)) {
+        skip += 1;
+    }
+    // Part `skip` as it was cut before, while it may be there: see `PartRecord`.
+    let mut held = known.sizes.get(skip).copied().or(known.sending);
+    let mut rec = PartRecord { fp: u.fp.into(), sizes: known.sizes[..skip].to_vec(), sending: None };
+    let mut at = rec.done();
+    let mut layout = u.layout;
+    record(&rec);
+    while at < u.size {
+        let i = rec.sizes.len();
+        if held.is_some() && exists(i).await == Some(false) {
+            held = None;
+        }
+        let mut gaps = PART_RETRY_GAPS_MS.iter();
+        let length = loop {
+            let as_there = layout.get(i).copied().filter(|_| layout.starts_with(&rec.sizes));
+            let length = held.or(as_there).unwrap_or_else(|| speed.size()).min(u.size - at);
+            rec.sending = Some(length);
+            record(&rec);
+            let asked = now();
+            match put(i, at, at + length).await {
+                Ok(()) => {
+                    speed.landed(length, now() - asked);
+                    break length;
+                }
+                Err(e) if !connection(&e) => return Err(e),
+                Err(e) => {
+                    speed.failed(length, now() - asked);
+                    let Some(gap) = gaps.next() else { return Err(e) };
+                    nap(*gap).await;
+                    held = if exists(i).await == Some(false) { None } else { Some(length) };
+                    layout.clear(); // cut like that it may never get there
+                }
+            }
+        };
+        held = None;
+        at += length;
+        // After the part is on the far side, never before.
+        rec.sizes.push(length);
+        rec.sending = None;
+        record(&rec);
+    }
+    Ok(rec.sizes)
 }
 
 #[cfg(test)]
@@ -588,88 +763,175 @@ mod tests {
 
     // ---- Upload-side resume ------------------------------------------------------------------
 
+    /// Only what WE wrote there from THESE bytes may be skipped. Another device's upload of the same file probes present part
+    /// for part, and a new seal of the same length differs in every byte: joined with either, the file is as long as it
+    /// should be and opens for nobody, for good.
     #[test]
-    fn windows_cover_the_blob_exactly_with_a_short_tail() {
-        let c = UPLOAD_CHUNK_BYTES;
-        let size = c * 3 + 12_345;
-        let w = upload_windows(size, c);
-        assert_eq!(w.len(), 4);
-        assert_eq!(w[0].0, 0);
-        assert_eq!(w[w.len() - 1].1, size);
-        // Contiguous — a gap or an overlap here is a corrupt blob on the far side.
-        for i in 1..w.len() {
-            assert_eq!(w[i - 1].1, w[i].0);
+    fn only_our_own_parts_of_these_bytes_are_trusted() {
+        let (a, b) = (seal_fingerprint(&[7u8; 1024]), seal_fingerprint(&[9u8; 1024]));
+        assert_ne!(a, b);
+        let rec = PartRecord { fp: a.clone(), sizes: vec![400, 400], sending: Some(200) };
+        assert_eq!(trusted(false, Some(rec.clone()), &a, 1024), rec);
+        for t in [
+            trusted(false, Some(rec.clone()), &b, 1024),
+            trusted(true, Some(rec.clone()), &a, 1024),
+            trusted(false, None, &a, 1024),
+            trusted(false, Some(rec.clone()), &a, 700),
+            trusted(false, Some(PartRecord { fp: String::new(), ..rec }), "", 1024),
+        ] {
+            assert_eq!(t, PartRecord::default());
         }
-        assert_eq!(w[3].1 - w[3].0, 12_345);
+    }
+
+    /// A part in the middle is gone from the relay: from there on everything goes again.
+    #[tokio::test]
+    async fn a_gap_is_filled_and_never_jumped() {
+        let (net, blob) = (TwoBars::new(5e6, usize::MAX), video(20 << 20));
+        let rec = RefCell::new(None);
+        let sizes = send(&net, &blob, &mut UploadParts::default(), &rec).await.unwrap();
+        *rec.borrow_mut() = Some(PartRecord { fp: "fp".into(), sizes: sizes.clone(), sending: None });
+        net.there.borrow_mut()[1] = None;
+        net.puts.borrow_mut().clear();
+        send(&net, &blob, &mut UploadParts::default(), &rec).await.unwrap();
+        assert_eq!(net.joined(), blob);
+        assert_eq!(net.puts.borrow()[0], (1, sizes[1].min(1 << 20), true));
+    }
+
+    // ---- Parts that fit the connection ---------------------------------------------------------
+
+    use std::cell::RefCell;
+
+    /// A relay behind two bars of 5G, on a clock of its own. `rate` in bytes a second, every `breaks`th part breaks off.
+    struct TwoBars { rate: f64, breaks: usize, clock: RefCell<f64>, n: RefCell<usize>, there: RefCell<Vec<Option<Vec<u8>>>>,
+                     puts: RefCell<Vec<(usize, usize, bool)>>, gone_after: usize, lost_answer: usize, layout: RefCell<Vec<usize>> }
+    impl TwoBars {
+        fn new(rate: f64, breaks: usize) -> Self {
+            TwoBars { rate, breaks, clock: RefCell::new(0.0), n: RefCell::new(0), there: RefCell::new(vec![]), puts: RefCell::new(vec![]), gone_after: usize::MAX, lost_answer: usize::MAX, layout: RefCell::new(vec![]) }
+        }
+        fn put(&self, i: usize, d: &[u8]) -> Result<(), bool> {
+            *self.n.borrow_mut() += 1;
+            let n = *self.n.borrow();
+            if n > self.gone_after { return Err(true) }
+            let needs = d.len() as f64 / self.rate;
+            let cut = n % self.breaks == 0 || needs > UploadParts::limit(d.len());
+            *self.clock.borrow_mut() += needs.min(UploadParts::limit(d.len()));
+            self.puts.borrow_mut().push((i, d.len(), !cut));
+            if cut { return Err(true) }
+            let mut t = self.there.borrow_mut();
+            if t.len() <= i { t.resize(i + 1, None) }
+            t[i] = Some(d.to_vec());
+            if n == self.lost_answer { Err(true) } else { Ok(()) }
+        }
+        fn joined(&self) -> Vec<u8> { self.there.borrow().iter().flat_map(|p| p.clone().unwrap()).collect() }
+    }
+    async fn send(net: &TwoBars, blob: &[u8], speed: &mut UploadParts, rec: &RefCell<Option<PartRecord>>) -> Result<Vec<usize>, bool> {
+        let prior = rec.borrow().clone();
+        send_parts(
+            PartsUpload { size: blob.len(), fp: "fp", force: false, prior, seen: 0, layout: net.layout.borrow().clone() },
+            speed,
+            |i| async move { Some(net.there.borrow().get(i).is_some_and(|p| p.is_some())) },
+            |i, from, to| async move { net.put(i, &blob[from..to]) },
+            |e| *e,
+            |r| *rec.borrow_mut() = Some(PartRecord::decode(&r.encode()).unwrap()),
+            || *net.clock.borrow(),
+            |_| async {},
+        )
+        .await
+    }
+    fn video(n: usize) -> Vec<u8> { (0..n).map(|i| ((i * 31 + i / 977) % 251) as u8).collect() }
+
+    /// 95 MB over 60 KB/s, one part in seven lost: all of it gets there, once, whatever it takes.
+    #[tokio::test]
+    async fn a_two_minute_video_gets_there_over_two_bars() {
+        let (net, blob, rec) = (TwoBars::new(60_000.0, 7), video(95 << 20), RefCell::new(None));
+        let mut speed = UploadParts::default();
+        let mut tries = 1;
+        let sizes = loop {
+            match send(&net, &blob, &mut speed, &rec).await {
+                Ok(s) => break s,
+                Err(_) => tries += 1,
+            }
+            assert!(tries < 50);
+        };
+        assert_eq!(net.joined(), blob);
+        assert_eq!(sizes.iter().sum::<usize>(), blob.len());
+        assert_eq!(net.puts.borrow().iter().filter(|p| p.2).count(), sizes.len(), "no part twice");
+        assert!(*net.clock.borrow() < 1.6 * blob.len() as f64 / 60_000.0, "{}", net.clock.borrow());
+    }
+
+    /// What was wrong: a part of 8 MB is never through in time at 60 KB/s.
+    #[test]
+    fn an_eight_megabyte_part_never_makes_it_over_two_bars() {
+        let net = TwoBars::new(60_000.0, usize::MAX);
+        for _ in 0..300 { assert!(net.put(0, &video(UPLOAD_CHUNK_BYTES)).is_err()); }
+        assert!(*net.clock.borrow() > 7.0 * 3600.0);
+    }
+
+    #[tokio::test]
+    async fn a_fast_connection_still_gets_large_parts() {
+        let (net, blob) = (TwoBars::new(5e6, usize::MAX), video(40 << 20));
+        let sizes = send(&net, &blob, &mut UploadParts::default(), &RefCell::new(None)).await.unwrap();
+        assert_eq!(sizes.iter().map(|s| s >> 20).collect::<Vec<_>>(), [1, 4, 8, 8, 8, 8, 3]);
+    }
+
+    /// The connection goes and Haven is closed: it goes on where it was, also when an answer was lost.
+    #[tokio::test]
+    async fn it_goes_on_where_it_was_and_a_part_whose_answer_was_lost_goes_as_it_was_cut() {
+        let (mut net, blob, rec) = (TwoBars::new(100_000.0, usize::MAX), video(20 << 20), RefCell::new(None));
+        net.lost_answer = 3;
+        net.gone_after = 3;
+        assert!(send(&net, &blob, &mut UploadParts::default(), &rec).await.is_err());
+        let had = rec.borrow().clone().unwrap();
+        assert_eq!(had.sizes.len(), 2);
+        let on_its_way = had.sending.unwrap();
+        net.gone_after = usize::MAX;
+        let mut slower = UploadParts::default();   // after a restart, and it would cut smaller now
+        slower.failed(1 << 20, 60.0);
+        assert!(slower.size() < on_its_way);
+        let sizes = send(&net, &blob, &mut slower, &rec).await.unwrap();
+        assert_eq!(sizes[..3], [had.sizes[0], had.sizes[1], on_its_way]);
+        assert_eq!(net.joined(), blob);
+        assert_eq!(net.puts.borrow().iter().filter(|p| p.0 < 2).count(), 2, "what was there stayed there");
+    }
+
+    /// A relay lost a part, and a copy of the others is with a second relay: it is cut again as it was, so that they join.
+    /// Unless parts like that never get there.
+    #[tokio::test]
+    async fn a_copy_that_is_there_is_mended_the_way_it_was_cut() {
+        let mb = 1 << 20;
+        let (net, blob) = (TwoBars::new(5e6, usize::MAX), video(20 * mb));
+        *net.layout.borrow_mut() = vec![8 * mb, 8 * mb, 4 * mb];
+        assert_eq!(send(&net, &blob, &mut UploadParts::default(), &RefCell::new(None)).await.unwrap(), [8 * mb, 8 * mb, 4 * mb]);
+        let slow = TwoBars::new(60_000.0, usize::MAX);
+        *slow.layout.borrow_mut() = vec![8 * mb, 8 * mb, 4 * mb];
+        let sizes = send(&slow, &blob, &mut UploadParts::default(), &RefCell::new(None)).await.unwrap();
+        assert!(sizes.len() > 10);
+        assert_eq!(slow.joined(), blob);
     }
 
     #[test]
-    fn an_exact_multiple_produces_no_empty_trailing_window() {
-        assert_eq!(upload_windows(UPLOAD_CHUNK_BYTES * 2, UPLOAD_CHUNK_BYTES).len(), 2);
+    fn a_photo_goes_in_one_unless_the_connection_is_known_to_be_too_slow() {
+        let mut p = UploadParts::default();
+        assert!(p.as_one(7_000_000) && !p.as_one(9_000_000));
+        p.landed(300_000, 0.8);
+        assert!(p.as_one(7_000_000), "a short wait for the answer is no slow connection");
+        p.failed(7_000_000, 83.0);
+        assert!(!p.as_one(7_000_000) && p.as_one(300_000));
+        for _ in 0..9 { p.failed(p.size(), 0.1) }
+        assert_eq!(p.size(), UploadParts::SMALLEST);
+        for _ in 0..5 { p.landed(p.size(), 0.1) }
+        assert_eq!(p.size(), UploadParts::LARGEST);
     }
 
     #[test]
-    fn an_empty_blob_produces_no_windows() {
-        assert!(upload_windows(0, UPLOAD_CHUNK_BYTES).is_empty());
-    }
-
-    #[test]
-    fn the_leading_run_already_stored_is_skipped() {
-        assert_eq!(upload_skip_count(&[true, true, true, false]), 3);
-        assert_eq!(upload_skip_count(&[false]), 0);
-        assert_eq!(upload_skip_count(&[]), 0);
-    }
-
-    #[test]
-    fn a_gap_stops_the_skip_rather_than_jumping_it() {
-        // Progress is a prefix by construction. A hole means that did not hold, so re-send from the
-        // hole — skipping past it would leave a window nothing ever writes.
-        assert_eq!(upload_skip_count(&[true, true, false, true, true]), 2);
-    }
-
-    #[test]
-    fn windows_we_wrote_from_these_bytes_may_be_skipped() {
-        let fp = seal_fingerprint(b"sealed");
-        assert_eq!(trusted_prefix(false, Some(&fp), &fp, 20, 75), 20);
-    }
-
-    #[test]
-    fn a_reseal_of_the_same_length_must_not_be_resumed_across() {
-        // The trap: sealing carries a fresh nonce, so re-sealing the same plaintext to the same
-        // recipients yields bytes that DIFFER while the length matches exactly. Resuming across that
-        // boundary produces a blob of precisely the right size that decrypts to nothing — silently,
-        // and permanently, since the key is content-addressed and write-once.
-        let first = vec![7u8; 1024];
-        let mut resealed = vec![7u8; 1024];
-        resealed[0] = 9;
-        assert_eq!(first.len(), resealed.len());
-        let a = seal_fingerprint(&first);
-        let b = seal_fingerprint(&resealed);
-        assert_ne!(a, b, "a same-length re-seal must not fingerprint the same");
-        assert_eq!(trusted_prefix(false, Some(&a), &b, 40, 75), 0);
-    }
-
-    #[test]
-    fn a_destination_we_have_never_uploaded_to_gets_everything() {
-        // Covers the first attempt AND the case a probe alone gets wrong: ANOTHER device of this
-        // account uploaded the same ref. Same plaintext, same ref, a completely different seal — its
-        // windows all probe present, and trusting them would splice two seals together.
-        let fp = seal_fingerprint(b"x");
-        assert_eq!(trusted_prefix(false, None, &fp, 0, 75), 0);
-    }
-
-    #[test]
-    fn trust_never_exceeds_the_windows_that_exist() {
-        // A record left over from a LARGER earlier blob must not authorise skipping past the end.
-        let fp = seal_fingerprint(b"x");
-        assert_eq!(trusted_prefix(false, Some(&fp), &fp, 900, 3), 3);
-    }
-
-    #[test]
-    fn the_recovery_overwrite_never_resumes() {
-        // `force` exists to REPLACE what a destination holds (the 1.0.7 frozen-blob repair). Skipping
-        // windows it already has would leave exactly the bytes we came to overwrite.
-        let fp = seal_fingerprint(b"x");
-        assert_eq!(trusted_prefix(true, Some(&fp), &fp, 40, 75), 0);
+    fn a_record_knows_how_each_part_was_cut_and_older_ones_are_read() {
+        let r = PartRecord { fp: "ab".into(), sizes: vec![1 << 20, 4 << 20, 4 << 20], sending: Some(300_000) };
+        assert_eq!(PartRecord::decode(&r.encode()), Some(r));
+        let none = PartRecord { fp: "ab".into(), ..Default::default() };
+        assert_eq!(PartRecord::decode(&none.encode()), Some(none));
+        assert_eq!(PartRecord::decode("ab:2").unwrap().sizes, [UPLOAD_CHUNK_BYTES; 2]);
+        for bad in ["", "ab", ":3", "ab:x", "ab:2;5*1;0", "ab:1;5*9999999999;0", "ab:1;0*1;0", "ab:1;5*1", "ab:999999999"] {
+            assert_eq!(PartRecord::decode(bad), None, "{bad}");
+        }
     }
 }

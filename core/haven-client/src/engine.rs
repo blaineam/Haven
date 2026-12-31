@@ -213,11 +213,17 @@ struct DynState {
     ///
     /// Per DESTINATION, not per ref, because progress is per destination — and the fingerprint travels
     /// with it because windows written from a DIFFERENT seal must never be counted. This is what makes
-    /// a resumed chunked upload safe: see `mediaresume::trusted_prefix` for the silent corruption a
+    /// a resumed chunked upload safe: see `mediaresume::trusted` for the silent corruption a
     /// bare "does the relay hold window i?" probe would cause. Persisted because the interruption
     /// resume exists for is the process being KILLED — an in-memory record would be empty exactly when
     /// the decision gets made.
     media_upload_progress: HashMap<String, String>,
+    /// How large a part each destination takes in time, as the last ones went.
+    part_speeds: HashMap<String, crate::mediaresume::UploadParts>,
+    /// `"<dest>|<ref>|<fp>"` -> leading parts put there, and when.
+    parts_seen: HashMap<String, (usize, web_time::Instant)>,
+    /// `"<dest>|<ref>"` -> whose turn it is to upload that file there, and the seal the last one put there whole.
+    upload_turns: HashMap<String, Arc<TokioMutex<String>>>,
     /// ref -> when we last re-uploaded it for a frame-31 ask, and the refs an upload is in flight
     /// for. Serving one full-blob upload per inbound frame with no bound is a bandwidth amplifier a
     /// circle member could aim at us; these bound it. In-memory on purpose — the cooldown is about
@@ -1231,6 +1237,9 @@ impl Engine {
                 .map(|t| t.lines().filter(|l| !l.is_empty()).map(str::to_string).collect())
                 .unwrap_or_default(),
             upload_totals: HashMap::new(),
+            part_speeds: HashMap::new(),
+            parts_seen: HashMap::new(),
+            upload_turns: HashMap::new(),
             media_backed_up: crate::fs::read_to_string(paths.root.join("media-backed-up.txt"))
                 .map(|t| t.lines().filter(|l| !l.is_empty()).map(str::to_string).collect())
                 .unwrap_or_default(),
@@ -1378,6 +1387,9 @@ impl Engine {
                 .map(|t| t.lines().filter(|l| !l.is_empty()).map(str::to_string).collect())
                 .unwrap_or_default(),
             upload_totals: HashMap::new(),
+            part_speeds: HashMap::new(),
+            parts_seen: HashMap::new(),
+            upload_turns: HashMap::new(),
             media_backed_up: crate::fs::read_to_string(paths.root.join("media-backed-up.txt"))
                 .map(|t| t.lines().filter(|l| !l.is_empty()).map(str::to_string).collect())
                 .unwrap_or_default(),
@@ -5152,21 +5164,20 @@ impl Engine {
     pub const WEB_LARGE_MEDIA_BYTES: u64 = 64 * 1024 * 1024;
 
     /// The decision behind [`Self::web_defers_large`], on its own so a test can hold it: a blob of
-    /// `chunks` relay chunks is left alone in a browser when it is over the limit and nobody asked.
-    pub(crate) fn web_large_deferred(chunks: usize, asked: bool) -> Option<u64> {
-        let bytes = chunks as u64 * MEDIA_CHUNK_BYTES as u64;
+    /// `bytes` is left alone in a browser when it is over the limit and nobody asked.
+    pub(crate) fn web_large_deferred(bytes: u64, asked: bool) -> Option<u64> {
         (bytes > Self::WEB_LARGE_MEDIA_BYTES && !asked).then_some(bytes)
     }
 
     /// In a browser: should this chunked blob be left on the relay for now? If so it is recorded as
     /// a placeholder carrying its (rounded-up) size, exactly like a blob evicted to save space, so
     /// the missing-media sweep stops asking for it. Always false outside a browser.
-    fn web_defers_large(self: &Arc<Self>, reference: &str, chunks: usize) -> bool {
+    fn web_defers_large(self: &Arc<Self>, reference: &str, bytes: u64) -> bool {
         if !cfg!(target_arch = "wasm32") {
             return false;
         }
         let asked = self.dyn_state.lock().web_large_asked.contains(reference);
-        match Self::web_large_deferred(chunks, asked) {
+        match Self::web_large_deferred(bytes, asked) {
             Some(bytes) => {
                 self.mark_evicted(reference, bytes);
                 self.emit_changed();
@@ -10565,77 +10576,124 @@ impl Engine {
         };
         let _ = crate::fs::write(self.paths.root.join("media-backed-up.txt"), snapshot);
     }
-    /// How many leading windows to SKIP for one destination: the ones we ourselves wrote there from
-    /// these exact sealed bytes (`mediaresume::trusted_prefix`) AND that it still holds. The probe is
-    /// the second half — a relay may have swept the chunks since — and it stops at the first miss, so
-    /// with no prior progress it costs at most ONE probe. That is what makes probing affordable on
-    /// destinations (S3, a relay's HTTP interface) whose only existence check is a full GET.
-    async fn resume_skip<F, Fut>(
-        &self,
-        dest: &str,
-        reference: &str,
-        fingerprint: &str,
-        total: usize,
-        force: bool,
-        mut held: F,
-    ) -> usize
+    /// Put one sealed blob on `dest`: in one, or in parts and then their manifest. Parts go by how fast this destination
+    /// took the last ones, and an earlier try goes on where it stopped (`mediaresume`, which also says why a part is only
+    /// skipped when WE wrote it from THESE bytes). `put` stores a key, `get` reads one, `exists` asks for it (`None`: no answer),
+    /// `connection` tells an error of the way there from the relay's own word.
+    #[allow(clippy::too_many_arguments)]
+    async fn put_media<Er, X, XF, G, GF, P, PF>(
+        &self, dest: &str, reference: &str, blob: &[u8], force: bool, exists: X, get: G, put: P, connection: fn(&Er) -> bool,
+    ) -> Result<(), Er>
     where
-        F: FnMut(usize) -> Fut,
-        Fut: std::future::Future<Output = bool>,
+        G: Fn(String) -> GF,
+        GF: std::future::Future<Output = Option<Vec<u8>>>,
+        X: Fn(String) -> XF,
+        XF: std::future::Future<Output = Option<bool>>,
+        P: Fn(String, Vec<u8>) -> PF,
+        PF: std::future::Future<Output = Result<(), Er>>,
     {
-        let prior = self.media_upload_progress(dest, reference);
-        let trusted = crate::mediaresume::trusted_prefix(
-            force,
-            prior.as_ref().map(|(fp, _)| fp.as_str()),
-            fingerprint,
-            prior.as_ref().map(|(_, n)| *n).unwrap_or(0),
-            total,
-        );
-        if trusted == 0 {
-            return 0;
+        use crate::mediaresume::{send_parts, PartRecord, PartsUpload};
+        // The same file twice at once (just posted, and asked for by a friend) would be cut twice, each in its own way,
+        // over the same keys: the second waits, and has nothing left to do when the first got it there.
+        let turn = {
+            let mut st = self.dyn_state.lock();
+            st.upload_turns.retain(|_, t| Arc::strong_count(t) > 1);
+            st.upload_turns.entry(format!("{dest}|{reference}")).or_default().clone()
+        };
+        let (mut there, waited) = match turn.try_lock() {
+            Ok(t) => (t, false),
+            Err(_) => (turn.lock().await, true),
+        };
+        if waited && !force && *there == crate::mediaresume::seal_fingerprint(blob) {
+            return Ok(());
         }
-        let mut probed = Vec::new();
-        for i in 0..trusted {
-            let h = held(i).await;
-            probed.push(h);
-            if !h {
-                break;
+        let began = web_time::Instant::now();
+        let now = || began.elapsed().as_secs_f64();
+        let mut speed = self.dyn_state.lock().part_speeds.get(dest).cloned().unwrap_or_default();
+        let key = Self::media_key(reference);
+        if speed.as_one(blob.len()) {
+            let r = put(key.clone(), blob.to_vec()).await;
+            match &r {
+                Ok(()) => speed.landed(blob.len(), now()),
+                Err(e) if connection(e) => speed.failed(blob.len(), now()),
+                Err(_) => {}
             }
+            self.dyn_state.lock().part_speeds.insert(dest.to_string(), speed.clone());
+            if r.is_ok() || speed.as_one(blob.len()) {
+                return r;
+            }
+            log::info!("{}: too slow for {} bytes at once, going on in parts", short(reference), blob.len());
         }
-        let skip = crate::mediaresume::upload_skip_count(&probed);
-        if skip > 0 {
-            log::info!("resumed upload to {}: {skip}/{total} windows already stored", &dest[..8.min(dest.len())]);
-        }
-        skip
+        // Identity of the exact bytes being uploaded: a seal is not byte-stable (see `mediaresume`).
+        let fp = crate::mediaresume::seal_fingerprint(blob);
+        let seen_key = format!("{dest}|{reference}|{fp}");
+        let (prior, seen) = {
+            let mut st = self.dyn_state.lock();
+            if st.upload_totals.len() > 2_000 {
+                st.upload_totals.clear();
+            }
+            st.upload_totals.insert(reference.to_string(), blob.len());
+            let prior = st.media_upload_progress.get(&format!("{dest}|{reference}")).and_then(|v| PartRecord::decode(v));
+            st.parts_seen.retain(|_, (_, at)| at.elapsed().as_secs() < 600);
+            (prior, st.parts_seen.get(&seen_key).map_or(0, |(n, _)| *n))
+        };
+        let layout = match exists(key.clone()).await {
+            Some(true) => get(key.clone()).await.map(|m| Self::manifest_sizes(&m)).filter(|s| s.iter().sum::<usize>() == blob.len()),
+            _ => None,
+        };
+        let (exists, put) = (&exists, &put);
+        let sent = send_parts(
+            PartsUpload { size: blob.len(), fp: &fp, force, prior, seen, layout: layout.unwrap_or_default() },
+            &mut speed,
+            |i| exists(Self::media_chunk_key(reference, i)),
+            |i, from, to| put(Self::media_chunk_key(reference, i), blob[from..to].to_vec()),
+            connection,
+            |r| {
+                self.record_media_parts(dest, reference, Some(r));
+                self.dyn_state.lock().parts_seen.insert(seen_key.clone(), (r.sizes.len(), web_time::Instant::now()));
+            },
+            now,
+            |ms| crate::rt::sleep(std::time::Duration::from_millis(ms)),
+        )
+        .await;
+        self.dyn_state.lock().part_speeds.insert(dest.to_string(), speed);
+        // The manifest is what makes the blob readable, so it is written last, and nothing is left to resume after it.
+        put(key, Self::make_manifest(&sent?)).await?;
+        self.record_media_parts(dest, reference, None);
+        self.dyn_state.lock().parts_seen.remove(&seen_key);
+        *there = fp;
+        Ok(())
     }
 
     /// `(fingerprint, windows)` this destination was last given for `reference`, or `None` if we have
     /// no record — which safely means "re-send everything".
+    #[cfg(test)]
     fn media_upload_progress(&self, dest: &str, reference: &str) -> Option<(String, usize)> {
         let st = self.dyn_state.lock();
-        let v = st.media_upload_progress.get(&format!("{dest}|{reference}"))?;
-        let (fp, n) = v.rsplit_once(':')?;
-        Some((fp.to_string(), n.parse().ok()?))
+        let r = crate::mediaresume::PartRecord::decode(st.media_upload_progress.get(&format!("{dest}|{reference}"))?)?;
+        Some((r.fp, r.sizes.len()))
     }
 
-    /// Remember that `windows` leading windows of THESE sealed bytes are now on `dest`. Written after
-    /// each window — nothing beside the 8 MB PUT it follows. Losing the last write or two to a kill is
-    /// harmless in the only direction that matters: it UNDERSTATES progress, costing a re-sent window,
-    /// and can never overstate it. `windows == 0` clears the record (a finished upload needs none).
-    fn record_media_upload_progress(&self, dest: &str, reference: &str, fingerprint: &str, windows: usize) {
+    /// Remember which parts of THESE sealed bytes are on `dest`. Written after each part, nothing beside the PUT it
+    /// follows. Losing the last write or two to a kill is harmless: it understates progress and costs a part sent again.
+    /// `None` clears the record: a finished upload needs none.
+    fn record_media_parts(&self, dest: &str, reference: &str, r: Option<&crate::mediaresume::PartRecord>) {
         let snapshot = {
             let mut st = self.dyn_state.lock();
             let k = format!("{dest}|{reference}");
-            if windows == 0 {
-                if st.media_upload_progress.remove(&k).is_none() {
-                    return;
+            match r {
+                None => {
+                    if st.media_upload_progress.remove(&k).is_none() {
+                        return;
+                    }
                 }
-            } else {
-                let v = format!("{fingerprint}:{windows}");
-                if st.media_upload_progress.get(&k) == Some(&v) {
-                    return;
+                Some(r) => {
+                    let v = r.encode();
+                    if st.media_upload_progress.get(&k) == Some(&v) {
+                        return;
+                    }
+                    st.media_upload_progress.insert(k, v);
                 }
-                st.media_upload_progress.insert(k, v);
             }
             // Bounded like every other durable record here. Eviction only costs a full re-upload of a
             // long-idle ref (the safe direction), never correctness.
@@ -10963,7 +11021,7 @@ impl Engine {
                 st.media_backed_up_dirty = true;
             }
         }
-        self.record_media_upload_progress(dest, reference, "", 0);
+        self.record_media_parts(dest, reference, None);
         self.flush_media_backed_up();
     }
 
@@ -12072,6 +12130,21 @@ impl Engine {
         if n > 0 { Some(n) } else { None }
     }
 
+    /// How the file of a manifest was cut. Empty when it is none, or doesn't say.
+    fn manifest_sizes(blob: &[u8]) -> Vec<usize> {
+        let body = blob.strip_prefix(MEDIA_MANIFEST_MAGIC).unwrap_or_default();
+        let sizes = serde_json::from_slice::<serde_json::Value>(body).ok().and_then(|o| o.get("sizes")?.as_array().cloned());
+        let sizes: Vec<usize> = sizes.unwrap_or_default().iter().map(|n| n.as_u64().unwrap_or(0) as usize).collect();
+        if sizes.contains(&0) || sizes.iter().any(|n| *n > crate::mediaresume::UploadParts::LARGEST) { Vec::new() } else { sizes }
+    }
+
+    /// All the bytes a manifest speaks of. Parts are not all alike: over a poor connection they are small and many.
+    fn manifest_bytes(blob: &[u8]) -> u64 {
+        let body = blob.strip_prefix(MEDIA_MANIFEST_MAGIC).unwrap_or_default();
+        let total = serde_json::from_slice::<serde_json::Value>(body).ok().and_then(|o| o.get("total")?.as_u64());
+        total.unwrap_or_else(|| Self::parse_manifest(blob).unwrap_or(0) as u64 * MEDIA_CHUNK_BYTES as u64)
+    }
+
     /// Which key proves a destination holds a COMPLETE copy of `reference`, given whatever it returned
     /// for the manifest key. `None` = the presence of `head` alone is proof (a small, unchunked blob);
     /// `Some(key)` = that key must be present too.
@@ -12548,15 +12621,17 @@ impl Engine {
     }
 
     /// Plain existence of one key (a chunk window), HEAD-first; GET only where HEAD is unsupported.
-    async fn http_exists(self: &Arc<Self>, base: &str, token: &str, key: &str) -> bool {
+    /// `None`: no answer to that.
+    async fn http_exists(self: &Arc<Self>, base: &str, token: &str, key: &str) -> Option<bool> {
         use crate::mediaholding::Head;
         match self.http_head(base, token, key).await {
-            Head::Present => true,
+            Head::Present => Some(true),
+            Head::Absent => Some(false),
             Head::Unsupported => {
                 qa_media::bump(&qa_media::PROBE_FULL_GETS, 1);
-                matches!(self.http_get(base, token, key).await, Ok(Some(d)) if !d.is_empty())
+                self.http_get(base, token, key).await.ok().map(|d| d.is_some_and(|d| !d.is_empty()))
             }
-            _ => false,
+            Head::Refused | Head::Unreachable => None,
         }
     }
 
@@ -13147,102 +13222,39 @@ impl Engine {
             }
         } else { None };
         let Some(blob) = resealed.or_else(|| self.media.raw_sealed(reference)) else { return landed };
-        let chunked = blob.len() > MEDIA_CHUNK_BYTES;
-        // Identity of the exact bytes being uploaded. A destination's stored windows may only be
-        // skipped if WE put them there from THESE bytes: the at-rest blob for a ref is not immutable
-        // (re-storing the same plaintext, or repairing a blob that won't decrypt, re-seals it under the
-        // same ref with a fresh nonce and usually an identical length), and another device of this
-        // account may have uploaded the same ref from a seal of its own. Splicing across two seals
-        // yields a blob of exactly the right length that decrypts to nothing — silently, and
-        // permanently, since the key is content-addressed and write-once. See `mediaresume`.
-        let seal_fp = if chunked { crate::mediaresume::seal_fingerprint(&blob) } else { String::new() };
-        let window_count = crate::mediaresume::upload_windows(blob.len(), MEDIA_CHUNK_BYTES).len();
-        if window_count > 1 {
-            let mut st = self.dyn_state.lock();
-            if st.upload_totals.len() > 2_000 {
-                st.upload_totals.clear();
-            }
-            st.upload_totals.insert(reference.to_string(), window_count);
-        }
         // S3/HTTP bucket FIRST — the DEFAULT media transport. Plain HTTPS traverses any NAT, whereas
         // the iroh blob ALPN (haven/blob/1) drops its outbound datagrams over a pure-relay cross-NAT
         // path (noq/iroh fork bug): blob transfers that must cross a NAT stall and die even while
         // messaging works over the same relay path.
         if s3_needs {
             if let Some(s3) = self.s3_client().await {
-                let ok = if chunked {
-                    let mut sizes = Vec::new();
-                    let mut all = true;
-                    // Borrowed, not moved: `async move` on the probe closure would swallow the client
-                    // the upload loop below still needs.
-                    let s3_ref = &s3;
-                    let skip = self
-                        .resume_skip("s3", reference, &seal_fp, window_count, force, |i| async move {
-                            s3_ref.get(&Self::media_chunk_key(reference, i)).await.ok().flatten().is_some()
-                        })
-                        .await;
-                    for (i, slice) in blob.chunks(MEDIA_CHUNK_BYTES).enumerate() {
-                        if i >= skip
-                            && s3.put(&Self::media_chunk_key(reference, i), slice).await.is_err()
-                        {
-                            all = false;
-                            break;
-                        }
-                        sizes.push(slice.len());
-                        self.record_media_upload_progress("s3", reference, &seal_fp, i + 1);
-                    }
-                    let done = all && s3.put(&key, &Self::make_manifest(&sizes)).await.is_ok();
-                    if done {
-                        self.record_media_upload_progress("s3", reference, &seal_fp, 0);
-                    }
-                    done
-                } else {
-                    s3.put(&key, &blob).await.is_ok()
-                };
-                if ok { self.mark_media_backed_up("s3", reference); landed = true; }
+                let s3 = &s3;
+                let r = self
+                    .put_media(
+                        "s3", reference, &blob, force,
+                        |k| async move { s3.get(&k).await.ok().map(|d| d.is_some()) },
+                        |k| async move { s3.get(&k).await.ok().flatten() },
+                        |k, d| async move { s3.put(&k, &d).await.map_err(|_| ()) },
+                        |_| true,
+                    )
+                    .await;
+                if r.is_ok() { self.mark_media_backed_up("s3", reference); landed = true; }
             }
         }
-        // Then mirror to every relay that probed reachable-and-missing. Large blobs are sliced into
-        // 8 MB chunks under "<key>.p/<i>" with a manifest at <key> so a GET never exceeds MAX_BLOB.
-        // An HTTP interface that dies mid-upload falls back to the iroh dial (same store).
+        // Then mirror to every relay that probed reachable-and-missing. An HTTP interface that dies
+        // mid-upload falls back to the iroh dial (same store).
         for (node_hex, base, token) in http_uploads {
-            let res = if chunked {
-                let mut sizes = Vec::new();
-                let mut acc = Ok(());
-                // A relay already holding a leading run of windows (an earlier attempt that was cut
-                // short) is asked rather than re-sent: `<ref>.p/<i>` is content-addressed, so the bytes
-                // up there are already ours. The manifest is still written at the end — it is what makes
-                // the blob readable, and an interrupted attempt never got that far.
-                let (base_ref, token_ref) = (&base, &token);
-                let skip = self
+            let (base_ref, token_ref) = (&base, &token);
+            let res = self
+                .put_media(
+                    &node_hex, reference, &blob, force,
                     // HEAD, not GET: each resume question used to download the 8 MB window it asked about.
-                    .resume_skip(&node_hex, reference, &seal_fp, window_count, force, |i| async move {
-                        self.http_exists(base_ref, token_ref, &Self::media_chunk_key(reference, i)).await
-                    })
-                    .await;
-                for (i, slice) in blob.chunks(MEDIA_CHUNK_BYTES).enumerate() {
-                    if i >= skip {
-                        acc = self.http_put(&base, &token, &Self::media_chunk_key(reference, i), slice.to_vec()).await;
-                        if acc.is_err() {
-                            break;
-                        }
-                    }
-                    sizes.push(slice.len());
-                    self.record_media_upload_progress(&node_hex, reference, &seal_fp, i + 1);
-                }
-                match acc {
-                    Ok(()) => {
-                        let r = self.http_put(&base, &token, &key, Self::make_manifest(&sizes)).await;
-                        if r.is_ok() {
-                            self.record_media_upload_progress(&node_hex, reference, &seal_fp, 0);
-                        }
-                        r
-                    }
-                    Err(e) => Err(e),
-                }
-            } else {
-                self.http_put(&base, &token, &key, blob.clone()).await
-            };
+                    |k| async move { self.http_exists(base_ref, token_ref, &k).await },
+                    |k| async move { self.http_get(base_ref, token_ref, &k).await.ok().flatten() },
+                    |k, d| async move { self.http_put(base_ref, token_ref, &k, d).await },
+                    |e| matches!(e, RelayErr::Unreachable),
+                )
+                .await;
             match res {
                 Ok(()) => {
                     self.mark_relay_ok(&node_hex);
@@ -13265,34 +13277,17 @@ impl Engine {
             }
         }
         for (node_hex, client) in dial_uploads {
-            let res: Result<(), ()> = async {
-                if chunked {
-                    let mut sizes = Vec::new();
-                    // `has` is an exact, cheap existence check here — no download, unlike the S3/HTTP probes.
-                    let client_ref = &client;
-                    let skip = self
-                        .resume_skip(&node_hex, reference, &seal_fp, window_count, force, |i| async move {
-                            // A failed probe means "unknown", and the safe reading of unknown here is
-                            // "not stored" — re-putting a window we already have is idempotent, while
-                            // skipping one we don't have leaves a hole that reassembles to garbage.
-                            client_ref.has(Self::media_chunk_key(reference, i)).await.unwrap_or(false)
-                        })
-                        .await;
-                    for (i, slice) in blob.chunks(MEDIA_CHUNK_BYTES).enumerate() {
-                        if i >= skip {
-                            client.put(Self::media_chunk_key(reference, i), slice.to_vec()).await.map_err(|_| ())?;
-                        }
-                        sizes.push(slice.len());
-                        self.record_media_upload_progress(&node_hex, reference, &seal_fp, i + 1);
-                    }
-                    client.put(key.clone(), Self::make_manifest(&sizes)).await.map_err(|_| ())?;
-                    self.record_media_upload_progress(&node_hex, reference, &seal_fp, 0);
-                    Ok(())
-                } else {
-                    client.put(key.clone(), blob.clone()).await.map_err(|_| ())
-                }
-            }
-            .await;
+            let client = &client;
+            let res = self
+                .put_media(
+                    &node_hex, reference, &blob, force,
+                    // `has` is an exact, cheap existence check here — no download, unlike the S3 probe.
+                    |k| async move { client.has(k).await.ok() },
+                    |k| async move { client.get(k).await },
+                    |k, d| async move { client.put(k, d).await.map_err(|_| ()) },
+                    |_| true,
+                )
+                .await;
             match res {
                 Ok(()) => {
                     self.mark_relay_ok(&node_hex);
@@ -13391,7 +13386,7 @@ impl Engine {
         if let Some(s3) = self.s3_client().await {
             if let Ok(Some(head)) = s3.get(&key).await {
                 if let Some(count) = Self::parse_manifest(&head) {
-                    if self.web_defers_large(reference, count) {
+                    if self.web_defers_large(reference, Self::manifest_bytes(&head)) {
                         return None;
                     }
                     let fp = Self::manifest_fingerprint(&head);
@@ -13439,7 +13434,7 @@ impl Engine {
                         Ok(None) => { http_miss = true; break; } // reachable, doesn't hold it
                         Ok(Some(head)) => {
                             if let Some(count) = Self::parse_manifest(&head) {
-                                if self.web_defers_large(reference, count) {
+                                if self.web_defers_large(reference, Self::manifest_bytes(&head)) {
                                     return None;
                                 }
                     let fp = Self::manifest_fingerprint(&head);
@@ -13477,7 +13472,7 @@ impl Engine {
             if let Some(client) = self.relay_client_for(&node_hex).await {
                 if let Some(head) = client.get(key.clone()).await {
                     if let Some(count) = Self::parse_manifest(&head) {
-                        if self.web_defers_large(reference, count) {
+                        if self.web_defers_large(reference, Self::manifest_bytes(&head)) {
                             return None;
                         }
                     let fp = Self::manifest_fingerprint(&head);

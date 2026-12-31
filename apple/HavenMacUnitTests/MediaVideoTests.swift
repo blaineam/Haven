@@ -250,7 +250,8 @@ final class MediaVideoTests: XCTestCase {
             let done = await VideoEncoder.encode(clip, to: out)
             XCTAssertNotNil(done, "\(i)")
             XCTAssertLessThanOrEqual(VideoEncoder.size(out), limit, "\(i)"); XCTAssertGreaterThan(VideoEncoder.size(out), 100_000)
-            let rate = try await XCTUnwrap(AVURLAsset(url: out).loadTracks(withMediaType: .video).first).load(.nominalFrameRate)
+            let track = try await AVURLAsset(url: out).loadTracks(withMediaType: .video).first
+            let rate = try await XCTUnwrap(track).load(.nominalFrameRate)
             XCTAssertEqual(rate, 30, accuracy: 2)
             VideoEncoder.QualitySetting.forget()
         }

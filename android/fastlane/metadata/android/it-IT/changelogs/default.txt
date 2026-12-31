@@ -1,5 +1,6 @@
-2.4.4 — La tua cronologia è più protetta.
-• Risolve diversi casi in cui un dispositivo poteva perdere post, messaggi, contatti o contenuti multimediali.
-• Ciò che pubblichi o scrivi senza connessione parte appena ritorna.
-• I video arrivano molto più affidabilmente quando sei fuori casa.
-• Puoi annullare l’invio dei tuoi commenti.
+2.4.5 — Foto, video e post si caricano molto prima.
+• Quello che hai sullo schermo si carica per primo, più file alla volta, anche con una connessione lenta.
+• I post appaiono man mano che arrivano.
+• Pubblica ed esci: l’invio continua e riprende da dov’era se la connessione cade.
+• I video sono più nitidi e restano leggeri.
+• Sposta e ingrandisci la foto del profilo prima di usarla.

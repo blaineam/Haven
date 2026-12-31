@@ -11,6 +11,7 @@ import java.net.ServerSocket
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 
 /**
@@ -63,10 +64,12 @@ class HavenNetFriendPhoneTest {
     private fun item(id: String, media: List<String>, at: Long) =
         FeedItemFfi(id, peer.take(8), false, at.toULong(), "hello", media, null, false, false, false, false, emptyList(), emptyList(), null)
 
+    private fun asked(ref: String) = env.relay.hits.any { it.path.contains(ref) }
+
     private fun within(ms: Long, since: Long, what: String, cond: () -> Boolean): Long {
         while (!cond()) {
             assertTrue("$what took more than ${ms / 1000} seconds", System.currentTimeMillis() - since < ms)
-            Thread.sleep(20)
+            runBlocking { delay(20) }
         }
         return System.currentTimeMillis() - since
     }
@@ -74,7 +77,8 @@ class HavenNetFriendPhoneTest {
     /** What the phone already had: posts of the last days whose videos never came, and a video of its own. */
     private fun behind() {
         val varied = listOf(3_000_000, 900_000, 2_200_000)
-        for (i in 1..6) feed += item("old$i", listOf(onRelay("vid_", 6_000_000, varied).first), now - i * 12L * 3600 * 1000)
+        for (i in 6 downTo 1) feed +=   // the engine's feed is oldest first
+             item("old$i", listOf(onRelay("vid_", 6_000_000, varied).first), now - i * 12L * 3600 * 1000)
         val mine = LocalMedia.store("default", ByteArray(12_000_000).also { java.util.Random(99).nextBytes(it) })
         NetEnv.call("enqueueBackup", "default", mine, false, true, true)
     }
@@ -125,23 +129,21 @@ class HavenNetFriendPhoneTest {
         env.relay.getGate["haven/media/$stuck"] = java.util.concurrent.CountDownLatch(1)
         feed += item("p1", listOf(stuck), now); feed += item("p2", listOf(fine), now)
         val start = System.currentTimeMillis()
-        val asked = env.relay.latchForGet(stuck)
         HavenNet.requestMediaOnView("default", stuck)
-        Thread.sleep(300)
+        within(5_000, start, "asking for the first file") { asked(stuck) }
         HavenNet.requestMediaOnView("default", fine)
         within(5_000, start, "the photo behind a file that hangs") { LocalMedia.has(fine) }
         env.relay.getGate.remove("haven/media/$stuck")!!.countDown()
-        asked.await(5, java.util.concurrent.TimeUnit.SECONDS)
     }
 
     @Test fun a_photo_that_comes_on_screen_does_not_wait_for_the_backlog_it_was_already_in() {
-        for (i in 1..8) feed += item("old$i", listOf(onRelay("vid_", 4_000_000, listOf(1_000_000)).first), now - i * 3600_000L)
         val (photo, _) = onRelay("img_", 200_000)
-        feed += item("old9", listOf(photo), now - 9 * 3600_000L)
+        feed += item("old9", listOf(photo), now - 9 * 3600_000L)   // oldest first, as the engine gives it
+        for (i in 8 downTo 1) feed += item("old$i", listOf(onRelay("vid_", 4_000_000, listOf(1_000_000)).first), now - i * 3600_000L)
         env.relay.link = FakeRelayServer.Link(latencyMs = 60, bytesPerSecond = 1_000_000)
         val start = System.currentTimeMillis()
         HavenNet.requestMissingMedia()
-        Thread.sleep(500)
+        within(5_000, start, "starting on the backlog") { env.relay.hits.any { ".p/" in it.path } }
         HavenNet.requestMediaOnView("default", photo)
         within(5_000, start, "a photo that is on screen") { LocalMedia.has(photo) }
     }

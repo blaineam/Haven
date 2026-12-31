@@ -54,6 +54,8 @@ jobs:
       version: ${{ steps.v.outputs.version }}
       is_rc: ${{ steps.v.outputs.is_rc }}
       commit: ${{ steps.v.outputs.commit }}
+      # false when .github/release-parts.json says this version leaves Apple out.
+      apple: ${{ steps.v.outputs.apple }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: v
@@ -94,6 +96,8 @@ jobs:
           echo "version=$core" >> "$GITHUB_OUTPUT"
           echo "is_rc=$is_rc" >> "$GITHUB_OUTPUT"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          parts="$(python3 -c 'import json,sys; print(" ".join(json.load(open(".github/release-parts.json")).get(sys.argv[1], {}).get("without", [])))' "$core")"
+          case " $parts " in *" apple "*) echo "apple=false" >> "$GITHUB_OUTPUT" ;; *) echo "apple=true" >> "$GITHUB_OUTPUT" ;; esac
           if [ "$is_rc" = true ]; then
             echo "Haven **$core** — release candidate ($raw): TestFlight-only: the tagged commit gets an Xcode Cloud build found/started and waited to VALID." >> "$GITHUB_STEP_SUMMARY"
           else
@@ -102,6 +106,7 @@ jobs:
 
   submit:
     needs: meta
+    if: needs.meta.outputs.apple != 'false'
     # rc → TestFlight-only: ensure the Xcode Cloud build of the tagged commit exists and reaches
     # VALID (testers have it); no App Store version or review. Full releases submit as before.
     permissions:

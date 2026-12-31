@@ -65,12 +65,12 @@ Kostenlos nutzbar. Haven Plus ist ein optionaler In-App-Kauf: eigene Emojis und 
 • Du kannst das Senden eigener Kommentare widerrufen, auch von GIFs. Dabei wird niemand mehr benachrichtigt.
 
 ## whats_new_windows
-2.4.4 — Dein Verlauf ist besser geschützt.
-• Behebt mehrere Wege, auf denen ein Gerät Beiträge, Nachrichten, Kontakte oder Medien verlieren konnte.
-• Ein Beitrag oder eine Nachricht ohne Verbindung geht raus, sobald sie wieder da ist.
-• Videos kommen unterwegs deutlich zuverlässiger an.
-• Du kannst das Senden eigener Kommentare widerrufen.
-• Haven Plus, die freiwilligen Extras, lässt sich jetzt direkt in der App kaufen und freischalten.
+2.4.5 — Videos kommen an, auch bei schlechter Verbindung.
+• Nach einem Abbruch geht ein Video dort weiter, wo es war, statt von vorn anzufangen.
+• Videos sind klarer und bleiben klein.
+• Ein unscharfes Bild füllt den Platz um ein Video, keine schwarzen Balken.
+• Profilfoto vor dem Verwenden verschieben und zoomen.
+• Freundschaftsanfragen warten, bis sie beantwortet sind, auch wenn jemand gerade nicht da ist.
 
 ## marketing_url
 https://wemiller.com/apps/haven/

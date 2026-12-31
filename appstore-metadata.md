@@ -63,12 +63,12 @@ Free to use. Haven Plus is an optional in-app purchase: custom emoji and GIFs, 3
 • You can unsend your own comments, GIFs too. Unsending no longer alerts anyone.
 
 ## whats_new_windows
-2.4.4 — Keeps your history safe.
-• Fixes several ways a device could lose posts, messages, contacts or media.
-• A post or message made while you have no connection goes out as soon as one is back.
-• Videos arrive much more reliably when you are away from home.
-• You can unsend your own comments.
-• Haven Plus, the optional extras, can now be bought and unlocked inside the app.
+2.4.5 — Videos get through, also on a poor connection.
+• After a lost connection a video goes on from where it was instead of starting over.
+• Videos look clearer and stay small.
+• A blurred picture fills the space around a video, no black bars.
+• Move and zoom your profile photo before you use it.
+• Friend requests wait until they are answered, also when one of you is away.
 
 ## whats_new_previous
 2.0.2 — Optimized for iPhone Duo. Opened flat on a dual-screen phone, and on iPad, the feed and profile now sit in a centered column, so photos and videos are no longer huge and you scroll less.

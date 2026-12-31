@@ -67,6 +67,8 @@ jobs:
       # and what its release signature binds, so a candidate is never mistaken for the final.
       full_version: ${{ steps.v.outputs.full_version }}
       is_rc: ${{ steps.v.outputs.is_rc }}
+      # false when .github/release-parts.json says this version leaves the relay as it is.
+      relay: ${{ steps.v.outputs.relay }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: v
@@ -130,6 +132,9 @@ jobs:
             exit 1
           fi
 
+          parts="$(python3 -c 'import json,sys; print(" ".join(json.load(open(".github/release-parts.json")).get(sys.argv[1], {}).get("without", [])))' "$core")"
+          case " $parts " in *" relay "*) echo "relay=false" >> "$GITHUB_OUTPUT" ;; *) echo "relay=true" >> "$GITHUB_OUTPUT" ;; esac
+
           # Downstream stamping always uses the clean X.Y.Z (an rc stamps the same
           # version it's a candidate for).
           {
@@ -146,6 +151,7 @@ jobs:
   # ── Relay: static binary for every installer arch + macOS, plus .deb packages ───────────
   relay:
     needs: meta
+    if: needs.meta.outputs.relay != 'false'
     strategy:
       fail-fast: false
       matrix:
@@ -235,6 +241,7 @@ jobs:
   # ── Relay: Windows .exe (x86-64 + Arm64) ────────────────────────────────────────────────
   relay-windows:
     needs: meta
+    if: needs.meta.outputs.relay != 'false'
     strategy:
       fail-fast: false
       matrix:
@@ -694,7 +701,16 @@ jobs:
     #   • `prerelease: true` + `make_latest: false`, so `/releases/latest` and the website's download
     #     cards keep pointing at the last STABLE release, not at a candidate.
     # The `aur` job stays stable-only (it publishes to Arch) — see its own guard.
-    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    # A version that leaves the relay as it is skips the relay jobs, and only then may they be missing.
+    if: >-
+      !cancelled() && needs.meta.result == 'success' && needs.desktop.result == 'success' && needs.flatpak.result == 'success'
+      && ((needs.relay.result == 'success' && needs.relay-windows.result == 'success') || needs.meta.outputs.relay == 'false')
+      && (startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch')
+    env:
+      # THE APPS WITHOUT A NEW RELAY go out as `desktop-vX.Y.Z`. Relays update themselves to the newest `vX.Y.Z` or
+      # `relay-vX.Y.Z` release and don't read any other tag as a version, so they stay where they are; the site and
+      # relay/install.sh follow "latest", which still carries the relay's current files.
+      RELEASE_TAG: ${{ needs.meta.outputs.relay == 'false' && format('desktop-v{0}', needs.meta.outputs.version) || (github.ref_type == 'tag' && github.ref_name || format('v{0}', needs.meta.outputs.version)) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write       # publishes the Release
@@ -729,7 +745,7 @@ jobs:
       - name: Pin the Flatpak manifest to the released .deb
         env:
           # The release's tag, also when a manual run rebuilds it from a branch (ref_name would be the branch).
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || format('v{0}', needs.meta.outputs.version) }}
+          TAG: ${{ env.RELEASE_TAG }}
           REPO: ${{ github.repository }}
         run: |
           python3 - <<'PY'
@@ -788,7 +804,23 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: 1.100.1
+      - name: Carry over the relay's current files (a version without a new relay)
+        if: needs.meta.outputs.relay == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          from="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq \
+            '[.[] | select((.draft or .prerelease) | not) | select(.tag_name | test("^(relay-)?v[0-9]+[.][0-9]+[.][0-9]+$")) | select(any(.assets[]; .name == "haven-relay-x86_64-unknown-linux-musl.sig"))][0].tag_name')"
+          test -n "$from" && [ "$from" != null ] || { echo "::error::no release carries the relay"; exit 1; }
+          gh release download "$from" --repo "$GITHUB_REPOSITORY" --pattern 'haven-relay*' --dir dist
+          cargo build --release --locked --manifest-path core/Cargo.toml -p haven-relay-sign
+          bins=(); for f in dist/haven-relay-*; do case "$f" in *.sig) ;; *) bins+=("$f") ;; esac; done
+          [ "${#bins[@]}" -ge 8 ] || { echo "::error::expected the relay for eight systems, got ${#bins[@]}"; exit 1; }
+          v="${from#relay-}"; core/target/release/haven-relay-sign verify --version "${v#v}" "${bins[@]}"
+          echo "The relay stays on **${v#v}**: its files are those of $from." >> "$GITHUB_STEP_SUMMARY"
       - name: Sign relay binaries (fails closed without RELAY_SIGNING_KEY)
+        if: needs.meta.outputs.relay != 'false'
         env:
           RELAY_SIGNING_KEY: ${{ secrets.RELAY_SIGNING_KEY }}
           FULL_VERSION: ${{ needs.meta.outputs.full_version }}
@@ -836,7 +868,8 @@ jobs:
           # candidate can never overwrite the stable `vX.Y.Z` release's assets. A workflow_dispatch
           # (no tag) updates the existing v<MARKETING_VERSION> release in place. Same-named assets
           # are replaced.
-          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('v{0}', needs.meta.outputs.version) }}
+          tag_name: ${{ env.RELEASE_TAG }}
+          target_commitish: ${{ github.sha }}
           files: dist/*
           body_path: NOTES.md
           fail_on_unmatched_files: true
@@ -869,7 +902,7 @@ jobs:
     needs: [meta, publish]
     # Stable tags only. Arch users get releases, not candidates — and the PKGBUILDs build FROM the
     # tag, so pointing them at an rc would make the AUR package a moving target.
-    if: startsWith(github.ref, 'refs/tags/') && !contains(github.ref, '-rc')
+    if: "!cancelled() && needs.publish.result == 'success' && startsWith(github.ref, 'refs/tags/') && !contains(github.ref, '-rc')"
     runs-on: ubuntu-latest
     container: archlinux:base-devel@sha256:4ae23828f35c51930f5c86bb48832100e371907cd9762bd1a1ff5dcee6dae062
     strategy:
@@ -883,8 +916,12 @@ jobs:
         id: gate
         env:
           KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          RELAY: ${{ needs.meta.outputs.relay }}
         run: |
-          if [ -n "$KEY" ]; then
+          if [ "${{ matrix.pkg }}" = haven-relay ] && [ "$RELAY" = false ]; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::This version leaves the relay as it is."
+          elif [ -n "$KEY" ]; then
             echo "publish=true" >> "$GITHUB_OUTPUT"
           else
             echo "publish=false" >> "$GITHUB_OUTPUT"

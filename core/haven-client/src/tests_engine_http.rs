@@ -1527,6 +1527,22 @@ fn the_pages_asking_again_backs_off() {
     assert!(tries <= 10, "{tries}");
 }
 
+/// A video just posted and asked for by a friend is uploaded by two at once, and each cuts it by the speed it saw last.
+/// Over the same keys that left a relay with parts of both.
+#[tokio::test]
+async fn a_video_uploaded_twice_at_once_is_cut_once() {
+    let stub = Stub::start().await;
+    let (p, _) = new_engine(181);
+    *p.last_epoch_reseal.lock() = now_ms();
+    wire_to(&p, &stub).await;
+    let video: Vec<u8> = (0..17 * 1024 * 1024usize).map(|i| (i % 249) as u8).collect();
+    let r = p.add_local_media(DEFAULT_CIRCLE, &video, true);
+    let (a, b) = tokio::join!(p.upload_media(DEFAULT_CIRCLE, &r), p.upload_media(DEFAULT_CIRCLE, &r));
+    assert!(a && b);
+    let sent = stub.knobs.lock().log.iter().filter(|l| l.starts_with("PUT") && l.contains(&format!("{r}.p/"))).count();
+    assert_eq!(sent, stub.keys_with(&format!("{r}.p/")).len(), "no part twice");
+}
+
 /// A relay loses a window of a video it was given whole. The record that it holds the video was
 /// never looked at again; now it is, and every window goes up again, first and middle ones too.
 #[tokio::test]
@@ -1858,6 +1874,7 @@ async fn a_chunked_blobs_key_is_read_from_its_two_ends() {
     let stub = Stub::start().await;
     stub.serve_ranges();
     let (p, _) = new_engine(178);
+    *p.last_epoch_reseal.lock() = now_ms(); // its own background pass would send the video again meanwhile
     wire_to(&p, &stub).await;
     let mut video = vec![0u8; 13 * 1024 * 1024 + 64];
     video[..12].copy_from_slice(b"\0\0\0\x18ftypmp42");

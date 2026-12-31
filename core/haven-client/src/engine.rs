@@ -222,6 +222,8 @@ struct DynState {
     part_speeds: HashMap<String, crate::mediaresume::UploadParts>,
     /// `"<dest>|<ref>|<fp>"` -> leading parts put there, and when.
     parts_seen: HashMap<String, (usize, web_time::Instant)>,
+    /// `"<dest>|<ref>"` -> whose turn it is to upload that file there, and the seal the last one put there whole.
+    upload_turns: HashMap<String, Arc<TokioMutex<String>>>,
     /// ref -> when we last re-uploaded it for a frame-31 ask, and the refs an upload is in flight
     /// for. Serving one full-blob upload per inbound frame with no bound is a bandwidth amplifier a
     /// circle member could aim at us; these bound it. In-memory on purpose — the cooldown is about
@@ -1237,6 +1239,7 @@ impl Engine {
             upload_totals: HashMap::new(),
             part_speeds: HashMap::new(),
             parts_seen: HashMap::new(),
+            upload_turns: HashMap::new(),
             media_backed_up: crate::fs::read_to_string(paths.root.join("media-backed-up.txt"))
                 .map(|t| t.lines().filter(|l| !l.is_empty()).map(str::to_string).collect())
                 .unwrap_or_default(),
@@ -1386,6 +1389,7 @@ impl Engine {
             upload_totals: HashMap::new(),
             part_speeds: HashMap::new(),
             parts_seen: HashMap::new(),
+            upload_turns: HashMap::new(),
             media_backed_up: crate::fs::read_to_string(paths.root.join("media-backed-up.txt"))
                 .map(|t| t.lines().filter(|l| !l.is_empty()).map(str::to_string).collect())
                 .unwrap_or_default(),
@@ -10589,6 +10593,20 @@ impl Engine {
         PF: std::future::Future<Output = Result<(), Er>>,
     {
         use crate::mediaresume::{send_parts, PartRecord, PartsUpload};
+        // The same file twice at once (just posted, and asked for by a friend) would be cut twice, each in its own way,
+        // over the same keys: the second waits, and has nothing left to do when the first got it there.
+        let turn = {
+            let mut st = self.dyn_state.lock();
+            st.upload_turns.retain(|_, t| Arc::strong_count(t) > 1);
+            st.upload_turns.entry(format!("{dest}|{reference}")).or_default().clone()
+        };
+        let (mut there, waited) = match turn.try_lock() {
+            Ok(t) => (t, false),
+            Err(_) => (turn.lock().await, true),
+        };
+        if waited && !force && *there == crate::mediaresume::seal_fingerprint(blob) {
+            return Ok(());
+        }
         let began = web_time::Instant::now();
         let now = || began.elapsed().as_secs_f64();
         let mut speed = self.dyn_state.lock().part_speeds.get(dest).cloned().unwrap_or_default();
@@ -10643,6 +10661,7 @@ impl Engine {
         put(key, Self::make_manifest(&sent?)).await?;
         self.record_media_parts(dest, reference, None);
         self.dyn_state.lock().parts_seen.remove(&seen_key);
+        *there = fp;
         Ok(())
     }
 

@@ -10142,15 +10142,36 @@ object HavenNet : InboundListener {
     private val partSpeeds = java.util.concurrent.ConcurrentHashMap<String, UploadParts>()
     /** `"<node>|<ref>|<fp>"` -> leading parts put there, and when. */
     private val partsSeen = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Long>>()
+    /** Whose turn it is to upload one file to one destination, and the seal the last one put there whole. */
+    private class UploadTurn { val lock = Mutex(); var users = 0; var there = "" }
+    private val uploadTurns = HashMap<String, UploadTurn>()
+
+    /** The same file twice at once (just posted, and asked for by a friend) would be cut twice, each in its own way, over the
+     *  same keys: the second waits, and has nothing left to do when the first got it there. */
+    private suspend fun putMedia(node: String, ref: String, blob: ByteArray, sealFp: String, force: Boolean,
+                                 exists: suspend (String) -> Boolean?, get: suspend (String) -> ByteArray?,
+                                 put: suspend (String, ByteArray) -> Result<Unit>): Result<Unit> {
+        val name = "$node|$ref"
+        val turn = synchronized(uploadTurns) { uploadTurns.getOrPut(name) { UploadTurn() }.also { it.users++ } }
+        try {
+            val waited = !turn.lock.tryLock()
+            if (waited) turn.lock.lock()
+            try {
+                val fp = sealFp.ifEmpty { MediaUploadPlan.sealFingerprint(blob) }
+                if (waited && !force && turn.there == fp) return Result.success(Unit)
+                return putMediaNow(node, ref, blob, fp, force, exists, get, put).onSuccess { turn.there = fp }
+            } finally { turn.lock.unlock() }
+        } finally { synchronized(uploadTurns) { if (--turn.users == 0) uploadTurns.remove(name) } }
+    }
 
     /**
      * Put one sealed blob on [node]: in one, or in parts and then their manifest. Parts go by how fast this destination took
      * the last ones, and an earlier try goes on where it stopped ([MediaPartsUpload]). [exists] asks for a key (null: no
      * answer), [get] reads it, [put] stores one.
      */
-    private suspend fun putMedia(node: String, ref: String, blob: ByteArray, sealFp: String, force: Boolean,
-                                 exists: suspend (String) -> Boolean?, get: suspend (String) -> ByteArray?,
-                                 put: suspend (String, ByteArray) -> Result<Unit>): Result<Unit> {
+    private suspend fun putMediaNow(node: String, ref: String, blob: ByteArray, fp: String, force: Boolean,
+                                    exists: suspend (String) -> Boolean?, get: suspend (String) -> ByteArray?,
+                                    put: suspend (String, ByteArray) -> Result<Unit>): Result<Unit> {
         fun speed() = partSpeeds[node] ?: UploadParts()
         fun now() = System.nanoTime() / 1e9
         // A relay that turned it down says nothing about the way there.
@@ -10165,7 +10186,6 @@ object HavenNet : InboundListener {
             if (r.isSuccess || speed().asOne(blob.size)) return r
             Log.i("MediaSync", "${ref.take(12)}: too slow for ${blob.size} bytes at once, going on in parts")
         }
-        val fp = sealFp.ifEmpty { MediaUploadPlan.sealFingerprint(blob) }
         val key = "$node|$ref|$fp"
         partsSeen.entries.removeIf { now() - it.value.second > 600 }
         ensureUploadProgress()

@@ -4,6 +4,8 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -243,6 +245,14 @@ class HavenNetRelayHttpTest {
         hits.clear()
         assertTrue(upload(blob, force = true).isSuccess)
         assertEquals(HavenKeys.parseManifest(store["haven/media/vid_x"]!!), hits.count { it.method == "PUT" && it.path.contains(".p/") })
+    }
+
+    @Test fun a_video_uploaded_twice_at_once_is_cut_once() {
+        val blob = ByteArray(MediaUploadPlan.CHUNK_BYTES * 2 + 1234) { (it % 249).toByte() }
+        runBlocking(Dispatchers.IO) {
+            List(2) { async { net.httpUploadMedia(entry(), node, "vid_x", blob, "fp", false) } }.awaitAll()
+        }.forEach { assertTrue(it.isSuccess) }
+        assertEquals("no part twice", store.keys.count { it.contains(".p/") }, hits.count { it.method == "PUT" && it.path.contains(".p/") })
     }
 
     @Test fun a_copy_with_a_part_missing_is_mended_the_way_it_was_cut() {

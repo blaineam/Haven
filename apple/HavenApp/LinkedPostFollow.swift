@@ -31,7 +31,7 @@ enum LinkedPostFollow {
                                      read: @MainActor () async -> Item?,
                                      show: @MainActor (Item) -> Void,
                                      missing: @MainActor () -> Void,
-                                     now: @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+                                     now uptime: @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
                                      sleep: @MainActor (TimeInterval) async -> Void = {
                                          try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000))
                                      }) async {
@@ -46,9 +46,9 @@ enum LinkedPostFollow {
             // count as a change. Once "unavailable" is on screen only a change asks again.
             if up, readAt != changes() || (shown == nil && !saidMissing) {
                 readAt = changes()   // before the read: what comes in during it is read again
-                let start = now()
+                let start = uptime()
                 let found = await read()
-                took = now() - start
+                took = uptime() - start
                 if Task.isCancelled { return }
                 // Gone meanwhile (its circle was left, it expired): what is on screen stays.
                 if let found, found != shown {

@@ -27,10 +27,10 @@ object NoRelayMediaPolicy {
     const val INTRO_NUDGE_EVERY_MS = 10 * 60_000L
 
     /** How long to wait before the restore of a ref is tried again after a miss that was only unreachability
-     *  (a front door the device itself parked for [HTTP_DOOR_COOLDOWN_MS], an iroh dial that timed out). */
-    const val HTTP_DOOR_COOLDOWN_MS = 120_000L
+     *  (a front door the device itself parked, see [RelayDoor.cooldownMs]; an iroh dial that timed out). */
+    val HTTP_DOOR_COOLDOWN_MS = RelayDoor.cooldownMs(1)
     /** How many such targeted retries one ref gets before it is left to the ordinary sweep. */
-    const val MAX_UNREACHABLE_RETRIES = 3
+    const val MAX_UNREACHABLE_RETRIES = 5
 
     /**
      * A miss where no relay actually answered "not here" (every one was unreachable or timed out) is not
@@ -40,7 +40,7 @@ object NoRelayMediaPolicy {
      */
     fun unreachableRetryDelayMs(onlyUnreachable: Boolean, priorRetries: Int): Long? {
         if (!onlyUnreachable || priorRetries >= MAX_UNREACHABLE_RETRIES) return null
-        return HTTP_DOOR_COOLDOWN_MS + 5_000L
+        return RelayDoor.cooldownMs(priorRetries + 1) + 2_000L   // the door opens a little sooner than we knock
     }
 
     /** Only a fetch that actually asked at least one relay may claim "the relays answered and none holds it". */

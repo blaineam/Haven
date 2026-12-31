@@ -85,6 +85,15 @@ across the switch — verified, not assumed.
 
 ---
 
+
+## A version that leaves a part out
+
+`.github/release-parts.json` names what a version does not ship, read at the tagged commit. `"without": ["apple"]` keeps
+`apple-store.yml` from submitting it. `"without": ["relay"]` builds no relay and puts the Linux apps on a `desktop-vX.Y.Z`
+release instead of `vX.Y.Z`: relays update themselves to the newest `vX.Y.Z` or `relay-vX.Y.Z` release and don't read
+other tags as versions, so they stay where they are. The release still carries the relay's current, signed files, because
+the site and `relay/install.sh` follow "latest". The `vX.Y.Z` git tag is pushed as always; it starts everything else.
+
 ## Release channels — what goes where
 
 Haven ships to six places, but they are not all the same *kind* of channel. Three of them are

@@ -4,7 +4,7 @@ Haven is free software under its own licence (see the `LICENSE` file). It is bui
 Each component is used under its own licence; the copyright notices and licence texts that those licences ask to be reproduced are below.
 This file is generated from the project's lockfiles by `Scripts/gen-third-party-notices.mjs` and is shown in the apps under Settings > About > Open source licenses.
 
-Input digest: bd495b2d7618a2f58f1ed8d6c3793014df65a942969955412149ac2257ab8823
+Input digest: 1ffcfde2405caf402037954f9c0770feb7f3696d1f783fbff9bcda20d889925b
 
 ## Source code
 

@@ -48,7 +48,7 @@ class VideoFillInstrumentedTest {
     /** Its media list; `opened`: played here before, so there is a file the player can read. */
     private fun video(w: Int, h: Int, here: Boolean = true, opened: Boolean): List<String> {
         val src = File(ctx.cacheDir, "fill-$w-$h.mp4")
-        TestVideoFixture.make(src, w, h, frames = 30, srcBitrate = 1_000_000, rotation = 0)
+        TestVideoFixture.make(src, w, h, frames = 30, srcBitrate = 1_000_000, rotation = 0, bright = true)
         val clip = src.readBytes() + "$here$opened${made.size}".toByteArray()
         src.delete()
         val vid = "vid_" + hash(clip)

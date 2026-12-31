@@ -26,8 +26,11 @@ object TestVideoFixture {
      * cheap). Rate control can work on this. Flat frames would be just as useless in the other
      * direction — they compress to nothing at any bitrate, so a before/after ratio built on them
      * would prove only that solid colours are cheap.
+     *
+     * [bright]: the same picture without its darkest parts, for a test that must tell a frame from black
+     * whichever moment it catches.
      */
-    fun make(dst: File, w: Int, h: Int, frames: Int, srcBitrate: Int, rotation: Int) {
+    fun make(dst: File, w: Int, h: Int, frames: Int, srcBitrate: Int, rotation: Int, bright: Boolean = false) {
         val format = android.media.MediaFormat.createVideoFormat("video/avc", w, h).apply {
             setInteger(android.media.MediaFormat.KEY_COLOR_FORMAT,
                 android.media.MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
@@ -62,7 +65,7 @@ object TestVideoFixture {
                             val band = ((x + frame * 6) shr 4) and 0x0F
                             val grad = (x + y + frame * 3) and 0xFF
                             val v = (grad / 2 + band * 8 + rnd.nextInt(12)) and 0xFF
-                            frameBytes[row + x] = v.toByte()
+                            frameBytes[row + x] = (if (bright) 110 + v / 2 else v).toByte()
                         }
                     }
                     // Chroma: slowly drifting, near-neutral — like a real scene, not confetti.

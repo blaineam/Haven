@@ -1,5 +1,6 @@
-2.4.4 — Keeps your history safe.
-• Fixes several ways a device could lose posts, messages, contacts or media.
-• A post or message made while you have no connection goes out as soon as one is back.
-• Videos arrive much more reliably when you are away from home.
-• You can unsend your own comments.
+2.4.5 — Photos, videos and posts load much sooner.
+• What is on your screen loads first, several files at once, also over a slow connection.
+• Posts show as they arrive.
+• Tap Post and leave: sending goes on, and picks up where it was after a lost connection.
+• Videos look clearer and stay small.
+• Move and zoom your profile photo before you use it.

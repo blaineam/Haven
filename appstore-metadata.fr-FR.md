@@ -65,12 +65,12 @@ Gratuit. Haven Plus est un achat intégré facultatif : emoji personnalisés et 
 • Vous pouvez annuler l’envoi de vos commentaires, GIF compris, et plus personne n’en est averti.
 
 ## whats_new_windows
-2.4.4 — Votre historique est mieux protégé.
-• Corrige plusieurs cas où un appareil pouvait perdre des publications, des messages, des contacts ou des médias.
-• Ce que vous publiez ou écrivez sans connexion part dès qu’elle revient.
-• Les vidéos arrivent bien plus sûrement quand vous n’êtes pas chez vous.
-• Vous pouvez annuler l’envoi de vos commentaires.
-• Haven Plus, les options facultatives, peut désormais s’acheter et s’activer dans l’app.
+2.4.5 — Les vidéos passent, même avec une mauvaise connexion.
+• Après une coupure, une vidéo reprend où elle en était au lieu de recommencer.
+• Les vidéos sont plus nettes et restent légères.
+• Une image floutée remplit l’espace autour d’une vidéo, sans bandes noires.
+• Déplacez et zoomez votre photo de profil avant de l’utiliser.
+• Les demandes d’ami attendent une réponse, même si l’un de vous est absent.
 
 ## marketing_url
 https://wemiller.com/apps/haven/

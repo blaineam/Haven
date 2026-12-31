@@ -1,5 +1,6 @@
-2.4.4 — Tu historial, más protegido.
-• Corrige varias formas en que un dispositivo podía perder publicaciones, mensajes, contactos o archivos.
-• Lo que publicas o escribes sin conexión se envía en cuanto vuelve.
-• Los vídeos llegan con mucha más fiabilidad fuera de casa.
-• Puedes deshacer el envío de tus comentarios.
+2.4.5 — Las fotos, los vídeos y las publicaciones cargan mucho antes.
+• Lo que tienes en pantalla carga primero, varios archivos a la vez, también con una conexión lenta.
+• Las publicaciones aparecen según llegan.
+• Publica y sal: el envío continúa y sigue donde estaba si se pierde la conexión.
+• Los vídeos se ven más nítidos y siguen ocupando poco.
+• Mueve y amplía tu foto de perfil antes de usarla.

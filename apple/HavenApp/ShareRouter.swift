@@ -92,9 +92,9 @@ final class ShareRouter: ObservableObject {
             case .text:
                 t = ShareRoutingRules.appendText(t, item.text)
             case .image:
-                if let url = ShareInbox.fileURL(item.file, in: queued.id), let data = try? Data(contentsOf: url),
-                   let img = PlatformImage(data: data) {
-                    imported.append(MediaStore.shared.addImage(img))
+                if let url = ShareInbox.fileURL(item.file, in: queued.id), let data = try? Data(contentsOf: url) {
+                    if let moving = await AnimatedMedia.attach(data) { imported.append(moving) }
+                    else if let img = PlatformImage(data: data) { imported.append(MediaStore.shared.addImage(img)) }
                 }
             case .video:
                 if let url = ShareInbox.fileURL(item.file, in: queued.id) {

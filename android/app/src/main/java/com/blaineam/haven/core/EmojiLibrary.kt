@@ -54,10 +54,12 @@ object EmojiLibrary {
         return ok
     }
 
-    /** Stage an image for a post / comment / reply / message: a GIF passes untouched (≤ 16 MB); a still
-     *  goes through the normal photo downscale. Returns the stored sealed ref. */
-    fun stageForAttachment(circleId: String, raw: ByteArray): Ingest {
-        val meta = info(raw)
+    /** Stage an image for a post / comment / reply / message: a GIF goes on moving, with fewer bytes (≤ 16 MB;
+     *  [untouched]: exactly as it is); a still goes through the normal photo downscale. Returns the stored sealed ref.
+     *  Not on main. */
+    fun stageForAttachment(circleId: String, source: ByteArray, untouched: Boolean = false): Ingest {
+        val meta = info(source)
+        val raw = if (meta?.animated == true && !untouched) AnimatedPictures.ready(source) ?: source else source
         if (meta?.animated == true) {
             IngestRules.checkGif(meta, raw.size.toLong(), EmojiCaps.GIF_COMMENT_BYTES)?.let {
                 lastGif = gifJson(true, raw.size, false); recordOp("gif_post", it); return Ingest.Refused(it)
@@ -73,10 +75,10 @@ object EmojiLibrary {
         return Ingest.Ok(LocalMedia.store(circleId, jpeg), false, jpeg.size.toLong())
     }
 
-    /** Same, from a content Uri a keyboard / picker handed over. At most the GIF cap + 1 is read. */
+    /** Same, from a content Uri a keyboard / picker handed over. A little more than may be shared: it gets smaller. */
     fun stageFromUri(context: Context, circleId: String, uri: Uri): Ingest {
         val bytes = runCatching {
-            context.contentResolver.openInputStream(uri)?.use { it.readNBytes((EmojiCaps.GIF_COMMENT_BYTES + 1).toInt()) }
+            context.contentResolver.openInputStream(uri)?.use { it.readNBytes((AnimatedPictures.SOURCE_BYTES + 1).toInt()) }
         }.getOrNull() ?: return Ingest.Refused(Reject.NOT_IMAGE)
         return stageForAttachment(circleId, bytes)
     }

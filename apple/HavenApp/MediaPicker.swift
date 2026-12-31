@@ -90,7 +90,9 @@ struct MediaPicker: UIViewControllerRepresentable {
             guard !images.isEmpty else {
                 return provider.canLoadObject(ofClass: PlatformImage.self) ? UTType.image.identifier : nil
             }
-            return (images.first { !$0.conforms(to: .rawImage) } ?? images[0]).identifier
+            // A GIF, WebP or HEIC sequence before a still made from it.
+            let animated = images.first { !$0.conforms(to: .png) && AnimatedMedia.movingType([$0.identifier]) != nil }
+            return (animated ?? images.first { !$0.conforms(to: .rawImage) } ?? images[0]).identifier
         }
 
         /// Load one picker item to one or more stored media refs via completion handlers, so the
@@ -223,6 +225,12 @@ struct MediaPicker: NSViewControllerRepresentable {
                             DraftLanding.settle(token, with: [], in: draft)
                         }
                     } else {
+                        // As an image object only its first frame would be left.
+                        if let data = await AnimatedMedia.data(from: provider), let ref = await AnimatedMedia.attach(data, highQuality: highQuality) {
+                            RecoverDetails.remember([ref], from: result.assetIdentifier)
+                            DraftLanding.settle(token, with: [ref], in: draft)
+                            continue
+                        }
                         var img: PlatformImage?
                         if provider.canLoadObject(ofClass: PlatformImage.self) {
                             img = await withCheckedContinuation { cont in
@@ -318,6 +326,9 @@ enum MediaImport {
             if let type, type.conforms(to: .movie) {
                 let bundle = await MediaStore.shared.prepareVideo(url: url, work: work, stop: stop)
                 if !bundle.isEmpty { refs.append(contentsOf: bundle.mediaRefs) }
+            } else if let type, type.conforms(to: .image), let data = try? Data(contentsOf: url, options: .mappedIfSafe),
+                      let ref = await AnimatedMedia.attach(data) {
+                refs.append(ref)
             } else if let type, type.conforms(to: .image), let img = Self.loadImage(url) {
                 refs.append(MediaStore.shared.addImage(img))
             } else {

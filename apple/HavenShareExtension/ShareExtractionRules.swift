@@ -43,6 +43,13 @@ enum ShareExtractionRules {
         return nil
     }
 
+    /// What to ask for when it is an image: a GIF, WebP or HEIC sequence before a still made from it, which would not move.
+    static func imageType(_ registered: [String]) -> String {
+        let moving: [UTType] = [.gif, .webP] + [UTType("public.heics")].compactMap { $0 }
+        for t in moving { if let id = registered.first(where: { UTType($0)?.conforms(to: t) ?? false }) { return id } }
+        return UTType.image.identifier
+    }
+
     // MARK: Staged file names (collision-proof placeholders inside the share's directory)
 
     static func videoName(index: Int, pathExtension: String) -> String {

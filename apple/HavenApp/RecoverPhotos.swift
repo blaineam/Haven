@@ -237,7 +237,7 @@ enum RecoverFrames {
                   let p = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
                   var w = p[kCGImagePropertyPixelWidth] as? Int, var h = p[kCGImagePropertyPixelHeight] as? Int else { return nil }
             if let o = p[kCGImagePropertyOrientation] as? Int, o >= 5 { swap(&w, &h) }
-            return .init(facts: .init(video: false, width: w, height: h, bitrate: bytes * 8), codec: "", bytes: bytes, sound: false, rate: 0)
+            return .init(facts: .init(video: false, width: w, height: h, bitrate: bytes * 8, moves: CGImageSourceGetCount(src) > 1 && AnimatedMedia.moves(url) ? true : nil), codec: "", bytes: bytes, sound: false, rate: 0)
         }
         let asset = AVURLAsset(url: url)
         guard let track = try? await asset.loadTracks(withMediaType: .video).first, let size = try? await track.load(.naturalSize),
@@ -313,7 +313,8 @@ final class PhotosRecoverLibrary: RecoverLibrary {
     private func asset(_ id: String) -> PHAsset? { PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject }
 
     private nonisolated static func candidate(_ a: PHAsset) -> RecoverMatch.Candidate {
-        .init(id: a.localIdentifier, facts: .init(video: a.mediaType == .video, seconds: a.duration, width: a.pixelWidth, height: a.pixelHeight),
+        .init(id: a.localIdentifier, facts: .init(video: a.mediaType == .video, seconds: a.duration, width: a.pixelWidth, height: a.pixelHeight,
+                                                 moves: a.playbackStyle == .imageAnimated ? true : nil),
               created: a.creationDate)
     }
     func candidate(_ id: String) -> RecoverMatch.Candidate? { asset(id).map(Self.candidate) }

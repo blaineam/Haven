@@ -369,7 +369,7 @@ struct KlipyPicker: View {
             defer { picking = nil }
             do {
                 let ref = try await item.attached(load: { try await KlipyNet.gif($0) }) { data in
-                    switch await AnimatedAttachment.ingest(data) {
+                    switch await AnimatedAttachment.ingest(data, untouched: true) {
                     case .success(let r): return .success(r.ref)
                     case .failure(.tooLarge): return .failure(.tooLarge)
                     case .failure: return .failure(.notLoaded)

@@ -2067,12 +2067,6 @@ fun loadAndDownscale(
 ): ByteArray? {
     val raw = runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
         ?: return null.also { android.util.Log.w("LocalMedia", "openInputStream null for $uri") }
-    // A GIF / animated WebP / APNG goes through UNTOUCHED (re-encoding would flatten it to one JPEG
-    // frame); over the 16 MB cap it is refused rather than silently stripped of its motion.
-    if (AnimatedRefs.detect(raw)) {
-        return if (raw.size <= EmojiCaps.GIF_COMMENT_BYTES) raw
-        else null.also { android.util.Log.w("LocalMedia", "animated image over 16 MB refused (${raw.size}B)") }
-    }
     return downscaleJpeg(raw, maxDim, quality)
 }
 
@@ -2086,7 +2080,12 @@ fun loadAndDownscale(
  * probe's "already at target" verdict trustworthy on the second pass.
  */
 fun downscaleJpeg(raw: ByteArray, maxDim: Int, quality: Int): ByteArray? = runCatching {
-    if (AnimatedRefs.detect(raw)) return@runCatching raw   // never flatten motion (re-optimize included)
+    // A GIF / animated WebP / APNG goes on moving, with fewer bytes; over the 16 MB cap whatever is done it is refused
+    // rather than silently stripped of its motion (re-optimize included).
+    if (AnimatedRefs.detect(raw)) {
+        return@runCatching if (raw.size > AnimatedPictures.SOURCE_BYTES) null else AnimatedPictures.ready(raw, AnimatedPictures.want(maxDim))
+            .also { if (it == null) android.util.Log.w("LocalMedia", "animated image over 16 MB refused (${raw.size}B)") }
+    }
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
     val longest = max(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
@@ -2126,8 +2125,19 @@ fun downscaleJpeg(raw: ByteArray, maxDim: Int, quality: Int): ByteArray? = runCa
  * and Edit profile both go through here and [cropToAvatarB64], so the two can't drift. Reads and decodes: call off the main thread.
  */
 fun loadAvatarPicture(context: Context, uri: Uri): Bitmap? =
-    loadAndDownscale(context, uri, maxDim = MediaTargets.AVATAR_SOURCE_LONG_EDGE, quality = 95)
-        ?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+    loadStill(context, uri, MediaTargets.AVATAR_SOURCE_LONG_EDGE, 95)
+
+/** A picked picture to look at or cut from, of an animated one its first frame. */
+fun loadStill(context: Context, uri: Uri, maxDim: Int, quality: Int): Bitmap? {
+    val raw = runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull() ?: return null
+    if (AnimatedRefs.detect(raw)) return runCatching {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(raw, 0, raw.size, o)
+        while (max(o.outWidth, o.outHeight) / o.inSampleSize.coerceAtLeast(1) > maxDim) o.inSampleSize = o.inSampleSize.coerceAtLeast(1) * 2
+        BitmapFactory.decodeByteArray(raw, 0, raw.size, o.apply { inJustDecodeBounds = false })
+    }.getOrNull()
+    return downscaleJpeg(raw, maxDim, quality)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+}
 
 /**
  * The chosen square of [picture] as a base64 JPEG ready for [ProfileStore.setAvatar].

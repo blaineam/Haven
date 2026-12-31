@@ -59,7 +59,7 @@ enum RecoverSearch {
 
     /// A smaller picture than the posted one can't be its original. (The rate is only known once the file is there.)
     static func mayHaveMore(_ c: RecoverMatch.Facts, than posted: RecoverMatch.Facts) -> Bool {
-        c.longest == 0 || Double(c.longest) >= Double(posted.longest) * 0.98
+        c.moves ?? false && !(posted.moves ?? false) || c.longest == 0 || Double(c.longest) >= Double(posted.longest) * 0.98
     }
 
     // MARK: a post inside a longer video
@@ -139,7 +139,7 @@ enum RecoverSearch {
     /// The 1 in front: a search that finds more than this one gets another number.
     static func signature(_ all: [RecoverMatch.Candidate]) -> String {
         var h: UInt64 = 14_695_981_039_346_656_037
-        for line in all.map({ "\($0.id) \(Int($0.facts.seconds * 10)) \($0.facts.longest)" }).sorted() {
+        for line in all.map({ "\($0.id) \(Int($0.facts.seconds * 10)) \($0.facts.longest)\($0.facts.moves ?? false ? " moving" : "")" }).sorted() {
             for b in line.utf8 { h = (h ^ UInt64(b)) &* 1_099_511_628_211 }
             h = (h ^ 10) &* 1_099_511_628_211
         }

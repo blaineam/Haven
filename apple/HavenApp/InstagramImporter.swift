@@ -468,6 +468,7 @@ final class InstagramImporter: ObservableObject {
                 }
                 // Decode + re-encode are MainActor work (MediaStore is main-isolated), and the
                 // encoded bytes are what the content ref is minted from.
+                if let moving = await AnimatedMedia.attach(bytes, smaller: true) { refs.append(moving); continue }
                 let ref = await MainActor.run { () -> String? in
                     guard let image = PlatformImage(data: bytes) else { return nil }
                     return MediaStore.shared.addImage(image, forceOptimize: true)

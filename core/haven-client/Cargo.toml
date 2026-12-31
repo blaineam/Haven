@@ -31,6 +31,7 @@ web-time = "1"
 parking_lot = "0.12"
 haven_ffi = { path = "../haven-ffi" }
 haven-p2p = { path = "../haven-p2p" }
+haven-anim = { path = "../haven-anim" }
 haven-s3 = { path = "../haven-s3" }
 anyhow = "1"
 thiserror = "2"

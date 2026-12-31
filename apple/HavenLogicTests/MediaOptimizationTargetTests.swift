@@ -134,6 +134,27 @@ final class MediaOptimizationTargetTests: XCTestCase {
         XCTAssertEqual(shape.aboveTargetReason, "not a JPEG (png)")
     }
 
+    /// It is offered to be made smaller, never to become a photo; and one that Haven made is not offered again.
+    func testAnAnimatedPictureIsOfferedOnce() async throws {
+        let out = NSMutableData()
+        let dest = try XCTUnwrap(CGImageDestinationCreateWithData(out, UTType.gif.identifier as CFString, 3, nil))
+        for i in 0..<3 { CGImageDestinationAddImage(dest, noiseImage(400 + i, 400), nil) }
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+        let url = dir.appendingPathComponent("moving.jpg")
+        try (out as Data).write(to: url)
+        let probed = await T.probe(url)
+        let shape = try XCTUnwrap(probed)
+        XCTAssertGreaterThanOrEqual(shape.bytes, T.minimumInterestingBytes)
+        XCTAssertEqual(shape.aboveTargetReason, "animated \(shape.codec)")
+
+        var made = out as Data
+        let head = 13 + (made[10] & 0x80 != 0 ? 3 << (Int(made[10] & 7) + 1) : 0)
+        made.insert(contentsOf: [0x21, 0xFF, 11] + Array("HAVENGIF1.0".utf8) + [1, 0, 0], at: head)
+        try made.write(to: url)
+        let again = await T.probe(url)
+        XCTAssertNil(try XCTUnwrap(again).aboveTargetReason)
+    }
+
     func testDenseJPEGAtTargetSizeIsCaughtByBytesPerPixel() async throws {
         let url = try write(noiseImage(1600, 1200), as: .jpeg, quality: 0.95, name: "dense.jpg")
         let probed = await T.probe(url)

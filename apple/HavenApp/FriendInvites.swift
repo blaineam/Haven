@@ -603,6 +603,7 @@ enum RelayEnrollment {
         let now = nowMs()
         return policy.adoptedAtMs.keys.filter { policy.isPending($0, nowMs: now) }.sorted()
     }
+    static func isPending(_ relay: String) -> Bool { policy.isPending(relay, nowMs: nowMs()) }
     static func anyPending() -> Bool { policy.anyPending(nowMs: nowMs()) }
 
     /// Error text from the iroh relay lane for a membership refusal (the HTTP lane has its own type).

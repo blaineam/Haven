@@ -86,6 +86,13 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   and if a video really can't be made smaller it says so and lets you try again, send it at full size or leave it out.
   When a video is made smaller after posting, friends keep the old copy until the smaller one is on the relay, nothing is replaced by an
   incomplete video, and the larger file stays on your device until you clean up unused media yourself; the weekly clean-up used to delete it.
+- **"The relay isn't accepting files from this device" only when that is so** (iPhone, iPad, Mac). It showed when the circle's own relay missed one try and
+  another relay, which doesn't serve the circle, said no; and it stayed until the file was up. Now such a relay is passed over without a word, the
+  circle's relay is asked again within seconds, and only a refusal that goes on for more than a minute is shown, with the relay's name and what helps.
+  A question the system sends twice after a dropped connection is signed again; the relay turned the second one down as a repeat.
+- **Asking a relay for a lot at once no longer gets a device turned away** (iPhone, iPad, Mac, relay). After more than 4,096 requests in five minutes, a relay
+  refused all that followed, new posts too. Haven now keeps below that by itself, and a relay takes eight times as many and says "busy" instead.
+- **A relay no longer writes its circle link to its output at every start** (relay). `haven-relay link` shows it.
 - **One file that hangs no longer stops everything else for a minute** (iPhone, iPad, Mac). When a photo or video did not come within 20 seconds, Haven
   took the whole relay for unreachable and asked it for nothing for a minute, although it was sending other files the whole time.
 - **Loading goes on after leaving Wi-Fi** (iPhone, iPad, Mac). A request that was still under way on the old network failed after the switch and closed the

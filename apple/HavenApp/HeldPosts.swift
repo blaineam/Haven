@@ -154,18 +154,24 @@ struct HeldPostNotice: View {
 struct UploadTroubleText: View {
     let trouble: UploadTrouble
 
-    static func text(_ t: UploadTrouble) -> LocalizedStringKey {
+    static func text(_ t: UploadTrouble, relay: String) -> LocalizedStringKey {
         switch t {
         case .deviceFull: "There isn't enough free space on this device to upload. Free some up and uploading goes on by itself."
         case .relayFull: "The relay is almost out of space and takes no more files. Free some up there and uploading goes on by itself."
         case .fileMissing: "A file is no longer on this device, and no relay has it, so it can't be uploaded."
-        case .refused: "The relay isn't accepting files from this device. Haven keeps trying."
+        case .refused: "“\(relay)” doesn't know this circle, so it takes no files from this device. Haven keeps trying. If it stays like this, whoever runs the relay can start it with a new relay link."
+        case .unverified: "“\(relay)” can't verify this device. Haven keeps trying. Make sure the date and time are set automatically here and on the relay."
         case .fileTrouble: "A file couldn't be uploaded. Haven keeps trying."
         }
     }
 
+    private var relayName: String {
+        guard let hex = MediaBackupBackoff.refusingRelay else { return "" }
+        return RelayMailboxStore.shared.entries[hex]?.name ?? RelayMailboxStore.shortName(hex)
+    }
+
     var body: some View {
-        Label(Self.text(trouble), systemImage: "exclamationmark.triangle")
+        Label(Self.text(trouble, relay: relayName), systemImage: "exclamationmark.triangle")
             .font(.caption).foregroundStyle(.orange)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier("upload.trouble")

@@ -53,6 +53,7 @@ final class UploadLaneTests: XCTestCase {
 
     func testTheReasonSomeoneCanDoSomethingAboutIsTheOneShown() {
         XCTAssertNil(UploadTrouble.worst([]))
+        XCTAssertEqual(UploadTrouble.allCases.filter(\.isRefusal), [.refused, .unverified])
         XCTAssertEqual(UploadTrouble.worst([.fileTrouble, .relayFull, .refused]), .relayFull)
         XCTAssertEqual(UploadTrouble.worst([.fileMissing, .deviceFull]), .deviceFull)
     }
@@ -207,5 +208,41 @@ final class UploadLaneTests: XCTestCase {
         XCTAssertEqual(SyncBadgeState.derive(progress: p, circleId: "c", hostsRelay: false, hasRelay: true, nearbyConnected: false, online: true),
                        .retrying(pending: 4))
         XCTAssertEqual(p.mediaUploaded("c")?.done, 4)
+    }
+
+    func testARefusalIsOnlyWorthAWordWhenItGoesOn() {
+        let t0 = Date(timeIntervalSince1970: 1_000_000)
+        var s = RefusalStreak()
+        XCTAssertFalse(s.note(at: t0))
+        for i in 1...40 { XCTAssertFalse(s.note(at: t0.addingTimeInterval(Double(i))), "many files at once are still one moment") }
+        XCTAssertTrue(s.note(at: t0.addingTimeInterval(61)))
+        XCTAssertFalse(s.note(at: t0.addingTimeInterval(61 + 601)), "long over: this is a new one")
+        var two = RefusalStreak()
+        XCTAssertFalse(two.note(at: t0))
+        XCTAssertFalse(two.note(at: t0.addingTimeInterval(300)), "twice is not again and again")
+    }
+
+    func testRequestsNeverReachTheRelaysCeiling() {
+        for ceiling in [4_096, 32_768] {
+            var pace = RequestPace(); pace.allows(ceiling)
+            let t0 = Date(timeIntervalSince1970: 1_000_000)
+            var now = t0, sent: [Double] = []
+            // Ten at a time, each asking again as soon as it is its turn.
+            while now.timeIntervalSince(t0) < 900 {
+                let wait = (0..<10).map { _ in pace.wait(at: now) }.max() ?? 0
+                now = now.addingTimeInterval(max(wait, 0.02))
+                sent += Array(repeating: now.timeIntervalSince(t0), count: 10)
+            }
+            var from = 0, most = 0
+            for (i, s) in sent.enumerated() { while s - sent[from] > 300 { from += 1 }; most = max(most, i - from + 1) }
+            XCTAssertLessThan(most, ceiling * 9 / 10, "room is left for what is posted meanwhile")
+            XCTAssertGreaterThan(most, ceiling * 7 / 10, "and it isn't slower than it need be")
+        }
+        var pace = RequestPace()
+        let now = Date()
+        for _ in 0..<1_500 { XCTAssertEqual(pace.wait(at: now), 0, "a few days away come at once") }
+        pace.usedUp(at: now)
+        XCTAssertGreaterThan(pace.wait(at: now), 0)
+        XCTAssertEqual(pace.wait(at: now.addingTimeInterval(60)), 0)
     }
 }

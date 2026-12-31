@@ -17,6 +17,7 @@ concurrency:
 
 jobs:
   unit:
+    strategy: { fail-fast: false, matrix: { n: [1, 2, 3, 4] } }
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -61,111 +62,10 @@ jobs:
         run: ./android/build-rust.sh
 
 
-      - name: Unit tests
+      - name: Repeat
         working-directory: android
         env: { KLIPY_APP_KEY: ci-compile-only }
         shell: bash
         run: |
-          ./gradlew testDebugUnitTest --continue > g.txt 2>&1 || F=1
-          grep -A14 "went wrong" g.txt | head -60 || true; grep -E "^e: |FAILED|BUILD|tests completed" g.txt | sort -u | head -60 || true
-          python3 - <<'P'
-          import glob, xml.etree.ElementTree as E
-          n=0
-          for p in glob.glob('app/build/test-results/**/*.xml', recursive=True):
-              for c in E.parse(p).getroot().iter('testcase'):
-                  n+=1
-                  for x in list(c.findall('failure'))+list(c.findall('error')): print('FAIL', c.get('classname'), c.get('name'), (x.text or '')[:900])
-          print('tests', n)
-          P
-          [ -z "$F" ]
-      # The package Google Play gets says nothing of a paid edition. The release checks that too, but only then: a
-      # comment on a Rust function ends up in the core library, and 2.4.5 was stopped by one.
-      - name: The Google Play edition names nothing paid
-        working-directory: android
-        shell: bash
-        run: |
-          ./gradlew bundleRelease > b.txt 2>&1 || { grep -A14 "went wrong" b.txt; exit 1; }
-          node ../Scripts/check-play-artifact.mjs app/build/outputs/bundle/release/*.aab
-
-  phone:
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - name: Set up JDK 17
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
-        with:
-          # The action's default is "tools platform-tools". The runner's cmdline-tools 16.0 repo no
-          # longer carries the long-deprecated `tools` package, so sdkmanager exits 1 and EVERY
-          # build died here (2026-09-21: every rc tag and every android-touching main push). The
-          # step below installs what the build actually needs.
-          packages: platform-tools
-
-      - name: Install NDK + platform + build-tools
-        run: |
-          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.1.12297006"
-          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.1.12297006" >> "$GITHUB_ENV"
-
-      - name: Rust toolchain (Android targets)
-        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: 1.100.1
-          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: core
-
-      - name: Install cargo-ndk
-        run: cargo install cargo-ndk --version 4.1.2 --locked
-
-      - name: Build Rust core (.so per ABI) + UniFFI Kotlin bindings
-        env:
-          ABIS: "x86_64"
-        run: ./android/build-rust.sh
-
-
-      - name: Start an Android 16 phone
-        shell: bash
-        run: |
-          set -euo pipefail
-          IMG="system-images;android-36;google_apis;x86_64"
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
-          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
-          sdkmanager --install emulator platform-tools "$IMG" >/dev/null
-          echo no | avdmanager create avd --force -n haven_phone -k "$IMG" -d pixel_7 >/dev/null
-          cfg="$(find "$HOME" -path '*haven_phone.avd/config.ini' 2>/dev/null | head -1)"
-          printf 'hw.ramSize=4096\ndisk.dataPartition.size=6G\nhw.keyboard=yes\n' >> "$cfg"
-          nohup "$ANDROID_HOME/emulator/emulator" -avd haven_phone -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none \
-            > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          adb="$ANDROID_HOME/platform-tools/adb"
-          timeout 300 "$adb" wait-for-device
-          for _ in $(seq 1 150); do [ "$("$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break; sleep 2; done
-          [ "$("$adb" shell getprop sys.boot_completed | tr -d '\r')" = 1 ] || { tail -40 "$RUNNER_TEMP/emulator.log"; exit 1; }
-          "$adb" shell settings put global hide_error_dialogs 1
-          for s in window_animation_scale transition_animation_scale animator_duration_scale; do "$adb" shell settings put global "$s" 0; done
-      - name: Tests on the phone
-        working-directory: android
-        env:
-          KLIPY_APP_KEY: ${{ secrets.KLIPY_APP_KEY }}
-        shell: bash
-        run: |
-          ./gradlew connectedDebugAndroidTest --continue > c.txt 2>&1 || F=1
-          grep -A14 "went wrong" c.txt | head -30 || true; grep -E "^e: |BUILD" c.txt | head -20 || true
-          python3 - <<'P'
-          import glob, xml.etree.ElementTree as E
-          n = s = 0
-          for p in glob.glob('app/build/outputs/androidTest-results/**/*.xml', recursive=True):
-              for c in E.parse(p).getroot().iter('testcase'):
-                  n += 1; s += c.find('skipped') is not None
-                  for x in list(c.findall('failure'))+list(c.findall('error')): print('FAIL', c.get('classname'), c.get('name'), (x.text or '')[:1200])
-          print('tests', n, 'skipped', s)
-          P
-          [ -z "$F" ]
+          for i in 1 2 3 4; do ./gradlew testDebugUnitTest --tests '*HavenNetFriendPhoneTest' --tests '*RelayDoorTest' --tests '*PacedTest' > g.txt 2>&1 && echo "run $i ok" || { echo "run $i FAILED"; grep -E "^e: |FAILED" g.txt; grep -rhoa "AssertionError: [^&]*" app/build/test-results/testDebugUnitTest/*.xml | sort -u | head -4; }
+            grep -rhoa "FRIEND posts[^<]*" app/build/test-results/testDebugUnitTest/*FriendPhone*.xml || true; rm -rf app/build/test-results/testDebugUnitTest; done

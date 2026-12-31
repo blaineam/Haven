@@ -189,7 +189,8 @@ extension VideoEncoder {
             plan = start(plan.aim.lowered(got: got, ceiling: ceiling, look: look), pass: plan.pass + 1)
         }
         progress(1, VideoEncoderTargets.maxPasses)
-        note("video made: \(await about(src)) → \(await about(dst)), \(look), in pieces, pass \(plan.pass), \(plan.aim.said)")
+        let before = await about(src), after = await about(dst)
+        note("video made: \(before) → \(after), \(look), in pieces, pass \(plan.pass), \(plan.aim.said)")
         return Encoded(poster: savedStill(in: work))
     }
 

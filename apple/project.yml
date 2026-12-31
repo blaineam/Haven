@@ -182,7 +182,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.blaineam.kith
         GENERATE_INFOPLIST_FILE: NO
         MARKETING_VERSION: "2.4.4"
-        CURRENT_PROJECT_VERSION: "749"
+        CURRENT_PROJECT_VERSION: "750"
         IPHONEOS_DEPLOYMENT_TARGET: "17.0"
         # One alternate icon per non-default palette (docs/PALETTES.md); UIApplication.setAlternateIconName.
         ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
@@ -305,7 +305,7 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
         MARKETING_VERSION: "2.4.4"
-        CURRENT_PROJECT_VERSION: "749"
+        CURRENT_PROJECT_VERSION: "750"
         MACOSX_DEPLOYMENT_TARGET: "14.0"
         # OFF so the embed/codesign script can write into the .app and invoke /usr/bin/codesign
         # (user-script sandboxing blocks both). Only this target — iOS keeps sandboxing on.
@@ -353,7 +353,7 @@ targets:
         PRODUCT_MODULE_NAME: HavenNotificationService
         GENERATE_INFOPLIST_FILE: NO
         MARKETING_VERSION: "2.4.4"
-        CURRENT_PROJECT_VERSION: "749"
+        CURRENT_PROJECT_VERSION: "750"
         IPHONEOS_DEPLOYMENT_TARGET: "17.0"
         ENABLE_USER_SCRIPT_SANDBOXING: YES
         CODE_SIGN_ENTITLEMENTS: HavenNotificationService/NSE.entitlements
@@ -388,7 +388,7 @@ targets:
         PRODUCT_MODULE_NAME: HavenBroadcast
         GENERATE_INFOPLIST_FILE: NO
         MARKETING_VERSION: "2.4.4"
-        CURRENT_PROJECT_VERSION: "749"
+        CURRENT_PROJECT_VERSION: "750"
         IPHONEOS_DEPLOYMENT_TARGET: "17.0"
         ENABLE_USER_SCRIPT_SANDBOXING: YES
         CODE_SIGN_ENTITLEMENTS: HavenBroadcast/Broadcast.entitlements
@@ -441,7 +441,7 @@ targets:
         PRODUCT_MODULE_NAME: HavenShareExtension
         GENERATE_INFOPLIST_FILE: NO
         MARKETING_VERSION: "2.4.4"
-        CURRENT_PROJECT_VERSION: "749"
+        CURRENT_PROJECT_VERSION: "750"
         IPHONEOS_DEPLOYMENT_TARGET: "17.0"
         ENABLE_USER_SCRIPT_SANDBOXING: YES
         CODE_SIGN_ENTITLEMENTS: HavenShareExtension/Share.entitlements
@@ -500,7 +500,7 @@ targets:
         PRODUCT_MODULE_NAME: HavenIntents
         GENERATE_INFOPLIST_FILE: NO
         MARKETING_VERSION: "2.4.4"
-        CURRENT_PROJECT_VERSION: "749"
+        CURRENT_PROJECT_VERSION: "750"
         IPHONEOS_DEPLOYMENT_TARGET: "17.0"
         ENABLE_USER_SCRIPT_SANDBOXING: YES
         CODE_SIGN_ENTITLEMENTS: HavenIntents/Intents.entitlements
@@ -851,7 +851,7 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
         MARKETING_VERSION: "2.4.4"
-        CURRENT_PROJECT_VERSION: "749"
+        CURRENT_PROJECT_VERSION: "750"
         MACOSX_DEPLOYMENT_TARGET: "14.0"
         "EXCLUDED_ARCHS[sdk=macosx*]": x86_64
         CODE_SIGN_ENTITLEMENTS: HavenApp/Haven.macOS.uitesthost.entitlements
@@ -951,7 +951,7 @@ targets:
         MARKETING_VERSION: "2.4.4"
         # Keep in lock-step with the host iOS app's build number (Apple requires an embedded
         # watch app to share the companion's version/build).
-        CURRENT_PROJECT_VERSION: "749"
+        CURRENT_PROJECT_VERSION: "750"
         WATCHOS_DEPLOYMENT_TARGET: "10.0"
         TARGETED_DEVICE_FAMILY: "4"
         ENABLE_USER_SCRIPT_SANDBOXING: YES

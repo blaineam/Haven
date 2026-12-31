@@ -57,7 +57,11 @@ final class CircleAndStoryUITests: HavenUITestCase {
         XCTAssertTrue(message.waitForExistence(timeout: 10))
         XCTAssertFalse(app.staticTexts["No posts yet"].exists, "her posts are on it, though the list knows her by her full id")
 
-        app.navigationBars["Nina Brooks"].swipeDown(velocity: .fast)
+        // The pull a person makes: from the bar to the bottom of the screen. A swipe on the bar alone ends inside it, which
+        // is too short to close the centered sheet an iPad shows.
+        let bar = app.navigationBars["Nina Brooks"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let bottom = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95))
+        bar.press(forDuration: 0.05, thenDragTo: bottom, withVelocity: .fast, thenHoldForDuration: 0)
         XCTAssertTrue(message.waitForNonExistence(timeout: 10), "closing the profile")
         XCTAssertTrue(nina.waitForExistence(timeout: 5), "returns to the circle")
 

@@ -25,7 +25,7 @@ struct UTType { var identifier: String; init?(_ s: String) { identifier = s }
     static let gif = UTType("a")!, webP = UTType("b")!, png = UTType("c")!, image = UTType("d")!
     func conforms(to: UTType) -> Bool { true } }
 final class NSItemProvider: @unchecked Sendable { var registeredTypeIdentifiers: [String] = []
-    func loadDataRepresentation(forTypeIdentifier: String, completionHandler: @escaping @Sendable (Data?, Error?) -> Void) -> Progress { Progress() } }
+    func loadDataRepresentation(forTypeIdentifier: String, completionHandler: @escaping @Sendable (Data?, Error?) -> Void) -> Progress { Progress(totalUnitCount: 1) } }
 class PHAssetChangeRequest {}
 final class PHAssetResourceCreationOptions { var uniformTypeIdentifier: String? }
 enum PHAssetResourceType { case photo }

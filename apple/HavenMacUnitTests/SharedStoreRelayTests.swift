@@ -209,11 +209,32 @@ final class SharedStoreRelayTests: XCTestCase {
         // The other relay comes back: it still gets its copies, without the post waiting for them.
         XCTAssertFalse(holds([videos[0]], FakeWire.relay2Host))
         wire.unreachable2 = false
-        SharedStore.clearAllHttpUrlBad(); RelayHealth.shared.resetBackoffs()
-        for r in media {
-            _ = await SharedStore.backup(ref: r, circleId: self.circle, engine: try XCTUnwrap(FeedStore.shared.engineForUploads))
+        // A try from before it was back may still fail now, and close its address once more.
+        for _ in 0..<3 where !holds(media, FakeWire.relay2Host) {
+            SharedStore.clearAllHttpUrlBad(); RelayHealth.shared.resetBackoffs()
+            for r in media {
+                _ = await SharedStore.backup(ref: r, circleId: self.circle, engine: try XCTUnwrap(FeedStore.shared.engineForUploads))
+            }
         }
         XCTAssertTrue(holds(media, FakeWire.relay2Host))
+    }
+
+    /// The same file is uploaded twice at once: it was just posted, and a friend asks for it. The first to finish clears the
+    /// sealed copy away. The other read that as the relay being away, and asked it for nothing for a minute.
+    func testTwoTriesAtOneFileAtOnceDoNotCloseTheRelay() async throws {
+        let engine = try XCTUnwrap(FeedStore.shared.engineForUploads)
+        for _ in 0..<4 {
+            let f = blob(17 * 1024 * 1024, .video)
+            XCTAssertTrue(MediaStore.shared.store(f.ref, f.data))
+            defer { MediaStore.shared.delete(f.ref) }
+            let tries = (0..<4).map { _ in
+                Task { @MainActor in await SharedStore.backup(ref: f.ref, circleId: self.circle, engine: engine) }
+            }
+            for t in tries { _ = await t.value }
+            XCTAssertTrue(holds([f.ref]) && holds([f.ref], FakeWire.relay2Host))
+            XCTAssertFalse(SharedStore.httpUrlBad(FakeWire.relayBase))
+            XCTAssertFalse(SharedStore.httpUrlBad(FakeWire.relay2Base))
+        }
     }
 
     /// A hiccup in the middle of a video sends that part again. It used to close the relay's address for a minute and

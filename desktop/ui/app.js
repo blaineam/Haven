@@ -2176,7 +2176,7 @@ function buildComposer(onPost, placeholder = t("share_something"), opts = {}) {
     } },
     { label: t("gif_my_gifs"), icon: "play.rectangle", on: () => myGifsPopup(plus, async (u8) => {
       try {
-        const r = await invoke("stage_gif", { circleId, dataBase64: bytesToB64(u8) });
+        const r = await stageMyGif(circleId, u8);
         await addAttachment(r.ref, false, false);
       } catch (err) { toast(String(err && err.message || err)); }
     }) },
@@ -3423,7 +3423,7 @@ async function sanitizeMediaFile(f, isVideo) {
   if (!mediaSourceAllowed(f.size, isVideo, f.name)) return null;
   try {
     if (!isVideo) {
-      const animated = await animatedPassthrough(f);        // a GIF / animated WebP / APNG goes up unchanged
+      const animated = await animatedPassthrough(f);        // a GIF / animated WebP / APNG goes on moving
       if (animated !== undefined) return animated;
       // Per-post opt-in higher-quality mode (Plus only); otherwise the standard optimized size.
       if (state.hqNext && highQualityAllowed()) return await imageToJpegBase64(f, PLUS_HQ_STILL_LONG_EDGE, PLUS_HQ_JPEG_QUALITY);
@@ -3942,7 +3942,8 @@ const Reoptimize = {
       try {
         const url = await invoke("media_data_url", { circleId: c.circle_id, reference: c.reference });
         if (url) {
-          const b64 = await stillToJpegBase64FromSrc(url);
+          // Animated: the same picture with fewer bytes. A canvas would keep only its first frame.
+          const b64 = await smallerSharedImage(url);
           newBytes = base64ByteLength(b64);
           // Rust decides whether this is a big enough win to adopt, and only writes the blob if it
           // is — so a rejected encode never mints a ref, and never needs deleting.
@@ -4091,6 +4092,17 @@ function base64ByteLength(b64) {
   if (b64.endsWith("==")) n -= 2;
   else if (b64.endsWith("=")) n -= 1;
   return n;
+}
+
+/// A stored picture (a `data:` URL) with fewer bytes: a photo as a JPEG at the STILL target, an animated one with all its
+/// frames. Throws when there is nothing to win.
+async function smallerSharedImage(url) {
+  const data = url.slice(url.indexOf(",") + 1);
+  const info = sniffImageBytes(b64ToBytes(data));
+  if (!info || !info.animated) return await stillToJpegBase64FromSrc(url);
+  const made = await invoke("animated_prepare", { dataBase64: data });
+  if (!made || !made.animated || !made.dataBase64) throw new Error("nothing to win");
+  return made.dataBase64;
 }
 
 /// Re-encode an already-decoded still (a `data:` URL from the store) to the STILL target.
@@ -4359,7 +4371,7 @@ function postCard(it, circleId, reports = []) {
     { label: t("photo_or_video"), icon: "photo", on: () => replyFile.click() },
     { label: t("gif_my_gifs"), icon: "play.rectangle", on: () => myGifsPopup(attachBtn, async (u8) => {
       try {
-        const r = await invoke("stage_gif", { circleId, dataBase64: bytesToB64(u8) });
+        const r = await stageMyGif(circleId, u8);
         replyMedia.push({ ref: r.ref, url: await invoke("media_data_url", { circleId, reference: r.ref }).catch(() => null) });
         drawReplyChips();
       } catch (err) { toast(String(err && err.message || err)); }
@@ -5377,16 +5389,36 @@ function addEmojiDialog(circleId, onDone) {
 }
 
 /** Bytes of an image File that may be a GIF: `undefined` = not animated (use the normal still
- *  pipeline), `null` = refused (over the 16 MB limit — already toasted), else the base64 to send
- *  unchanged so the animation survives. */
+ *  pipeline), `null` = refused (over the 16 MB limit even when made smaller; already toasted), else the
+ *  base64 to send: the same picture with all its frames, usually a good deal smaller. */
 async function animatedPassthrough(f) {
   if (!/^image\/(gif|webp|png)$/.test(f.type) && !/\.(gif|webp|png|apng)$/i.test(f.name || "")) return undefined;
-  if (f.size > 64 * 1024 * 1024) return undefined;
-  const u8 = new Uint8Array(await f.arrayBuffer());
+  const huge = f.size > ANIMATED_SOURCE_BYTES;             // its beginning still says whether it moves
+  const u8 = new Uint8Array(await (huge ? f.slice(0, 4 * 1024 * 1024) : f).arrayBuffer());
   const info = sniffImageBytes(u8);
   if (!info || !info.animated) return undefined;
-  if (u8.length > MAX_GIF_COMMENT_BYTES) { toast(t("gif_too_big", fmtMB(MAX_GIF_COMMENT_BYTES))); return null; }
-  return bytesToB64(u8);
+  const b64 = huge ? null : await smallerAnimation(u8, !!state.hqNext && highQualityAllowed());
+  if (b64 === null) toast(t("gif_too_big", fmtMB(MAX_GIF_COMMENT_BYTES)));
+  return b64;
+}
+
+const ANIMATED_SOURCE_BYTES = 64 * 1024 * 1024;
+
+/** Base64 of an animated picture as it is shared: all its frames and their timing, fewer bytes. `null` = over the limit
+ *  whatever is done. When it can't be made smaller it is shared as it is, never as a still. */
+async function smallerAnimation(u8, highQuality = false) {
+  const b64 = bytesToB64(u8);
+  let made = null;
+  try { made = await invoke("animated_prepare", { dataBase64: b64, highQuality }); } catch (_) {}
+  if (made && made.animated && made.dataBase64) return made.dataBase64;
+  return u8.length > MAX_GIF_COMMENT_BYTES || (made && made.tooLarge) ? null : b64;
+}
+
+/** One of My GIFs, stored for `circleId`. */
+async function stageMyGif(circleId, u8) {
+  const dataBase64 = await smallerAnimation(u8);
+  if (dataBase64 === null) throw new Error(t("gif_too_big", fmtMB(MAX_GIF_COMMENT_BYTES)));
+  return await invoke("stage_gif", { circleId, dataBase64 });
 }
 
 /** Pasted / dropped image Files from the system keyboard's GIF search or the clipboard. */
@@ -7130,7 +7162,7 @@ async function renderThread(root, dm) {
     { label: t("photo_or_video"), icon: "photo", on: async () => { const r = await cameraDialog(dm.id); if (r) await invoke("send_dm", { circleId: dm.id, body: "", media: [r.ref], music: null, retentionSecs: dmRetentionSecs }); } },
     { label: t("gif_my_gifs"), icon: "play.rectangle", on: () => myGifsPopup(plus, async (u8) => {
       try {
-        const r = await invoke("stage_gif", { circleId: dm.id, dataBase64: bytesToB64(u8) });
+        const r = await stageMyGif(dm.id, u8);
         await sendGif(r.ref);
       } catch (err) { toast(String(err && err.message || err)); }
     }) },

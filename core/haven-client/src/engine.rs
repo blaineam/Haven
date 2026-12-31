@@ -4645,6 +4645,12 @@ impl Engine {
             self.reoptimize_skip(reference);
             return None;
         };
+        let moves = |b: &[u8]| haven_p2p::emoji::sniff_image(b).is_some_and(|i| i.animated);
+        if moves(&original) && !moves(&bytes) {
+            log::warn!("reoptimize: {} would stop moving — keeping the original", &reference[..reference.len().min(12)]);
+            self.reoptimize_skip(reference);
+            return None;
+        }
         if !crate::reoptimize::is_worth_adopting(old_len, new_len) {
             log::info!(
                 "reoptimize: {} came back no smaller ({new_len} vs {old_len}) — keeping the original",

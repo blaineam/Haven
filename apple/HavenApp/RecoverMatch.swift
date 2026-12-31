@@ -21,6 +21,8 @@ enum RecoverMatch {
         var height: Int
         /// Bits per second over the whole file, or all the bits of a photo; 0 when unknown.
         var bitrate = 0
+        /// A picture with more than one frame. nil: a still, a video, or not looked at.
+        var moves: Bool? = nil
         var longest: Int { max(width, height) }
     }
 
@@ -90,7 +92,9 @@ enum RecoverMatch {
     }
 
     /// Is this file worth starting from at all? A copy as small as the posted one has nothing to give back.
+    /// One that moves always has more than a still made from it, and a still never has more than one that moves.
     static func hasMore(_ source: Facts, than posted: Facts) -> Bool {
+        if !posted.video, (source.moves ?? false) != (posted.moves ?? false) { return source.moves ?? false }
         if source.longest > Int(Double(posted.longest) * 1.05) { return true }
         guard source.longest >= Int(Double(posted.longest) * 0.98) else { return false }
         if source.bitrate == 0 || posted.bitrate == 0 { return !source.video }
@@ -104,7 +108,7 @@ enum RecoverMatch {
         return a.bitrate > b.bitrate
     }
     /// A copy this good needs no original from the photo library (no permission, no download from iCloud).
-    static func isPlenty(_ f: Facts) -> Bool { f.video && f.longest >= 1900 && f.bitrate >= 12_000_000 }
+    static func isPlenty(_ f: Facts) -> Bool { f.moves ?? false || f.video && f.longest >= 1900 && f.bitrate >= 12_000_000 }
 
     // MARK: the pictures
 
@@ -268,6 +272,6 @@ enum RecoverMatch {
     static let earlierCeiling = 3_400_000
     static func mayLackDetail(_ f: Facts, codec: String) -> Bool {
         f.video ? codec == "avc1" && f.longest <= 1958 && f.bitrate > 0 && f.bitrate <= earlierCeiling
-                : f.longest > 0 && f.longest < 1568
+                : !(f.moves ?? false) && f.longest > 0 && f.longest < 1568
     }
 }

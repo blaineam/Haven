@@ -10,6 +10,8 @@ crate-type = ["lib", "staticlib", "cdylib"]
 
 [dependencies]
 haven-p2p = { path = "../haven-p2p" }
+# Animated pictures made smaller while they go on moving.
+haven-anim = { path = "../haven-anim" }
 blake3 = "1"
 data-encoding = "2.11.0"
 serde = { version = "1.0.228", features = ["derive"] }

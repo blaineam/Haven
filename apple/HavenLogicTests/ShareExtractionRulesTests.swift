@@ -85,6 +85,13 @@ final class ShareExtractionRulesTests: XCTestCase {
         XCTAssertEqual(R.previewScale(width: 200, height: 200), 1)
     }
 
+    func testASharedGifIsAskedForAsAGif() {
+        XCTAssertEqual(R.imageType(["public.jpeg", "com.compuserve.gif"]), "com.compuserve.gif", "the still made from it doesn't move")
+        XCTAssertEqual(R.imageType(["org.webmproject.webp"]), "org.webmproject.webp")
+        XCTAssertEqual(R.imageType(["public.heic", "public.jpeg"]), "public.image")
+        XCTAssertEqual(R.imageType([]), "public.image")
+    }
+
     // MARK: Donated conversation
 
     func testConversationIdFromIntent() {

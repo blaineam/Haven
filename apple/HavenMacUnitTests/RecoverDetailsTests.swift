@@ -2,6 +2,7 @@ import Combine
 import XCTest
 import SwiftUI
 import AVFoundation
+import ImageIO
 @testable import HavenUITestHost
 
 /// "Recover details" with real files, the real encoder and the real feed; only the photo library is made up.
@@ -301,6 +302,29 @@ final class RecoverDetailsTests: XCTestCase {
         let made = await RecoverFrames.measure(try XCTUnwrap(MediaStore.shared.storagePath(for: new)), video: false)
         XCTAssertEqual(try XCTUnwrap(made).facts.longest, Int(MediaOptimizationTarget.imageMaxDimension))
         XCTAssertEqual(library.opened, ["camera"], "the other one isn't even opened")
+    }
+
+    /// A GIF that an earlier version posted as a still: found in the photo library, it moves again in the same post.
+    func testAGifThatWasPostedAsAStillMovesAgain() async throws {
+        let store = await Harness.feed()
+        store.setActiveCircle("default")
+        let gif = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "photo", withExtension: "gif"))
+        let src = try XCTUnwrap(CGImageSourceCreateWithURL(gif as CFURL, nil))
+        let ref = MediaStore.shared.adopt(try XCTUnwrap(MediaStore.prepareImage(source: src, optimize: true)))      // as it was
+        refs.append(ref)
+        let posted = await store.postNow("it stood still", media: [ref])
+        let id = try XCTUnwrap(posted)
+        await Harness.until(store, "the post is in my feed") { store.feedItems.contains { $0.id == id } }
+        let size = try XCTUnwrap(MediaStore.shared.pixelSize(ref))
+        let (r, library) = recover()
+        library.items = ["gif": .init(url: gif, facts: .init(video: false, width: Int(size.width), height: Int(size.height), moves: true), created: Date().addingTimeInterval(-3600))]
+        let result = await finish(r, store, ref)
+        guard case .better = result else { return XCTFail("\(String(describing: result))") }
+        await Harness.until(store, "the post shows the one that moves") { store.feedItems.first { $0.id == id }?.media.contains(ref) == false }
+        let new = try XCTUnwrap(MediaVariants.displayRefs(try XCTUnwrap(store.feedItems.first { $0.id == id }).media).first)
+        refs.append(new)
+        let moves = await AnimatedRefIndex.shared.isAnimated(new)
+        XCTAssertTrue(moves)
     }
 
     /// The larger file that re-optimizing replaced is still here: no photo library needed.

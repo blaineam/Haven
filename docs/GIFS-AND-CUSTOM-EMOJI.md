@@ -24,9 +24,19 @@ leak**, and animation that plays briefly and then rests.
 | **Relay / circle packs** | Operator- or member-curated GIF + emoji packs (below). | Free; hosted on infrastructure the circle already runs. |
 | *(Later, opt-in)* BYO provider | Settings → add your own key for a provider with a free tier; requests proxied via the user's relay so the provider never sees an IP. Off by default; not in v1. | User's key, user's quota. |
 
-Sent GIFs normalize on the way out: keep animated GIF/WebP/APNG as-is when ≤ 8 MB, otherwise
-re-encode to animated WebP (or a looping short H.264 on Apple/Android if larger); strip
-metadata; compute a poster frame; mark the media ref `animated`.
+Sent GIFs normalize on the way out, the same way on every platform (`core/haven-anim`; Apple `AnimatedMedia`, Android
+`AnimatedPictures`, desktop and browser the command `animated_prepare`):
+
+- Every frame, how long it stays, how often it repeats and what is see-through survive. An animated picture never becomes a
+  still: one that can't be made smaller is sent as it is, and one that doesn't fit in 16 MB whatever is done is refused.
+- The result is a GIF, which every version of Haven plays; a picture with soft, half see-through edges becomes a lossless
+  animated WebP. An APNG always becomes one of the two (Android doesn't play APNG), and so does a HEIC sequence.
+- Longest side 720 px and about 2 to 6 MB, or 1080 px and 4 to 12 MB with "Higher quality photos and videos". GIFs up to 200 KB
+  and WebPs already that small stay as they are. Comments, camera and place data come out of all of them.
+- A GIF made this way carries the application block `HAVENGIF1.0`, so that no later pass tries again.
+- With Auto-optimize off only the metadata comes out. GIFs picked from Klipy are not touched.
+- "Re-optimize" makes shared GIFs smaller the same way and never replaces one by a still. "Recover details" finds the
+  original of a GIF that earlier versions had made a still, and the same post moves again.
 
 ## 2. GIF reactions
 

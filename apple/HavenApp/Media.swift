@@ -28,7 +28,9 @@ enum MediaSaver {
                 case .video:
                     if let url = videoURL { PHAssetCreationRequest.creationRequestForAssetFromVideo(atFileURL: url) }
                 case .image:
-                    if let url = imageURL { PHAssetCreationRequest.creationRequestForAssetFromImage(atFileURL: url) }
+                    if let url = imageURL {
+                        if AnimatedMedia.isGIF(url) { _ = AnimatedMedia.saveGIF(url) } else { PHAssetCreationRequest.creationRequestForAssetFromImage(atFileURL: url) }
+                    }
                 case .audio, .file:
                     break
                 }
@@ -800,6 +802,7 @@ final class MediaStore: ObservableObject {
     /// the result is always `.up` — the same promise `normalizedUp` makes for Android's sake.
     struct PreparedImage: @unchecked Sendable {   // PlatformImage is a reference type; built here, read on main
         let ref: String
+        /// What is stored and sent: a JPEG, or an animated picture with all its frames.
         let jpeg: Data
         let image: PlatformImage
         let thumb: Data?
@@ -811,16 +814,25 @@ final class MediaStore: ObservableObject {
     nonisolated static func prepareImage(fileURL: URL, optimize: Bool, highQuality: Bool = false) -> PreparedImage? {
         guard let src = CGImageSourceCreateWithURL(fileURL as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
         else { return nil }
-        return prepareImage(source: src, optimize: optimize, highQuality: highQuality)
+        guard CGImageSourceGetCount(src) > 1, let data = try? Data(contentsOf: fileURL, options: .mappedIfSafe)
+        else { return prepareImage(source: src, optimize: optimize, highQuality: highQuality) }
+        return prepareImage(data: data, optimize: optimize, highQuality: highQuality)
     }
 
     nonisolated static func prepareImage(data: Data, optimize: Bool, highQuality: Bool = false) -> PreparedImage? {
         guard let src = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary)
         else { return nil }
-        return prepareImage(source: src, optimize: optimize, highQuality: highQuality)
+        // A GIF goes on moving, whatever becomes of its size: made a JPEG, it would be its first frame.
+        var moving: Data?
+        switch AnimatedMedia.ready(data, smaller: optimize, highQuality: highQuality && PlusTier.highQualityAllowed(entitled: PlusStore.entitledSnapshot)) {
+        case .still: break
+        case .moving(let made): moving = made
+        case .tooLarge: moving = data
+        }
+        return prepareImage(source: src, optimize: optimize, highQuality: highQuality, moving: moving)
     }
 
-    nonisolated static func prepareImage(source src: CGImageSource, optimize: Bool, highQuality: Bool = false) -> PreparedImage? {
+    nonisolated static func prepareImage(source src: CGImageSource, optimize: Bool, highQuality: Bool = false, moving: Data? = nil) -> PreparedImage? {
         guard CGImageSourceGetCount(src) > 0 else { return nil }
         let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
         let w = (props?[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue ?? 0
@@ -840,6 +852,10 @@ final class MediaStore: ObservableObject {
                                : longest
         if ceiling > 0 { opts[kCGImageSourceThumbnailMaxPixelSize] = Int(ceiling.rounded(.up)) }
         guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
+        if let moving {      // no companions, like every animated picture (`addAnimatedImage`)
+            return PreparedImage(ref: contentRef(.image, moving), jpeg: moving, image: PlatformImage(cgImage: cg), thumb: nil, preview: nil,
+                                 location: gpsCoordinate(fromProperties: props), pixelSize: CGSize(width: cg.width, height: cg.height))
+        }
         let quality = optimize ? (hq ? PlusTier.highQualityImageQuality : MediaOptimizationTarget.imageQuality) : 0.95
         guard let jpeg = encodeJPEG(cg, quality: quality) else { return nil }
         let ref = contentRef(.image, jpeg)

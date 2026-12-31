@@ -155,6 +155,16 @@ object MediaOptimizationTarget {
     }
 
     /**
+     * An animated picture stays in its format and never becomes a photo. One that Haven already made smaller ([made]), or
+     * a WebP, which is small for what it shows, has nothing left to win.
+     */
+    fun judgeAnimated(bytes: Long, width: Int, height: Int, mime: String, made: Boolean): Shape? {
+        if (bytes <= 0 || width <= 0 || height <= 0) return null
+        val done = bytes < MINIMUM_INTERESTING_BYTES || made || (mime.equals("image/webp", ignoreCase = true) && bytes <= AnimatedPictures.WEBP_BYTES)
+        return Shape(bytes, maxOf(width, height), mime, 0, 0.0, if (done) null else "animated $mime")
+    }
+
+    /**
      * Always at target. Not an oversight and not a stub — see the divergence note in the class doc:
      * on Android there is no import path that can mint a non-conforming `aud_` blob, so an audio
      * candidate cannot exist, and a "candidate" the encoder would have to refuse is worse than none
@@ -215,6 +225,8 @@ object MediaOptimizationTarget {
     fun probeImageBytes(bytes: ByteArray): Shape? = runCatching {
         val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
         android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        judgeImage(bytes.size.toLong(), bounds.outWidth, bounds.outHeight, bounds.outMimeType ?: "unknown")
+        val mime = bounds.outMimeType ?: "unknown"
+        if (AnimatedRefs.detect(bytes)) judgeAnimated(bytes.size.toLong(), bounds.outWidth, bounds.outHeight, mime, AnimatedPictures.isMarked(bytes))
+        else judgeImage(bytes.size.toLong(), bounds.outWidth, bounds.outHeight, mime)
     }.getOrNull()
 }

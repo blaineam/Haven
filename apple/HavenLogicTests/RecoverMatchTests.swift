@@ -172,6 +172,16 @@ final class RecoverMatchTests: XCTestCase {
         XCTAssertTrue(RecoverMatch.isWithinLimit(.init(video: false, width: 2048, height: 1536), bytes: 900_000))
     }
 
+    func testAPictureThatMovesIsTheOriginalOfAStillAndNeverTheOtherWayRound() {
+        let still = RecoverMatch.Facts(video: false, width: 480, height: 270, bitrate: 900_000), large = RecoverMatch.Facts(video: false, width: 4000, height: 2250, bitrate: 90_000_000)
+        var gif = still; gif.moves = true
+        XCTAssertTrue(RecoverMatch.hasMore(gif, than: still), "same size, but it moves")
+        XCTAssertFalse(RecoverMatch.hasMore(large, than: gif), "however sharp, it stands still")
+        XCTAssertTrue(RecoverMatch.isPlenty(gif))
+        XCTAssertTrue(RecoverMatch.mayLackDetail(still, codec: ""))
+        XCTAssertFalse(RecoverMatch.mayLackDetail(gif, codec: ""), "it moves already")
+    }
+
     func testOnlyWhatEarlierVersionsMadeIsGoneThrough() {
         XCTAssertTrue(RecoverMatch.mayLackDetail(clip(12, 1080, 1920, 2_600_000), codec: "avc1"))
         XCTAssertFalse(RecoverMatch.mayLackDetail(clip(12, 1080, 1920, 7_000_000), codec: "avc1"), "made since at a higher rate")

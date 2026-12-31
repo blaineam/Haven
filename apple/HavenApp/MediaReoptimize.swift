@@ -522,6 +522,12 @@ final class MediaReoptimizer: ObservableObject {
             return (await MediaStore.shared.addAudio(url: src), nil)
         case .image:
             let ref = await MediaProcessing.tracking("photo") { () -> String? in
+                // One that moves goes on moving: with fewer bytes, or as it is.
+                let (moves, smaller) = await Task.detached(priority: .utility) { () -> (Bool, MediaStore.PreparedImage?) in
+                    guard let data = try? Data(contentsOf: src, options: .mappedIfSafe), AnimatedMedia.moves(data) else { return (false, nil) }
+                    return (true, AnimatedMedia.clearlySmaller(data).flatMap { MediaStore.prepareImage(data: $0, optimize: false) })
+                }.value
+                if moves { return smaller.map { MediaStore.shared.adopt($0) } }
                 guard let img = MediaStore.shared.item(candidate.ref)?.image else { return nil }
                 return MediaStore.shared.addImage(img, forceOptimize: true)
             }

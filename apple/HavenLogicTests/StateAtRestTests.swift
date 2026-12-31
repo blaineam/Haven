@@ -180,6 +180,9 @@ final class StateAtRestTests: XCTestCase {
         XCTAssertTrue(BackupPolicy.setExcluded(live, true))
         XCTAssertTrue(BackupPolicy.isExcluded(live))
         XCTAssertTrue(BackupPolicy.setExcluded(live, false))
+        // macOS answers from its backup service, which on a busy machine may hear of the change a moment later.
+        let end = Date().addingTimeInterval(5)
+        while BackupPolicy.isExcluded(live), Date() < end { Thread.sleep(forTimeInterval: 0.05) }
         XCTAssertFalse(BackupPolicy.isExcluded(live))
     }
 

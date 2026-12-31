@@ -213,7 +213,7 @@ struct DynState {
     ///
     /// Per DESTINATION, not per ref, because progress is per destination — and the fingerprint travels
     /// with it because windows written from a DIFFERENT seal must never be counted. This is what makes
-    /// a resumed chunked upload safe: see `mediaresume::trusted_prefix` for the silent corruption a
+    /// a resumed chunked upload safe: see `mediaresume::trusted` for the silent corruption a
     /// bare "does the relay hold window i?" probe would cause. Persisted because the interruption
     /// resume exists for is the process being KILLED — an in-memory record would be empty exactly when
     /// the decision gets made.

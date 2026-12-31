@@ -10207,7 +10207,7 @@ object HavenNet : InboundListener {
      * seconds — every one of them a pending apply() that main drains at the next service start or
      * activity stop. A lagging record only ever under-states progress (fewer windows, or an older
      * fingerprint that no longer matches), which costs a re-send, never a skipped window
-     * (MediaUploadPlan.trustedPrefix). The flush always writes the CURRENT map.
+     * (MediaUploadPlan.trusted). The flush always writes the CURRENT map.
      */
     private fun saveUploadProgress(): Unit = coalescedWrite(uploadProgressSaves) {
         uploadPrefs().edit()

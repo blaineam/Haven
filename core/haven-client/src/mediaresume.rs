@@ -334,7 +334,7 @@ fn parse_line(line: &str) -> Option<(String, Reassembly)> {
 //   * another device of the same account uploaded the same ref. Same plaintext, same ref, an entirely
 //     different seal — and own-device media sync makes that ordinary, not a corner case.
 //
-// So a window is skipped only when WE wrote it, from THESE bytes: `trusted_prefix` caps the skip at the
+// So a window is skipped only when WE wrote it, from THESE bytes: `trusted` caps the skip at the
 // high-water mark recorded for that destination under this exact fingerprint, and the probe then
 // confirms the bytes are still there (a relay may have swept them). Both must agree. The asymmetry is
 // the whole point — a cap that is too LOW costs a re-upload of bytes that were fine, one that is too
@@ -344,18 +344,6 @@ fn parse_line(line: &str) -> Option<(String, Reassembly)> {
 /// slice the same sealed blob into the same chunk keys.
 pub const UPLOAD_CHUNK_BYTES: usize = 8 * 1024 * 1024;
 
-/// Byte ranges of each window over a blob of `size` bytes: `(from, to_exclusive)`, in wire order.
-pub fn upload_windows(size: usize, chunk: usize) -> Vec<(usize, usize)> {
-    let mut out = Vec::new();
-    let mut off = 0;
-    while off < size {
-        let end = (off + chunk).min(size);
-        out.push((off, end));
-        off = end;
-    }
-    out
-}
-
 /// Identity of the exact sealed bytes an upload is made of. Hashing a few hundred MB costs about a
 /// second — trivial next to the tens of windows of network this decision gates, and it runs only when
 /// a reachable destination actually needs the blob.
@@ -364,34 +352,6 @@ pub fn seal_fingerprint(blob: &[u8]) -> String {
     let mut h = Sha256::new();
     h.update(blob);
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
-}
-
-/// How many leading windows a destination may be ASKED about — the count we ourselves wrote to it from
-/// these exact sealed bytes, and nothing beyond. Windows past this point may well be present; they are
-/// simply not provably ours (see the two YES-you-must-not-trust cases above).
-///
-/// `force` is the recovery path, whose whole purpose is to OVERWRITE what is stored, so it trusts
-/// nothing. A destination with no record for this ref (first attempt, another device's upload, or an
-/// eviction from the bounded record) also trusts nothing and re-sends everything — the safe direction,
-/// and the only one that is safe.
-pub fn trusted_prefix(
-    force: bool,
-    recorded_fp: Option<&str>,
-    current_fp: &str,
-    recorded_windows: usize,
-    total: usize,
-) -> usize {
-    if force || recorded_fp != Some(current_fp) {
-        return 0;
-    }
-    recorded_windows.min(total)
-}
-
-/// Index of the first window that still has to be sent, given the probe answers gathered so far.
-/// Anything after the first miss is ignored even if it is `true`: a gap means the "progress is a
-/// prefix" invariant did not hold, and re-sending is the safe reading of that.
-pub fn upload_skip_count(probed: &[bool]) -> usize {
-    probed.iter().take_while(|held| **held).count()
 }
 
 /// How large the next part of an upload is, by how fast the parts before it went.
@@ -515,6 +475,13 @@ impl PartRecord {
     }
 }
 
+/// What an earlier try left at a destination, as far as it may be ASKED about: the parts we ourselves wrote there from these
+/// exact sealed bytes, and nothing beyond (see the two YES-you-must-not-trust cases above). `force` is the recovery path,
+/// which came to OVERWRITE what is stored. No record, another seal or more bytes than there are: everything goes again.
+pub fn trusted(force: bool, prior: Option<PartRecord>, fp: &str, size: usize) -> PartRecord {
+    prior.filter(|p| !force && !fp.is_empty() && p.fp == fp && p.done() <= size).unwrap_or_default()
+}
+
 /// One upload in parts, as a state machine without any network of its own: `send_parts` drives it.
 pub struct PartsUpload<'a> {
     pub size: usize,
@@ -551,7 +518,7 @@ where
     N: Fn(u64) -> NF,
     NF: std::future::Future<Output = ()>,
 {
-    let known = u.prior.filter(|p| !u.force && !u.fp.is_empty() && p.fp == u.fp && p.done() <= u.size).unwrap_or_default();
+    let known = trusted(u.force, u.prior, u.fp, u.size);
     let mut skip = 0;
     while skip < known.sizes.len() && (skip < u.seen || exists(skip).await == Some(true)) {
         skip += 1;
@@ -790,89 +757,38 @@ mod tests {
 
     // ---- Upload-side resume ------------------------------------------------------------------
 
+    /// Only what WE wrote there from THESE bytes may be skipped. Another device's upload of the same file probes present part
+    /// for part, and a new seal of the same length differs in every byte: joined with either, the file is as long as it
+    /// should be and opens for nobody, for good.
     #[test]
-    fn windows_cover_the_blob_exactly_with_a_short_tail() {
-        let c = UPLOAD_CHUNK_BYTES;
-        let size = c * 3 + 12_345;
-        let w = upload_windows(size, c);
-        assert_eq!(w.len(), 4);
-        assert_eq!(w[0].0, 0);
-        assert_eq!(w[w.len() - 1].1, size);
-        // Contiguous — a gap or an overlap here is a corrupt blob on the far side.
-        for i in 1..w.len() {
-            assert_eq!(w[i - 1].1, w[i].0);
+    fn only_our_own_parts_of_these_bytes_are_trusted() {
+        let (a, b) = (seal_fingerprint(&[7u8; 1024]), seal_fingerprint(&[9u8; 1024]));
+        assert_ne!(a, b);
+        let rec = PartRecord { fp: a.clone(), sizes: vec![400, 400], sending: Some(200) };
+        assert_eq!(trusted(false, Some(rec.clone()), &a, 1024), rec);
+        for t in [
+            trusted(false, Some(rec.clone()), &b, 1024),
+            trusted(true, Some(rec.clone()), &a, 1024),
+            trusted(false, None, &a, 1024),
+            trusted(false, Some(rec.clone()), &a, 700),
+            trusted(false, Some(PartRecord { fp: String::new(), ..rec }), "", 1024),
+        ] {
+            assert_eq!(t, PartRecord::default());
         }
-        assert_eq!(w[3].1 - w[3].0, 12_345);
     }
 
-    #[test]
-    fn an_exact_multiple_produces_no_empty_trailing_window() {
-        assert_eq!(upload_windows(UPLOAD_CHUNK_BYTES * 2, UPLOAD_CHUNK_BYTES).len(), 2);
-    }
-
-    #[test]
-    fn an_empty_blob_produces_no_windows() {
-        assert!(upload_windows(0, UPLOAD_CHUNK_BYTES).is_empty());
-    }
-
-    #[test]
-    fn the_leading_run_already_stored_is_skipped() {
-        assert_eq!(upload_skip_count(&[true, true, true, false]), 3);
-        assert_eq!(upload_skip_count(&[false]), 0);
-        assert_eq!(upload_skip_count(&[]), 0);
-    }
-
-    #[test]
-    fn a_gap_stops_the_skip_rather_than_jumping_it() {
-        // Progress is a prefix by construction. A hole means that did not hold, so re-send from the
-        // hole — skipping past it would leave a window nothing ever writes.
-        assert_eq!(upload_skip_count(&[true, true, false, true, true]), 2);
-    }
-
-    #[test]
-    fn windows_we_wrote_from_these_bytes_may_be_skipped() {
-        let fp = seal_fingerprint(b"sealed");
-        assert_eq!(trusted_prefix(false, Some(&fp), &fp, 20, 75), 20);
-    }
-
-    #[test]
-    fn a_reseal_of_the_same_length_must_not_be_resumed_across() {
-        // The trap: sealing carries a fresh nonce, so re-sealing the same plaintext to the same
-        // recipients yields bytes that DIFFER while the length matches exactly. Resuming across that
-        // boundary produces a blob of precisely the right size that decrypts to nothing — silently,
-        // and permanently, since the key is content-addressed and write-once.
-        let first = vec![7u8; 1024];
-        let mut resealed = vec![7u8; 1024];
-        resealed[0] = 9;
-        assert_eq!(first.len(), resealed.len());
-        let a = seal_fingerprint(&first);
-        let b = seal_fingerprint(&resealed);
-        assert_ne!(a, b, "a same-length re-seal must not fingerprint the same");
-        assert_eq!(trusted_prefix(false, Some(&a), &b, 40, 75), 0);
-    }
-
-    #[test]
-    fn a_destination_we_have_never_uploaded_to_gets_everything() {
-        // Covers the first attempt AND the case a probe alone gets wrong: ANOTHER device of this
-        // account uploaded the same ref. Same plaintext, same ref, a completely different seal — its
-        // windows all probe present, and trusting them would splice two seals together.
-        let fp = seal_fingerprint(b"x");
-        assert_eq!(trusted_prefix(false, None, &fp, 0, 75), 0);
-    }
-
-    #[test]
-    fn trust_never_exceeds_the_windows_that_exist() {
-        // A record left over from a LARGER earlier blob must not authorise skipping past the end.
-        let fp = seal_fingerprint(b"x");
-        assert_eq!(trusted_prefix(false, Some(&fp), &fp, 900, 3), 3);
-    }
-
-    #[test]
-    fn the_recovery_overwrite_never_resumes() {
-        // `force` exists to REPLACE what a destination holds (the 1.0.7 frozen-blob repair). Skipping
-        // windows it already has would leave exactly the bytes we came to overwrite.
-        let fp = seal_fingerprint(b"x");
-        assert_eq!(trusted_prefix(true, Some(&fp), &fp, 40, 75), 0);
+    /// A part in the middle is gone from the relay: from there on everything goes again.
+    #[tokio::test]
+    async fn a_gap_is_filled_and_never_jumped() {
+        let (net, blob) = (TwoBars::new(5e6, usize::MAX), video(20 << 20));
+        let rec = RefCell::new(None);
+        let sizes = send(&net, &blob, &mut UploadParts::default(), &rec).await.unwrap();
+        *rec.borrow_mut() = Some(PartRecord { fp: "fp".into(), sizes: sizes.clone(), sending: None });
+        net.there.borrow_mut()[1] = None;
+        net.puts.borrow_mut().clear();
+        send(&net, &blob, &mut UploadParts::default(), &rec).await.unwrap();
+        assert_eq!(net.joined(), blob);
+        assert_eq!(net.puts.borrow()[0], (1, sizes[1].min(1 << 20), true));
     }
 
     // ---- Parts that fit the connection ---------------------------------------------------------

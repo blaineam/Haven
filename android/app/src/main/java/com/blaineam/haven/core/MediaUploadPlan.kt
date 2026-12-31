@@ -49,7 +49,7 @@ import java.security.MessageDigest
  *  * another device of the same account uploaded the same ref. Same plaintext, same ref, an entirely
  *    different seal — and own-device media sync makes this an ordinary occurrence, not a corner case.
  *
- * So a window is skipped only when WE wrote it, from THESE bytes: [trustedPrefix] caps the skip at the
+ * So a window is skipped only when WE wrote it, from THESE bytes: [trusted] caps the skip at the
  * high-water mark recorded for that destination under this exact fingerprint, and the probe then
  * confirms the bytes are still there (a relay may have swept them). Both must agree. The asymmetry is
  * the whole point — a cap that is too LOW costs a re-upload of bytes that were fine, while one that is
@@ -60,18 +60,6 @@ object MediaUploadPlan {
     /** 8 MB — well under the relay's 256 MB MAX_BLOB, and memory-safe on a low-heap phone. */
     const val CHUNK_BYTES = 8 * 1024 * 1024
 
-    /** Byte ranges of each window over a blob of [size] bytes: (from, toExclusive), in wire order. */
-    fun windows(size: Int, chunkBytes: Int = CHUNK_BYTES): List<Pair<Int, Int>> {
-        val out = ArrayList<Pair<Int, Int>>()
-        var off = 0
-        while (off < size) {
-            val end = minOf(off + chunkBytes, size)
-            out.add(off to end)
-            off = end
-        }
-        return out
-    }
-
     /**
      * Identity of the exact sealed bytes an upload is made of. Hashing a few hundred MB costs about a
      * second — trivial next to the tens of windows of network the resume decision is gating, and this
@@ -81,31 +69,12 @@ object MediaUploadPlan {
         MessageDigest.getInstance("SHA-256").digest(blob).joinToString("") { "%02x".format(it) }
 
     /**
-     * How many leading windows this destination may be ASKED about — the count we ourselves wrote to
-     * it from these exact sealed bytes, and nothing beyond. Windows past this point may well be
-     * present; they are simply not provably ours (see the two YES-you-must-not-trust cases above).
-     *
-     * [force] is the recovery path, whose whole purpose is to OVERWRITE what is stored, so it trusts
-     * nothing. A destination with no record for this ref (first attempt, another device's upload, or
-     * an eviction from the bounded record) also trusts nothing and re-sends everything — the safe
-     * direction, and the only one that is safe.
+     * What an earlier try left at a destination, as far as it may be ASKED about: the parts we ourselves wrote there from
+     * these exact sealed bytes, and nothing beyond (see the two YES-you-must-not-trust cases above). [force] is the recovery
+     * path, which came to OVERWRITE what is stored. No record, another seal or more bytes than there are: everything goes again.
      */
-    fun trustedPrefix(force: Boolean, recordedFp: String?, currentFp: String, recordedWindows: Int, total: Int): Int {
-        if (force || recordedFp == null || recordedFp != currentFp) return 0
-        return recordedWindows.coerceIn(0, total)
-    }
-
-    /**
-     * Index of the first window that still has to be sent, given the probe answers gathered so far
-     * (see the prefix argument above). Anything after the first miss is ignored even if it is `true`:
-     * a gap means our "progress is a prefix" assumption did not hold, and re-sending is the safe
-     * reading of that.
-     */
-    fun skipCount(probed: List<Boolean>): Int {
-        var n = 0
-        while (n < probed.size && probed[n]) n++
-        return n
-    }
+    fun trusted(force: Boolean, prior: PartRecord?, fp: String, size: Int): PartRecord? =
+        prior?.takeIf { !force && fp.isNotEmpty() && it.fp == fp && it.sizes.sumOf { s -> s.toLong() } <= size }
 }
 
 /**
@@ -211,7 +180,7 @@ object MediaPartsUpload {
         exists: suspend (Int) -> Boolean?, put: suspend (Int, Int, Int) -> Result<Unit>, connection: (Throwable) -> Boolean,
         record: (PartRecord) -> Unit, now: () -> Double, nap: suspend (Long) -> Unit,
     ): Result<List<Int>> {
-        val known = prior?.takeIf { !force && fp.isNotEmpty() && it.fp == fp && it.sizes.sumOf { s -> s.toLong() } <= size }
+        val known = MediaUploadPlan.trusted(force, prior, fp, size)
         val before = known?.sizes ?: emptyList()
         var skip = 0
         while (skip < before.size && (skip < seen || exists(skip) == true)) skip++

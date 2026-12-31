@@ -4,6 +4,10 @@ import CryptoKit
 
 @MainActor
 final class IdentityAndStorageTests: XCTestCase {
+    /// Another identity opens beside this one's photos, and Haven rightly takes its history for missing. The tests that
+    /// follow must not run with that hold.
+    override func tearDown() async throws { MediaSweepGuard.forget() }
+
     // MARK: Keychain / PKCE / StorageStore
 
     func testKeychainRoundTripReplaceAndDelete() {

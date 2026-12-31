@@ -651,7 +651,11 @@ final class BackgroundPostingTests: XCTestCase {
             try await Task.sleep(nanoseconds: pause * 1_000_000)
             let early = box.posts.contains { $0.id == id }
             box.discard(id)
-            if !early { for p in mine(body) { FeedStore.shared.unsend(p.id) } }
+            if !early {
+                // It has left the outbox, but on a slow Mac the feed shows it a moment later: only then can it be taken back.
+                await until("the post is in the feed") { !self.mine(body).isEmpty }
+                for p in mine(body) { FeedStore.shared.unsend(p.id) }
+            }
             try await Task.sleep(nanoseconds: 1_500_000_000)
             XCTAssertTrue(mine(body).allSatisfy(\.unsent), "after \(pause) ms")
             XCTAssertTrue(box.posts.isEmpty)
@@ -715,6 +719,7 @@ final class BackgroundPostingTests: XCTestCase {
     private func startRelay() {
         FakeWire.shared.install()
         SharedStore.clearAllHttpUrlBad(); RelayHealth.shared.resetBackoffs()
+        SharedStore.clearRefusals()   // and what earlier tests asked of the relay counts no more
         RelayMailboxStore.shared.add(circleId: "default", nodeHex: relay)
         RelayMailboxStore.shared.setHttpInterface(relay, urls: [FakeWire.relayBase], token: "tok")
         RelayEnrollment.confirm(relay)

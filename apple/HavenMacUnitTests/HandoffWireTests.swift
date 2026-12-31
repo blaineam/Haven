@@ -34,6 +34,7 @@ final class HandoffWireTests: XCTestCase {
         wire.install()
         MediaKeysSender.shared.reset()
         SharedStore.clearAllHttpUrlBad()
+        SharedStore.clearRefusals()   // and what earlier tests asked of the relay counts no more
         RelayHealth.shared.resetBackoffs()
         let r = RelayMailboxStore.shared
         r.add(circleId: "default", nodeHex: relayHex)

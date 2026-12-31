@@ -21,11 +21,24 @@ final class RecoverDetailsTests: XCTestCase {
         struct Item { var url: URL; var facts: RecoverMatch.Facts; var created: Date }
         var items: [String: Item] = [:]
         var allowed = RecoverAccess.all
-        var opened: [String] = []
+        var opened: [String] = [], lent: [String] = []
+        /// In iCloud only.
+        var cloud: Set<String> = []
         func access(asking: Bool) async -> RecoverAccess { allowed }
         func candidate(_ id: String) -> RecoverMatch.Candidate? { items[id].map { .init(id: id, facts: $0.facts, created: $0.created) } }
         func candidates(like posted: RecoverMatch.Facts, postedAt: Date) async -> [RecoverMatch.Candidate] { items.keys.sorted().compactMap(candidate) }
         func thumbnail(_ id: String) async -> CGImage? { items[id].flatMap { $0.facts.video ? nil : RecoverFrames.photo($0.url, longest: 360) } }
+        func looks(_ ids: [String]) async -> [String: RecoverMatch.Look] {
+            var out: [String: RecoverMatch.Look] = [:]
+            for id in ids { if let cg = await thumbnail(id) { out[id] = RecoverFrames.look(cg) } }
+            return out
+        }
+        func lend(_ id: String, edited: Bool) async -> RecoverLent {
+            guard let i = items[id] else { return .gone }
+            if cloud.contains(id) { return .cloud }
+            lent.append(id)
+            return .here(AVURLAsset(url: i.url))
+        }
         func wasEdited(_ id: String) -> Bool { false }
         func file(_ id: String, edited: Bool, mayDownload: Bool, progress: @escaping @MainActor (Double) -> Void) async -> RecoverFlow.File {
             guard let i = items[id] else { return .gone }
@@ -196,6 +209,60 @@ final class RecoverDetailsTests: XCTestCase {
         await ViewBench.renderDrawn(RecoverDetailsView(post: [ref]).frame(width: 480, height: 500), height: 500)
         XCTAssertTrue((try? FileManager.default.contentsOfDirectory(atPath: FileManager.default.temporaryDirectory.path))?
             .contains { $0.hasPrefix(RecoverFlow.scratch) } == false, "nothing fetched is left behind")
+    }
+
+    /// No match took minutes: every longer video was read from end to end, each with a bar of its own.
+    func testWithoutAnOriginalTheSearchIsSoonOverAndNotRepeated() async throws {
+        let (store, id, ref) = try await post(scene: 10)
+        let (r, library) = recover()
+        let other = try await clip(scene: 5, seconds: 3, bitrate: 8_000_000), long = try await clip(scene: 4, seconds: 20, bitrate: 8_000_000)
+        func item(_ url: URL, _ seconds: Double, _ ago: Double) -> Library.Item {
+            .init(url: url, facts: .init(video: true, seconds: seconds, width: 640, height: 360), created: Date().addingTimeInterval(-ago))
+        }
+        library.items = ["same": item(other, 3, 60), "long 1": item(long, 20, 120), "long 2": item(long, 20, 180), "long 3": item(long, 20, 90_000),
+                         "in iCloud": item(long, 20, 240)]
+        library.cloud = ["in iCloud"]
+        var bar: [Double] = []
+        let watch = r.$steps.sink { if case .searching(let p) = $0[ref], bar.last != p { bar.append(p) } }
+        defer { watch.cancel() }
+        let began = Date()
+        let gone = await finish(r, store, ref)
+        XCTAssertEqual(gone, .gone)
+        XCTAssertLessThan(Date().timeIntervalSince(began), RecoverSearch.limit + 8)
+        XCTAssertEqual(bar, bar.sorted(), "one bar that never starts over")
+        XCTAssertEqual(Set(library.lent).count, library.lent.count, "each is looked at once: \(library.lent)")
+        XCTAssertTrue(library.lent.contains("same"))
+        XCTAssertTrue(library.opened.isEmpty, "nothing is copied or downloaded for it: \(library.opened)")
+        XCTAssertNotNil(r.ledger.searched?[ref])
+
+        // With all the others: not again while the photos are the same, and again when something has come.
+        library.lent = []
+        func all() async {
+            await r.start([ref])
+            await Harness.until(store, timeout: 60, "it is through") { !r.running }
+            XCTAssertEqual(r.steps[ref], .finished(.gone))
+        }
+        await all()
+        XCTAssertEqual(library.lent, [])
+        library.items["new"] = item(other, 3, 30)
+        await all()
+        XCTAssertTrue(library.lent.contains("new"))
+
+        // No time at all: nothing is opened, and it says so.
+        library.lent = []
+        r.limit = 0
+        let bailed = await finish(r, store, ref)
+        XCTAssertEqual(bailed, .gone)
+        XCTAssertEqual(library.lent, [])
+
+        // The original came back: found, among all of those.
+        r.limit = RecoverSearch.limit
+        library.items["camera"] = item(try await clip(scene: 10, seconds: 3, bitrate: 25_000_000), 3, 300)
+        let found = await finish(r, store, ref)
+        guard case .better = found else { return XCTFail("\(String(describing: found))") }
+        XCTAssertEqual(library.opened, ["camera"])
+        await Harness.until(store, "the post shows the new copy") { store.feedItems.first { $0.id == id }?.media.contains(ref) == false }
+        refs += MediaVariants.displayRefs(try XCTUnwrap(store.feedItems.first { $0.id == id }).media)
     }
 
     private func photo(scene: Int, width: Int, quality: CGFloat) throws -> URL {

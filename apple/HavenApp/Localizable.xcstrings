@@ -59911,6 +59911,58 @@
         }
       }
     },
+    "Left out because no original was found: %lld. Haven looks again when your photo library changes." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ausgelassen, weil kein Original gefunden wurde: %lld. Haven sucht erneut, wenn sich deine Fotomediathek ändert."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Omitidos porque no se encontró el original: %lld. Haven volverá a buscar cuando cambie tu fototeca."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Laissés de côté, car aucun original n’a été trouvé : %lld. Haven cherchera de nouveau quand votre photothèque changera."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esclusi perché non è stato trovato l'originale: %lld. Haven cercherà di nuovo quando la tua libreria foto cambierà."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "元のデータが見つからず除外: %lld件。フォトライブラリが変わると、Havenがもう一度探します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "원본을 찾지 못해 제외됨: %lld개. 사진 보관함이 바뀌면 Haven이 다시 찾습니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deixados de fora porque o original não foi encontrado: %lld. O Haven procura de novo quando sua fototeca mudar."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "因未找到原件而略过：%lld 项。照片图库有变化时，Haven 会再次查找。"
+          }
+        }
+      }
+    },
     "Less than a minute left" : {
       "localizations" : {
         "de" : {

@@ -45,6 +45,8 @@ struct RecoverLedger: Codable, Equatable, Sendable {
     var spent: [String]? = nil
     /// "Use the new one anyway": made from this, and not weighed against the old one.
     var insisted: [String: RecoverSource]? = nil
+    /// No original was found, and in which photos and videos it was looked for (`RecoverSearch.signature`).
+    var searched: [String: String]? = nil
 
     /// The compression settings that "a new copy would look no better" was found with.
     var settings = ""
@@ -61,6 +63,7 @@ struct RecoverLedger: Codable, Equatable, Sendable {
     static let limit = 2000
     mutating func trim() {
         if settled.count > Self.limit { settled = Dictionary(uniqueKeysWithValues: settled.shuffled().prefix(Self.limit / 2).map { ($0.key, $0.value) }) }
+        if let s = searched, s.count > Self.limit { searched = Dictionary(uniqueKeysWithValues: s.shuffled().prefix(Self.limit / 2).map { ($0.key, $0.value) }) }
         if replaced.count > Self.limit { replaced = Dictionary(uniqueKeysWithValues: replaced.shuffled().prefix(Self.limit / 2).map { ($0.key, $0.value) }) }
     }
 

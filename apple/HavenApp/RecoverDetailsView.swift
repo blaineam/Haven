@@ -97,8 +97,14 @@ struct RecoverDetailsView: View {
             .accessibilityIdentifier("recover.start")
             soFar
         } else if recover.asking.isEmpty {
-            Label("Nothing you shared needs this.", systemImage: "checkmark.circle").foregroundStyle(.secondary)
+            if recover.withoutOriginal == 0 {
+                Label("Nothing you shared needs this.", systemImage: "checkmark.circle").foregroundStyle(.secondary)
+            }
             soFar
+        }
+        if post == nil, !recover.scanning, recover.withoutOriginal > 0 {
+            Text("Left out because no original was found: \(recover.withoutOriginal). Haven looks again when your photo library changes.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -193,17 +199,17 @@ struct RecoverDetailsView: View {
             Text("Waiting").foregroundStyle(.secondary)
             weight(ref)
         case .looking: working("Looking for the original…")
+        case .searching(let p):
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Looking for the original…")
+                ProgressView(value: p).progressViewStyle(.linear)
+            }
         case .downloading(let p):
             VStack(alignment: .leading, spacing: 4) {
                 Text("Downloading the original from iCloud…")
                 ProgressView(value: p).progressViewStyle(.linear)
             }
-        case .comparing(let p?):
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Comparing… \(percent(p))").monospacedDigit()
-                ProgressView(value: p).progressViewStyle(.linear)
-            }
-        case .comparing(nil): working("Comparing…")
+        case .comparing: working("Comparing…")
         case .compressing(let pace):
             TimelineView(.periodic(from: .now, by: 1)) { _ in compressing(pace, quiet: pace.isQuiet(now: ProcessInfo.processInfo.systemUptime)) }
         case .finished(let r): outcome(r, ref)

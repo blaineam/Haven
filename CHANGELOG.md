@@ -10,6 +10,9 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 ## Unreleased
 
 ### Added
+- **Recover details stops looking after 10 seconds** (iPhone, iPad, Mac). When the original wasn't in your photo library, Haven read up to four longer
+  videos from start to end, one bar after the other. Now it is one search with one bar: the likeliest first, longer videos are only sampled, and without a
+  match it says that no original was found. Recovering everything you shared leaves such a post out until your photo library changes.
 - **A way to the plans on the main screen** (iPhone, iPad, Mac): a gem in your own colors until something is paid for, then a quiet outline. The plans screen no longer waits forever on the App Store.
 - **Recover details shows what it is doing.** Each video has a bar with a percentage from the encoder itself, the top says how many are done and what they
   weighed before and weigh now, and one that stops moving says so and starts again by itself. A long video goes on where it was after leaving Haven.

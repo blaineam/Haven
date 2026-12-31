@@ -45,7 +45,9 @@ enum RecoverFrames {
 
     /// The pictures shown at exactly these moments, upright, nil where one can't be read.
     static func pictures(_ url: URL, at times: [Double], longest: CGFloat) async -> [CGImage?] {
-        let asset = AVURLAsset(url: url)
+        await pictures(of: AVURLAsset(url: url), at: times, longest: longest)
+    }
+    static func pictures(of asset: AVAsset, at times: [Double], longest: CGFloat) async -> [CGImage?] {
         let gen = AVAssetImageGenerator(asset: asset)
         gen.appliesPreferredTrackTransform = true
         gen.maximumSize = CGSize(width: longest, height: longest)
@@ -84,9 +86,62 @@ enum RecoverFrames {
         }
     }
 
-    /// The whole video as `fps` small grey pictures a second.
-    static func strip(_ url: URL, fps: Double, progress: (@MainActor @Sendable (Double) -> Void)? = nil) async -> [RecoverMatch.Look] {
-        let asset = AVURLAsset(url: url)
+    /// The same for a video that Photos lends: read where it lies, without a copy of its own.
+    static func looks(of asset: AVAsset, at times: [Double], until: Double) async -> [RecoverMatch.Look?] {
+        let shots = await pictures(of: asset, at: times, longest: 480)
+        if shots.contains(where: { $0 != nil }) {
+            return await Task.detached(priority: .utility) { shots.map { $0.map(look) } }.value
+        }
+        let fps = 15.0, all = await strip(of: asset, fps: fps, until: until)
+        return times.map { t in
+            let i = Int((t * fps).rounded())
+            return all.isEmpty || i >= all.count + 2 ? nil : all[min(i, all.count - 1)]
+        }
+    }
+
+    private static let sampling = DispatchQueue(label: "haven.recover.samples", qos: .utility)
+
+    /// Samples of a video about `step` seconds apart, after the ones already taken, until it ends or `until` (system uptime).
+    /// Each is wherever the decoder can stop cheaply nearby, with its exact time: a long video is through in a fraction of
+    /// what reading it takes. `whole`: got to the end.
+    static func samples(of asset: AVAsset, seconds: Double, step: Double, after: [RecoverSearch.Key], until: Double)
+        async -> (keys: [RecoverSearch.Key], whole: Bool) {
+        let gen = AVAssetImageGenerator(asset: asset)
+        gen.appliesPreferredTrackTransform = true
+        gen.maximumSize = CGSize(width: 200, height: 200)
+        gen.requestedTimeToleranceBefore = CMTime(seconds: step * 0.45, preferredTimescale: 600)
+        gen.requestedTimeToleranceAfter = CMTime(seconds: step * 0.45, preferredTimescale: 600)
+        nonisolated(unsafe) let g = gen
+        let some: (keys: [RecoverSearch.Key], whole: Bool, refused: Bool) = await withCheckedContinuation { c in
+            sampling.async {
+                var keys = after, failed = 0
+                // Taken in order, so where the last one is says how far it got.
+                var t = after.last.map { (($0.at / step).rounded(.down) + 1.5) * step } ?? step / 2
+                while t < seconds {
+                    if ProcessInfo.processInfo.systemUptime >= until { c.resume(returning: (keys, false, false)); return }
+                    autoreleasepool {
+                        var at = CMTime.zero
+                        if let cg = try? g.copyCGImage(at: CMTime(seconds: t, preferredTimescale: 600), actualTime: &at), at.isNumeric {
+                            if at.seconds > (keys.last?.at ?? -1) + 0.01 { keys.append(.init(at: at.seconds, look: look(cg))) }
+                        } else { failed += 1 }
+                    }
+                    if failed >= 3, keys.isEmpty { c.resume(returning: ([], false, true)); return }
+                    t += step
+                }
+                c.resume(returning: (keys, true, false))
+            }
+        }
+        guard some.refused else { return (some.keys, some.whole) }
+        // The decoder is spoken for by the players in the feed: read on for as long as there is time.
+        let fps = 4.0, all = await strip(of: asset, fps: fps, until: until)
+        return (all.enumerated().map { .init(at: Double($0.offset) / fps, look: $0.element) }, Double(all.count) / fps >= seconds - 1)
+    }
+
+    /// The video, or `length` seconds of it from `from` on, as `fps` small grey pictures a second.
+    static func strip(_ url: URL, fps: Double, from: Double? = nil, length: Double = 0) async -> [RecoverMatch.Look] {
+        await strip(of: AVURLAsset(url: url), fps: fps, from: from, length: length)
+    }
+    static func strip(of asset: AVAsset, fps: Double, from: Double? = nil, length: Double = 0, until: Double = .infinity) async -> [RecoverMatch.Look] {
         guard let track = try? await asset.loadTracks(withMediaType: .video).first,
               let turn = try? await track.load(.preferredTransform),
               let reader = try? AVAssetReader(asset: asset) else { return [] }
@@ -95,15 +150,16 @@ enum RecoverFrames {
         out.alwaysCopiesSampleData = false
         guard reader.canAdd(out) else { return [] }
         reader.add(out)
+        if let from {
+            reader.timeRange = CMTimeRange(start: CMTime(seconds: from, preferredTimescale: 600), duration: CMTime(seconds: length, preferredTimescale: 600))
+        }
         let quarters = Int((atan2(Double(turn.b), Double(turn.a)) / (.pi / 2)).rounded())
         nonisolated(unsafe) let r = reader, o = out
-        let seconds = (try? await asset.load(.duration).seconds) ?? 0
         return await Task.detached(priority: .utility) {
             guard r.startReading() else { return [] }
-            var told = 0
             var looks: [RecoverMatch.Look] = []
-            var begin: Double?
-            while !Task.isCancelled {
+            var begin = from
+            while !Task.isCancelled, ProcessInfo.processInfo.systemUptime < until {
                 let more: Bool = autoreleasepool {
                     guard let buffer = o.copyNextSampleBuffer() else { return false }
                     let t = CMSampleBufferGetPresentationTimeStamp(buffer).seconds
@@ -114,11 +170,6 @@ enum RecoverFrames {
                     guard slot >= looks.count, let l = small(pixels) else { return true }
                     let upright = l.turned(quarters)
                     while looks.count <= slot { looks.append(upright) }
-                    if let progress, seconds > 0, Int((t - zero) / seconds * 50) > told {
-                        told = Int((t - zero) / seconds * 50)
-                        let p = min(1, Double(told) / 50)
-                        Task { @MainActor in progress(p) }
-                    }
                     return true
                 }
                 if !more { break }
@@ -235,12 +286,17 @@ protocol RecoverLibrary: AnyObject {
     func candidates(like posted: RecoverMatch.Facts, postedAt: Date) async -> [RecoverMatch.Candidate]
     /// A small picture that is already on the device: nothing is downloaded for it.
     func thumbnail(_ id: String) async -> CGImage?
+    /// Those of many, small, by id: thousands of photos are looked through this way.
+    func looks(_ ids: [String]) async -> [String: RecoverMatch.Look]
+    /// The video itself, to look at and not to keep. Nothing is downloaded or copied for it.
+    func lend(_ id: String, edited: Bool) async -> RecoverLent
     /// A copy of the file, for the caller to delete. `edited: false` = as it was before it was edited in Photos.
     func file(_ id: String, edited: Bool, mayDownload: Bool, progress: @escaping @MainActor (Double) -> Void) async -> RecoverFlow.File
     func wasEdited(_ id: String) -> Bool
 }
 
 enum RecoverAccess: Equatable { case all, partly, closed }
+enum RecoverLent { case here(AVAsset), cloud, gone }
 
 @MainActor
 final class PhotosRecoverLibrary: RecoverLibrary {
@@ -310,6 +366,52 @@ final class PhotosRecoverLibrary: RecoverLibrary {
             }
         }
         return image?.cgImage
+    }
+
+    func looks(_ ids: [String]) async -> [String: RecoverMatch.Look] {
+        await Task.detached(priority: .userInitiated) {
+            var assets: [PHAsset] = []
+            PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil).enumerateObjects { a, _, _ in assets.append(a) }
+            let o = PHImageRequestOptions()
+            o.isNetworkAccessAllowed = false
+            o.deliveryMode = .fastFormat
+            o.resizeMode = .fast
+            o.isSynchronous = true
+            nonisolated(unsafe) let options = o, all = assets
+            let found = Found()
+            // Four at a time: Photos answers from its own small pictures, and waiting for one after the other was most of it.
+            DispatchQueue.concurrentPerform(iterations: min(4, all.count)) { lane in
+                for i in stride(from: lane, to: all.count, by: 4) {
+                    autoreleasepool {
+                        _ = PHImageManager.default().requestImage(for: all[i], targetSize: CGSize(width: 120, height: 120), contentMode: .aspectFit, options: options) { image, _ in
+                            if let cg = image?.cgImage { found.add(all[i].localIdentifier, RecoverFrames.look(cg)) }
+                        }
+                    }
+                }
+            }
+            return found.all
+        }.value
+    }
+    private final class Found: @unchecked Sendable {
+        private let lock = NSLock()
+        private var looks: [String: RecoverMatch.Look] = [:]
+        func add(_ id: String, _ l: RecoverMatch.Look) { lock.lock(); looks[id] = l; lock.unlock() }
+        var all: [String: RecoverMatch.Look] { lock.lock(); defer { lock.unlock() }; return looks }
+    }
+
+    func lend(_ id: String, edited: Bool) async -> RecoverLent {
+        guard let a = asset(id) else { return .gone }
+        let o = PHVideoRequestOptions()
+        o.version = edited ? .current : .original
+        o.deliveryMode = .highQualityFormat
+        o.isNetworkAccessAllowed = false
+        return await withCheckedContinuation { c in
+            let once = Once()
+            PHImageManager.default().requestAVAsset(forVideo: a, options: o) { asset, _, _ in
+                nonisolated(unsafe) let asset = asset
+                once.run { c.resume(returning: asset.map { .here($0) } ?? .cloud) }
+            }
+        }
     }
 
     func file(_ id: String, edited: Bool, mayDownload: Bool, progress: @escaping @MainActor (Double) -> Void) async -> RecoverFlow.File {

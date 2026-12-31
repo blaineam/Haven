@@ -219,6 +219,11 @@ steps and what survives quitting, `RecoverDetails.swift` does the work, `Recover
   noted when it was picked (`haven.media.photoSources`, on this device only), else length and shape, then the pictures.
 - **Match**: seven moments as 48 by 48 grey pictures, compared whatever their brightness. Sure enough: swapped. Nearly: both are shown
   and the person decides. A colour difference (a filter) always asks. A trimmed clip is searched for inside longer videos.
+- **Search**: `RecoverSearch.swift`. One search and one bar per post, over after 10 seconds of comparing (waiting for iCloud doesn't count): the same length
+  first, those whose still in Photos looks like the post in front, then longer videos, the most alike and closest in date first. A longer one is only sampled
+  (four to five pictures per posted length, wherever the decoder stops cheaply), placed against the post, and then compared exactly there. Nothing is copied
+  or downloaded to look at it, except two at most that already look like the original. Without a match the search is noted with a signature of the library
+  items it had to choose from (`ledger.searched`): "everything I shared" leaves the post out until those change; from the post's own menu it always looks again.
 - **Worth it**: detail kept in 8 by 8 squares, old and new copy against the original. Nothing is sent unless a fifth of the loss is won back.
 - **Where it is compared**: five to ten moments spread over the video, and up to four more in the seconds that got the most bits (they move the most).
   The mean counts, and so does the worst third. When a new copy isn't used, stills of the moment at which the posted one is at its worst are kept

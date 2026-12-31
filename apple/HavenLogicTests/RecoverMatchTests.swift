@@ -69,15 +69,6 @@ final class RecoverMatchTests: XCTestCase {
 
     // MARK: a part of a longer video
 
-    func testATrimmedPostIsFoundInsideTheWholeVideo() throws {
-        let fps = 15.0, strip = (0..<Int(40 * fps)).map { look(3, at: Double($0) / fps) }
-        let at = RecoverMatch.moments(8)
-        let start = try XCTUnwrap(RecoverMatch.place(posted: at.map { look(3, at: $0 + 21.4, noise: 12) }, at: at, in: strip, fps: fps, seconds: 8))
-        XCTAssertEqual(start, 21.4, accuracy: 0.1)
-        XCTAssertNil(RecoverMatch.place(posted: at.map { look(5, at: $0) }, at: at, in: strip, fps: fps, seconds: 8), "another video")
-        XCTAssertNil(RecoverMatch.place(posted: at.map { look(3, at: $0) }, at: at, in: strip, fps: fps, seconds: 60), "longer than the whole")
-    }
-
     func testAFrameLyingOnItsSideIsTurned() {
         let up = look(4, at: 2)
         for q in 0..<4 { XCTAssertEqual(up.turned(q).turned(4 - q).grey, up.grey) }

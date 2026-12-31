@@ -191,29 +191,6 @@ enum RecoverMatch {
         }
     }
 
-    /// Where in a longer video the posted part begins. `strip`: the longer video, `fps` pictures a second.
-    /// `at`: the moments of `posted`. nil when it is nowhere in there.
-    static func place(posted: [Look?], at: [Double], in strip: [Look], fps: Double, seconds: Double) -> Double? {
-        let have = zip(posted, at).compactMap { p, t in p.map { ($0, t) } }
-        guard have.count >= 3, fps > 0, !strip.isEmpty else { return nil }
-        let last = Int(((Double(strip.count) / fps) - seconds) * fps)
-        guard last >= 0 else { return nil }
-        var best = (score: 0.0, start: -1)
-        for start in 0...last {
-            var sum = 0.0, n = 0
-            for (i, (look, t)) in have.enumerated() {
-                let k = start + Int((t * fps).rounded())
-                guard k < strip.count else { continue }
-                if let s = likeness(look, strip[k]) { sum += s; n += 1 }
-                if i == 1, n > 0, sum / Double(n) < 0.3 { break }     // nowhere near
-            }
-            guard n >= 3 else { continue }
-            let score = sum / Double(n)
-            if score > best.score { best = (score, start) }
-        }
-        return best.start >= 0 && best.score >= maybeMiddle ? Double(best.start) / fps : nil
-    }
-
     // MARK: is it really better?
 
     /// How much of the original's fine detail a copy still has, 0…1, over 8 by 8 squares (the size blocky

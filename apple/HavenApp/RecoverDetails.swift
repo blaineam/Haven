@@ -16,8 +16,9 @@ final class RecoverDetails: ObservableObject {
 
     enum Step: Equatable {
         case waiting, looking, downloading(Double)
-        /// How far through a long video, when it is one.
-        case comparing(Double?)
+        /// How much of its time the search for the original has used.
+        case searching(Double)
+        case comparing
         case compressing(RecoverPace)
         case finished(RecoverFlow.Result)
     }
@@ -33,6 +34,8 @@ final class RecoverDetails: ObservableObject {
     /// My videos and photos that may lack detail, newest first. nil = not looked yet.
     @Published private(set) var offered: [String]?
     @Published private(set) var scanning = false
+    /// Left out of `offered`: no original was found, and the photo library is still the same.
+    @Published private(set) var withoutOriginal = 0
     /// What they weigh, as far as looked at.
     @Published private(set) var bytes: [String: Int] = [:]
     /// Videos and photos asked for since the last time nothing was running, for "3 of 10".
@@ -141,8 +144,12 @@ final class RecoverDetails: ObservableObject {
         defer { scanning = false }
         access = await library.access(asking: false)
         var newest: [String: UInt64] = [:]
+        var oldest: [String: UInt64] = [:]
         for t in await FeedStore.shared.reoptimizeTargets() {
-            for ref in Self.refs(in: t.media) { newest[ref] = max(newest[ref] ?? 0, t.createdAtMs) }
+            for ref in Self.refs(in: t.media) {
+                newest[ref] = max(newest[ref] ?? 0, t.createdAtMs)
+                oldest[ref] = min(oldest[ref] ?? .max, t.createdAtMs)
+            }
         }
         let shrunk = Set(ReplacedMedia.all().values)
         let done = ledger.settled
@@ -151,15 +158,26 @@ final class RecoverDetails: ObservableObject {
             return (ref, url, at)
         }
         let found = await Task.detached(priority: .userInitiated) {
-            var out: [(ref: String, at: UInt64, bytes: Int)] = []
+            var out: [(ref: String, at: UInt64, bytes: Int, facts: RecoverMatch.Facts)] = []
             for f in here {
                 guard let m = await RecoverFrames.measure(f.url, video: MediaKind(ref: f.ref) == .video) else { continue }
-                if shrunk.contains(f.ref) || RecoverMatch.mayLackDetail(m.facts, codec: m.codec) { out.append((f.ref, f.at, m.bytes)) }
+                if shrunk.contains(f.ref) || RecoverMatch.mayLackDetail(m.facts, codec: m.codec) { out.append((f.ref, f.at, m.bytes, m.facts)) }
             }
             return out.sorted { $0.at > $1.at }
         }.value
         for f in found { bytes[f.ref] = f.bytes }
-        offered = found.map(\.ref)
+        // Searched for before in the same photos: there is no original, and looking again would only take the time again.
+        var gone = Set<String>()
+        if access != .closed {
+            for f in found {
+                guard let before = ledger.searched?[f.ref] else { continue }
+                let since = Date(timeIntervalSince1970: Double(oldest[f.ref] ?? f.at) / 1000)
+                let all = await library.candidates(like: f.facts, postedAt: since)
+                if RecoverSearch.signature(all) == before { gone.insert(f.ref) }
+            }
+        }
+        withoutOriginal = gone.count
+        offered = found.map(\.ref).filter { !gone.contains($0) }
     }
 
     /// Start on these, first come first served. `one`: from a single post, so its owner is watching.
@@ -297,7 +315,11 @@ final class RecoverDetails: ObservableObject {
         if !video || RecoverMatch.sameLength(mine.facts.seconds, theirs.facts.seconds) {
             verdict = RecoverMatch.judge(posted: looks, found: await RecoverFrames.looks(url, video: video, at: at), video: video)
         } else if RecoverMatch.couldContain(theirs.facts.seconds, mine.facts.seconds) {
-            (verdict, source.start) = await part(of: url, looks: looks, at: at, seconds: mine.facts.seconds)
+            // Picked by hand: all of it, however long it takes.
+            let part = RecoverSearch.window(mine.facts.seconds), fps = 15.0
+            let window = await RecoverFrames.strip(postedURL(ref), fps: fps, from: part.from, length: part.length)
+            (verdict, source.start) = await inside(AVURLAsset(url: url), url.path, length: theirs.facts.seconds, window: window, fps: fps, from: part.from,
+                                                   looks: looks, at: at, seconds: mine.facts.seconds, until: .infinity)
         }
         guard verdict != .different else { TempSweep.discardIfTemp(url); return false }
         approved[ref] = source
@@ -353,9 +375,12 @@ final class RecoverDetails: ObservableObject {
                     if let a = why.old, let b = why.new {
                         HavenLog.sync("recover: kept \(Int(a.mean * 1000))/\(Int(a.worst * 1000)), new \(Int(b.mean * 1000))/\(Int(b.worst * 1000)) of 1000")
                     }
+                case .gone where ledger.searched?[ref] != nil:
+                    if offered?.contains(ref) == true { offered?.removeAll { $0 == ref }; withoutOriginal += 1 }
                 default: break
                 }
             }
+            stills = [:]; sampled = [:]
             // Stopped in the middle of it: it is as it was.
             if let c = current { if case .finished = steps[c] {} else { steps[c] = nil } }
             current = nil
@@ -450,11 +475,14 @@ final class RecoverDetails: ObservableObject {
         if let u = fetched[key(id, edited)] { return .here(u) }
         // Gigabytes from iCloud wait for Wi-Fi, unless someone asked for this very post.
         let may = single || HeavyWorkMonitor.current.onWiFi
+        clock.pause(now: now)       // waiting for iCloud is not comparing
         let f = await library.file(id, edited: edited, mayDownload: may) { [weak self] p in
             if p < 1 { self?.steps[ref] = .downloading(p) }
         }
-        steps[ref] = .comparing(nil)
+        clock.goOn(now: now)
+        if searching { steps[ref] = .searching(clock.fraction(now: now)) } else if case .downloading = steps[ref] { steps[ref] = .comparing }
         if case .here(let u) = f { fetched[key(id, edited)] = u }
+        if case .later(let why) = f { waits = why }
         return f
     }
     private func drop(_ id: String, _ edited: Bool) {
@@ -466,107 +494,250 @@ final class RecoverDetails: ObservableObject {
         originals = [:]
     }
 
-    /// Files opened for one search: each may be a download.
-    private static let mostOpened = 5, mostPartsOpened = 4
+    // One search: everything it compares counts against one limit, with one bar.
+
+    /// Shorter or longer in tests.
+    var limit = RecoverSearch.limit
+    private var clock = RecoverSearch.Clock(limit: RecoverSearch.limit, now: 0)
+    private var searching = false
+    /// Why something that may be the original could not be looked at.
+    private var waits: RecoverFlow.Wait?
+    private var now: Double { ProcessInfo.processInfo.systemUptime }
+    private var isOver: Bool { stopping || clock.isOver(now: now) }
+    /// Files opened for one search, and downloads among them.
+    private static let mostOpened = 5
+
+    /// What was looked at for the post before, while several are gone through.
+    private var stills: [String: RecoverMatch.Look] = [:]
+    private struct Sampled { var keys: [RecoverSearch.Key] = []; var whole = false }
+    private var sampled: [String: Sampled] = [:]
+
+    private func looks(_ ids: [String]) async -> [String: RecoverMatch.Look] {
+        let more = ids.filter { stills[$0] == nil }
+        if stills.count > 12_000 { stills = [:] }
+        if !more.isEmpty { stills.merge(await library.looks(more)) { $1 } }
+        return stills
+    }
+
+    private func postedAt(_ ref: String) async -> Date {
+        let targets = await FeedStore.shared.reoptimizeTargets().filter { $0.media.contains(ref) }
+        return targets.map(\.createdAtMs).min().map { Date(timeIntervalSince1970: Double($0) / 1000) } ?? Date()
+    }
 
     private func photos(_ ref: String, _ posted: RecoverFlow.Posted) async -> RecoverFlow.Lookup {
         let may = await library.access(asking: false)
         if access != may { access = may }
         guard may != .closed else { return .noAccess }
-        let video = posted.facts.video
-        let at = video ? RecoverMatch.moments(posted.facts.seconds) : [0]
-        let looks = await RecoverFrames.looks(postedURL(ref), video: video, at: at)
+        clock = .init(limit: limit, now: now)
+        waits = nil
+        searching = true
+        steps[ref] = .searching(0)
+        let bar = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                if case .searching = steps[ref] { steps[ref] = .searching(clock.fraction(now: now)) }
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+        }
+        defer { bar.cancel(); searching = false }
+        let since = await postedAt(ref)
+        // Known from when it was picked.
+        let known = Self.source(of: ref).flatMap { library.candidate($0) }
+        let candidates = await library.candidates(like: posted.facts, postedAt: since)
+        let all = RecoverMatch.order(candidates, for: posted.facts, postedAt: since)
+        let signature = RecoverSearch.signature(all)
+        // Looked through before, and nothing has come since.
+        if known == nil, !single, ledger.searched?[ref] == signature { return .nothing }
+
+        var answer: RecoverFlow.Lookup
+        if posted.facts.video { answer = await video(ref, posted, all, since, known) } else { answer = await photo(ref, posted, all, known) }
+        if answer == .nothing, let waits { answer = .later(waits) }
+        if stopping { return .later(.interrupted) }
+        if answer == .nothing { change { $0.searched = ($0.searched ?? [:]).merging([ref: signature]) { $1 } } }
+        HavenLog.sync("recover: searched \(ref.prefix(12)) for \(String(format: "%.1f", clock.used(now: now))) s\(clock.isOver(now: now) ? ", the limit" : ""), \(all.count) candidates")
+        return answer
+    }
+
+    /// The file of the one that matched, and whether starting from it can give anything back.
+    private func matched(_ c: RecoverMatch.Candidate, _ edited: Bool, _ start: Double?, for ref: String, _ posted: RecoverFlow.Posted) async -> RecoverSource? {
+        guard case .here(let url) = await fetch(c.id, edited: edited, for: ref) else { return nil }
+        guard let m = await RecoverFrames.measure(url, video: posted.facts.video), RecoverMatch.sameShape(posted.facts, m.facts),
+              RecoverMatch.hasMore(m.facts, than: posted.facts) else { drop(c.id, edited); return nil }
+        return RecoverSource(place: .photos(id: c.id, edited: edited), facts: m.facts, start: start)
+    }
+    /// As it is now, and as it was before it was edited in Photos.
+    private func versions(_ c: RecoverMatch.Candidate) -> [Bool] { library.wasEdited(c.id) ? [true, false] : [true] }
+
+    private func video(_ ref: String, _ posted: RecoverFlow.Posted, _ all: [RecoverMatch.Candidate], _ since: Date,
+                       _ known: RecoverMatch.Candidate?) async -> RecoverFlow.Lookup {
+        let seconds = posted.facts.seconds, at = RecoverMatch.moments(seconds), mine = postedURL(ref)
+        let looks = await RecoverFrames.looks(mine, video: true, at: at)
         guard looks.contains(where: { $0 != nil }) else { return .later(.interrupted) }
-        let targets = await FeedStore.shared.reoptimizeTargets().filter { $0.media.contains(ref) }
-        let since = targets.map(\.createdAtMs).min().map { Date(timeIntervalSince1970: Double($0) / 1000) } ?? Date()
+        let part = RecoverSearch.window(seconds), fps = 15.0
+        var strip: [RecoverMatch.Look]?         // read once, and only if a longer video is looked at
+        func window() async -> [RecoverMatch.Look] {
+            if let strip { return strip }
+            let made = await RecoverFrames.strip(mine, fps: fps, from: part.from, length: part.length)
+            strip = made
+            return made
+        }
 
         var maybe: RecoverSource?
-        var later: RecoverFlow.Wait?
-        /// Compare one library item, as it is now and as it was before it was edited in Photos.
+        var cloud: [RecoverMatch.Candidate] = []
+
+        /// Compare with one that is on this device.
+        func compare(_ c: RecoverMatch.Candidate, _ asset: AVAsset, _ edited: Bool) async -> RecoverSource? {
+            guard let length = try? await asset.load(.duration).seconds, length.isFinite else { return nil }
+            var verdict = RecoverMatch.Verdict.different, start: Double?
+            if RecoverMatch.sameLength(seconds, length) {
+                verdict = RecoverMatch.judge(posted: looks, found: await RecoverFrames.looks(of: asset, at: at, until: clock.end(now: now)), video: true)
+            } else if RecoverMatch.couldContain(length, seconds) {
+                (verdict, start) = await inside(asset, "\(c.id)|\(edited)", length: length, window: await window(), fps: fps, from: part.from,
+                                                looks: looks, at: at, seconds: seconds, until: clock.end(now: now))
+            }
+            guard verdict != .different, verdict == .same || maybe == nil, let source = await matched(c, edited, start, for: ref, posted) else { return nil }
+            if verdict == .same { return source }
+            maybe = source
+            return nil
+        }
         func check(_ c: RecoverMatch.Candidate) async -> RecoverSource? {
-            for edited in library.wasEdited(c.id) ? [true, false] : [true] {
+            for edited in versions(c) {
+                switch await library.lend(c.id, edited: edited) {
+                case .gone: return nil
+                case .cloud: cloud.append(c); return nil
+                case .here(let asset): if let found = await compare(c, asset, edited) { return found }
+                }
+            }
+            return nil
+        }
+        /// Has to look like the original already: this can be gigabytes.
+        func download(_ c: RecoverMatch.Candidate) async -> RecoverSource? {
+            for edited in versions(c) {
                 switch await fetch(c.id, edited: edited, for: ref) {
-                case .gone: continue
-                case .later(let why): later = why; continue
+                case .gone: return nil
+                case .later: return nil
                 case .here(let url):
-                    guard let m = await RecoverFrames.measure(url, video: video), RecoverMatch.sameShape(posted.facts, m.facts),
-                          RecoverMatch.hasMore(m.facts, than: posted.facts) else { drop(c.id, edited); continue }
-                    var source = RecoverSource(place: .photos(id: c.id, edited: edited), facts: m.facts, start: nil)
-                    var verdict = RecoverMatch.Verdict.different
-                    if !video || RecoverMatch.sameLength(posted.facts.seconds, m.facts.seconds) {
-                        verdict = RecoverMatch.judge(posted: looks, found: await RecoverFrames.looks(url, video: video, at: at), video: video)
-                    } else if RecoverMatch.couldContain(m.facts.seconds, posted.facts.seconds) {
-                        (verdict, source.start) = await part(of: url, looks: looks, at: at, seconds: posted.facts.seconds) { [weak self] p in
-                            if case .comparing = self?.steps[ref] { self?.steps[ref] = .comparing(p) }
-                        }
-                        steps[ref] = .comparing(nil)
-                    }
-                    if verdict == .same { return source }
-                    if verdict == .unsure, maybe == nil { maybe = source } else { drop(c.id, edited) }
+                    if let found = await compare(c, AVURLAsset(url: url), edited) { return found }
+                    if maybe?.place != .photos(id: c.id, edited: edited) { drop(c.id, edited) }
                 }
             }
             return nil
         }
 
-        // Known from when it was picked.
-        if let id = Self.source(of: ref), let c = library.candidate(id), let found = await check(c) { return .found(found) }
+        if let known {
+            if let found = await check(known) { return .found(found) }
+            if !cloud.isEmpty { cloud = []; if let found = await download(known) { return .found(found) } }
+        }
+        let first = await RecoverFrames.looks(mine, video: true, at: [0.003]).first ?? nil
+        let small = await self.looks(all.prefix(120).map(\.id))
+        var alike: [String: Double] = [:]
+        if let first { for c in all { if let l = small[c.id], let s = RecoverMatch.likeness(first, l) { alike[c.id] = s } } }
+        let same = RecoverSearch.sameLength(all.filter { $0.id != known?.id }, posted: posted.facts, stills: alike)
 
-        let all = RecoverMatch.order(await library.candidates(like: posted.facts, postedAt: since), for: posted.facts, postedAt: since)
-        if video {
-            // The still Photos shows is on the device: what looks nothing like the posted one goes to the back.
-            let start = await RecoverFrames.looks(postedURL(ref), video: true, at: [0.003]).first ?? nil
-            var likely: [RecoverMatch.Candidate] = [], unlikely: [RecoverMatch.Candidate] = []
-            for c in all.filter({ RecoverMatch.sameLength(posted.facts.seconds, $0.facts.seconds) }).prefix(40) {
-                let still = await library.thumbnail(c.id).map(RecoverFrames.look)
-                if let start, let still, let s = RecoverMatch.likeness(start, still), s < 0.5 { unlikely.append(c) } else { likely.append(c) }
-            }
-            for c in (likely + unlikely).prefix(Self.mostOpened) {
-                if stopping { return .later(.interrupted) }
+        // The same length, the most alike first; then from iCloud what looks like it; then parts of longer ones.
+        for c in same.likely.prefix(Self.mostOpened) {
+            if isOver { break }
+            if let found = await check(c) { return .found(found) }
+        }
+        var downloads = 0
+        for c in cloud where downloads < RecoverSearch.mostDownloads && !isOver && maybe == nil {
+            downloads += 1
+            if let found = await download(c) { return .found(found) }
+        }
+        if maybe == nil, !isOver {
+            cloud = []
+            let longer = RecoverSearch.longer(all.filter { $0.id != known?.id }, posted: posted.facts, postedAt: since, stills: alike)
+            for c in longer {
+                if isOver || maybe != nil { break }
                 if let found = await check(c) { return .found(found) }
             }
-            if maybe == nil {
-                for c in all.filter({ RecoverMatch.couldContain($0.facts.seconds, posted.facts.seconds) }).prefix(Self.mostPartsOpened) {
-                    if stopping { return .later(.interrupted) }
-                    if let found = await check(c) { return .found(found) }
-                }
-            }
-        } else if let mine = looks.first ?? nil {
-            // Thousands of photos, by the small pictures Photos keeps on the device.
-            var close: [(RecoverMatch.Candidate, Double)] = []
-            for (i, c) in all.enumerated() {
-                if stopping { return .later(.interrupted) }
-                if i % 50 == 0 { await Task.yield() }
-                guard let still = await library.thumbnail(c.id) else { continue }
-                if let s = RecoverMatch.likeness(mine, RecoverFrames.look(still)), s > 0.85 { close.append((c, s)) }
-            }
-            // Among those that look the same, the camera's file before a smaller copy saved from Haven.
-            let order = close.sorted { a, b in
-                (a.1 > 0.97) != (b.1 > 0.97) ? a.1 > b.1 : (a.0.facts.longest != b.0.facts.longest ? a.0.facts.longest > b.0.facts.longest : a.1 > b.1)
-            }
-            for (c, _) in order.prefix(Self.mostOpened) {
-                if let found = await check(c) { return .found(found) }
-            }
+            if maybe == nil, downloads < RecoverSearch.mostDownloads, !isOver, let c = cloud.first(where: { (alike[$0.id] ?? 0) >= RecoverSearch.worthDownload }),
+               let found = await download(c) { return .found(found) }
+        }
+        for c in same.unlikely.prefix(Self.mostOpened) {
+            if isOver || maybe != nil { break }
+            if let found = await check(c) { return .found(found) }
         }
         if let maybe { return .maybe(maybe) }
-        return later.map { .later($0) } ?? .nothing
+        return .nothing
     }
 
     /// Find the posted clip inside a longer one, then compare there, to within a frame.
-    private func part(of url: URL, looks: [RecoverMatch.Look?], at: [Double], seconds: Double,
-                      progress: @escaping @MainActor @Sendable (Double) -> Void = { _ in }) async -> (RecoverMatch.Verdict, Double?) {
-        let fps = 15.0
-        let strip = await RecoverFrames.strip(url, fps: fps, progress: progress)
-        let rough = await Task.detached(priority: .utility) { RecoverMatch.place(posted: looks, at: at, in: strip, fps: fps, seconds: seconds) }.value
-        guard let rough else { return (.different, nil) }
-        var best = (score: -1.0, start: rough, looks: [RecoverMatch.Look?]())
-        for step in -3...3 {
-            let start = max(0, rough + Double(step) / 45)
-            let found = await RecoverFrames.looks(url, video: true, at: at.map { $0 + start })
+    private func inside(_ asset: AVAsset, _ key: String, length: Double, window: [RecoverMatch.Look], fps: Double, from: Double,
+                        looks: [RecoverMatch.Look?], at: [Double], seconds: Double, until: Double) async -> (RecoverMatch.Verdict, Double?) {
+        // Samples close enough for this post serve the next one too.
+        let step = RecoverSearch.step(Double(window.count) / fps), key = "\(key)|\(step)"
+        var have = sampled[key] ?? Sampled()
+        if !have.whole {
+            let more = await RecoverFrames.samples(of: asset, seconds: length, step: step, after: have.keys, until: until)
+            have = Sampled(keys: more.keys, whole: more.whole)
+            if sampled.values.reduce(0, { $0 + $1.keys.count }) > 12_000 { sampled = [:] }       // some forty megabytes
+            sampled[key] = have
+        }
+        let keys = have.keys
+        let rough = await Task.detached(priority: .utility) {
+            RecoverSearch.places(window: window, fps: fps, from: from, seconds: seconds, keys: keys, whole: length)
+        }.value
+        var best = (score: -1.0, start: 0.0, looks: [RecoverMatch.Look?]())
+        func compare(_ start: Double) async {
+            let found = await RecoverFrames.looks(of: asset, at: at.map { $0 + start }, until: until)
             let scores = zip(looks, found).compactMap { a, b in a.flatMap { a in b.flatMap { RecoverMatch.likeness(a, $0) } } }
             let score = scores.isEmpty ? -1 : scores.reduce(0, +) / Double(scores.count)
             if score > best.score { best = (score, start, found) }
         }
+        for start in rough where best.score < 0.97 { await compare(start) }
+        guard best.score >= 0.6 else { return (.different, nil) }       // not it after all
+        let near = best.start
+        for step in [1, -1, 2, -2, 3, -3] where best.score < 0.99 { await compare(max(0, near + Double(step) / 45)) }
         return (RecoverMatch.judge(posted: looks, found: best.looks, video: true), best.start)
+    }
+
+    private func photo(_ ref: String, _ posted: RecoverFlow.Posted, _ all: [RecoverMatch.Candidate], _ known: RecoverMatch.Candidate?) async -> RecoverFlow.Lookup {
+        let looks = await RecoverFrames.looks(postedURL(ref), video: false, at: [0])
+        guard let mine = looks.first ?? nil else { return .later(.interrupted) }
+        var maybe: RecoverSource?
+        var opened = 0
+        func check(_ c: RecoverMatch.Candidate) async -> RecoverSource? {
+            for edited in versions(c) {
+                switch await fetch(c.id, edited: edited, for: ref) {
+                case .gone: return nil
+                case .later: return nil
+                case .here(let url):
+                    let verdict = RecoverMatch.judge(posted: looks, found: await RecoverFrames.looks(url, video: false, at: [0]), video: false)
+                    guard verdict != .different, verdict == .same || maybe == nil, let source = await matched(c, edited, nil, for: ref, posted) else { drop(c.id, edited); continue }
+                    if verdict == .same { return source }
+                    maybe = source
+                }
+            }
+            return nil
+        }
+        if let known, let found = await check(known) { return .found(found) }
+        // By the small pictures Photos keeps on the device, those taken closest before the post first.
+        var close: [(RecoverMatch.Candidate, Double)] = [], done = Set([known?.id].compactMap { $0 })
+        /// Among those that look the same, the camera's file before a smaller copy saved from Haven.
+        func open(above least: Double) async -> RecoverSource? {
+            let order = close.filter { $0.1 > least && !done.contains($0.0.id) }.sorted { a, b in
+                (a.1 > 0.97) != (b.1 > 0.97) ? a.1 > b.1 : (a.0.facts.longest != b.0.facts.longest ? a.0.facts.longest > b.0.facts.longest : a.1 > b.1)
+            }
+            for (c, _) in order where opened < Self.mostOpened && !stopping {
+                opened += 1
+                done.insert(c.id)
+                if let found = await check(c) { return found }
+            }
+            return nil
+        }
+        let some = all.filter { RecoverSearch.mayHaveMore($0.facts, than: posted.facts) }
+        var i = 0
+        while i < some.count, !isOver {
+            let lot = some[i..<min(i + 160, some.count)]
+            let small = await self.looks(lot.map(\.id))
+            for c in lot { if let l = small[c.id], let s = RecoverMatch.likeness(mine, l), s > 0.85 { close.append((c, s)) } }
+            i += 160
+            if let found = await open(above: 0.97) { return .found(found) }
+        }
+        if let found = await open(above: 0.85) { return .found(found) }
+        if let maybe { return .maybe(maybe) }
+        return .nothing
     }
 
     private func open(_ source: RecoverSource, _ posted: RecoverFlow.Posted) async -> RecoverFlow.File {
@@ -609,7 +780,7 @@ final class RecoverDetails: ObservableObject {
         // The posted one is always looked at first.
         let ref = current ?? copy, folder = Self.stills(of: ref), name = copy == ref ? "old" : "new"
         if copy == ref { try? FileManager.default.removeItem(at: folder) }
-        if case .compressing = steps[ref] { steps[ref] = .comparing(nil) }
+        steps[ref] = .comparing
         guard video else {
             return await Task.detached(priority: .utility) {
                 guard let a = RecoverFrames.photo(url, longest: 1024), let b = RecoverFrames.photo(original, longest: 1024) else { return nil }

@@ -29,6 +29,13 @@ const dd = process.env.HAVEN_UNIT_DD
       : `/tmp/soren-dd-haven-apple-unit-wt-${createHash('sha1').update(root).digest('hex').slice(0, 8)}`);
 const env = { ...process.env, DEVELOPER_DIR: dev };
 
+// Owner rule: no tests on the owner's own Mac. Only a virtual machine (the QA VM or a CI runner) may run them.
+const inVm = spawnSync('sysctl', ['-n', 'kern.hv_vmm_present'], { encoding: 'utf8' }).stdout?.trim() === '1';
+if (!process.env.HAVEN_COV_SKIP_RUN && !inVm) {
+  console.error('apple-unit refuses to run on a physical Mac: run it in the QA VM or on CI.');
+  process.exit(1);
+}
+
 let testCode = 0;
 if (!process.env.HAVEN_COV_SKIP_RUN) {
   rmSync(profDir, { recursive: true, force: true });

@@ -153,7 +153,17 @@ private struct AvatarCropSurface: View {
             .focusable()
             .focused($focused)
             .onKeyPress(phases: [.down, .repeat]) { key($0) }
-            .accessibilityElement(children: .ignore)
+            #if os(macOS)
+            // The Mac drops the value of a plain group, so VoiceOver gets a text in the picture's place: its value is the zoom.
+            .accessibilityRepresentation { spoken(crop.zoomText) }
+            #else
+            .modifier(Spoken(surface: self))
+            #endif
+    }
+
+    /// What VoiceOver reads for the picture and can do with it.
+    private func spoken<V: View>(_ view: V) -> some View {
+        view
             .accessibilityLabel(Text("Photo"))
             .accessibilityValue(crop.zoomText)
             .accessibilityAdjustableAction { direction in
@@ -169,6 +179,13 @@ private struct AvatarCropSurface: View {
             .accessibilityAction(named: Text("Move down")) { move(x: 0, y: 1) }
             .accessibilityIdentifier("avatarCropPhoto")
     }
+
+    #if !os(macOS)
+    private struct Spoken: ViewModifier {
+        let surface: AvatarCropSurface
+        func body(content: Content) -> some View { surface.spoken(content.accessibilityElement(children: .ignore)) }
+    }
+    #endif
 
     private func dragGesture(side: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 1)

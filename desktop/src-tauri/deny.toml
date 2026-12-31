@@ -18,19 +18,12 @@ ignore = [
     # chrono is flagged unmaintained (no known vulnerability). haven-s3 uses it only to format
     # the request timestamp for S3 SigV4; replacing it is tracked separately.
     { id = "RUSTSEC-2026-0543", reason = "unmaintained notice only; used for S3 SigV4 date formatting" },
-    # zbus drops its D-Bus connection on a message with an unknown header field (local denial of
-    # service, Linux desktop). Fixed only in >= 6.9.0; there is no patched 5.x, and the latest
-    # tauri-plugin-notification, -opener and -single-instance all require zbus ^5. The 6.x line is
-    # held at the fixed version by the ban below. Remove both once the plugins move off 5.x.
-    { id = "RUSTSEC-2026-0724", reason = "no patched zbus 5.x; required by the latest Tauri plugins; 6.x is updated" },
 ]
 
 [bans]
 multiple-versions = "allow"
 wildcards = "deny"
 allow-wildcard-paths = true
-# RUSTSEC-2026-0724 is ignored above for zbus 5.x only: never allow an unfixed 6.x back in.
-deny = [{ crate = "zbus:>=6.0.0, <6.9.0", reason = "RUSTSEC-2026-0724" }]
 
 [sources]
 unknown-registry = "deny"

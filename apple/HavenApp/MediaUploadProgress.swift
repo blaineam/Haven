@@ -23,10 +23,11 @@ final class MediaUploadProgress: ObservableObject {
     static let shared = MediaUploadProgress()
 
     struct State {
-        var windows: Int      // total 8 MB windows this blob will take
-        var done: Int         // windows confirmed written
-        var attempts: Int     // how many times we've started this blob
-        var fraction: Double { windows > 0 ? min(1, Double(done) / Double(windows)) : 0 }
+        var bytes: Int        // all this blob will take (parts differ in size, see `UploadParts`)
+        var done: Int         // bytes confirmed written
+        var part = 0          // bytes of the part on its way
+        var attempts: Int     // how many times we've started this blob without getting any further
+        var fraction: Double { bytes > 0 ? min(1, Double(done) / Double(bytes)) : 0 }
     }
 
     /// Attempts past which an upload has stopped looking slow and started looking broken. The queue
@@ -36,17 +37,27 @@ final class MediaUploadProgress: ObservableObject {
 
     @Published private(set) var live: [String: State] = [:]
 
-    func begin(_ ref: String, windows: Int) {
-        var s = live[ref] ?? State(windows: windows, done: 0, attempts: 0)
-        s.windows = windows
-        s.done = 0                     // a retry restarts the blob; don't imply progress we no longer have
+    /// `done`: bytes that are there from before.
+    func begin(_ ref: String, bytes: Int, done: Int = 0) {
+        var s = live[ref] ?? State(bytes: bytes, done: 0, attempts: 0)
+        s.bytes = bytes
+        s.done = done                  // what this destination really has; don't imply progress we no longer have
+        s.part = 0
         s.attempts += 1
+        live[ref] = s
+    }
+
+    func sending(_ ref: String, part: Int) {
+        guard var s = live[ref] else { return }
+        s.part = part
         live[ref] = s
     }
 
     func advance(_ ref: String, done: Int) {
         guard var s = live[ref] else { return }
+        if done > s.done { s.attempts = 1 }   // slow, not stuck
         s.done = done
+        s.part = 0
         live[ref] = s
     }
 

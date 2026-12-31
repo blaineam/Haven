@@ -89,6 +89,7 @@ final class MediaBackupQueue {
     private var freshNap: Task<Void, Never>?
     private var freshAlarm: Task<Void, Never>?
     private var batch = UploadBatch()
+    private var weights = UploadBytes()
     /// Jobs a drain pass has taken off the lanes and is uploading RIGHT NOW, per lane. Keeps
     /// `hasPending` honest (upload indicator), the enqueue dedup tight, and `save()` complete
     /// (the disk copy must never lose an in-flight job to a kill mid-pass) while a pass owns them.
@@ -111,6 +112,14 @@ final class MediaBackupQueue {
     /// Something just posted is uploading, or could be this moment. While no relay answers it is neither: the
     /// backfill lane gains nothing from that wait, and loses nothing by it either.
     var freshBusy: Bool { freshDraining && !waitingOutage }
+    /// Old posts being offered again share the connection with what was just posted, and on a slow one took most of it.
+    /// They wait, but not for ever: a long video may take an hour, and friends may need the others too.
+    func letFreshGoFirst() async {
+        while freshBusy, let since = freshSince, Date().timeIntervalSince(since) < 900 {
+            guard (try? await Task.sleep(nanoseconds: 1_000_000_000)) != nil else { return }
+        }
+    }
+    private var freshSince: Date?
 
     private func save() {
         reindexPending()
@@ -165,6 +174,24 @@ final class MediaBackupQueue {
     func freshPending(_ media: [String], circleId: String) -> Set<String> {
         let mine = Set(UploadTally.blobs(in: media))
         return Set((inFlightHi + priorityPending).filter { $0.cid == circleId && mine.contains($0.ref) }.map(\.ref))
+    }
+
+    /// What was just posted, in bytes: a still is no half of a video. The total holds what was there the last time this
+    /// was asked, until all of it is through or it is asked `anew`. Circles that have nowhere to send it don't count.
+    func freshBytes(anew: Bool = false) -> (left: Int64, total: Int64) {
+        if anew { weights = UploadBytes() }
+        var waiting: [String] = [], refs: [String: String] = [:]
+        for j in inFlightHi + priorityPending where j.at != nil && SharedStore.hasMailbox(j.cid) {
+            let k = "\(j.ref)|\(j.cid)"
+            waiting.append(k)
+            refs[k] = j.ref
+        }
+        weights.update(waiting: waiting) { bytes(of: refs[$0] ?? "") }
+        return (weights.left, weights.total)
+    }
+    func bytes(of ref: String) -> Int64 {
+        let path = MediaStore.shared.storagePath(for: ref)?.path ?? ""
+        return max(1, ((try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? NSNumber)?.int64Value ?? 1)
     }
 
     /// The file being uploaded this moment for something just posted.
@@ -321,6 +348,7 @@ final class MediaBackupQueue {
     private func drainFresh(engine: Engine) {
         guard !HavenNet.httpOffline, !freshDraining, !priorityPending.isEmpty else { return }
         freshDraining = true
+        freshSince = Date()
         freshAlarm?.cancel()
         Task { @MainActor in
             // Keep uploading for a while after the app leaves the screen. The handler is what ends the loop in
@@ -410,7 +438,8 @@ final class MediaBackupQueue {
     private func tryFresh(_ job: Job, engine: Engine) async -> FreshCopy {
         let work = Task { @MainActor in await SharedStore.backupFresh(ref: job.ref, circleId: job.cid, engine: engine) }
         return await UploadPatience.unlessSilent(for: UploadPatience.silenceMs, work: work, silent: .unreachable) {
-            MediaUploadProgress.shared.state(job.ref)?.done ?? 0
+            // Bits of a part count too: over a very slow connection one part takes longer than that.
+            (MediaUploadProgress.shared.state(job.ref)?.done ?? 0) * 1_000 + Int(UploadPulse.fraction(of: job.ref) * 1_000)
         }
     }
 
@@ -1825,7 +1854,7 @@ enum SharedStore {
             do {
                 try await putMediaFile(ref: ref, dest: "s3", sealedURL: sealedURL, size: sealedSize,
                                        sealFp: sealFp, force: force,
-                                       exists: { await s3.headObjectExists(key: $0) == true }) {
+                                       exists: { await s3.headObjectExists(key: $0) }) {
                     try await s3.putObject(key: $0, data: $1)
                 }
                 HavenLog.sync("backup s3-put OK ref=\(ref) size=\(sealedSize) chunked=\(chunked)")
@@ -1902,7 +1931,7 @@ enum SharedStore {
                         try await putMediaFile(ref: ref, dest: node, sealedURL: sealedURL, size: sealedSize,
                                                sealFp: sealFp, force: force,
                                                // `has` is an exact, cheap existence check here — no download.
-                                               exists: { (try? await c.has(key: $0)) ?? false }) { try await c.put(key: $0, data: $1) }
+                                               exists: { try? await c.has(key: $0) }) { try await c.put(key: $0, data: $1) }
                         RelayHealth.shared.recordSuccess(node); RelayMailboxStore.shared.markSeen(node)
                         tookFile(node, circleId)
                         HavenLog.sync("backup blob-dial OK ref=\(ref) relay=\(node.prefix(8)) size=\(sealedSize) — cross-NAT blob path WORKS")
@@ -1921,7 +1950,7 @@ enum SharedStore {
                     try await putMediaFile(ref: ref, dest: node, sealedURL: sealedURL, size: sealedSize,
                                            sealFp: sealFp, force: force,
                                            // `has` is an exact, cheap existence check here — no download.
-                                           exists: { (try? await c.has(key: $0)) ?? false }) { try await c.put(key: $0, data: $1) }
+                                           exists: { try? await c.has(key: $0) }) { try await c.put(key: $0, data: $1) }
                     RelayHealth.shared.recordSuccess(node); RelayMailboxStore.shared.markSeen(node)
                     tookFile(node, circleId)
                     HavenLog.sync("backup blob-dial OK ref=\(ref) relay=\(node.prefix(8)) size=\(sealedSize) — cross-NAT blob path WORKS")
@@ -2261,75 +2290,114 @@ enum SharedStore {
     /// that decrypts to nothing. So `dest`/`sealFp` gate the probe: only the leading windows WE wrote
     /// to THIS destination from THESE bytes may be asked about at all. See `MediaUploadPlan`, and its
     /// Android (`MediaUploadPlan.kt`) and desktop (`mediaresume.rs`) twins.
+    ///
+    /// How large a part is goes by how fast this destination took the last ones (`UploadParts`).
     private static func putMediaFile(ref: String, dest: String, sealedURL: URL, size: Int,
                                      sealFp: String = "", force: Bool = false,
-                                     exists: ((String) async -> Bool)? = nil,
+                                     exists: (String) async -> Bool?,
                                      put rawPut: (String, Data) async throws -> Void) async throws {
+        // What one part's fate says about the connection, for the next part and the next try.
+        func timed(_ k: String, _ d: Data) async throws {
+            let asked = Date()
+            func took() -> Double { Date().timeIntervalSince(asked) * clockSpeed }
+            do {
+                try await rawPut(k, d)
+                partSizes[dest, default: UploadParts()].landed(d.count, seconds: took())
+            } catch {
+                // A relay that turned it down says nothing about the way there.
+                if !(error is RelayForbidden || error is UploadRefused || error is CancellationError || (error as? URLError)?.code == .cancelled) {
+                    partSizes[dest, default: UploadParts()].failed(d.count, sent: UploadPulse.sent(k, of: d.count), seconds: took())
+                }
+                throw error
+            }
+        }
         // One dropped connection used to end the whole video and close the relay's address for a minute, which
         // failed everything queued behind it. Send that part again first.
-        func put(_ k: String, _ d: Data) async throws {
-            for gap in UploadPatience.partRetryGapsMs {
-                do { return try await rawPut(k, d) }
-                catch where UploadPatience.worthAnotherTry(error) {
-                    HavenLog.sync("backup ref=\(ref.prefix(12)): a part failed (\(error.localizedDescription)), sending it again")
-                    try? await Task.sleep(nanoseconds: gap * 1_000_000)
-                }
-            }
-            try await rawPut(k, d)
+        func again(_ error: Error, _ gaps: inout ArraySlice<UInt64>) async throws {
+            guard UploadPatience.worthAnotherTry(error), let gap = gaps.popFirst() else { throw error }
+            HavenLog.sync("backup ref=\(ref.prefix(12)): a part failed (\(error.localizedDescription)), sending it again")
+            try? await Task.sleep(nanoseconds: gap * 1_000_000)
         }
-        if size > mediaChunkBytes {
-            guard let fh = try? FileHandle(forReadingFrom: sealedURL) else { throw URLError(.cannotOpenFile) }
-            defer { try? fh.close() }
-            let ranges = MediaUploadPlan.windows(size: size)
-            // The upload already moves in 8 MB windows, so "how far along is this" was sitting here
-            // unused while the UI could only say "pending" forever. Report it: a 600 MB video is 75
-            // windows, and a post stuck at 3/75 is a visibly different thing from one at 74/75.
-            await MainActor.run { MediaUploadProgress.shared.begin(ref, windows: max(1, ranges.count)) }
-            // How many leading windows may be skipped: capped by our own high-water mark for this
-            // destination under this exact fingerprint, then confirmed by the probe (a relay may have
-            // swept the chunks since). Both must agree; with no record the probe is never consulted.
-            let skip: Int
-            if let exists, !sealFp.isEmpty {
-                skip = await MediaUploadPlan.resumeSkip(
-                    force: force, recorded: MediaUploadResume.progress(dest: dest, ref: ref),
-                    currentFp: sealFp, total: ranges.count, probe: { await exists(chunkKey(ref, $0)) })
-            } else {
-                skip = 0
+        func small(_ k: String, _ d: Data) async throws {
+            var gaps = UploadPatience.partRetryGapsMs[...]
+            while true {
+                do { return try await rawPut(k, d) } catch { try await again(error, &gaps) }
             }
-            var sizes: [Int] = []
-            for (i, range) in ranges.enumerated() {
-                let length = range.1 - range.0
-                if i < skip {
-                    // Already on this destination, from these exact bytes — the manifest still has to be
-                    // written at the end, but these bytes never need to cross the wire again. Not read
-                    // from disk either: nothing here needs the slice.
-                    sizes.append(length)
-                } else {
-                    try fh.seek(toOffset: UInt64(range.0))
-                    guard let slice = (try? fh.read(upToCount: length)) ?? nil, slice.count == length else {
-                        throw URLError(.cannotOpenFile)
-                    }
-                    try await put(chunkKey(ref, i), slice)
-                    sizes.append(slice.count)
-                }
-                // Recorded AFTER the window is on the far side, never before: understating progress
-                // costs a re-sent window, overstating it corrupts the blob.
-                if !sealFp.isEmpty { MediaUploadResume.record(dest: dest, ref: ref, fp: sealFp, windows: i + 1) }
-                await MainActor.run { MediaUploadProgress.shared.advance(ref, done: sizes.count) }
-            }
-            if skip > 0 {
-                HavenLog.sync("backup ref=\(ref.prefix(12)): resumed on \(dest.prefix(8)), \(skip)/\(sizes.count) windows already stored from these bytes")
-            }
-            try await put(key(ref), makeManifest(sizes: sizes))
-            // The manifest is what makes the blob readable, so its write is the moment the upload is
-            // done. Nothing left to resume.
-            MediaUploadResume.clear(dest: dest, ref: ref)
-        } else {
+        }
+
+        if partSizes[dest, default: UploadParts()].asOne(size) {
             // Small (≤ one window): reading it whole is memory-safe.
             let whole = (try? Data(contentsOf: sealedURL)) ?? Data()
-            try await put(key(ref), whole)
+            var gaps = UploadPatience.partRetryGapsMs[...]
+            while partSizes[dest, default: UploadParts()].asOne(size) {
+                do { return try await timed(key(ref), whole) } catch { try await again(error, &gaps) }
+            }
+            HavenLog.sync("backup ref=\(ref.prefix(12)): too slow for \(size) bytes at once, going on in parts")
         }
+
+        guard let fh = try? FileHandle(forReadingFrom: sealedURL) else { throw URLError(.cannotOpenFile) }
+        defer { try? fh.close() }
+        let fp = !sealFp.isEmpty ? sealFp
+            : await Task.detached(priority: .utility) { MediaUploadPlan.sealFingerprint(fileURL: sealedURL) ?? "" }.value
+        // How many leading parts may be skipped: capped by our own record for this destination under this exact
+        // fingerprint, then confirmed by the probe (a relay may have swept the parts since). Both must agree; with no
+        // record the probe is never consulted.
+        let before = force || fp.isEmpty ? nil : MediaUploadResume.record(dest: dest, ref: ref)
+        let known = before.flatMap { $0.fp == fp && $0.sizes.reduce(0, +) <= size ? $0 : nil }
+        let skip = await MediaUploadPlan.resumeSkip(
+            force: force, recorded: known.map { ($0.fp, $0.sizes.count) }, currentFp: fp, total: known?.sizes.count ?? 0,
+            probe: { i in
+                // Put there minutes ago: no need to ask for each of a hundred parts at every try.
+                if let s = partsSeen["\(dest)|\(ref)|\(fp)"], i < s.count, Date().timeIntervalSince(s.at) < 600 { return true }
+                return await exists(chunkKey(ref, i)) == true
+            })
+        var sizes = Array((known?.sizes ?? []).prefix(skip))
+        var at = sizes.reduce(0, +)
+        // Part `skip` as it was cut before, while it may be there: see `MediaUploadResume.Record`.
+        var held = known.flatMap { skip < $0.sizes.count ? $0.sizes[skip] : $0.sending }
+        MediaUploadProgress.shared.begin(ref, bytes: size, done: at)
+        while at < size {
+            let k = chunkKey(ref, sizes.count)
+            var gaps = UploadPatience.partRetryGapsMs[...]
+            if held != nil, await exists(k) == false { held = nil }
+            while true {
+                let length = min(held ?? partSizes[dest, default: UploadParts()].size, size - at)
+                try fh.seek(toOffset: UInt64(at))
+                guard let slice = (try? fh.read(upToCount: length)) ?? nil, slice.count == length else {
+                    throw URLError(.cannotOpenFile)
+                }
+                MediaUploadResume.record(dest: dest, ref: ref, fp: fp, sizes: sizes, sending: length)
+                MediaUploadProgress.shared.sending(ref, part: length)
+                do { try await timed(k, slice); sizes.append(length); break } catch {
+                    try await again(error, &gaps)
+                    held = await exists(k) == false ? nil : length
+                }
+            }
+            held = nil
+            at += sizes[sizes.count - 1]
+            // Recorded AFTER the part is on the far side, never before: understating progress
+            // costs a re-sent part, overstating it corrupts the blob.
+            MediaUploadResume.record(dest: dest, ref: ref, fp: fp, sizes: sizes)
+            partsSeen["\(dest)|\(ref)|\(fp)"] = (sizes.count, Date())
+            MediaUploadProgress.shared.advance(ref, done: at)
+        }
+        if skip > 0 {
+            HavenLog.sync("backup ref=\(ref.prefix(12)): resumed on \(dest.prefix(8)), \(skip)/\(sizes.count) parts already stored from these bytes")
+        }
+        try await small(key(ref), makeManifest(sizes: sizes))
+        // The manifest is what makes the blob readable, so its write is the moment the upload is
+        // done. Nothing left to resume.
+        MediaUploadResume.clear(dest: dest, ref: ref)
+        partsSeen["\(dest)|\(ref)|\(fp)"] = nil
     }
+    private static var partsSeen: [String: (count: Int, at: Date)] = [:]
+    /// How large a part each destination takes in time, as the last ones went.
+    private static var partSizes: [String: UploadParts] = [:]
+    private(set) static var clockSpeed = 1.0
+    #if DEBUG
+    /// A test's hour is a minute.
+    static func testParts(clockSpeed: Double = 1) { partSizes = [:]; partsSeen = [:]; Self.clockSpeed = clockSpeed }
+    #endif
 
     /// A source that can serve the manifest+chunk keys for one media ref.
     private enum MediaSource {
@@ -3001,14 +3069,16 @@ enum SharedStore {
     }
 
     /// Plain existence of one key (a chunk window), HEAD-first; GET only where HEAD is unsupported.
-    private static func httpExists(_ base: String, _ token: String, _ key: String) async -> Bool {
+    /// nil: no answer to that.
+    private static func httpExists(_ base: String, _ token: String, _ key: String) async -> Bool? {
         switch await httpHead(base, token, key) {
         case .present: return true
         case .unsupported:
             qaCount(base, "probeGet")
-            if case .success(let d?) = await httpGet(base, token, key), !d.isEmpty { return true }
-            return false
-        case .absent, .refused, .unreachable: return false
+            guard case .success(let d) = await httpGet(base, token, key) else { return nil }
+            return d?.isEmpty == false
+        case .absent: return false
+        case .refused, .unreachable: return nil
         }
     }
 

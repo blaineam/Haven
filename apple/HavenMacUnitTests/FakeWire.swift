@@ -93,6 +93,24 @@ final class FakeWire: @unchecked Sendable {
     private var _stumble = 0
     /// Answer this many uploads of a file's PARTS with an error, then work again: Wi-Fi with a hiccup.
     var stumble: Int { get { lock.withLock { _stumble } } set { lock.withLock { _stumble = newValue } } }
+    /// A poor connection for what is sent: `rate` bytes a second, on a clock that runs `speedup` times as fast as ours. Every
+    /// `breaks`th upload breaks off, and one that takes longer than a relay waits for it is dropped, as haven-relay does.
+    struct Uplink { var rate: Double, speedup: Double, breaks: Int }
+    private var _uplink: Uplink?, _sentUp = 0, _lost = 0
+    var uplink: Uplink? {
+        get { lock.withLock { _uplink } }
+        set {
+            lock.withLock { _uplink = newValue; _sentUp = 0; _lost = 0 }
+            guard let u = newValue else { HavenHTTP.testPace = nil; return }
+            HavenHTTP.testPace = { req, bytes, arrived in
+                let up = req.httpMethod == "PUT" ? Double(bytes) : 0
+                let took = min(up / u.rate, UploadParts.limit(bytes)) / u.speedup
+                DispatchQueue.global().asyncAfter(deadline: .now() + took) { arrived(bytes, true) }
+            }
+        }
+    }
+    /// Uploads that didn't make it over the poor connection.
+    var lost: Int { lock.withLock { _lost } }
     private var _full = false
     private var spent = Set<String>()
     private var _sentTwice = 0
@@ -136,7 +154,7 @@ final class FakeWire: @unchecked Sendable {
         reset()
     }
     func reset() {
-        lock.withLock { relay = [:]; relay2 = [:]; bucketKV = [:]; log = []; _refuse = false; _unreachable = false; down2 = false; refusing2 = false; _ranged = []; _dropMedia = false; _stumble = 0; _full = false; spent = []; _sentTwice = 0; _busy = 0; _forgotten = false }
+        lock.withLock { relay = [:]; relay2 = [:]; bucketKV = [:]; log = []; _refuse = false; _unreachable = false; down2 = false; refusing2 = false; _ranged = []; _dropMedia = false; _stumble = 0; _full = false; spent = []; _sentTwice = 0; _busy = 0; _forgotten = false; _uplink = nil; _sentUp = 0; _lost = 0 }
     }
 
     // MARK: Inspecting and seeding the stores
@@ -194,6 +212,10 @@ final class FakeWire: @unchecked Sendable {
                     if method == "PUT", _stumble > 0, key.hasPrefix("haven/media/"), key.contains(".p/") {
                         _stumble -= 1
                         return ans(500)
+                    }
+                    if method == "PUT", let u = _uplink, let n = body?.count, n > 65_536 {
+                        _sentUp += 1
+                        if _sentUp % u.breaks == 0 || Double(n) / u.rate > UploadParts.limit(n) { _lost += 1; return ans(502) }
                     }
                     if method == "PUT", _full, key.hasPrefix("haven/media/vid_"), !key.contains(".c/") { return ans(507) }
                     switch method {

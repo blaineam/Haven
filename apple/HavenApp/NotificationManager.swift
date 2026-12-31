@@ -134,7 +134,7 @@ final class NotificationManager {
             PostOutbox.shared.resume()
             MediaBackupQueue.shared.finishFresh()
             await BackgroundUploader.shared.flush()
-            guard PostingEnd.now(BackgroundPosting.shared.left(), open: false) == .goOn else { return }
+            guard PostingEnd.now(BackgroundPosting.shared.left(), open: false, patience: PostingEnd.patienceInWindow) == .goOn else { return }
             try? await Task.sleep(nanoseconds: 2_000_000_000)
         }
     }

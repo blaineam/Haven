@@ -186,7 +186,9 @@ enum UploadDestinations {
 /// How long an HTTP upload of `bytes` may go without an answer. A flat two minutes meant that an address on the
 /// home network, asked from anywhere else, held the queue for two minutes over a one-byte marker.
 enum UploadPatience {
-    static func seconds(bytes: Int) -> TimeInterval { min(120, 10 + Double(max(0, bytes)) / 65_536) }
+    /// What is large gets more from the start: once it is handed to the system nothing is heard until all of it is there,
+    /// and on two bars a quarter of a megabyte is half a minute. (Its marker went first and proved the address.)
+    static func seconds(bytes: Int) -> TimeInterval { min(120, (bytes >= 65_536 ? 45 : 10) + Double(max(0, bytes)) / 65_536) }
     /// Pauses before a part of a file is sent again. One dropped packet on Wi-Fi used to shut the relay's
     /// address for a minute and fail everything waiting behind it.
     static let partRetryGapsMs: [UInt64] = [400, 1_500]
@@ -282,6 +284,21 @@ enum UploadTally {
     private static func isMarker(_ ref: String) -> Bool {
         guard let i = ref.firstIndex(of: ":") else { return false }
         return ref.distance(from: ref.startIndex, to: i) > 1
+    }
+}
+
+/// The uploads under way in bytes, until all of them are done: what the ring off screen goes by. Counted in files, the
+/// still of a video, through in a second, was as much as the video.
+struct UploadBytes: Equatable, Sendable {
+    private var sizes: [String: Int64] = [:]
+    private(set) var left: Int64 = 0
+    var total: Int64 { sizes.values.reduce(0, +) }
+
+    /// `waiting`: one key for each upload that is not through. `size` is asked once for each.
+    mutating func update(waiting: [String], size: (String) -> Int64) {
+        guard !waiting.isEmpty else { self = UploadBytes(); return }
+        for k in waiting where sizes[k] == nil { sizes[k] = max(1, size(k)) }
+        left = Set(waiting).reduce(0) { $0 + (sizes[$1] ?? 0) }
     }
 }
 

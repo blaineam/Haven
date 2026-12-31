@@ -139,6 +139,55 @@ enum MediaUploadPlan {
     }
 }
 
+/// How large the next part of an upload is, by how fast the parts before it went.
+///
+/// A relay takes a part only whole, and drops one that takes longer than half a minute plus a second for every 128 KB. An
+/// 8 MB part then needs 90 KB/s. On two bars of 5G no part was ever through in time, each try began it again, and the
+/// video never got anywhere (Dec 30, 2026). A small part is through in time on nearly any connection.
+///
+/// Readers go by the sizes in the manifest, or simply join what is there: parts need not be alike.
+struct UploadParts: Equatable, Sendable {
+    static let largest = MediaUploadPlan.chunkBytes
+    /// 8 KB/s is enough for one of these. Not below the 64 KB a file's key is looked for in (`keyTailBytes`).
+    static let smallest = 256 * 1024
+    /// With nothing known yet: quickly through where the connection is good, and in time where it is poor.
+    static let first = 1024 * 1024
+    /// What a part should take. Well under the relay's limit for the smallest, since a connection gets worse, too.
+    static let aimSeconds = 15.0
+
+    private(set) var rate: Double?   // bytes per second
+    private var atMost = UploadParts.first
+
+    /// The next part.
+    var size: Int { min(byRate ?? Self.first, atMost) }
+    /// Whether a file goes as one: a photo needs no parts, unless the connection is known to be too slow for it.
+    func asOne(_ bytes: Int) -> Bool {
+        bytes <= Self.largest && Double(bytes) / (rate ?? .infinity) <= Self.limit(bytes) / 2
+    }
+    /// The longest a relay waits for all of a part (`body_deadline` in haven-net).
+    static func limit(_ bytes: Int) -> Double { 30 + Double(bytes) / 131_072 }
+
+    private var byRate: Int? {
+        guard let rate else { return nil }
+        var s = Self.smallest
+        while s < Self.largest, Double(s * 2) <= rate * Self.aimSeconds { s *= 2 }
+        return s
+    }
+
+    mutating func landed(_ bytes: Int, seconds: Double) {
+        guard bytes >= Self.smallest else { return }   // a last scrap says more about the answer than about the speed
+        rate = Double(bytes) / max(0.01, seconds)
+        atMost = max(atMost, min(Self.largest, bytes * 4))
+    }
+
+    /// `sent`: how much of it got away, when that is known. Dropped or too slow, the next one is smaller either way.
+    mutating func failed(_ bytes: Int, sent: Int? = nil, seconds: Double) {
+        atMost = max(Self.smallest, min(atMost, bytes / 2))
+        guard seconds >= 10 else { return }            // cut off at once: that says nothing about the speed
+        rate = min(rate ?? .infinity, Double(min(bytes, max(1, sent ?? bytes / 2))) / seconds)
+    }
+}
+
 /// How far a chunked upload of a ref got on ONE destination, and from WHICH sealed bytes.
 ///
 /// Per DESTINATION, not per ref, because progress is per destination — and the fingerprint travels
@@ -157,7 +206,10 @@ enum MediaUploadResume {
 
     private static let lock = NSLock()
     nonisolated(unsafe) private static var loaded = false
-    nonisolated(unsafe) private static var records: [String: String] = [:]   // "<dest>|<ref>" -> "<fp>:<windows>"
+    /// `sizes`: the parts that are there. `sending`: the one that was on its way last. Its answer may be lost and the part
+    /// there all the same, and another relay may have copied it by now: it must go again exactly as it was cut.
+    struct Record: Equatable { var fp: String; var sizes: [Int]; var sending: Int? }
+    nonisolated(unsafe) private static var records: [String: Record] = [:]   // "<dest>|<ref>"
     /// Overridable so tests get their own file instead of the app's.
     nonisolated(unsafe) static var storeURL: URL = {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -172,40 +224,70 @@ enum MediaUploadResume {
         loaded = true
         guard let text = try? String(contentsOf: storeURL, encoding: .utf8) else { return }
         for line in text.split(separator: "\n") {
-            // `<dest>\t<ref>\t<fp>\t<windows>` — tab-separated because a ref may contain ':' but
-            // never a tab or a newline. A line that doesn't parse is dropped, not guessed at.
+            // `<dest>\t<ref>\t<fp>\t<windows>` and, since 2.4.4, `\t<sizes>\t<sending>`. Tab-separated because a ref
+            // may contain ':' but never a tab or a newline. A line that doesn't parse is dropped, not guessed at.
             let f = line.split(separator: "\t", omittingEmptySubsequences: false)
-            guard f.count == 4, let n = Int(f[3]), n >= 0, !f[0].isEmpty, !f[1].isEmpty, !f[2].isEmpty
+            guard f.count == 4 || f.count == 6, let n = Int(f[3]), n >= 0, !f[0].isEmpty, !f[1].isEmpty, !f[2].isEmpty
             else { continue }
-            records[recordKey(String(f[0]), String(f[1]))] = "\(f[2]):\(n)"
+            var sizes = Array(repeating: MediaUploadPlan.chunkBytes, count: min(n, 100_000)), sending: Int?
+            if f.count == 6 {
+                guard let read = parse(String(f[4])), read.count == n else { continue }
+                sizes = read
+                sending = Int(f[5]).flatMap { $0 > 0 ? $0 : nil }
+            }
+            records[recordKey(String(f[0]), String(f[1]))] = Record(fp: String(f[2]), sizes: sizes, sending: sending)
         }
+    }
+
+    /// "1048576*1,8388608*70"
+    static func text(_ sizes: [Int]) -> String {
+        var runs: [(size: Int, n: Int)] = []
+        for s in sizes {
+            if runs.last?.size == s { runs[runs.count - 1].n += 1 } else { runs.append((s, 1)) }
+        }
+        return runs.map { "\($0.size)*\($0.n)" }.joined(separator: ",")
+    }
+    static func parse(_ text: String) -> [Int]? {
+        var out: [Int] = []
+        for run in text.split(separator: ",") {
+            let p = run.split(separator: "*")
+            guard p.count == 2, let size = Int(p[0]), let n = Int(p[1]), size > 0, n > 0, out.count + n <= 100_000 else { return nil }
+            out += Array(repeating: size, count: n)
+        }
+        return out
     }
 
     private static func saveLocked() {
         let body = records.compactMap { (k, v) -> String? in
-            guard let bar = k.lastIndex(of: "|"), let colon = v.lastIndex(of: ":") else { return nil }
-            return "\(k[k.startIndex..<bar])\t\(k[k.index(after: bar)...])\t\(v[v.startIndex..<colon])\t\(v[v.index(after: colon)...])"
+            guard let bar = k.lastIndex(of: "|") else { return nil }
+            return "\(k[k.startIndex..<bar])\t\(k[k.index(after: bar)...])\t\(v.fp)\t\(v.sizes.count)\t\(text(v.sizes))\t\(v.sending ?? 0)"
         }.joined(separator: "\n")
         try? body.write(to: storeURL, atomically: true, encoding: .utf8)
+    }
+
+    static func record(dest: String, ref: String) -> Record? {
+        lock.lock(); defer { lock.unlock() }
+        loadLocked()
+        return records[recordKey(dest, ref)]
     }
 
     /// The `(fingerprint, windows)` this destination was last given for `ref`, or nil if we have no
     /// record — in which case nothing may be skipped.
     static func progress(dest: String, ref: String) -> (fp: String, windows: Int)? {
-        lock.lock(); defer { lock.unlock() }
-        loadLocked()
-        guard let v = records[recordKey(dest, ref)], let colon = v.lastIndex(of: ":"),
-              let n = Int(v[v.index(after: colon)...]) else { return nil }
-        return (String(v[v.startIndex..<colon]), n)
+        record(dest: dest, ref: ref).map { ($0.fp, $0.sizes.count) }
     }
 
-    /// Record that `windows` leading windows of `ref`, sealed to `fp`, are on `dest`.
+    /// Record that `windows` leading windows of `ref`, sealed to `fp`, are on `dest`, 8 MB each.
     static func record(dest: String, ref: String, fp: String, windows: Int) {
+        record(dest: dest, ref: ref, fp: fp, sizes: Array(repeating: MediaUploadPlan.chunkBytes, count: max(0, windows)))
+    }
+
+    /// Record which leading parts of `ref`, sealed to `fp`, are on `dest`, and which size is on its way there.
+    static func record(dest: String, ref: String, fp: String, sizes: [Int], sending: Int? = nil) {
         guard !fp.isEmpty, !dest.isEmpty, !ref.isEmpty else { return }
         lock.lock(); defer { lock.unlock() }
         loadLocked()
-        let k = recordKey(dest, ref)
-        let v = "\(fp):\(windows)"
+        let k = recordKey(dest, ref), v = Record(fp: fp, sizes: sizes, sending: sending)
         if records[k] == v { return }
         records[k] = v
         while records.count > maxRecords, let victim = records.keys.first(where: { $0 != k }) {

@@ -91,6 +91,73 @@ final class PostingPlanTests: XCTestCase {
             XCTAssertLessThan(m.shown, f / 2 + 0.01, "without claiming anything")
         }
     }
+    /// Dec 30, 2026, build 748 on a real iPhone: the ring was full while the video was still at half, and stood still all
+    /// through the upload, until iOS called it failed.
+    func testTheRingIsHalfFullWhenTheUploadBeginsAndGoesOnFromThere() {
+        var m = PostingMeter()
+        func ring(_ preparing: Double?, _ s: (sent: Double, next: Double)) { m.update(preparing: preparing, hadVideos: true, sent: s.sent, next: s.next, seconds: 1) }
+        // Five minutes of compressing. Nothing is in line for the upload yet.
+        for i in 0..<300 { ring(Double(i) / 300, PostingMeter.sending(left: 0, total: 0)) }
+        XCTAssertEqual(m.shown, 0.5, accuracy: 0.01, "that is the first half")
+        for _ in 0..<5 { ring(nil, PostingMeter.sending(left: 0, total: 0)) }
+        XCTAssertEqual(m.shown, 0.5, accuracy: 0.01, "between the two nothing is claimed")
+        // First its still, then the video: 60 MB in 8 parts over a bad connection, two minutes for each part.
+        let still: Int64 = 400_000, video: Int64 = 60_000_000, all = still + video
+        ring(nil, PostingMeter.sending(left: all, total: all, file: still, pulse: 0.95))
+        XCTAssertLessThan(m.shown, 0.52, "the still is no half of it")
+        var last = m.completed
+        for part in 0..<8 {
+            for second in 0..<120 {
+                ring(nil, PostingMeter.sending(left: video, total: all, file: video, done: Double(part) / 8, part: 1 / 8, pulse: Double(second) / 120))
+                XCTAssertGreaterThan(m.completed, last)
+                last = m.completed
+            }
+            XCTAssertEqual(m.shown, 0.5 + 0.5 * Double(part + 1) / 8, accuracy: 0.03, "part \(part)")
+        }
+        XCTAssertLessThan(m.shown, 1)
+    }
+    /// The connection is gone for a quarter of an hour, wherever that falls: it goes on moving, and claims nothing.
+    func testTheRingNeverStandsStillWhileThereIsNoConnection() {
+        for done in [0, 3, 7, 8] {
+            var m = PostingMeter()
+            let s = PostingMeter.sending(left: 80, total: 80, file: 80, done: Double(done) / 8, part: 1 / 8)
+            m.update(preparing: nil, hadVideos: true, sent: s.sent, next: s.next, seconds: 1)
+            for i in 0..<900 {
+                let last = m.completed
+                m.update(preparing: nil, hadVideos: true, sent: s.sent, next: s.next, seconds: 1)
+                XCTAssertGreaterThan(m.completed, last, "\(done) of 8, second \(i)")
+            }
+            XCTAssertLessThan(m.shown, min(0.999, 0.5 + Double(done + 1) / 16 + 0.01))
+        }
+    }
+    func testWhatIsSentIsCountedInBytes() {
+        func s(_ left: Int64, _ total: Int64, _ file: Int64, _ part: Double = 1, _ done: Double = 0, _ pulse: Double = 0) -> (sent: Double, next: Double) {
+            PostingMeter.sending(left: left, total: total, file: file, done: done, part: part, pulse: pulse)
+        }
+        XCTAssertEqual(s(0, 0, 0).next, 0, "nothing in line is not the same as all of it through")
+        XCTAssertEqual(s(100, 100, 100, 0.25, 0.25, 0.5).sent, 0.375); XCTAssertEqual(s(100, 100, 100, 0.25, 0.25, 0.5).next, 0.5)
+        XCTAssertEqual(s(60, 100, 40).sent, 0.4); XCTAssertEqual(s(60, 100, 40).next, 0.8)
+        XCTAssertEqual(s(0, 100, 0).sent, 1)
+        XCTAssertEqual(s(100, 100, 900, 4, 9, .infinity).sent, 1); XCTAssertEqual(s(100, 100, -5, .nan, -3, -1).sent, 0)
+
+        var b = UploadBytes(), asked = 0
+        func size(_ k: String) -> Int64 { asked += 1; return k == "video" ? 900 : 100 }
+        b.update(waiting: ["still", "video"], size: size)
+        XCTAssertEqual(b.left, 1_000); XCTAssertEqual(b.total, 1_000)
+        b.update(waiting: ["video"], size: size)
+        XCTAssertEqual(b.left, 900); XCTAssertEqual(b.total, 1_000)
+        b.update(waiting: ["video", "photo"], size: size)
+        XCTAssertEqual(b.left, 1_000); XCTAssertEqual(b.total, 1_100, "something more was posted")
+        XCTAssertEqual(asked, 3)
+        b.update(waiting: [], size: size)
+        XCTAssertEqual(b.total, 0)
+    }
+    func testWhenItSaysThatItWaitsForAConnection() {
+        func waits(_ still: Double, retrying: Bool = false, preparing: Bool = false) -> Bool { PostingEnd.waitsForConnection(preparing: preparing, still: still, retrying: retrying) }
+        XCTAssertFalse(waits(3, retrying: true), "bytes are moving again"); XCTAssertTrue(waits(5, retrying: true))
+        XCTAssertFalse(waits(19)); XCTAssertTrue(waits(20), "a request that hangs says nothing by itself")
+        XCTAssertFalse(waits(300, retrying: true, preparing: true), "compressing needs none")
+    }
     func testWithoutVideosTheWholeBarIsSending() {
         var m = PostingMeter()
         m.update(preparing: nil, hadVideos: false, sent: 0.5, next: 0.5, seconds: 1)
@@ -107,8 +174,10 @@ final class PostingPlanTests: XCTestCase {
         XCTAssertEqual(end(.init(held: 1)), .needsAuthor)
         XCTAssertEqual(end(.init(preparing: 1, silentFor: 500)), .goOn, "compressing needs no relay")
         XCTAssertEqual(end(.init(files: 2, silentFor: 30)), .goOn, "a dropped connection comes back")
-        XCTAssertEqual(end(.init(files: 2, silentFor: 90)), .nobodyThere, "no relay: it goes out when there is one")
-        XCTAssertEqual(end(.init(files: 2, silentFor: 90), open: true), .goOn)
+        XCTAssertEqual(end(.init(files: 2, silentFor: 600)), .goOn, "a bad connection is no failure")
+        XCTAssertEqual(end(.init(files: 2, silentFor: 900)), .nobodyThere, "no relay: it goes out when there is one")
+        XCTAssertEqual(end(.init(files: 2, silentFor: 900), open: true), .goOn)
+        XCTAssertEqual(PostingEnd.now(.init(files: 2, silentFor: 90), open: false, patience: PostingEnd.patienceInWindow), .nobodyThere)
         XCTAssertEqual(end(.init(events: 1)), .goOn)
         XCTAssertEqual(end(.init(preparing: 1, stuck: true)), .needsAuthor, "it says that it waits for Haven to be opened")
         XCTAssertEqual(end(.init(preparing: 1, files: 1, stuck: true)), .goOn, "another post is still uploading")

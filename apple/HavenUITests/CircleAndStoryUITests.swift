@@ -57,7 +57,9 @@ final class CircleAndStoryUITests: HavenUITestCase {
         XCTAssertTrue(message.waitForExistence(timeout: 10))
         XCTAssertFalse(app.staticTexts["No posts yet"].exists, "her posts are on it, though the list knows her by her full id")
 
-        app.navigationBars["Nina Brooks"].swipeDown(velocity: .fast)
+        // Drag the sheet away from its bar. A swipe on the bar itself travels only the bar's own height.
+        app.navigationBars["Nina Brooks"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
         XCTAssertTrue(message.waitForNonExistence(timeout: 10), "closing the profile")
         XCTAssertTrue(nina.waitForExistence(timeout: 5), "returns to the circle")
 

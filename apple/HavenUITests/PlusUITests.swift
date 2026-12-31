@@ -82,7 +82,11 @@ final class PlusUITests: HavenUITestCase {
         XCTAssertTrue(found, "a paid group should show as locked, not vanish")
         locked.tap()
         assertPaywall(app, "locked emoji group")
-        XCTAssertTrue(element(app, "SuiteOffer.haven.plus.lifetime").exists || text(app, containing: "Prices are not available").waitForExistence(timeout: 10),
+        // With no products the screen says so in its own words, and in the shared paywall's once the App Store has
+        // had its twelve seconds. Both start with "Prices".
+        let noPrices = element(app, "SuiteShowcaseMessage")
+        XCTAssertTrue(element(app, "SuiteOffer.haven.plus.lifetime").exists
+                      || (noPrices.waitForExistence(timeout: 20) && noPrices.label.hasPrefix("Prices")),
                       "the paywall shows the products, or says prices are unavailable")
         dismissPaywall(app)
         XCTAssertTrue(app.navigationBars["React"].exists, "closing the paywall returns to the picker")

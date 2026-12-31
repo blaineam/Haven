@@ -1,0 +1,21 @@
+name: tmp-video-fill
+on: { push: { branches: [tmp/video-fill-web] } }
+permissions: { contents: read }
+concurrency: { group: tmp-video-fill-web, cancel-in-progress: true }
+jobs:
+  browsers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false, fetch-depth: 3 }
+      - run: |
+          npm ci --ignore-scripts --no-audit --no-fund --prefix tools/ci-node/playwright
+          tools/ci-node/playwright/node_modules/.bin/playwright install --with-deps chromium webkit > /dev/null
+          which ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null)
+          mkdir old && git archive $(cat tmpfill/base) desktop/ui | tar x -C old || { git fetch -q --depth=1 origin $(cat tmpfill/base); git archive $(cat tmpfill/base) desktop/ui | tar x -C old; }
+      - run: node tmpfill/render.mjs
+        env: { PW: "${{ github.workspace }}/tools/ci-node/playwright/node_modules/playwright", OLD: old/desktop/ui }
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: { name: browsers, path: fill-out/*.png }

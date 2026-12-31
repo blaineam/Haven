@@ -183,7 +183,7 @@ extension VideoEncoder {
                 save(plan)
             }
             // Made on two versions of Haven, or by two encoders: the few that differ are made again, not all of them.
-            let odd = await oddOnes(plan.cuts.indices.map(piece))
+            let odd = MP4Join.odd(plan.cuts.indices.map(piece))
             if !odd.isEmpty, mended < 2 {
                 mended += 1
                 for i in odd { try? fm.removeItem(at: piece(i)) }
@@ -191,14 +191,24 @@ extension VideoEncoder {
                 save(plan)
                 continue
             }
-            var joined = false
-            for _ in 0..<2 where !joined && stop?.isSet != true {
-                joined = await join(plan.cuts.indices.map { (piece($0), plan.cuts[$0].start) }, sound: src, to: dst, stop: stop,
-                                    progress: { progress(partsShare + $0 * (0.99 - partsShare), pass) })
+            // Made long ago, as a rule. If iOS would not let us have it, all parts are kept for the next go.
+            var voice = Sound.failed
+            for _ in 0..<2 where voice == .failed {
+                guard stop?.isSet != true, await route() != nil else { return nil }
+                voice = await sound(of: src, in: work, stop: stop)
             }
+            guard voice != .failed else { return nil }
+            var loud: URL?
+            if case .file(let f) = voice { loud = f }
+            let parts = plan.cuts.indices.map { (file: piece($0), start: plan.cuts[$0].start) }, with = loud
+            let joined = await Task.detached {
+                MP4Join.join(parts, sound: with, to: dst, stopped: { stop?.isSet == true },
+                             progress: { progress(partsShare + $0 * (0.99 - partsShare), pass) })
+            }.value
             guard joined else {
-                // The parts are kept: off screen iOS may only have withheld what joining needs. Parts that never go
-                // together are no use.
+                // Parts that never go together are no use, and neither is a sound that can't be read.
+                if let with { try? fm.removeItem(at: with) }
+                note("video: the parts did not go together")
                 guard stop?.isSet != true else { return nil }
                 plan.joinsFailed = (plan.joinsFailed ?? 0) + 1
                 if plan.joinsFailed ?? 0 >= 3 { _ = start(plan.aim, pass: plan.pass) } else { save(plan) }
@@ -216,32 +226,13 @@ extension VideoEncoder {
             plan = start(plan.aim.lowered(got: got, ceiling: ceiling, look: look), pass: plan.pass + 1)
         }
         progress(1, VideoEncoderTargets.maxPasses)
-        let before = await about(src), after = await about(dst)
-        note("video made: \(before) → \(after), \(look), in pieces, pass \(plan.pass), \(plan.aim.said)")
+        // Said from what is known: asking AVFoundation about the file could make a post that is done wait for the log.
+        note("video made: \(bytes / 1000) KB → \(size(dst) / 1000) KB, \(String(format: "%.1f", seconds)) s, \(look), in pieces, pass \(plan.pass), \(plan.aim.said)")
         return Encoded(poster: savedStill(in: work))
     }
 
     /// How much of the bar the parts take; the rest is putting them together.
     static let partsShare = 0.94
-
-    /// The parts whose headers differ from what most of them have.
-    static func oddOnes(_ files: [URL]) async -> Set<Int> {
-        var kinds: [Data: [Int]] = [:]
-        for (i, f) in files.enumerated() {
-            guard let track = try? await AVURLAsset(url: f).loadTracks(withMediaType: .video).first,
-                  let d = try? await track.load(.formatDescriptions).first, let h = header(d) else { return Set(files.indices) }
-            kinds[h, default: []].append(i)
-        }
-        guard kinds.count > 1, let most = kinds.values.max(by: { ($0.count, -$0[0]) < ($1.count, -$1[0]) }) else { return [] }
-        return Set(files.indices).subtracting(most)
-    }
-    /// Picture size and H.264 headers, as one value to compare.
-    fileprivate static func header(_ f: CMFormatDescription) -> Data? {
-        let atoms = CMFormatDescriptionGetExtension(f, extensionKey: kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms) as? NSDictionary
-        guard let avcC = atoms?["avcC"] as? Data else { return nil }
-        let size = CMVideoFormatDescriptionGetDimensions(f)
-        return Data("\(size.width)x\(size.height)".utf8) + avcC
-    }
 
     private static func saveStill(_ image: CGImage, to work: URL) {
         let url = work.appendingPathComponent("still.jpg") as CFURL
@@ -254,130 +245,64 @@ extension VideoEncoder {
         return CGImageSourceCreateImageAtIndex(s, 0, nil)
     }
 
-    /// Put finished pieces one behind the other, untouched, and add the sound of the original. Seconds of work for the
-    /// longest clip, and nothing in it needs the graphics chip.
-    static func join(_ pieces: [(file: URL, start: Double)], sound src: URL, to dst: URL, stop: StopFlag? = nil,
-                     progress: @escaping @Sendable (Double) -> Void = { _ in }) async -> Bool {
-        try? FileManager.default.removeItem(at: dst)
-        guard let feed = await PieceFeed(pieces), let writer = try? AVAssetWriter(outputURL: dst, fileType: .mp4) else { return false }
-        let into = AVAssetWriterInput(mediaType: .video, outputSettings: nil, sourceFormatHint: feed.format)
-        into.expectsMediaDataInRealTime = false
-        guard writer.canAdd(into) else { return false }
-        writer.add(into)
-        let asset = AVURLAsset(url: src)
-        var audio: (reader: AVAssetReader, out: AVAssetReaderTrackOutput, into: AVAssetWriterInput)?
-        if let reader = try? AVAssetReader(asset: asset), let s = await sound(of: asset, from: reader, to: writer) {
-            audio = (reader, s.out, s.into)
+    // MARK: the sound
+
+    enum Sound: Equatable, Sendable { case none, file(URL), failed }
+
+    /// The whole clip's sound, as we send it, in a file of its own beside the parts: made once, kept like they are.
+    ///
+    /// It used to be made while the parts were put together, the very last step and so nearly always off screen. There
+    /// the reader stopped giving sound, and the post stood at 88% (Dec 30, 2026). Now it is made at the very beginning,
+    /// when whoever picked the video is still looking.
+    static func sound(of src: URL, in work: URL, stop: StopFlag? = nil) async -> Sound { await SoundMaker.shared.sound(of: src, in: work, stop: stop) }
+
+    /// One at a time for each video, and one video after the other: thirty picked together would be thirty readers.
+    private actor SoundMaker {
+        static let shared = SoundMaker()
+        private static let turn = PreparationTurn()
+        private var making: [String: Task<Sound, Never>] = [:]
+
+        func sound(of src: URL, in work: URL, stop: StopFlag?) async -> Sound {
+            if let t = making[work.path] { return await t.value }
+            let t = Task.detached { () -> Sound in
+                await Self.turn.take()
+                let s = await VideoEncoder.makeSound(of: src, in: work, stop: stop)
+                await Self.turn.give()
+                return s
+            }
+            making[work.path] = t
+            let s = await t.value
+            making[work.path] = nil
+            return s
         }
-        writer.shouldOptimizeForNetworkUse = true
-        if let audio { guard audio.reader.startReading() else { return false } }
-        guard writer.startWriting() else { return false }
-        writer.startSession(atSourceTime: .zero)
-        let watch = EncodeWatch("putting the parts together", stop: stop)
-        #if DEBUG
-        if let hangs = testJoinHangs, hangs() { feed.hang = true }
-        #endif
-        let watching = watch.start(reader: audio?.reader, writer: writer)
-        defer { watching.cancel() }
-        async let picture: Void = feed.pour(into, watch: watch, progress: progress)
-        if let audio {
-            async let voice: Void = pump(audio.into, audio.out, reader: audio.reader, label: "join.audio", watch: watch)
-            _ = await (picture, voice)
-        } else { await picture }
-        guard await !gaveUp(watch, writer) else { return false }
-        guard feed.whole, audio.map({ $0.reader.status == .completed }) ?? true else { writer.cancelWriting(); return false }
-        await finish(writer, watch)
-        return writer.status == .completed
     }
-    #if DEBUG
-    /// Hosted tests: the join stands still, as on a phone that took the encoder away from under it.
-    nonisolated(unsafe) static var testJoinHangs: (@Sendable () -> Bool)?
-    #endif
 
-    /// The compressed frames of all pieces in a row, each moved to its place in the whole.
-    private final class PieceFeed: @unchecked Sendable {
-        let format: CMFormatDescription
-        private var readers: [(reader: AVAssetReader, out: AVAssetReaderTrackOutput, offset: CMTime)]
-        private var i = 0
-        private var failed = false
-        /// Tests: gives nothing and says nothing.
-        var hang = false
-        var whole: Bool { !failed && i >= readers.count }
-
-        init?(_ pieces: [(file: URL, start: Double)]) async {
-            var all: [(AVAssetReader, AVAssetReaderTrackOutput, CMTime)] = [], format: CMFormatDescription?
-            for p in pieces {
-                let asset = AVURLAsset(url: p.file)
-                guard let track = try? await asset.loadTracks(withMediaType: .video).first,
-                      let f = try? await track.load(.formatDescriptions).first,
-                      let reader = try? AVAssetReader(asset: asset) else { return nil }
-                // One description for the whole file: a phone that meets a second one halfway may stop there.
-                if let format, header(format) == nil || header(format) != header(f) { return nil }
-                format = format ?? f
-                let out = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
-                out.alwaysCopiesSampleData = false
-                guard reader.canAdd(out) else { return nil }
-                reader.add(out)
-                // Compressed frames come with the file's own times, and those begin a little after zero (frames are stored
-                // out of order). Left in, the whole video ran behind its sound, after a black frame.
-                let lead = (try? await track.load(.segments))?.first { !$0.isEmpty }?.timeMapping.source.start ?? .zero
-                all.append((reader, out, CMTime(seconds: p.start, preferredTimescale: 600) - lead))
-            }
-            guard let format, !all.isEmpty else { return nil }
-            self.format = format; readers = all
+    private static func makeSound(of src: URL, in work: URL, stop: StopFlag?) async -> Sound {
+        let fm = FileManager.default, file = work.appendingPathComponent("sound.mp4")
+        if fm.fileExists(atPath: file.path) { return .file(file) }
+        guard stop?.isSet != true else { return .failed }
+        let asset = AVURLAsset(url: src)
+        guard let tracks = try? await asset.loadTracks(withMediaType: .audio) else { return .failed }
+        if tracks.isEmpty { return .none }
+        try? fm.createDirectory(at: work, withIntermediateDirectories: true)
+        let raw = work.appendingPathComponent("making-\(UUID().uuidString).mp4")
+        defer { try? fm.removeItem(at: raw) }
+        guard let reader = try? AVAssetReader(asset: asset), let writer = try? AVAssetWriter(outputURL: raw, fileType: .mp4),
+              let s = await sound(of: asset, from: reader, to: writer),
+              reader.startReading(), writer.startWriting() else { return .failed }
+        writer.startSession(atSourceTime: .zero)
+        let watch = EncodeWatch("the sound", reader: reader, writer: writer, stop: stop)
+        let watching = watch.start()
+        defer { watching.cancel() }
+        await pump(s.into, s.out, label: "sound", watch: watch)
+        guard !watch.over else { return .failed }
+        guard reader.status == .completed else {
+            note("video: its sound could not be read (\((reader.error as NSError?)?.code ?? 0))")
+            watch.writes.close()
+            return .failed
         }
-
-        private func next() -> CMSampleBuffer? {
-            while i < readers.count {
-                let (reader, out, offset) = readers[i]
-                if reader.status == .unknown, !reader.startReading() { failed = true; return nil }
-                while let b = out.copyNextSampleBuffer() {
-                    guard CMSampleBufferGetNumSamples(b) > 0 else { continue }
-                    guard let moved = Self.moved(b, by: offset) else { failed = true; return nil }
-                    return moved
-                }
-                guard reader.status == .completed else { failed = true; return nil }
-                i += 1
-            }
-            return nil
-        }
-
-        private static func moved(_ b: CMSampleBuffer, by offset: CMTime) -> CMSampleBuffer? {
-            var n: CMItemCount = 0
-            CMSampleBufferGetSampleTimingInfoArray(b, entryCount: 0, arrayToFill: nil, entriesNeededOut: &n)
-            guard n > 0 else { return nil }
-            var times = [CMSampleTimingInfo](repeating: .init(), count: n)
-            CMSampleBufferGetSampleTimingInfoArray(b, entryCount: n, arrayToFill: &times, entriesNeededOut: nil)
-            for k in times.indices {
-                times[k].presentationTimeStamp = times[k].presentationTimeStamp + offset
-                if times[k].decodeTimeStamp.isValid { times[k].decodeTimeStamp = times[k].decodeTimeStamp + offset }
-            }
-            var out: CMSampleBuffer?
-            CMSampleBufferCreateCopyWithNewTiming(allocator: nil, sampleBuffer: b, sampleTimingEntryCount: n,
-                                                  sampleTimingArray: &times, sampleBufferOut: &out)
-            return out
-        }
-
-        func pour(_ input: AVAssetWriterInput, watch: EncodeWatch, progress: @escaping @Sendable (Double) -> Void) async {
-            nonisolated(unsafe) let into = input
-            let latch = ResumeOnce()
-            await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
-                watch.onEnd { latch.fire { c.resume() } }
-                into.requestMediaDataWhenReady(on: DispatchQueue(label: "haven.join.video")) {
-                    while !latch.done, !self.hang, into.isReadyForMoreMediaData {
-                        let part = self.i
-                        let went = autoreleasepool { () -> Bool in
-                            guard let b = self.next() else { return false }
-                            watch.beat()
-                            if into.append(b) { return true }
-                            self.failed = true
-                            return false
-                        }
-                        if self.i != part { progress(Double(self.i) / Double(self.readers.count)) }
-                        if !went { into.markAsFinished(); latch.fire { c.resume() }; return }
-                    }
-                }
-            }
-        }
+        guard await finish(writer, watch), writer.status == .completed, stop?.isSet != true,
+              (try? fm.moveItem(at: raw, to: file)) != nil else { return .failed }
+        return .file(file)
     }
 }

@@ -6,7 +6,10 @@ import Foundation
 /// iOS takes the video encoder, the decoder or the audio converter away when Haven leaves the screen, and does not always
 /// say so: the reader gives no more frames, or the writer never asks for the next one. Whoever waited for that waited for
 /// ever. On Dec 30, 2026 a post stood at 88% until Haven was force quit: every part of its video was done, and nobody
-/// noticed that putting them together had stopped.
+/// noticed that the last step had stopped.
+///
+/// A sample may be on its way from the reader, or into the writer, when the job is given up. Those are left alone until
+/// that sample is through (`ReadGate`): canceling a reader in the middle of a read is what ended Haven in build 746.
 final class EncodeWatch: @unchecked Sendable {
     /// A frame of a large HDR clip takes a fraction of a second even on an old phone.
     nonisolated(unsafe) static var patience = 20.0   // tests don't wait that long
@@ -21,7 +24,39 @@ final class EncodeWatch: @unchecked Sendable {
     private var endings: [() -> Void] = []
     private let stop: StopFlag?
     private let what: String
-    init(_ what: String, stop: StopFlag? = nil) { self.what = what; self.stop = stop }
+    nonisolated(unsafe) private let reader: AVAssetReader
+    nonisolated(unsafe) private let writer: AVAssetWriter
+    /// Every sample taken from the reader, and everything done to the writer's inputs, goes through these.
+    let reads: ReadGate, writes: ReadGate
+    init(_ what: String, reader: AVAssetReader, writer: AVAssetWriter, stop: StopFlag? = nil) {
+        self.what = what; self.stop = stop
+        self.reader = reader; self.writer = writer
+        nonisolated(unsafe) let r = reader, w = writer
+        reads = ReadGate { r.cancelReading() }
+        writes = ReadGate { if w.status == .writing { w.cancelWriting() } }
+        #if DEBUG
+        Self.testLast = self
+        #endif
+    }
+    #if DEBUG
+    /// Hosted tests: called on the thread that is about to take a sample, with what the job is.
+    nonisolated(unsafe) static var testReading: (@Sendable (String) -> Void)?
+    /// Hosted tests: the job begun last, to be given up at the worst moment.
+    nonisolated(unsafe) static weak var testLast: EncodeWatch?
+    #endif
+    /// The next sample. nil: there is none, or nobody wants it any more.
+    func next(from output: AVAssetReaderOutput) -> CMSampleBuffer? {
+        reads.through {
+            #if DEBUG
+            Self.testReading?(what)
+            #endif
+            return reader.status == .reading ? output.copyNextSampleBuffer() : nil
+        }
+    }
+
+    func noMore(for input: AVAssetWriterInput) {
+        _ = writes.through { if writer.status == .writing { input.markAsFinished() } }
+    }
 
     static var now: Double { ProcessInfo.processInfo.systemUptime }
     private static let openLock = NSLock()
@@ -51,7 +86,10 @@ final class EncodeWatch: @unchecked Sendable {
         endings = []
         lock.unlock()
         if why != .stopped { HavenLog.sync("video: \(what) \(why), giving that try up") }
+        // Whoever waits for the job goes on now, whatever is still on its way.
         all.forEach { $0() }
+        reads.close()
+        writes.close()
     }
 
     /// Has it stood still for too long? Pure, for the tests.
@@ -62,18 +100,15 @@ final class EncodeWatch: @unchecked Sendable {
         return now - last >= patience
     }
 
-    func start(reader: AVAssetReader?, writer: AVAssetWriter) -> Task<Void, Never> {
-        nonisolated(unsafe) let reader = reader, writer = writer
-        // Unblocks a read that is waiting for a frame.
-        onEnd { reader?.cancelReading() }
-        return Task.detached { [self] in
+    func start() -> Task<Void, Never> {
+        Task.detached { [self] in
             var looked = Self.now, woke = -1.0
             while !Task.isCancelled, !over {
                 guard (try? await Task.sleep(nanoseconds: 250_000_000)) != nil else { return }
                 let now = Self.now
                 if now - looked > 3 { woke = now }
                 if stop?.isSet == true { give(up: .stopped) }
-                else if writer.status == .failed || reader?.status == .failed { give(up: .failed) }
+                else if writer.status == .failed || reader.status == .failed { give(up: .failed) }
                 else if Self.stalled(now: now, last: moved, opened: max(Self.opening, woke), lookedAt: looked) { give(up: .stalled) }
                 looked = now
             }

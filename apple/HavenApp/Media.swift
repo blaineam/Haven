@@ -1141,6 +1141,8 @@ final class MediaStore: ObservableObject {
         var encoded: VideoEncoder.Encoded?
         var chosen = false
         let look: VideoEncoderTargets.Look = highQuality && PlusTier.highQualityAllowed(entitled: PlusStore.entitledSnapshot) ? .high : .standard
+        // Its sound right away, while whoever picked it is still looking: off screen iOS may not let us have it.
+        if let work { Task { _ = await VideoEncoder.sound(of: src, in: work, stop: stop) } }
         shrinking: while true {
             await PreparationTurn.video.take(first: !forceOptimize)
             if !quiet { MediaProcessing.shared.started(turn) }

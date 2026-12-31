@@ -276,23 +276,27 @@ final class BackgroundPosting: ObservableObject {
         }
     }
     private var askedId = "", askedAt = Date.distantPast
+    /// Which job is the one under way; what an earlier one still says counts for nothing.
+    private var jobs = 0
 
     @available(iOS 26.0, *)
     private func run(_ job: BGContinuedProcessingTask) {
         guard !continued else { job.setTaskCompleted(success: true); return }   // one job sees everything through
         continued = true
+        jobs += 1
+        let mine = jobs
         meter = PostingMeter(); hadVideos = false; lastTick = Date(); lastNews = lastTick; quiet = 0
         job.progress.totalUnitCount = PostingMeter.units
         nonisolated(unsafe) let task = job
         // The person pressed Stop, or iOS needs the phone for something else. Both leave everything where it is.
         job.expirationHandler = {
-            DispatchQueue.main.async { MainActor.assumeIsolated { BackgroundPosting.shared.finish(task, success: false, "stopped by iOS or the person") } }
+            DispatchQueue.main.async { MainActor.assumeIsolated { BackgroundPosting.shared.finish(task, mine, success: false, "stopped by iOS or the person") } }
         }
         changed()
         PostOutbox.shared.resume()
         Task { @MainActor in
             var said = ""
-            while continued {
+            while continued, jobs == mine {
                 let end = tick()
                 task.progress.completedUnitCount = max(task.progress.completedUnitCount, meter.completed)
                 let line = subtitle(end)
@@ -301,7 +305,8 @@ final class BackgroundPosting: ObservableObject {
                 quiet = end == .goOn ? 0 : quiet + 1
                 if quiet >= 3 {
                     if end == .done { task.progress.completedUnitCount = PostingMeter.units }
-                    finish(task, success: end == .done, "\(end)")
+                    if end == .needsAuthor { tellAuthor() }
+                    finish(task, mine, success: end == .done, "\(end)")
                     return
                 }
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
@@ -310,13 +315,21 @@ final class BackgroundPosting: ObservableObject {
     }
 
     @available(iOS 26.0, *)
-    private func finish(_ job: BGContinuedProcessingTask, success: Bool, _ why: String) {
-        guard continued else { return }
+    private func finish(_ job: BGContinuedProcessingTask, _ number: Int, success: Bool, _ why: String) {
+        // A job is told that it is over once. A second time, by the one before it, iOS ends the app.
+        guard continued, jobs == number else { return }
         continued = false; asked = false
         changed()
         HavenLog.sync("posting: off-screen job over (\(why))")
         job.setTaskCompleted(success: success)
         if !success { NotificationManager.shared.scheduleRefresh(); NotificationManager.shared.scheduleFinishPosts() }
+    }
+
+    /// iOS only says that something failed. Nothing is lost: it goes on when Haven is opened, and that has to be said.
+    private func tellAuthor() {
+        guard !rights.open, let p = PostOutbox.shared.posts.first(where: { $0.hold == nil }) else { return }
+        NotificationManager.shared.notify(title: String(localized: "Your post is waiting for you"),
+                                          body: String(localized: "Open Haven to finish it"), dedupeKey: "outbox.\(p.id).off-screen")
     }
 
     private static var title: String { String(localized: "Sending your post") }

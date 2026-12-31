@@ -151,15 +151,31 @@ final class PreparationProgressTests: XCTestCase {
         XCTAssertEqual(Aim.within(c, needs: 40_000_000, maxDimension: 640).maxDimension, 640, "never larger")
     }
 
-    func testHighQualityKeepsSixtyFramesUnlessALongClipPaysForThem() {
+    func testHighQualityKeepsSixtyFramesUnlessThePicturePaysForThem() {
         typealias T = VideoEncoderTargets
         let short = T.ceiling(seconds: 20, look: .high), long = T.ceiling(seconds: 900, look: .high)
-        XCTAssertEqual(T.Aim.within(short, needs: 30_000_000, maxDimension: 1920, frameRate: 60).frameRate, 60, "a short clip always")
-        XCTAssertEqual(T.Aim.within(short, needs: 13_000_000, maxDimension: 1920, frameRate: 60, look: .high).maxDimension, 1920, "a night walk stays sharp")
-        XCTAssertEqual(T.Aim.within(short, needs: 40_000_000, maxDimension: 1920, frameRate: 60, look: .high).maxDimension, 1280)
+        XCTAssertEqual(T.Aim.within(short, needs: 8_500_000, maxDimension: 1920, frameRate: 60, look: .high).frameRate, 60)
+        XCTAssertEqual(T.Aim.within(short, needs: 13_000_000, maxDimension: 1920, frameRate: 60, look: .high), T.Aim(bitrate: T.videoRoom(short), maxDimension: 1920, frameRate: 30), "a night walk stays sharp")
         XCTAssertEqual(T.Aim.within(long, needs: 3_000_000, maxDimension: 1920, frameRate: 60), T.Aim(bitrate: nil, maxDimension: 1920, frameRate: 60))
         XCTAssertEqual(T.Aim.within(long, needs: 9_000_000, maxDimension: 1920, frameRate: 60).frameRate, 30)
         XCTAssertEqual(T.Aim.within(long, needs: 9_000_000, maxDimension: 1920, frameRate: 60).lowered(got: 5_000_000, ceiling: long).frameRate, 30)
+    }
+
+    /// High quality looked softer than standard in short, very busy clips: twice the frames for a third more bits.
+    func testHighQualityIsNeverTheSofterOne() {
+        typealias T = VideoEncoderTargets
+        for s in [5.0, 30, 120, 300, 900] {
+            let plain = T.ceiling(seconds: s), fine = T.ceiling(seconds: s, look: .high)
+            for needs in stride(from: 1_000_000, through: 40_000_000, by: 250_000) {
+                // The same scene: a finer quality takes about 1.45 times as much, 60 frames 1.6 times.
+                let a = T.Aim.within(plain, needs: needs, maxDimension: 1920), b = T.Aim.within(fine, needs: Int(Double(needs) * 1.45 * 1.6), maxDimension: 1920, frameRate: 60, look: .high)
+                XCTAssertGreaterThanOrEqual(b.maxDimension, a.maxDimension, "\(s) s, \(needs)")
+                guard let rate = b.bitrate else { continue }
+                // What one frame gets, in terms of 30 frames a second.
+                let frame = Double(rate) / (b.frameRate > 30 ? 1.6 : 1)
+                XCTAssertGreaterThan(frame, Double(a.bitrate ?? needs) * 1.1, "\(s) s, \(needs)")
+            }
+        }
     }
 
     func testAnEncodeThatCameOutTooLargeAlwaysLeadsToASmallerAim() {

@@ -35,7 +35,7 @@ Each platform keeps **one** constants block, so the three can be diffed at a gla
 | --- | --- | --- | --- | --- |
 | Video long edge | 1920 | ✅ | ✅ | ✅ |
 | Video quality | **a steady look, within a size** (see below) | ✅ constant quality 0.47 (quantizer 34) | ✅ Android 12+, where the encoder takes a quantizer limit (34); else 2.5 Mbps | ❌ 2.5 Mbps |
-| The same, high quality (Haven Plus, chosen per post) | 60 frames a second where the camera had them, finer picture; at most 7 Mbps overall, **15 min = 388 MB** (owner's figure 400) | ✅ 0.55 (quantizer 31) | ✅ up to a minute; after that its 60 MB limit leaves it as standard | ⚠️ 5.2 Mbps, 30 fps: it records in real time |
+| The same, high quality (Haven Plus, chosen per post) | 60 frames a second where the camera had them and the picture does not pay for them, finer picture; at most 7 Mbps overall, **15 min = 388 MB** (owner's figure 400) | ✅ 0.55 (quantizer 31) | ✅ up to a minute; after that its 60 MB limit leaves it as standard | ⚠️ 5.2 Mbps, 30 fps: it records in real time |
 | Video size, overall, standard | at most 5.2 Mbps up to 5 min (**5 min = 195 MB**, owner's limit 200), then what keeps it at 195 MB, never under 2.65 Mbps (15 min = 298 MB, owner's limit 300) | ✅ | ✅ but at 57 MB, not 195: a finished video is held in memory there | ✅ |
 | Video frame rate | the source's, at most 30 | ✅ | ✅ (`FrameGate`) | ✅ the canvas is captured at 30 |
 | Dynamic range | **SDR, Rec. 709** (HDR sources are tone-mapped) | ✅ composition + tags | ✅ decoder request, Android 12+ | ✅ canvas is SDR |

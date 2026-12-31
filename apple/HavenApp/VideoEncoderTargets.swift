@@ -98,16 +98,17 @@ enum VideoEncoderTargets {
         /// when it is about twice that, a smaller picture too. Too few bits for the pixels is what makes blocks. Up to
         /// there the full picture looks better at the same rate (measured), so it keeps its size.
         ///
-        /// Sixty frames take more than thirty for the same look, so a LONG high quality clip, whose ceiling is low, keeps
-        /// them only while the picture doesn't pay for it.
+        /// Sixty frames take about 1.6 times what thirty take for the same look, so high quality keeps them only while the
+        /// picture doesn't pay for it. A PAID VIDEO MUST NEVER BE THE SOFTER ONE: beyond `over` 1.45 every frame would
+        /// have fewer bits than standard gives it, and in short busy clips it did (Dec 30, 2026).
         ///
         /// The high look asks for about half as much again as standard to begin with, so it may be that much further over
-        /// before a smaller picture looks better: a paid video must never be the softer one.
+        /// before a smaller picture looks better.
         static func within(_ ceiling: Int, needs: Int, maxDimension: Double, frameRate: Int = 30, look: Look = .standard) -> Aim {
             let room = VideoEncoderTargets.videoRoom(ceiling)
             guard needs > room else { return Aim(bitrate: nil, maxDimension: maxDimension, frameRate: frameRate) }
             var over = Double(needs) / Double(room), rate = frameRate
-            if frameRate > 30, over > 1.3, ceiling < VideoEncoderTargets.limits(.standard).short { rate = 30; over /= 1.6 }
+            if frameRate > 30, over > 1.3 { rate = 30; over /= 1.6 }
             if look == .high { over /= 1.45 }
             return Aim(bitrate: room, maxDimension: over > 4 ? min(maxDimension, 1280) : over > 1.8 ? min(maxDimension, 1600) : maxDimension,
                        frameRate: rate)
@@ -125,7 +126,7 @@ enum VideoEncoderTargets {
         /// A rate from the start, for a device whose encoder took the quality setting and did not keep to it: near what
         /// ordinary scenes take at our quality.
         static func steady(_ look: Look, ceiling: Int, maxDimension: Double) -> Aim {
-            Aim(bitrate: min(videoRoom(ceiling), look == .high ? 5_500_000 : 3_200_000), maxDimension: maxDimension,
+            Aim(bitrate: min(videoRoom(ceiling), look == .high ? 6_400_000 : 3_200_000), maxDimension: maxDimension,
                 frameRate: VideoEncoderTargets.maxFrameRate(look))
         }
 

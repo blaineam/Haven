@@ -132,7 +132,7 @@ class NetEnv(
             "mailboxListDigests", "relayHealth", "pendingSeenMarks", "deviceHints", "initiated", "helloOffered",
             "backedUp", "uploadProgress", "scopeRefusedUntil", "rosterNeeded", "rosterPublished", "rosterPullAt",
             "lastEnrollMs", "lastEnrollRelays", "lastEnrollMembers", "lastEnrollLanded", "erasedRelays", "relayInterfaceRefreshMs", "replacedInterfaces",
-            "mediaQueueKeys", "restoreInFlight", "fastReq", "mediaReqAt", "resealAskedAt", "resealTries", "unopenableMedia",
+            "relayDoors", "viewRequestedAt", "restoreInFlight", "fastReq", "mediaReqAt", "resealAskedAt", "resealTries", "unopenableMedia",
             "mediaServedAt", "mediaServing", "announcedMediaAt", "countedArrivals", "requestedRefs", "pendingBackups",
             "probedThisSession", "verifiedOpen", "fetchedFrom", "transferWatch", "waitingForSenderMedia", "unavailableMedia",
             "forgotAtRelays", "clearedRelayForgets", "suppressedRelays", "announcedRelayNodes", "seenRelay", "incomingMedia", "chunkProgressAt", "servedAt", "servingNow", "hintOnUpload", "heldReofferedAt", "backupReverifiedAt", "serveCircleCache", "serveRoleCache", "purgedMediaCircles", "derpDeadUntilMs", "initiatedAt", "historyAskedBefore", "heldAlerts", "heldAlertJobs")) {
@@ -143,18 +143,15 @@ class NetEnv(
         }
         (field("heldAlertsResumed").get(HavenNet) as java.util.concurrent.atomic.AtomicBoolean).set(false)
         HavenNet.contacts.clear(); HavenNet.blocked.clear(); HavenNet.pending.clear()
-        // The media queue has ONE consumer coroutine, started once per process. settle() cancels it, so the next
-        // boot must be allowed to start its own, and nothing the old one left queued may run in the new one.
+        // The media lanes' coroutines are started once per process. settle() cancels them, so the next
+        // boot must be allowed to start its own, and nothing the old ones left waiting may run in the new ones.
         field("mediaQueueStarted").setBoolean(HavenNet, false)
         field("verifyCursor").setInt(HavenNet, 0)   // a sweep an earlier test started may have moved it
         // Hints already sent for a ref, and uploads that failed, would change how the next test's ask is answered.
         (field("stalledBackups").get(HavenNet) as MutableSet<*>).clear()
         (RelayHintBudget::class.java.getDeclaredField("sent").apply { isAccessible = true }
             .get(field("relayHints").get(HavenNet)) as MutableMap<*, *>).clear()
-        for (ch in listOf("mediaQueue", "mediaPriorityQueue")) {
-            val c = field(ch).get(HavenNet) as kotlinx.coroutines.channels.Channel<*>
-            while (c.tryReceive().isSuccess) { /* drop */ }
-        }
+        for (lanes in listOf("uploads", "downloads")) (field(lanes).get(HavenNet) as MediaLanes<*>).clear()
     }
 
     @Suppress("UNCHECKED_CAST")

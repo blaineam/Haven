@@ -261,8 +261,11 @@ object HavenNet : InboundListener {
     private var defaultRelayHex: String = ""
     /** Erase inactive+unseen relay entries after this long (parity with iOS staleAfterMs). */
     private val RELAY_STALE_AFTER_MS = 7L * 24 * 3600 * 1000
-    private val relayClients = HashMap<String, RelayClient>()
-    private val relayMutex = Mutex()
+    private val relayClients = java.util.concurrent.ConcurrentHashMap<String, RelayClient>()
+    /** One lock PER relay. A dial can take half a minute when the relay is away, and a single lock for all
+     *  of them made every other relay wait for it. */
+    private val relayLocks = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
+    private fun relayMutex(nodeHex: String): Mutex = relayLocks.getOrPut(nodeHex) { Mutex() }
 
     // Mailbox keys already ingested or confirmed uploaded — PERSISTED (parity with iOS). In-memory
     // only, every cold start treated the whole mailbox as new and re-downloaded + re-verified every
@@ -6460,7 +6463,7 @@ object HavenNet : InboundListener {
             forgotAtRelays[hex] = relayNow()   // LWW: a re-announce only wins if (re-)added AFTER this
             clearedRelayForgets.remove(hex)   // a fresh deletion supersedes any prior re-add clear
             saveRelayNodes()
-            relayMutex.withLock {
+            relayMutex(hex).withLock {
                 runCatching { relayClients.remove(hex)?.close() }
                 relayHealth.remove(hex)
             }
@@ -6513,7 +6516,7 @@ object HavenNet : InboundListener {
             clearedRelayForgets.remove(hex)   // a fresh deletion supersedes any prior re-add clear
             forgetBackedUp(hex)   // relay gone for good → re-mirror if a relay with this id ever returns
             saveRelayNodes()
-            relayMutex.withLock {
+            relayMutex(hex).withLock {
                 runCatching { relayClients.remove(hex)?.close() }
                 relayHealth.remove(hex)
             }
@@ -6696,7 +6699,7 @@ object HavenNet : InboundListener {
             forgotAtRelays.remove(hex)
             clearedRelayForgets[hex] = now   // publish an explicit CLEAR so a sibling's tombstone loses
             forgetBackedUp(hex)              // its copy of our media may be stale or gone — re-mirror
-            relayMutex.withLock { relayHealth.remove(hex) }
+            relayMutex(hex).withLock { relayHealth.remove(hex) }
             saveRelayNodes()
             withContext(Dispatchers.Main) { bumpRelays() }
         }
@@ -7112,7 +7115,7 @@ object HavenNet : InboundListener {
         }
     }
 
-    private suspend fun relayClientFor(nodeHex: String): RelayClient? = relayMutex.withLock {
+    private suspend fun relayClientFor(nodeHex: String): RelayClient? = relayMutex(nodeHex).withLock {
         if (HavenOffline.enabled) return null   // haven_no_net: no dials
         relayClients[nodeHex]?.let { return it }
         // NEVER dial our OWN account node id. Relays now share the account node id, and same-account
@@ -7142,7 +7145,7 @@ object HavenNet : InboundListener {
     }
 
     /** On a put/list/get failure: back the relay off and drop its cached connection. */
-    private suspend fun relayFailed(nodeHex: String) = relayMutex.withLock {
+    private suspend fun relayFailed(nodeHex: String) = relayMutex(nodeHex).withLock {
         markRelayFail(nodeHex)
         runCatching { relayClients.remove(nodeHex)?.close() }
         Unit
@@ -7474,6 +7477,33 @@ object HavenNet : InboundListener {
         // the hole in receive-time fan-out: a friend's post landed on whichever of my devices
         // polled first and never reached the rest when their mailbox auth/relay set differed.
         val newlyIngested = ArrayList<Pair<String, ByteArray>>()
+        // Relays are read side by side; what they hand over is taken in one at a time, under this lock.
+        val ingest = Mutex()
+        // The same envelope waits on several relays: once taken in, the others' copies are not fetched.
+        val takenIn: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+        var shownAtMs = 0L
+        var mediaAskedAtMs = 0L
+        var savedAtMs = System.currentTimeMillis()
+        /** SHOW WHAT IS HERE. Everything used to appear at the end of the whole pass, so one relay that was
+         *  away, or a long backlog over a slow link, kept every post back. Call with [ingest] held. */
+        suspend fun showProgress() {
+            if (!changed) return
+            val now = System.currentTimeMillis()
+            if (now - shownAtMs >= 700) {
+                shownAtMs = now
+                withContext(Dispatchers.Main) { feedVersion.value++ }
+            }
+            if (now - mediaAskedAtMs >= 3_000) {
+                mediaAskedAtMs = now
+                scope.launch { runCatching { requestMissingMedia() } }
+            }
+            // Same order as at the end of the pass: the engine's state first, then what it covers is marked seen.
+            // Every mark was added under this lock, so each one belongs to something the save holds.
+            if (now - savedAtMs >= 5_000 && persist()) {
+                while (true) markMailboxSeen(pendingSeenMarks.poll() ?: break)
+                savedAtMs = System.currentTimeMillis()
+            }
+        }
         fun ingestMailboxEnv(circleId: String, env: ByteArray): Boolean {
             receiveRan = true
             if (!runCatching { social.receive(circleId, env) }.getOrDefault(false)) return false
@@ -7585,12 +7615,15 @@ object HavenNet : InboundListener {
                     .filter { (cid, hex) -> base.none { it.first == cid && it.second == hex } }
                 base + extra
             }
-        for ((circleId, nodeHex) in relayTargets) {
+        // A lane PER RELAY: they used to be read one after another, so a relay that was away held back what the
+        // others had. Within a relay a few circles are listed at once, and a few envelopes fetched at once: on a
+        // slow link each is a round trip, and a day of posts was hundreds of them in single file.
+        suspend fun readTarget(circleId: String, nodeHex: String, gets: Semaphore) {
             // S3-bucket relay: LIST + GET via the direct S3 FFI (store-and-forward poll).
             if (nodeHex.startsWith("s3:")) {
-                val cfg = StorageStore.s3Config(appContext) ?: continue
+                val cfg = StorageStore.s3Config(appContext) ?: return
                 val prefix = "haven/mailbox/$circleId/"
-                val keys = runCatching { uniffi.haven_ffi.s3List(cfg, prefix) }.getOrNull() ?: continue
+                val keys = runCatching { uniffi.haven_ffi.s3List(cfg, prefix) }.getOrNull() ?: return
                 markRelaySeen(nodeHex)
                 if (keys.isNotEmpty()) withContext(Dispatchers.Main) { relayActive.value = true }
                 // Control-plane first (hello → relay → content) — LIST order is a store walk, and
@@ -7602,12 +7635,14 @@ object HavenNet : InboundListener {
                     if (!helloSlotIsMine(s3key)) continue   // another id's hello slot — skip before the GET
                     if (seenMailbox.contains(s3key)) continue
                     val env = runCatching { uniffi.haven_ffi.s3Get(cfg, s3key) }.getOrNull() ?: continue
-                    if (routeMailboxEntry(circleId, s3key, env)) pendingSeenMarks.add(s3key)
+                    ingest.withLock {
+                        if (routeMailboxEntry(circleId, s3key, env)) { pendingSeenMarks.add(s3key); takenIn.add(s3key) }
+                        showProgress()
+                    }
                 }
-                continue
+                return
             }
             val prefix = "haven/mailbox/$circleId/"
-            val client = relayClientFor(nodeHex)
             val entry = relayEntries[nodeHex]
             val digestKey = "$nodeHex|$prefix"
             var keys: List<String>? = null
@@ -7637,6 +7672,9 @@ object HavenNet : InboundListener {
                     markHttpUrlBad(base)
                 }
             }
+            // The direct dial only when the web address gave nothing: it can take half a minute to fail, and it
+            // used to run first, before every circle's list.
+            val client = if (keys == null) relayClientFor(nodeHex) else null
             if (keys == null && client != null) {
                 keys = runCatching { client.list(prefix) }.getOrNull()
                 if (keys == null) relayFailed(nodeHex)
@@ -7650,7 +7688,7 @@ object HavenNet : InboundListener {
                     refreshRelayInterfaceIfNeeded(nodeHex)
                 }
             }
-            if (keys == null) continue
+            if (keys == null) return
             if (keys.isNotEmpty()) withContext(Dispatchers.Main) { relayActive.value = true }
             // Same shape as the S3 branch: skip unclaimed live-call frames, control-plane first,
             // and mark a content key seen ONLY once its envelope actually ingested. The unseen keys are picked
@@ -7664,17 +7702,52 @@ object HavenNet : InboundListener {
                 .toList()
             val batch = unseen.take(MAILBOX_PASS_CAP)
             var complete = unseen.size <= batch.size
-            for (key in batch) {
-                val env = (if (httpBase != null) relayHttpGet(httpBase, entry!!.httpToken, key).getOrNull()
-                           else runCatching { client!!.get(key) }.getOrNull())
-                if (env == null) { complete = false; continue }
-                if (routeMailboxEntry(circleId, key, env)) { pendingSeenMarks.add(key); mailboxPassProgress = true }
-                else complete = false   // held (e.g. a hello awaiting its slot): still owed a GET
+            val base = httpBase
+            fun relayGone(e: Throwable?) = e is java.io.IOException && e !is RelayForbidden && e !is RelayBusy &&
+                e.message?.startsWith("http ") != true
+            suspend fun fetch(key: String): Result<ByteArray?> =
+                if (base != null) relayHttpGet(base, entry!!.httpToken, key)
+                else runCatching { client!!.get(key) }
+            // Control-plane first: a group is only fetched once everything ranked before it has been taken in.
+            val groups = batch.groupBy { mailboxKeyRank(it) }.values.flatMap { it.chunked(MAILBOX_FETCH_AT_ONCE) }
+            for (some in groups) {
+                val got = coroutineScope {
+                    some.map { key ->
+                        async { key to if (takenIn.contains(key)) Result.success(null) else gets.withPermit { fetch(key) } }
+                    }.awaitAll()
+                }
+                ingest.withLock {
+                    for ((key, res) in got) {
+                        val env = res.getOrNull()
+                        if (takenIn.contains(key)) continue
+                        if (env == null) { complete = false; continue }
+                        if (routeMailboxEntry(circleId, key, env)) {
+                            pendingSeenMarks.add(key); takenIn.add(key); mailboxPassProgress = true
+                        } else complete = false   // held (e.g. a hello awaiting its slot): still owed a GET
+                    }
+                    showProgress()
+                }
+                // Not one of them got through: the signal is gone, and so would be the next two hundred requests.
+                if (got.size > 1 && got.all { relayGone(it.second.exceptionOrNull()) }) { complete = false; break }
             }
             if (!complete) mailboxBacklogRemains = true
             // A digest may hide keys behind a 204, so it is committed ONLY when this listing was fully drained
             // (nothing failed, held or deferred) and only after the seen-marks below have flushed.
             else if (httpBase != null && freshDigest != null) pendingDigests.add(digestKey to freshDigest)
+        }
+        coroutineScope {
+            for ((nodeHex, targets) in relayTargets.groupBy({ it.second }, { it.first })) launch {
+                val gets = Semaphore(MAILBOX_FETCH_AT_ONCE)
+                val lists = Semaphore(MAILBOX_CIRCLES_AT_ONCE)
+                for (circleId in targets) launch {
+                    lists.withPermit {
+                        // One relay's or circle's trouble is its own.
+                        try { readTarget(circleId, nodeHex, gets) }
+                        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (e: Throwable) { Log.w(TAG, "mailbox circle=${circleId.take(12)}: ${e.message}") }
+                    }
+                }
+            }
         }
         // HTTP live-lane call frames when iroh dial is down.
         if (pollLiveCallFrames()) {
@@ -7753,6 +7826,9 @@ object HavenNet : InboundListener {
     @Volatile private var mailboxBacklogRemains = false
     @Volatile private var mailboxPassProgress = false
     private val MAILBOX_PASS_CAP = 200
+    /** Envelopes fetched from one relay at once (desktop `MAILBOX_FETCH_AT_ONCE`). */
+    private val MAILBOX_FETCH_AT_ONCE = 8
+    private val MAILBOX_CIRCLES_AT_ONCE = 3
 
     // ---- Relay history resync ("Load history from your relays" — RelayHistory.kt) ----------------
     // The few HavenNet internals the deep relay pass needs. Nothing here fans out, pushes, uploads
@@ -7954,113 +8030,123 @@ object HavenNet : InboundListener {
          *  bytes the relay was about to deliver). */
         class Restore(ref: String, circleId: String, val onMiss: (() -> Unit)? = null) : MediaJob(ref, circleId)
     }
-    // Unlimited buffer + a single consumer = strictly serial; the dedup set + cap below bound it.
-    // The priority channel is drained FIRST: without it a fresh story's blob queued behind a long
-    // historical backfill and friends saw the post minutes before its media could possibly land.
-    private val mediaQueue = Channel<MediaJob>(Channel.UNLIMITED)
-    private val mediaPriorityQueue = Channel<MediaJob>(Channel.UNLIMITED)
-    private val mediaQueueKeys = LinkedHashSet<String>()   // in-flight/pending de-dup ("B|ref|cid" / "R|ref|cid")
+    // UPLOADS AND DOWNLOADS HAVE THEIR OWN LINES. They shared one, worked off one file at a time, so a
+    // friend's photo waited for this phone's own video to go up, for every older file before it, and for
+    // whichever file the relay never answered: "nothing ever loads", while an iPhone beside it was fine.
+    private val uploads = MediaLanes<MediaJob.Backup>()
+    private val downloads = MediaLanes<MediaJob.Restore>()
     private val mediaQueueLock = Any()
     @Volatile private var mediaQueueStarted = false
+    /** Downloads at once. A piece is at most 8 MB in memory, so a phone with a small heap runs fewer. */
+    private val roomForMedia = Runtime.getRuntime().maxMemory() > 200L * 1024 * 1024
+    /** Kept for what is on screen or just arrived; a big old video can never take these. */
+    private val DOWNLOADS_AHEAD = if (roomForMedia) 4 else 2
+    private val DOWNLOADS_ANY = if (roomForMedia) 2 else 1
     /** Refs whose last upload pass reached no relay (Apple `MediaBackupBackoff.isStalled`): a peer
      *  asking for one is served directly instead of being told to wait for it. */
     private val stalledBackups: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
-    /** Start the single drain coroutine that processes media transfers one blob at a time. */
+    /** Start the coroutines that move media: one for uploads, several for downloads. */
     private fun ensureMediaQueueDraining() {
         if (mediaQueueStarted) return
         synchronized(mediaQueueLock) {
             if (mediaQueueStarted) return
             mediaQueueStarted = true
         }
-        scope.launch {
-            while (true) {
-                // Strict priority: exhaust the just-authored lane before touching the backlog.
-                val job = mediaPriorityQueue.tryReceive().getOrNull()
-                    ?: kotlinx.coroutines.selects.select {
-                        mediaPriorityQueue.onReceive { it }
-                        mediaQueue.onReceive { it }
-                    }
-                val key = jobKey(job)
-                // HEAVY-I/O GATE (HeavyWorkPolicy.backupAllowed): CRITICAL thermal holds the whole
-                // queue; during a call / Battery Saver / SEVERE only just-authored uploads proceed —
-                // they are what spares every future peer serve. A skipped backfill job stays in the
-                // durable pending set, and the gate lifting re-offers it (heavyWorkLifted →
-                // drainPersistedBackups).
-                while (HeavyWorkMonitor.refresh().pauseEverything) delay(15_000)
-                // MIRRORING (media this device is not the only safe holder of: a friend's, or my own
-                // already on a relay — a history recovery) is background work and also waits at FAIR.
-                // rc.3 field report: a warm phone kept re-mirroring a just-recovered history.
-                if (job is MediaJob.Backup && !job.force &&
-                    !HeavyWorkPolicy.backupAllowed(job.priority, HeavyWorkMonitor.current,
-                        mirror = MediaHolding.isBackgroundMirror(job.mine, isBackedUpRemote(job.ref)))) {
-                    synchronized(mediaQueueLock) { mediaQueueKeys.remove(key) }
-                    continue
-                }
-                // Process ONE blob at a time — peak memory ≈ a single media file, not the library.
-                runCatching {
-                    when (job) {
-                        is MediaJob.Backup -> {
-                            // Retry-until-confirmed: only DROP the durable pending entry once the blob has
-                            // actually landed on a relay. A failed pass leaves it persisted, so the next
-                            // start / background sync / 2-min backfill retries it — the media reaches a
-                            // relay even if the app was killed the instant after the post was made.
-                            val landed = uploadMedia(job.circleId, job.ref, job.force,
-                                deferMirrorWhenWarm = !job.priority)
-                            if (landed) stalledBackups.remove(job.ref)
-                            else {
-                                if (stalledBackups.size > 2000) stalledBackups.clear()
-                                stalledBackups.add(job.ref)
-                            }
-                            if (landed) mediaBackupLanded(job.ref, job.circleId)   // peers told to wait for it
-                            // Any landing may be what a held post waits for: a backfill, restart or
-                            // promoted job as much as a fresh one, however long it took.
-                            if (landed) runCatching { releaseWatchablePosts() }
-                            // A held post's upload that landed only on my own relay is not done:
-                            // keep it persisted so a restart offers it again.
-                            if (landed && !job.force && !(HeldPostStore.holdsRef(job.ref) &&
-                                    LocalMedia.isVideo(job.ref) && !isBackedUpRemote(job.ref))) {
-                                clearPendingBackup(job.ref, job.circleId)
-                                // A FRESH post's blob just landed on a relay — tell the circle so their
-                                // devices prefetch NOW instead of on their next missing-media sweep
-                                // (frame 32; Apple MediaBackupQueue drain parity).
-                                // Never for a post friends have not been sent.
-                                if (job.priority && job.atMs > 0 && !HeldPostStore.holdsRef(job.ref) &&
-                                    System.currentTimeMillis() - job.atMs < 600_000) {
-                                    announceMediaLanded(job.ref, job.circleId)
-                                }
-                            }
-                        }
-                        is MediaJob.Restore -> {
-                            // A relay REFUSED us rather than lacking the blob: publish our device roster
-                            // to it and try once more. Without this the fetch degrades to a peer ask that
-                            // only works while the author happens to be online — which is exactly how
-                            // media a few days old became permanently unreachable while fresh media
-                            // (author still around) looked fine.
-                            restoreInFlight.add(job.ref)
-                            val got = try {
-                                fetchAndAccept(job.circleId, job.ref)
-                            } finally { restoreInFlight.remove(job.ref) }
-                            if (got) {
-                                QaStats.bump("received_via_relay")
-                                mediaArrived(job.ref)
-                                withContext(Dispatchers.Main) { feedVersion.value++ }
-                            } else if (!LocalMedia.has(job.ref)) {
-                                job.onMiss?.invoke()
-                                scheduleUnreachableRetry(job.circleId, job.ref)
-                            }
-                        }
-                    }
-                }
-                synchronized(mediaQueueLock) { mediaQueueKeys.remove(key) }
+        // One upload at a time: peak memory is a single media file, not the library.
+        scope.launch { workOff(uploads, MediaLanes.Lane.BACKLOG) { runUpload(it.job) } }
+        repeat(DOWNLOADS_AHEAD) { scope.launch { workOff(downloads, MediaLanes.Lane.PRIORITY) { runDownload(it.job, it.lane) } } }
+        repeat(DOWNLOADS_ANY) { scope.launch { workOff(downloads, MediaLanes.Lane.BACKLOG) { runDownload(it.job, it.lane) } } }
+    }
+
+    private suspend fun <T> workOff(lanes: MediaLanes<T>, lowest: MediaLanes.Lane, run: suspend (MediaLanes.Taken<T>) -> Unit) {
+        while (true) {
+            val next = lanes.take(lowest)
+            try { run(next) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Throwable) { Log.w("MediaSync", "media transfer: ${e.message}") }
+            finally { lanes.done(next.key) }
+        }
+    }
+
+    private suspend fun runUpload(job: MediaJob.Backup) {
+        // HEAVY-I/O GATE (HeavyWorkPolicy.backupAllowed): CRITICAL thermal holds the whole
+        // queue; during a call / Battery Saver / SEVERE only just-authored uploads proceed —
+        // they are what spares every future peer serve. A skipped backfill job stays in the
+        // durable pending set, and the gate lifting re-offers it (heavyWorkLifted →
+        // drainPersistedBackups).
+        while (HeavyWorkMonitor.refresh().pauseEverything) delay(15_000)
+        // MIRRORING (media this device is not the only safe holder of: a friend's, or my own
+        // already on a relay — a history recovery) is background work and also waits at FAIR.
+        // rc.3 field report: a warm phone kept re-mirroring a just-recovered history.
+        if (!job.force &&
+            !HeavyWorkPolicy.backupAllowed(job.priority, HeavyWorkMonitor.current,
+                mirror = MediaHolding.isBackgroundMirror(job.mine, isBackedUpRemote(job.ref)))) return
+        // Retry-until-confirmed: only DROP the durable pending entry once the blob has
+        // actually landed on a relay. A failed pass leaves it persisted, so the next
+        // start / background sync / 2-min backfill retries it — the media reaches a
+        // relay even if the app was killed the instant after the post was made.
+        val landed = uploadMedia(job.circleId, job.ref, job.force,
+            deferMirrorWhenWarm = !job.priority)
+        if (landed) stalledBackups.remove(job.ref)
+        else {
+            if (stalledBackups.size > 2000) stalledBackups.clear()
+            stalledBackups.add(job.ref)
+        }
+        if (landed) mediaBackupLanded(job.ref, job.circleId)   // peers told to wait for it
+        // Any landing may be what a held post waits for: a backfill, restart or
+        // promoted job as much as a fresh one, however long it took.
+        if (landed) runCatching { releaseWatchablePosts() }
+        // A held post's upload that landed only on my own relay is not done:
+        // keep it persisted so a restart offers it again.
+        if (landed && !job.force && !(HeldPostStore.holdsRef(job.ref) &&
+                LocalMedia.isVideo(job.ref) && !isBackedUpRemote(job.ref))) {
+            clearPendingBackup(job.ref, job.circleId)
+            // A FRESH post's blob just landed on a relay — tell the circle so their
+            // devices prefetch NOW instead of on their next missing-media sweep
+            // (frame 32; Apple MediaBackupQueue drain parity).
+            // Never for a post friends have not been sent.
+            if (job.priority && job.atMs > 0 && !HeldPostStore.holdsRef(job.ref) &&
+                System.currentTimeMillis() - job.atMs < 600_000) {
+                announceMediaLanded(job.ref, job.circleId)
             }
         }
+    }
+
+    private suspend fun runDownload(job: MediaJob.Restore, lane: MediaLanes.Lane) {
+        while (HeavyWorkMonitor.refresh().pauseEverything) delay(3_000)
+        // A relay REFUSED us rather than lacking the blob: publish our device roster
+        // to it and try once more. Without this the fetch degrades to a peer ask that
+        // only works while the author happens to be online — which is exactly how
+        // media a few days old became permanently unreachable while fresh media
+        // (author still around) looked fine.
+        restoreInFlight.add(job.ref)
+        val got = try {
+            fetchAndAccept(job.circleId, job.ref)
+        } finally { restoreInFlight.remove(job.ref) }
+        if (got) {
+            unreachableRetries.remove(job.ref)
+            QaStats.bump("received_via_relay")
+            mediaArrived(job.ref)
+            withContext(Dispatchers.Main) { feedVersion.value++ }
+        } else if (!LocalMedia.has(job.ref)) {
+            job.onMiss?.invoke()
+            scheduleUnreachableRetry(job.circleId, job.ref, lane)
+        }
+    }
+
+    /** A download nobody is waiting for lets the ones somebody is waiting for have the link, piece by piece.
+     *  Bounded, so a long evening of scrolling only slows it down. */
+    private suspend fun giveWayToWatched(circleId: String, ref: String) {
+        val key = restoreKey(ref, circleId)
+        val until = System.currentTimeMillis() + 10_000
+        while (downloads.somethingAheadOf(key) && System.currentTimeMillis() < until) delay(100)
     }
 
     /** A relay restore that missed only because no relay could be REACHED is looked at again once the parked
      *  front door is forgiven, instead of waiting for the next sweep (minutes later; the full-guest e2e of
      *  2026-12-18 saw a video stay "waiting for the sender" for 4 minutes while a surviving relay was fine). */
-    private fun scheduleUnreachableRetry(circleId: String, ref: String) {
+    private fun scheduleUnreachableRetry(circleId: String, ref: String, lane: MediaLanes.Lane) {
         val onlyUnreachable = fetchUnreachable.remove(ref) && !fetchRealMiss.remove(ref)
         fetchRealMiss.remove(ref)
         val prior = unreachableRetries[ref] ?: 0
@@ -8070,12 +8156,12 @@ object HavenNet : InboundListener {
         Log.i("MediaSync", "fetch ${ref.take(10)}: only unreachable relays — trying again in ${delayMs / 1000}s (${prior + 1} of ${NoRelayMediaPolicy.MAX_UNREACHABLE_RETRIES})")
         scope.launch {
             delay(delayMs)
-            if (!LocalMedia.has(ref)) enqueueRestore(circleId, ref)
+            if (!LocalMedia.has(ref)) enqueueRestore(circleId, ref, lane)
         }
     }
 
-    private fun jobKey(job: MediaJob) =
-        (if (job is MediaJob.Backup) (if (job.force) "BF|" else "B|") else "R|") + job.ref + "|" + job.circleId
+    private fun backupKey(job: MediaJob.Backup) = (if (job.force) "BF|" else "B|") + job.ref + "|" + job.circleId
+    private fun restoreKey(ref: String, circleId: String) = "R|$ref|$circleId"
 
     /** May [ref] leave this device over the current link? Only satellite-safe media while ULTRA. */
     private fun linkMayMove(ref: String): Boolean = HeavyWorkPolicy.mayMoveOverLink(
@@ -8112,45 +8198,34 @@ object HavenNet : InboundListener {
         ) return
         val job = MediaJob.Backup(ref, circleId, force, priority,
             atMs = if (priority) System.currentTimeMillis() else 0L, mine = mine)
-        if (!offerMediaJob(jobKey(job))) return
         ensureMediaQueueDraining()
-        (if (priority) mediaPriorityQueue else mediaQueue).trySend(job)
+        uploads.offer(backupKey(job), if (priority) MediaLanes.Lane.PRIORITY else MediaLanes.Lane.BACKLOG, job)
     }
 
-    /** Enqueue a missing media blob to fetch from the circle's relays — serialized (one at a time). */
-    private fun enqueueRestore(circleId: String, ref: String, priority: Boolean = false, onMiss: (() -> Unit)? = null) {
+    private fun enqueueRestore(circleId: String, ref: String, priority: Boolean, onMiss: (() -> Unit)? = null) =
+        enqueueRestore(circleId, ref, if (priority) MediaLanes.Lane.PRIORITY else MediaLanes.Lane.BACKLOG, onMiss)
+
+    /** Enqueue a missing media blob to fetch from the circle's relays. Asked for again further up the line
+     *  (it came on screen), it moves up. */
+    private fun enqueueRestore(circleId: String, ref: String, lane: MediaLanes.Lane = MediaLanes.Lane.BACKLOG, onMiss: (() -> Unit)? = null) {
         if (LocalMedia.isSynthetic(ref)) return   // geo: pins et al. carry no bytes — nothing to fetch
         val job = MediaJob.Restore(ref, circleId, onMiss)
-        if (!offerMediaJob(jobKey(job))) return
         ensureMediaQueueDraining()
-        // PRIORITY = fresh media + the newest posts' thumbs (see [MediaRestorePlan]); drained ahead of
-        // the backlog by the single serial consumer, so peak memory is unchanged.
-        (if (priority) mediaPriorityQueue else mediaQueue).trySend(job)
+        // PRIORITY = fresh media + the newest posts' thumbs (see [MediaRestorePlan]).
+        downloads.offer(restoreKey(ref, circleId), lane, job)
     }
 
     /**
      * A peer is waiting on [ref] (we answered its direct ask with "it'll be on the relay" instead of
-     * streaming it): put its pending backfill upload on the PRIORITY lane. The Channel cannot reorder,
-     * so this sends a second, priority copy past the dedup; whichever runs second finds the ledger
-     * already confirming the blob and returns without re-uploading.
+     * streaming it): put its pending backfill upload on the PRIORITY lane.
      */
     private fun promoteBackup(ref: String) {
         ensurePendingBackups()
         val key = synchronized(pendingBackupsLock) { pendingBackups.firstOrNull { it.substringBeforeLast('|') == ref } } ?: return
         val cid = key.substringAfterLast('|')
         ensureMediaQueueDraining()
-        mediaPriorityQueue.trySend(MediaJob.Backup(ref, cid, priority = true))
-    }
-
-    /** Returns true if [key] is newly accepted (dedup + bounded so the queue can't grow unbounded). */
-    private fun offerMediaJob(key: String): Boolean = synchronized(mediaQueueLock) {
-        if (!mediaQueueKeys.add(key)) return false   // already pending/in-flight → drop duplicate
-        // Bound the in-flight set itself: forget the oldest keys past the cap. Their jobs still drain
-        // (the Channel is the source of truth); we only stop deduping ancient refs to cap this set.
-        while (mediaQueueKeys.size > 20_000) {
-            val it = mediaQueueKeys.iterator(); it.next(); it.remove()
-        }
-        true
+        val job = MediaJob.Backup(ref, cid, priority = true)
+        uploads.offer(backupKey(job), MediaLanes.Lane.PRIORITY, job)
     }
 
     // ---- Durable media-backup queue -------------------------------------------------------------
@@ -8683,7 +8758,7 @@ object HavenNet : InboundListener {
         scope.launch { askNearbyAuthor(ref) }   // off main: the ask makes engine calls
         // RELAY FIRST; the direct ask only if the relay misses (it used to go out alongside the
         // restore, so every holder streamed bytes the relay was about to deliver).
-        enqueueRestore(circleId, ref) {
+        enqueueRestore(circleId, ref, MediaLanes.Lane.VIEW) {
             if (!mayDirectAsk(ref, circleHasRelay = relaysFor(circleId).isNotEmpty())) return@enqueueRestore
             // The direct ask reaches friends' phones, so a fast scroll through an old feed must not
             // become a burst: at most 8 per 20s. The next on-screen appearance (≥1 min later) covers
@@ -8833,7 +8908,7 @@ object HavenNet : InboundListener {
                 askForMedia(ref, payload, mediaAskTargets(ref))   // resumes from a partial when we hold one
             }
         }
-        if (circleId != null) enqueueRestore(circleId, ref) { ask() }   // relay-first (mailbox → HTTP → S3 → iroh)
+        if (circleId != null) enqueueRestore(circleId, ref, MediaLanes.Lane.VIEW) { ask() }   // relay-first (mailbox → HTTP → S3 → iroh)
         else ask()
         // Down when the bytes land, or after ~45s with NO new bytes by any lane — not on a fixed
         // timer that fired mid-transfer and called a still-arriving photo "No longer available".
@@ -9045,9 +9120,8 @@ object HavenNet : InboundListener {
                 }
                 continue
             }
-            // SERIALIZED RESTORE: the relay fetch loads a FULL blob into RAM, so it goes through the
-            // single media-transfer queue (one blob at a time) instead of one concurrent coroutine per
-            // missing ref — which used to pull the whole library into memory at once and OOM-crash.
+            // The relay fetch goes through the download lanes (a few at a time) instead of one concurrent
+            // coroutine per missing ref — which used to pull the whole library into memory and OOM-crash.
             val relayTried = !unopenableMedia.contains(ref)
             // AN ACTIVE PEER TRANSFER GETS A FASTER HEARTBEAT THAN THE 5-MINUTE COOLDOWN.
             //
@@ -9140,7 +9214,8 @@ object HavenNet : InboundListener {
     // The seed MUST be the one HavenNode.start binds the transport to (DeviceKeyStore's per-device
     // seed), or the relay sees a node id in no roster and answers 403.
 
-    private val httpUrlBad = SharedCollections.map<Long>()   // url -> retry-after epoch ms (2-min backoff)
+    private val httpUrlBad = SharedCollections.map<Long>()   // url -> retry-after epoch ms ([RelayDoor])
+    private val relayDoors = java.util.concurrent.ConcurrentHashMap<String, RelayDoor.Record>()
     private val baseAliveProbes = AliveProbeCache()
 
     /**
@@ -9178,8 +9253,38 @@ object HavenNet : InboundListener {
      *  unit-tested); this only supplies where "here" currently is. */
     private fun urlPlausiblyReachable(url: String): Boolean =
         RelayUrls.plausiblyReachable(url, RelayUrls.prefixes(lanIPv4s()))
+    /** This address just answered: it is there, whatever another request meets. */
+    private fun noteHttpAnswered(url: String) {
+        val door = relayDoors.getOrPut(url) { RelayDoor.Record() }
+        synchronized(door) { door.answered(System.currentTimeMillis()) }
+    }
+
+    /** One request to a relay, made once more where [RelayDoor.retryAfterMs] says that helps. */
+    private inline fun <T> askRelay(base: String, once: () -> Result<T>): Result<T> {
+        val first = once()
+        val wait = RelayDoor.retryAfterMs(first.exceptionOrNull())
+        if (wait == null) { if (first.isSuccess) noteHttpAnswered(base); return first }
+        if (wait > 0) Thread.sleep(wait)
+        return once().also {
+            if (it.isSuccess) noteHttpAnswered(base)
+            // Freshly signed and still unverifiable: we may hold an old token.
+            else if ((it.exceptionOrNull() as? RelayForbidden)?.code == 401) noteUnverified(base)
+        }
+    }
+
+    /** A home address answers fast or not at all; one across the internet on a weak signal can need longer
+     *  than four seconds just to connect. */
+    private fun connectTimeoutFor(base: String): Int =
+        if (RelayUrls.isIpLiteral(runCatching { java.net.URI(base).host }.getOrNull()?.trim('[', ']').orEmpty())) 4_000 else 10_000
+
     private fun markHttpUrlBad(url: String) {
-        httpUrlBad[url] = System.currentTimeMillis() + 120_000
+        val now = System.currentTimeMillis()
+        val door = relayDoors.getOrPut(url) { RelayDoor.Record() }
+        val until = synchronized(door) {
+            if ((httpUrlBad[url] ?: 0L) > now) return   // several requests that fail together are one failure
+            door.failed(now)
+        } ?: return
+        httpUrlBad[url] = until
         // The fabric filters on this same signal, so re-apply it now rather than waiting for the
         // next unrelated relay edit — this is the moment rendezvous should stop using a dead host.
         refreshHavenFabric()
@@ -9277,14 +9382,17 @@ object HavenNet : InboundListener {
      * blob was reported as absent, while it sat on that relay's disk the whole time. iOS
      * SharedStore.RelayForbidden parity.
      */
-    class RelayForbidden : java.io.IOException("relay refused (401/403)")
+    class RelayForbidden(val code: Int = 403) : java.io.IOException("relay refused (401/403)")
 
-    internal fun relayHttpGet(base: String, token: String, key: String): Result<ByteArray?> = runCatching {
+    internal fun relayHttpGet(base: String, token: String, key: String): Result<ByteArray?> =
+        askRelay(base) { relayHttpGetOnce(base, token, key) }
+            .also { if (it.getOrNull() != null) baseAliveProbes.noteAlive(base) }   // its next miss is a real one
+    private fun relayHttpGetOnce(base: String, token: String, key: String): Result<ByteArray?> = runCatching {
         if (HavenOffline.enabled) throw java.io.IOException("offline (haven_no_net)")
         relayDnsGuard(base)
         val auth = httpAuth(token, "GET", key, ByteArray(0)) ?: throw java.io.IOException("cannot sign relay GET")
         val c = openRelayConn(httpKeyUrl(base, key)).apply {
-            connectTimeout = 4000; readTimeout = 60000
+            connectTimeout = connectTimeoutFor(base); readTimeout = 30000
             setRequestProperty("Authorization", auth)
         }
         try {
@@ -9293,9 +9401,9 @@ object HavenNet : InboundListener {
                 404 -> null.also { qaCountHttp(base, "getMiss") }
                 401, 403 -> {
                     qaCountHttp(base, "getRefused")
-                    if (c.responseCode == 401) noteUnverified(base)
-                    throw RelayForbidden()
+                    throw RelayForbidden(c.responseCode)
                 }
+                429, 503 -> { qaCountHttp(base, "getFail"); throw RelayBusy(c.responseCode, RelayDoor.busyWaitMs(c.getHeaderField("Retry-After"))) }
                 else -> { qaCountHttp(base, "getFail"); throw java.io.IOException("http ${c.responseCode}") }
             }
         } catch (e: java.io.IOException) {
@@ -9306,12 +9414,14 @@ object HavenNet : InboundListener {
 
     /** GET the closing bytes of one key (`Range: bytes=-N`). A relay that honors the range sends
      *  those (206, `partial`); an older one sends the whole body. Null = it does not hold the key. */
-    internal fun relayHttpGetTail(base: String, token: String, key: String): Result<ItemKeyLookup.Tail?> = runCatching {
+    internal fun relayHttpGetTail(base: String, token: String, key: String): Result<ItemKeyLookup.Tail?> =
+        askRelay(base) { relayHttpGetTailOnce(base, token, key) }
+    private fun relayHttpGetTailOnce(base: String, token: String, key: String): Result<ItemKeyLookup.Tail?> = runCatching {
         if (HavenOffline.enabled) throw java.io.IOException("offline (haven_no_net)")
         relayDnsGuard(base)
         val auth = httpAuth(token, "GET", key, ByteArray(0)) ?: throw java.io.IOException("cannot sign relay GET")
         val c = openRelayConn(httpKeyUrl(base, key)).apply {
-            connectTimeout = 4000; readTimeout = 60000
+            connectTimeout = connectTimeoutFor(base); readTimeout = 30000
             setRequestProperty("Authorization", auth)
             setRequestProperty("Range", "bytes=-${HistoryHandoffWire.KEY_TAIL_BYTES}")
         }
@@ -9322,9 +9432,9 @@ object HavenNet : InboundListener {
                 404 -> null.also { qaCountHttp(base, "getMiss") }
                 401, 403 -> {
                     qaCountHttp(base, "getRefused")
-                    if (code == 401) noteUnverified(base)
-                    throw RelayForbidden()
+                    throw RelayForbidden(code)
                 }
+                429, 503 -> { qaCountHttp(base, "getFail"); throw RelayBusy(code, RelayDoor.busyWaitMs(c.getHeaderField("Retry-After"))) }
                 else -> { qaCountHttp(base, "getFail"); throw java.io.IOException("http $code") }
             }
         } catch (e: java.io.IOException) {
@@ -9343,7 +9453,7 @@ object HavenNet : InboundListener {
         return try {
             val c = openRelayConn(httpKeyUrl(base, key)).apply {
                 requestMethod = "HEAD"
-                connectTimeout = 4000; readTimeout = 20000
+                connectTimeout = connectTimeoutFor(base); readTimeout = 20000
                 setRequestProperty("Authorization", auth)
             }
             try {
@@ -9422,7 +9532,10 @@ object HavenNet : InboundListener {
      * a digest — today's behavior. Apple SharedStore.httpListDelta parity.
      */
     internal fun relayHttpListDelta(base: String, token: String, prefix: String,
-                                   digest: String?): Result<Pair<List<String>?, String?>> = runCatching {
+                                   digest: String?): Result<Pair<List<String>?, String?>> =
+        askRelay(base) { relayHttpListDeltaOnce(base, token, prefix, digest) }
+    private fun relayHttpListDeltaOnce(base: String, token: String, prefix: String,
+                                       digest: String?): Result<Pair<List<String>?, String?>> = runCatching {
         if (HavenOffline.enabled) throw java.io.IOException("offline (haven_no_net)")
         relayDnsGuard(base)
         val auth = httpAuth(token, "GET", prefix, ByteArray(0))
@@ -9430,7 +9543,7 @@ object HavenNet : InboundListener {
         val root = base.trimEnd('/')
         val url = "$root/l/${java.net.URLEncoder.encode(prefix, "UTF-8").replace("+", "%20")}"
         val c = openRelayConn(url).apply {
-            connectTimeout = 4000; readTimeout = 30000
+            connectTimeout = connectTimeoutFor(base); readTimeout = 30000
             setRequestProperty("Authorization", auth)
             if (!digest.isNullOrEmpty()) setRequestProperty("X-Haven-List-Digest", digest)
         }
@@ -9438,14 +9551,14 @@ object HavenNet : InboundListener {
             val respDigest = c.getHeaderField("X-Haven-List-Digest")?.trim()?.takeIf { it.isNotEmpty() }
             val code = c.responseCode
             qaCountHttp(base, if (code in 200..299) "listOk" else if (code == 401 || code == 403) "listRefused" else "listFail")
-            if (code == 401) noteUnverified(base)
             when (code) {
                 204 -> null to respDigest   // nothing new — skip the GETs
                 in 200..299 -> {
                     val text = c.inputStream.bufferedReader().use { it.readText() }
                     text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList() to respDigest
                 }
-                401, 403 -> throw RelayForbidden()
+                401, 403 -> throw RelayForbidden(code)
+                429, 503 -> throw RelayBusy(code, RelayDoor.busyWaitMs(c.getHeaderField("Retry-After")))
                 else -> throw java.io.IOException("http list ${c.responseCode}")
             }
         } catch (e: java.io.IOException) {
@@ -9632,7 +9745,9 @@ object HavenNet : InboundListener {
      * never lands, and the damage surfaces much later as a fetch that genuinely 404s. A real absence,
      * manufactured by a permissions problem. iOS SharedStore.httpPut parity.
      */
-    internal fun relayHttpPut(base: String, token: String, key: String, body: ByteArray): Result<Unit> = runCatching {
+    internal fun relayHttpPut(base: String, token: String, key: String, body: ByteArray): Result<Unit> =
+        askRelay(base) { relayHttpPutOnce(base, token, key, body) }
+    private fun relayHttpPutOnce(base: String, token: String, key: String, body: ByteArray): Result<Unit> = runCatching {
         // haven_no_net backstop. `httpUrlsFor` already refuses, so no live caller reaches here — but
         // these three primitives are the only place our own bytes hit the relay wire, and a future
         // route built from a base and token some other way must not slip past.
@@ -9641,7 +9756,7 @@ object HavenNet : InboundListener {
         // Digest over the EXACT bytes written below — `body` is streamed verbatim, unmodified.
         val auth = httpAuth(token, "PUT", key, body) ?: throw java.io.IOException("no device key to sign PUT")
         val c = openRelayConn(httpKeyUrl(base, key)).apply {
-            requestMethod = "PUT"; doOutput = true; connectTimeout = 4000; readTimeout = 120000
+            requestMethod = "PUT"; doOutput = true; connectTimeout = connectTimeoutFor(base); readTimeout = 120000
             setRequestProperty("Authorization", auth)
             setRequestProperty("Content-Type", "application/octet-stream")
             setBody(body)   // the exact bytes the signature's digest covers
@@ -9652,9 +9767,9 @@ object HavenNet : InboundListener {
                 code in 200..299 -> qaCountHttp(base, "putOk")
                 code == 401 || code == 403 -> {
                     qaCountHttp(base, "putRefused")
-                    if (code == 401) noteUnverified(base)
-                    throw RelayForbidden()
+                    throw RelayForbidden(code)
                 }
+                code == 429 || code == 503 -> { qaCountHttp(base, "putFail"); throw RelayBusy(code, RelayDoor.busyWaitMs(c.getHeaderField("Retry-After"))) }
                 else -> { qaCountHttp(base, "putFail"); throw java.io.IOException("relay PUT HTTP $code") }
             }
         } catch (e: java.io.IOException) {
@@ -10651,8 +10766,16 @@ object HavenNet : InboundListener {
                     refreshRelayInterfaceIfNeeded(nodeHex, force = true)
                     httpMiss = true; fetchRealMiss.add(ref); break
                 }
-                val ok = reassembleInto(ref, head) { i -> relayHttpGet(base, entry.httpToken, mediaChunkKey(ref, i)).getOrNull() }
-                if (!ok) continue
+                val ok = reassembleInto(ref, head) { i ->
+                    giveWayToWatched(circleId, ref)
+                    // One lost piece is worth one more try before the whole relay is given up for this file.
+                    relayHttpGet(base, entry.httpToken, mediaChunkKey(ref, i)).let { first ->
+                        if (first.isSuccess || first.exceptionOrNull() is RelayForbidden) first
+                        else { delay(1_000); relayHttpGet(base, entry.httpToken, mediaChunkKey(ref, i)) }
+                    }.getOrNull()
+                }
+                // The first part is there and a later one did not come: ask again soon, from where it stopped.
+                if (!ok) { fetchUnreachable.add(ref); continue }
                 markRelaySeen(nodeHex)
                 fetchedFrom[ref] = nodeHex
                 android.util.Log.i("MediaSync", "HTTP fetched ref=$ref via $base headBytes=${head.size}")
@@ -12123,7 +12246,7 @@ object HavenNet : InboundListener {
         forgetBackedUp(hex)
         saveRelayNodes()
         scope.launch {
-            relayMutex.withLock {
+            relayMutex(hex).withLock {
                 runCatching { relayClients.remove(hex)?.close() }
                 relayHealth.remove(hex)
             }

@@ -223,7 +223,7 @@ final class BackgroundUploader: ObservableObject {
             // What someone has just written never waits long for its next try: at 3, 6, 12, 24 and 48 seconds, a relay that
             // was back after a minute had it after a minute and a half.
             let recent = !lastPassFailed.isEmpty && Date().timeIntervalSince(lastWritten) < 600
-            backoffSecs = min(backoffSecs * 2, recent ? QuickSend.retryCapSecs : backoffCapSecs)
+            backoffSecs = recent ? min(backoffSecs * 3 / 2, QuickSend.retryCapSecs) : min(backoffSecs * 2, backoffCapSecs)
         }
     }
 

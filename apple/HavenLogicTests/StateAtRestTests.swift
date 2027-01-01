@@ -182,8 +182,13 @@ final class StateAtRestTests: XCTestCase {
         XCTAssertTrue(BackupPolicy.setExcluded(live, false))
         // macOS answers from its backup service, which on a busy machine may hear of the change a moment later.
         let end = Date().addingTimeInterval(5)
-        while BackupPolicy.isExcluded(live), Date() < end { Thread.sleep(forTimeInterval: 0.05) }
-        XCTAssertFalse(BackupPolicy.isExcluded(live))
+        // The answer can flip back for a moment after it first clears, so the assertion is on the reading the wait ended with.
+        var excluded = BackupPolicy.isExcluded(live)
+        while excluded, Date() < end {
+            Thread.sleep(forTimeInterval: 0.05)
+            excluded = BackupPolicy.isExcluded(live)
+        }
+        XCTAssertFalse(excluded)
     }
 
     func testRestoreWithoutHistoryIsExplainedOnce() {

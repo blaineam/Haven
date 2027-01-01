@@ -1,0 +1,17 @@
+name: play-tracks
+# READ-ONLY look at Haven's Google Play tracks. Commits nothing to Play.
+on:
+  push: { branches: ["play-tracks"] }
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - env:
+          PLAY_SA_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          PLAY_PACKAGE: com.blaineam.haven
+        run: ruby Scripts/play-tracks.rb

@@ -63,7 +63,7 @@ This document records what Haven protects, how, and the limits — including the
   every member's devices have updated and joined, and circles that predate 1.0.7 have no owner to
   anchor it (one can't be added after the fact in a way other members could trust), so they keep the
   epoch scheme described above — which still cuts off anyone you remove. Two honest qualifiers: its
-  audit to date is an **internal** AI-driven adversarial review (no critical or high findings in our latest security audit, <!-- claim:auditDate -->December 9, 2026<!-- /claim -->), **not** a formal
+  audit to date is an **internal** AI-driven adversarial review (no critical or high findings left open after our latest security audit, <!-- claim:auditDate -->December 9, 2026<!-- /claim -->), **not** a formal
   external one, and no paid external audit is planned (see [Security review](#security-review)) — and
   it is MLS-*shaped*, TreeKEM mechanisms over Haven's own post-quantum primitives, **not** RFC-9420
   wire-interoperable.
@@ -72,16 +72,17 @@ This document records what Haven protects, how, and the limits — including the
   (the worker verifies the device belongs to the identity). Signatures are domain-separated; there is
   no general signing oracle.
 - **At rest**: the master seed is wrapped by the Secure Enclave (Apple) or the Android Keystore. The
-  decrypted social state (which holds circle keys and history), media and scheduled queue are **not**
-  separately encrypted by Haven: they rely on the operating system (iOS/macOS file protection and
-  FileVault, Android file-based encryption, desktop disk encryption). On Apple platforms they can be
-  included in device backups; Android blocks cloud backup and device-to-device transfer. Sealing the
-  state under a hardware-backed key is planned work, so a stolen unlocked device or a backup holds
-  readable history today.
+  social state (which holds circle keys and history) is sealed with AES-256-GCM under a random key
+  kept in the Keychain (Apple), the Android Keystore or the operating system's key store (desktop);
+  see `core/haven-p2p/src/statebox.rs`. Decrypted media and the scheduled queue rely on the operating
+  system (iOS/macOS file protection and FileVault, Android file-based encryption, desktop disk
+  encryption). On Apple platforms media and settings never go into device backups, and the sealed
+  state goes only if identity recovery is on; Android blocks cloud backup and device-to-device
+  transfer.
 
 ## What a relay / server can and cannot do
 
-- **Cannot** read content, contacts, keys, or notification text — everything it stores or forwards is
+- **Cannot** read content, names, keys, or notification text — everything it stores or forwards is
   sealed; the push worker only forwards opaque ciphertext.
 - **Cannot be enumerated by strangers**: the relay enforces **circle-membership authorization** — a
   circle's mailbox (read, write, and list) is served only to that circle's members (and its sibling
@@ -93,7 +94,9 @@ This document records what Haven protects, how, and the limits — including the
   relay reads the connecting peer's verified node id off the QUIC handshake
   (`core/haven-net/src/blobstore.rs:537`) and needs it to enforce the membership check above. Your node
   id is your public key. It also sees — for a member-run relay, which knows its own circle's config
-  anyway — the random circle UUIDs in key paths. Content, contacts, and keys remain sealed. A user with
+  anyway — the random circle UUIDs in key paths. Sealed items carry the ids of their sender and of the
+  people they are for, and a private conversation's folder is named after its two account ids, so whoever
+  runs a relay can also see which ids exchange items and when. Content, names, and keys remain sealed. A user with
   a stricter threat model can run their own relay/discovery, or put Haven behind a VPN. *(Core
   groundwork also exists for opaque/HMAC'd per-member key prefixes, for the case of a
   non-member-operated relay — `groupkey.rs:108`, not yet called by any client.)*
@@ -204,7 +207,8 @@ a title — and it cannot happen at all without an explicit tap on that specific
 - **Apple Push Notification service (APNs)** via a self-hosted **Cloudflare Worker** push server — the
   worker is blind (encrypted payload; the on-device Notification Service Extension decrypts).
 - **iroh / number0 (n0)** public discovery + relay infrastructure for P2P NAT traversal (metadata only;
-  no content).
+  no content). At every start the clients publish a signed record there with the account id and up to
+  five device ids, so contacts can find the devices.
 - **The user's own** relay binary and/or S3-compatible bucket (their infrastructure, blind storage).
 - **WebRTC** (DTLS-SRTP) for calls; STUN for connectivity. Call setup is sealed and signed to each recipient, so a
   relay cannot rewrite the DTLS fingerprint. If a call falls back to the relay's WebSocket path, its media is sealed
@@ -293,7 +297,7 @@ a title — and it cannot happen at all without an explicit tap on that specific
 
 ## Security review
 
-Haven's audit to date is an **internal adversarial review**: no critical or high findings in our latest security audit (<!-- claim:auditDate -->December 9, 2026<!-- /claim -->). There is **no paid
+Haven's audit to date is an **internal adversarial review**: no critical or high findings left open after our latest security audit (<!-- claim:auditDate -->December 9, 2026<!-- /claim -->). There is **no paid
 external audit and none is planned** — Haven is free, unfunded, and a paid engagement is not something
 this project can carry.
 

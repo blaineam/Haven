@@ -117,7 +117,7 @@ nearby Bluetooth/Wi-Fi mesh daily. Done so far:
   that falls behind reverts its circles to that legacy path within one sync — no one is ever
   stranded, and it only ever changes *which key* seals content, never *whether* content is
   encrypted. Its audit to date is
-  an **internal**, AI-driven adversarial code review — no critical or high findings in our latest security audit (<!-- claim:auditDate -->December 9, 2026<!-- /claim -->) — a
+  an **internal**, AI-driven adversarial code review — no critical or high findings left open after our latest security audit (<!-- claim:auditDate -->December 9, 2026<!-- /claim -->) — a
   strong first pass, **not** a formal external audit. There is **no paid external audit, and none is
   planned** — Haven is free and unfunded. Independent review is welcome from anyone: report findings
   privately (see [`SECURITY.md`](../SECURITY.md)) and they will be fixed before disclosure, with credit by name to

@@ -93,12 +93,19 @@
       ]
     },
     {
+      "id": "no-critical-high-found",
+      "pattern": "\\bno\\s+critical\\s+or\\s+high\\s+findings\\b(?!\\s+(left\\s+open|when\\s+it\\s+was\\s+run))",
+      "flags": "i",
+      "why": "SECURITY-AUDIT.md lists what the latest audit found, and high findings were found and fixed.",
+      "hint": "'No critical or high findings left open after our latest security audit (<span data-claim=\"auditDate\">...</span>)'."
+    },
+    {
       "id": "no-critical-high-undated",
       "pattern": "\\b(no\\s+critical\\s+or\\s+high|0\\s+critical\\s*(/|,|and)\\s*0\\s+high|zero\\s+critical)",
       "flags": "i",
       "needsNear": "(data-claim=\\\\?\"auditDate\\\\?\"|claim:auditDate|\\b20\\d\\d-\\d\\d-\\d\\d\\b)",
       "why": "Only defensible as a dated statement about the latest audit.",
-      "hint": "'No critical or high findings in our latest security audit (<span data-claim=\"auditDate\">...</span>); report: link'. Scripts/stamp-audit-date.sh fills the date."
+      "hint": "'No critical or high findings left open after our latest security audit (<span data-claim=\"auditDate\">...</span>); report: link'. Scripts/stamp-audit-date.sh fills the date."
     },
     {
       "id": "quantum-safe",

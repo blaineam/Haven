@@ -38,11 +38,11 @@
 - gitleaks hits on full history (5): test vectors, a docs sentence and a `UserDefaults` key name, no live secrets.
 
 ## Owner action required
-- **Encrypted engine state at rest and backup exclusion** (all platforms): the state file holds circle keys and history in plaintext under OS protection only. Apple state is in device backups. Needs a design (hardware-backed key, restore behavior).
+- **Encrypted engine state at rest and backup exclusion** (all platforms): DONE. The state is sealed under a random key in the Keychain, Android Keystore or desktop key store (`core/haven-p2p/src/statebox.rs`), and Apple backups include it only with identity recovery on.
 - **Sibling relays still read the non-circle namespaces** (self-sync, invite lanes, devrosters) because mesh replication pulls `haven/`. Scoping that, or making siblings owner-vouched only, changes relay replication.
 - **Repo settings (GitHub, owner only): WON'T FIX (owner decision 2026-12-20).** No branch protection or ruleset on `main` or `v*` tags, and `sha_pinning_required` stays off. Required protection would block AI sessions from releasing by pushing straight to `main`, so this is deliberately not applied and should not be raised again. CODEOWNERS is kept but only bites if protection is ever enabled.
 - First-party `actions/*` are still on major tags (Dependabot covers them).
-- Remaining Tier 2/3 items from the 2026-12-07 audit not done here: relay free-storage/DoS caps and GC, signing-transcript length prefixes, zeroize, spoofable push sender checks, web client on its own origin, cloudflared binary checksum in Docker, Gradle dependency verification, locked-circle FLAG_SECURE, `cargo deny`.
+- Remaining Tier 2/3 items from the 2026-12-07 audit not done here: relay free-storage/DoS caps and GC, signing-transcript length prefixes, zeroize, spoofable push sender checks, web client on its own origin, cloudflared binary checksum in Docker, `cargo deny`. Done since: Gradle dependency verification (`android/gradle/verification-metadata.xml`), locked-circle FLAG_SECURE (`SecureWindow.kt`).
 - Per-circle lock: rename, leave and relay changes are still reachable on an unlocked phone while the circle is open.
 - A concurrent worktree (`~/Worktrees/haven-sec`) holds separate security work; reconcile before merging it.
 

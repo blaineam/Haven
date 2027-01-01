@@ -38,12 +38,20 @@ test('"post-quantum" and "no servers to pay for" are not caught by accident', ()
 
 test('a critical/high claim needs the dated marker', () => {
   assert.equal(run(tree('No critical or high findings in our audit.\n')).status, 1);
-  const ok = 'No critical or high findings in our latest security audit (<!-- claim:auditDate -->date set at release<!-- /claim -->).\n';
+  const ok = 'No critical or high findings left open after our latest security audit (<!-- claim:auditDate -->date set at release<!-- /claim -->).\n';
   assert.equal(run(tree(ok)).status, 0);
 });
 
+test('an audit sentence says nothing is left open, not that nothing was found', () => {
+  const dated = '(<!-- claim:auditDate -->date set at release<!-- /claim -->)';
+  const r = run(tree(`No critical or high findings in our latest security audit ${dated}.\n`));
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /left open/);
+  assert.equal(run(tree(`No critical or high findings left open after our latest security audit ${dated}.\n`)).status, 0);
+});
+
 test('the baked date must equal the source, and stamping fixes every copy', () => {
-  const md = 'No critical or high findings (<!-- claim:auditDate -->date set at release<!-- /claim -->).\n';
+  const md = 'No critical or high findings left open (<!-- claim:auditDate -->date set at release<!-- /claim -->).\n';
   const d = tree(md);
   assert.equal(run(d, '--stamp', '2026-12-20').status, 0);
   assert.match(readFileSync(join(d, 'README.md'), 'utf8'), /December 20, 2026/);

@@ -88,6 +88,8 @@ pub enum LicenseError {
     Product,
     #[error("this key has expired")]
     Expired,
+    #[error("the purchase behind this key is no longer active")]
+    Revoked,
 }
 
 impl LicenseError {
@@ -98,6 +100,7 @@ impl LicenseError {
             LicenseError::Signature => "signature",
             LicenseError::Product => "product",
             LicenseError::Expired => "expired",
+            LicenseError::Revoked => "not_entitled",
         }
     }
 }
@@ -161,6 +164,28 @@ pub fn verify_with(token: &str, keys: &[VerifyingKey], now_unix: i64) -> Result<
     Ok(c)
 }
 
+const LIST_PREFIX: &str = "HVLR1.";
+
+/// The service's signed list of withdrawn licences: `HVLR1.<base64url {"iat":..,"ids":[..]}>.<base64url signature>`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct Revocations {
+    /// Issued, unix seconds. Only a newer list replaces an older one.
+    pub iat: i64,
+    pub ids: Vec<String>,
+}
+
+/// The list in `text`, if one of `keys` signed it. Offline.
+pub fn revocations_with(text: &str, keys: &[VerifyingKey]) -> Option<Revocations> {
+    let (signed, sig) = text.trim().rsplit_once('.')?;
+    let body = signed.strip_prefix(LIST_PREFIX)?;
+    let sig_arr: [u8; 64] = STRICT_B64.decode(sig).ok()?.try_into().ok()?;
+    let sig = Signature::from_bytes(&sig_arr);
+    if !keys.iter().any(|k| k.verify_strict(signed.as_bytes(), &sig).is_ok()) {
+        return None;
+    }
+    serde_json::from_slice(&STRICT_B64.decode(body).ok()?).ok()
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -177,6 +202,23 @@ pub(crate) mod tests {
     }
     fn keys() -> Vec<VerifyingKey> {
         vec![dev_key().verifying_key()]
+    }
+    /// A signed list as the service writes it (Licensing/src/licence.ts).
+    pub(crate) fn list(sk: &SigningKey, iat: i64, ids: &[&str]) -> String {
+        let signed = format!("{LIST_PREFIX}{}", STRICT_B64.encode(serde_json::json!({ "iat": iat, "ids": ids }).to_string()));
+        format!("{signed}.{}", STRICT_B64.encode(sk.sign(signed.as_bytes()).to_bytes()))
+    }
+
+    #[test]
+    fn only_a_signed_list_of_withdrawn_licences_is_read() {
+        let l = list(&dev_key(), 10, &["lic-1", "lic-2"]);
+        assert_eq!(revocations_with(&format!("{l}\n"), &keys()), Some(Revocations { iat: 10, ids: vec!["lic-1".into(), "lic-2".into()] }));
+        assert_eq!(revocations_with(&list(&other_key(), 10, &["lic-1"]), &keys()), None);
+        assert_eq!(revocations_with(&l, &[]), None);
+        // A licence is not a list, and neither is anything cut or changed.
+        for bad in [sign(&dev_key(), claims()).unwrap(), l.replacen("HVLR1", "HVL1", 1), format!("{l}.x"), l[..l.len() - 4].into(), "HVLR1".into(), String::new()] {
+            assert_eq!(revocations_with(&bad, &keys()), None, "{bad}");
+        }
     }
 
     #[test]

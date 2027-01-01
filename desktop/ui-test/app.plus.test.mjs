@@ -81,11 +81,43 @@ test('plus: start picks up a purchase finished while the app was closed, and sta
   let synced = 0;
   const sync = () => { synced += 1; return ON; };
   await boot({ be: { plus_status: () => FREE, plus_sync: sync } });
-  await boot({ be: { plus_status: () => ON, plus_sync: sync } });
-  assert.equal(synced, 0, 'free, or bought once: no call');
+  assert.equal(synced, 0, 'nothing bought: no call');
   await boot({ be: { plus_status: () => ({ ...FREE, checkout: true }), plus_sync: sync } });
   await boot({ be: { plus_status: () => ({ ...ON, kind: 'yearly', expires: 4102444800 }), plus_sync: sync } });
-  assert.equal(synced, 2);
+  await boot({ be: { plus_status: () => ON, plus_sync: sync } });
+  await boot({ be: { plus_status: () => ({ ...FREE, license_error: 'expired' }), plus_sync: sync } });
+  assert.equal(synced, 4, 'a purchase to pick up, or a licence to look after, also a lapsed one');
+});
+
+test('plus sheet: coming back from the browser picks the purchase up without a button', async () => {
+  let st = FREE, synced = 0;
+  const { app, button } = await openPlus({
+    plus_status: () => st,
+    plus_checkout: () => { st = { ...FREE, checkout: true }; return PAGE; },
+    plus_sync: () => { synced += 1; st = ON; return ON; },
+  });
+  await click(app, button('Pay once'));
+  assert.ok(shown(app, '#plus-claim'));
+  app.ctx.plusReturned();
+  await app.settle();
+  assert.equal(synced, 1);
+  assert.ok(!shown(app, '#plus-buy') && shown(app, '#plus-remove'), 'the open sheet shows it');
+  app.ctx.plusReturned();
+  await app.settle();
+  assert.equal(synced, 1, 'and does not ask again right away');
+});
+
+test('plus sheet: an earlier purchase that was paid after all is used instead of a second one', async () => {
+  let st = { ...FREE, checkout: true };
+  const { app, opened, button } = await openPlus({
+    plus_status: () => st,
+    plus_sync: () => st,
+    plus_checkout: () => { st = ON; return null; },
+  });
+  await click(app, button('Pay once'));
+  assert.deepEqual(opened, []);
+  assert.match(app.q('body').textContent, /Haven Plus is on/);
+  assert.ok(!shown(app, '#plus-buy'));
 });
 
 test('plus sheet: hidden parts are really hidden (an author display would outrank the attribute)', () => {

@@ -10832,11 +10832,26 @@ async function refreshPlus() {
   try { applyPlusStatus(await hostInvoke("plus_status")); } catch (_) {}
   return plusState;
 }
-/** Once after start, in the background: the host picks up a purchase finished while the app was closed, and renews a yearly
- *  licence near its date. A failure changes nothing. */
+const PLUS_SYNC_EVERY_MS = 6 * 3600 * 1000;
+let plusSyncAt = 0;
+let plusSheetDraw = null;   // redraws the Plus sheet last opened
+/** Is there anything for the host to look after: a purchase to pick up, or a licence, also a lapsed one? */
+function plusSyncDue() { return plusState.checkout || plusState.source === "license" || !!plusState.licenseError; }
+/** After start and every six hours, in the background: the host picks up a purchase finished meanwhile, renews a yearly
+ *  licence, and checks that the licence was not withdrawn. A failure changes nothing. */
 async function syncPlus() {
-  if (HOST_WEB) return;
-  try { applyPlusStatus(await hostInvoke("plus_sync")); } catch (_) {}
+  if (HOST_WEB || !plusSyncDue()) return;
+  plusSyncAt = Date.now();
+  try {
+    const st = await hostInvoke("plus_sync");
+    if (st) applyPlusStatus(st);
+  } catch (_) {}
+  plusSheetDraw?.();
+}
+/** Haven is in front again: a purchase paid in the browser is picked up without a button. */
+function plusReturned() {
+  const wait = plusState.checkout && !plusEntitled() ? 15000 : PLUS_SYNC_EVERY_MS;
+  if (Date.now() - plusSyncAt >= wait) syncPlus();
 }
 const PLUS_USED_KEY = "haven-plus-used-before";
 function plusLoadUsed() {
@@ -10914,7 +10929,11 @@ function plusSheet() {
   };
   const thanks = (st) => { applyPlusStatus(st); toast(t("plus_applied")); };
   // Stripe's page opens in the browser and shows the price first. Nothing is paid inside Haven.
-  const pay = (plan) => ask("plus_checkout", { plan }, "plus_buy_failed", async (url) => { openExternal(url); await refreshPlus(); });
+  const pay = (plan) => ask("plus_checkout", { plan }, "plus_buy_failed", async (url) => {
+    if (url) openExternal(url);
+    await refreshPlus();
+    if (!url) toast(t("plus_applied"));   // an earlier purchase was paid after all: nothing to open
+  });
   const claim = el("button", { class: "btn small", id: "plus-claim", onclick: () => ask("plus_claim", {}, "plus_buy_pending", thanks) }, t("plus_buy_claim"));
   const buy = el("div", { class: "col", id: "plus-buy", style: "gap:6px" },
     el("div", { style: "font-weight:600" }, t("plus_buy")),
@@ -10934,6 +10953,7 @@ function plusSheet() {
     el("div", { style: "font-weight:600" }, t("plus_key_label")), input,
     el("div", { class: "row", style: "gap:8px" }, apply));
   draw();
+  plusSheetDraw = draw;
   body.append(
     el("div", { class: "muted small" }, t("plus_intro")),
     el("ul", { class: "small", style: "margin:0;padding-left:18px" },
@@ -11376,7 +11396,9 @@ function endSplash() { $("#boot-splash")?.remove(); }
 async function boot() {
   initTheme();
   await refreshPlus();
-  if (plusState.checkout || plusState.expires) syncPlus();   // not awaited: start never waits for the network
+  syncPlus();   // not awaited: start never waits for the network
+  setInterval(syncPlus, PLUS_SYNC_EVERY_MS);
+  window.addEventListener("focus", plusReturned);
   plusLoadUsed();
   initPalette();
   // Fresh install → no identity/engine yet. Show the welcome screen and stop before touching any

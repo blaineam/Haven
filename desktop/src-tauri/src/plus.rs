@@ -7,8 +7,9 @@
 //!   data dir the engine, backups and sync use.
 //! * Entitlement is NEVER sent to a relay or a person: no frame, relay request, push, signed profile, backup or sync.
 //!   Only the webview's composer / picker / theme-chooser reads it, through `plus_status`.
-//! * The Licensing service is contacted only when the owner buys, redeems or refreshes, and hears nothing about Haven:
-//!   a plan or code, the app's name and a random install id made for this purpose.
+//! * The Licensing service is contacted only when the owner buys or redeems, and while a purchase or a licence is kept here
+//!   (to pick it up, renew it, and read the public list of withdrawn licences). It hears nothing about Haven: a plan or
+//!   code, the app's name and a random install id made for this purpose. An install with neither never calls it.
 //! * Receive, decode and display code never reads this module.
 
 use std::path::{Path, PathBuf};
@@ -19,12 +20,21 @@ use crate::license::{self, LicenseError};
 
 const KEY_FILE: &str = "license.key";
 const INSTALL_FILE: &str = "install-id";
-/// A started checkout, kept until it is claimed so that a paid one is never lost, even if the app was closed meanwhile.
+/// The started checkouts, one session a line and oldest first, kept until they are claimed so that a paid one is never lost,
+/// even if the app was closed meanwhile or another was started.
 const CHECKOUT_FILE: &str = "checkout";
-const REFRESH_WITHIN_SECS: i64 = 5 * 24 * 3600;
+const KEEP_CHECKOUTS: usize = 5;
+/// The newest signed list of withdrawn licences, and when it was last asked for.
+const REVOKED_FILE: &str = "revocations";
+const REVOKED_AT_FILE: &str = "revocations-at";
+const DAY_SECS: i64 = 24 * 3600;
+const REFRESH_WITHIN_SECS: i64 = 5 * DAY_SECS;
+/// For how long past its date the service still trades a licence for a fresh one.
+const REFRESH_UNTIL_SECS: i64 = 30 * DAY_SECS;
 /// Where Stripe sends people afterwards. The app claims the checkout itself, so the page needs no code.
 const RETURN_URL: &str = "https://wemiller.com/apps/haven/";
 const MAX_ANSWER: usize = 64 * 1024;
+const MAX_LIST: usize = 1024 * 1024;
 
 /// What the UI gets. Contains no key material, only what the Plus sheet displays.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -37,7 +47,7 @@ pub struct PlusStatus {
     pub expires: Option<i64>,
     /// Masked holder from the licence, e.g. `j***@example.com`.
     pub holder: Option<String>,
-    /// A stored licence that no longer verifies (stable code: malformed|signature|product|expired).
+    /// A stored licence that no longer unlocks (stable code: malformed|signature|product|expired|not_entitled).
     pub license_error: Option<&'static str>,
     /// A checkout was started here and not claimed yet.
     pub checkout: bool,
@@ -71,10 +81,57 @@ fn write(dir: &Path, name: &str, text: &str) -> std::io::Result<()> {
 /// The keys to check against. A parameter so tests can use their own key without one ever being trusted by a build.
 type Keys = [ed25519_dalek::VerifyingKey];
 
+/// The list of withdrawn licences kept here. Its signature is checked each time; none, or a changed one, withdraws nothing.
+fn revoked(dir: &Path, keys: &Keys) -> license::Revocations {
+    read(dir, REVOKED_FILE).and_then(|t| license::revocations_with(&t, keys)).unwrap_or_default()
+}
+
+/// Keep a list the service sent if it is signed and newer than the one here.
+fn keep_revocations(dir: &Path, text: &str, keys: &Keys, now: i64) {
+    let Some(list) = license::revocations_with(text, keys) else { return };
+    let _ = write(dir, REVOKED_AT_FILE, &now.to_string());
+    if list.iat > revoked(dir, keys).iat {
+        let _ = write(dir, REVOKED_FILE, text);
+    }
+}
+
+/// At most once a day, however often the app starts. A clock that went back does not put it off.
+fn revocations_due(dir: &Path, now: i64) -> bool {
+    let at = read(dir, REVOKED_AT_FILE).and_then(|t| t.parse::<i64>().ok());
+    !at.is_some_and(|at| (at..at.saturating_add(DAY_SECS)).contains(&now))
+}
+
+/// Does this licence unlock now: signed, for this app, in date (or its grace), and not withdrawn?
+fn check(dir: &Path, token: &str, keys: &Keys, now: i64) -> Result<license::Claims, LicenseError> {
+    let c = license::verify_with(token, keys, now)?;
+    if revoked(dir, keys).ids.contains(&c.id) {
+        return Err(LicenseError::Revoked);
+    }
+    Ok(c)
+}
+
+fn checkouts(dir: &Path) -> Vec<String> {
+    let text = read(dir, CHECKOUT_FILE).unwrap_or_default();
+    text.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()
+}
+
+/// Change the list of started checkouts. One change at a time: a claim and a new purchase may run together.
+fn edit_checkouts(dir: &Path, edit: impl FnOnce(&mut Vec<String>)) -> std::io::Result<()> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut all = checkouts(dir);
+    edit(&mut all);
+    if all.is_empty() {
+        let _ = std::fs::remove_file(dir.join(CHECKOUT_FILE));
+        return Ok(());
+    }
+    write(dir, CHECKOUT_FILE, &all[all.len().saturating_sub(KEEP_CHECKOUTS)..].join("\n"))
+}
+
 pub(crate) fn status_in(dir: &Path, keys: &Keys, now: i64) -> PlusStatus {
-    let mut st = PlusStatus { source: "none", checkout: read(dir, CHECKOUT_FILE).is_some(), ..Default::default() };
+    let mut st = PlusStatus { source: "none", checkout: !checkouts(dir).is_empty(), ..Default::default() };
     if let Some(tok) = read(dir, KEY_FILE) {
-        match license::verify_with(&tok, keys, now) {
+        match check(dir, &tok, keys, now) {
             Ok(c) => {
                 st.entitled = true;
                 st.source = "license";
@@ -88,9 +145,9 @@ pub(crate) fn status_in(dir: &Path, keys: &Keys, now: i64) -> PlusStatus {
     st
 }
 
-/// Verify first, then keep: a licence that does not verify against the pinned keys is never stored.
+/// Verify first, then keep: a licence that does not verify against the pinned keys, or was withdrawn, is never stored.
 pub(crate) fn apply_in(dir: &Path, token: &str, keys: &Keys, now: i64) -> Result<PlusStatus, LicenseError> {
-    license::verify_with(token, keys, now)?;
+    check(dir, token, keys, now)?;
     write(dir, KEY_FILE, token).map_err(|_| LicenseError::Malformed)?;
     Ok(status_in(dir, keys, now))
 }
@@ -148,23 +205,36 @@ fn as_code(raw: &str) -> Option<String> {
     (b.len() == 9 && b[4] == b'-' && b.iter().enumerate().all(|(i, c)| i == 4 || c.is_ascii_alphanumeric())).then_some(s)
 }
 
-/// (status, body), or None when the service could not be reached. No redirects, small answers only.
-async fn post(path: &str, json: serde_json::Value, bearer: Option<&str>) -> Option<(u16, String)> {
-    let client = reqwest::Client::builder()
+fn client() -> Option<reqwest::Client> {
+    reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(std::time::Duration::from_secs(10))
         .timeout(std::time::Duration::from_secs(20))
         .build()
-        .ok()?;
-    let mut req = client.post(format!("{}{path}", license::endpoint().base_url)).header("Content-Type", "application/json").body(json.to_string());
+        .ok()
+}
+
+async fn post(path: &str, json: serde_json::Value, bearer: Option<&str>) -> Option<(u16, String)> {
+    let mut req = client()?.post(format!("{}{path}", license::endpoint().base_url)).header("Content-Type", "application/json").body(json.to_string());
     if let Some(b) = bearer {
         req = req.header("Authorization", format!("Bearer {b}"));
     }
+    send(req, MAX_ANSWER).await
+}
+
+/// The public list of withdrawn licences: the same for everyone, and nothing about this install is sent.
+async fn fetch_revocations() -> Option<String> {
+    let req = client()?.get(format!("{}/v1/revocations/haven", license::endpoint().base_url));
+    send(req, MAX_LIST).await.and_then(|(status, text)| (status == 200).then_some(text))
+}
+
+/// (status, body), or None when the service could not be reached. No redirects, small answers only.
+async fn send(req: reqwest::RequestBuilder, max: usize) -> Option<(u16, String)> {
     let mut resp = req.send().await.ok()?;
     let status = resp.status().as_u16();
     let mut out = Vec::new();
     while let Some(chunk) = resp.chunk().await.ok()? {
-        if out.len() + chunk.len() > MAX_ANSWER {
+        if out.len() + chunk.len() > max {
             return Some((status, String::new()));
         }
         out.extend_from_slice(&chunk);
@@ -186,20 +256,44 @@ fn claim_body(dir: &Path, what: &str, value: &str) -> serde_json::Value {
     serde_json::json!({ what: value, "app": license::APP, "install_id": install_id(dir), "label": label })
 }
 
-/// Claim the checkout started here. The session is forgotten only once it became a licence, or the service no longer knows it.
+/// Claim the checkouts started here, oldest first. One is enough to answer with the licence; if none was, the answer is why.
 async fn claim_pending(dir: &Path) -> Result<PlusStatus, String> {
-    let session = read(dir, CHECKOUT_FILE).ok_or("rejected")?;
-    let (status, body) = post("/v1/claim", claim_body(dir, "session_id", &session), None).await.ok_or("offline")?;
-    settle_claim(dir, status, &body, &license::trusted_keys(), now_unix())
+    let mut answer: Option<Result<PlusStatus, String>> = None;
+    for session in checkouts(dir) {
+        let one = match post("/v1/claim", claim_body(dir, "session_id", &session), None).await {
+            Some((status, body)) => settle_claim(dir, &session, status, &body, &license::trusted_keys(), now_unix()),
+            None => Err("offline".to_string()),
+        };
+        answer = Some(better_answer(answer, one));
+        if checkouts(dir).is_empty() {
+            break; // bought once: nothing left to ask for
+        }
+    }
+    answer.unwrap_or_else(|| Err("rejected".to_string()))
 }
 
-fn settle_claim(dir: &Path, status: u16, body: &str, keys: &Keys, now: i64) -> Result<PlusStatus, String> {
+/// Of two claims' answers: a licence over a refusal, the newer licence, and any other refusal over "not paid yet".
+fn better_answer(a: Option<Result<PlusStatus, String>>, b: Result<PlusStatus, String>) -> Result<PlusStatus, String> {
+    match (a, b) {
+        (Some(Ok(a)), Err(_)) => Ok(a),
+        (Some(Err(a)), Err(b)) if b == "pending" => Err(a),
+        (_, b) => b,
+    }
+}
+
+/// A session is forgotten only once it became a licence, or the service no longer knows it. One bought once settles them all.
+fn settle_claim(dir: &Path, session: &str, status: u16, body: &str, keys: &Keys, now: i64) -> Result<PlusStatus, String> {
     if status == 404 {
-        let _ = std::fs::remove_file(dir.join(CHECKOUT_FILE)); // a week old and never paid
+        let _ = edit_checkouts(dir, |all| all.retain(|s| s != session)); // a week old and never paid
     }
     let token = claim_from(status, body).map_err(|e| if e == "code" { "pending" } else { e })?;
-    apply_in(dir, &token, keys, now).map_err(|_| "rejected")?;
-    let _ = std::fs::remove_file(dir.join(CHECKOUT_FILE));
+    let once = check(dir, &token, keys, now).map_err(|_| "rejected")?.exp == 0;
+    // A yearly licence never takes the place of one bought once.
+    let has_once = read(dir, KEY_FILE).is_some_and(|t| check(dir, &t, keys, now).is_ok_and(|c| c.exp == 0));
+    if once || !has_once {
+        apply_in(dir, &token, keys, now).map_err(|_| "rejected")?;
+    }
+    let _ = edit_checkouts(dir, |all| all.retain(|s| !once && s != session));
     Ok(status_in(dir, keys, now))
 }
 
@@ -208,16 +302,20 @@ pub fn plus_status() -> Result<PlusStatus, String> {
     Ok(status_in(&plus_dir()?, &license::trusted_keys(), now_unix()))
 }
 
-/// Start paying for `plan` ("yearly" | "once"): answers the address of Stripe's page, which shows the price first.
+/// Start paying for `plan` ("yearly" | "once"): answers the address of Stripe's page, which shows the price first. None when
+/// an earlier checkout turned out to be paid: that one is picked up instead, and Plus is on.
 #[tauri::command]
-pub async fn plus_checkout(plan: String) -> Result<String, String> {
+pub async fn plus_checkout(plan: String) -> Result<Option<String>, String> {
     let dir = plus_dir()?;
     let plan = plan_id(&plan).ok_or("rejected")?;
+    if !checkouts(&dir).is_empty() && claim_pending(&dir).await.is_ok_and(|st| st.entitled) {
+        return Ok(None);
+    }
     let ask = serde_json::json!({ "product": "haven", "plan": plan, "success_url": RETURN_URL, "cancel_url": RETURN_URL });
     let (status, body) = post("/v1/checkout", ask, None).await.ok_or("offline")?;
     let (url, session) = checkout_from(status, &body).ok_or("rejected")?;
-    write(&dir, CHECKOUT_FILE, &session).map_err(|_| "rejected")?;
-    Ok(url)
+    edit_checkouts(&dir, |all| all.push(session)).map_err(|_| "rejected")?;
+    Ok(Some(url))
 }
 
 /// "I've paid": turn the started checkout into a licence. Errors are the stable codes of [`claim_from`], or `offline`.
@@ -246,25 +344,39 @@ pub fn plus_clear() -> Result<PlusStatus, String> {
     Ok(clear_in(&plus_dir()?, &license::trusted_keys(), now_unix()))
 }
 
-/// Does this licence need a fresh copy now? Only a yearly one close to (or past) its date.
+/// Does this licence need a fresh copy now? Only a yearly one close to its date, or past it for as long as the service helps.
 fn refresh_due(expires: i64, now: i64) -> bool {
-    expires != 0 && expires - now < REFRESH_WITHIN_SECS
+    expires != 0 && expires - now < REFRESH_WITHIN_SECS && still_served(expires, now)
+}
+fn still_served(expires: i64, now: i64) -> bool {
+    expires == 0 || now - expires <= REFRESH_UNTIL_SECS
 }
 
-/// After start, in the background: pick up a checkout paid before the app was closed, and refresh a yearly licence near its
-/// date. Any failure changes nothing; a yearly licence keeps working for a week past its date.
+/// After start and every few hours, in the background: pick up a checkout paid meanwhile, read the list of withdrawn licences
+/// (once a day), and refresh a yearly licence near its date or past it. Any failure changes nothing; a yearly licence keeps
+/// working for a week past its date. With no checkout and no licence kept here, nothing is asked.
 #[tauri::command]
 pub async fn plus_sync() -> Result<PlusStatus, String> {
     let dir = plus_dir()?;
     let keys = license::trusted_keys();
-    if read(&dir, CHECKOUT_FILE).is_some() {
+    if !checkouts(&dir).is_empty() {
         let _ = claim_pending(&dir).await;
-    } else if let Some(tok) = read(&dir, KEY_FILE) {
+    }
+    if let Some(tok) = read(&dir, KEY_FILE) {
         let now = now_unix();
-        if license::verify_with(&tok, &keys, now).is_ok_and(|c| refresh_due(c.exp, now)) {
-            if let Some((200, body)) = post("/v1/licence/refresh", serde_json::json!({ "app": license::APP }), Some(&tok)).await {
-                if let Some(fresh) = json_str(&body, "licence") {
-                    let _ = apply_in(&dir, &fresh, &keys, now);
+        // Read as of time 0: what the licence says matters here, not whether it still unlocks.
+        if let Ok(c) = license::verify_with(&tok, &keys, 0) {
+            if still_served(c.exp, now) && revocations_due(&dir, now) {
+                if let Some(list) = fetch_revocations().await {
+                    keep_revocations(&dir, &list, &keys, now);
+                }
+            }
+            if refresh_due(c.exp, now) && !revoked(&dir, &keys).ids.contains(&c.id) {
+                if let Some((200, body)) = post("/v1/licence/refresh", serde_json::json!({ "app": license::APP }), Some(&tok)).await {
+                    // Only in place of the licence it was traded for: another may have been entered meanwhile.
+                    if let Some(fresh) = json_str(&body, "licence").filter(|_| read(&dir, KEY_FILE).as_ref() == Some(&tok)) {
+                        let _ = apply_in(&dir, &fresh, &keys, now);
+                    }
                 }
             }
         }
@@ -275,7 +387,7 @@ pub async fn plus_sync() -> Result<PlusStatus, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::license::tests::{claims, dev_key};
+    use crate::license::tests::{claims, dev_key, list};
     use crate::license::{sign, Claims};
 
     fn tmp() -> PathBuf {
@@ -315,14 +427,14 @@ mod tests {
         write(&d, CHECKOUT_FILE, "cs_1").unwrap();
         assert!(status_in(&d, &keys(), 1).checkout);
         // Stripe has not confirmed yet: keep the session and say so.
-        assert_eq!(settle_claim(&d, 202, r#"{"status":"pending"}"#, &keys(), 1).unwrap_err(), "pending");
-        assert_eq!(settle_claim(&d, 500, "", &keys(), 1).unwrap_err(), "rejected");
-        assert_eq!(settle_claim(&d, 409, r#"{"error":"install_limit"}"#, &keys(), 1).unwrap_err(), "install_limit");
+        assert_eq!(settle_claim(&d, "cs_1", 202, r#"{"status":"pending"}"#, &keys(), 1).unwrap_err(), "pending");
+        assert_eq!(settle_claim(&d, "cs_1", 500, "", &keys(), 1).unwrap_err(), "rejected");
+        assert_eq!(settle_claim(&d, "cs_1", 409, r#"{"error":"install_limit"}"#, &keys(), 1).unwrap_err(), "install_limit");
         assert!(d.join(CHECKOUT_FILE).exists(), "a paid checkout is never lost to a failed claim");
         // A licence that does not verify is not stored, and the session stays.
-        assert_eq!(settle_claim(&d, 200, &answer("HVL1.a.b"), &keys(), 1).unwrap_err(), "rejected");
+        assert_eq!(settle_claim(&d, "cs_1", 200, &answer("HVL1.a.b"), &keys(), 1).unwrap_err(), "rejected");
         assert!(d.join(CHECKOUT_FILE).exists() && !d.join(KEY_FILE).exists());
-        let s = settle_claim(&d, 200, &answer(&sign(&dev_key(), claims()).unwrap()), &keys(), 1).unwrap();
+        let s = settle_claim(&d, "cs_1", 200, &answer(&sign(&dev_key(), claims()).unwrap()), &keys(), 1).unwrap();
         assert!(s.entitled && s.kind == Some("lifetime") && s.expires.is_none() && !s.checkout);
         assert!(status_in(&d, &keys(), i64::MAX).entitled, "bought once: for good, also offline");
     }
@@ -331,8 +443,77 @@ mod tests {
     fn a_checkout_the_service_no_longer_knows_is_dropped() {
         let d = tmp();
         write(&d, CHECKOUT_FILE, "cs_old").unwrap();
-        assert_eq!(settle_claim(&d, 404, r#"{"error":"unknown_session"}"#, &keys(), 1).unwrap_err(), "pending");
+        edit_checkouts(&d, |all| all.push("cs_new".into())).unwrap();
+        assert_eq!(settle_claim(&d, "cs_old", 404, r#"{"error":"unknown_session"}"#, &keys(), 1).unwrap_err(), "pending");
+        assert_eq!(checkouts(&d), ["cs_new"], "only that one");
+        assert_eq!(settle_claim(&d, "cs_new", 404, "", &keys(), 1).unwrap_err(), "pending");
         assert!(!d.join(CHECKOUT_FILE).exists());
+    }
+
+    #[test]
+    fn a_second_purchase_does_not_lose_the_first() {
+        let d = tmp();
+        write(&d, CHECKOUT_FILE, "cs_first").unwrap(); // as earlier versions wrote it
+        edit_checkouts(&d, |all| all.push("cs_second".into())).unwrap();
+        assert_eq!(checkouts(&d), ["cs_first", "cs_second"]);
+        // The yearly one was paid: it unlocks, and the other stays to be asked for.
+        let yearly = sign(&dev_key(), Claims { id: "lic-y".into(), exp: 1_000_000, ..claims() }).unwrap();
+        let s = settle_claim(&d, "cs_first", 200, &answer(&yearly), &keys(), 1).unwrap();
+        assert!(s.kind == Some("yearly") && s.checkout);
+        assert_eq!(checkouts(&d), ["cs_second"]);
+        // Bought once settles everything, and a yearly one does not take its place.
+        edit_checkouts(&d, |all| all.push("cs_third".into())).unwrap();
+        let s = settle_claim(&d, "cs_second", 200, &answer(&sign(&dev_key(), claims()).unwrap()), &keys(), 1).unwrap();
+        assert!(s.kind == Some("lifetime") && !s.checkout);
+        assert_eq!(settle_claim(&d, "cs_third", 200, &answer(&yearly), &keys(), 1).unwrap().kind, Some("lifetime"));
+        // The list stays short: the oldest goes first.
+        for n in 0..7 {
+            edit_checkouts(&d, |all| all.push(format!("cs_{n}"))).unwrap();
+        }
+        assert_eq!(checkouts(&d), ["cs_2", "cs_3", "cs_4", "cs_5", "cs_6"]);
+    }
+
+    #[test]
+    fn several_claims_give_one_answer() {
+        let on = || Ok(PlusStatus { entitled: true, ..Default::default() });
+        let no = |e: &str| Err(e.to_string());
+        assert_eq!(better_answer(None, no("pending")), no("pending"));
+        assert_eq!(better_answer(Some(on()), no("offline")), on());
+        assert_eq!(better_answer(Some(no("pending")), on()), on());
+        assert_eq!(better_answer(Some(no("install_limit")), no("pending")), no("install_limit"));
+        assert_eq!(better_answer(Some(no("pending")), no("install_limit")), no("install_limit"));
+    }
+
+    #[test]
+    fn a_withdrawn_licence_stops_unlocking() {
+        let d = tmp();
+        let t = sign(&dev_key(), claims()).unwrap();
+        assert!(apply_in(&d, &t, &keys(), 1).unwrap().entitled);
+        keep_revocations(&d, &list(&dev_key(), 5, &["lic-other"]), &keys(), 1);
+        assert!(status_in(&d, &keys(), 1).entitled);
+        keep_revocations(&d, &list(&dev_key(), 6, &["lic-1"]), &keys(), 1);
+        let s = status_in(&d, &keys(), 1);
+        assert_eq!((s.entitled, s.source, s.license_error), (false, "none", Some("not_entitled")));
+        assert_eq!(apply_in(&d, &t, &keys(), 1).unwrap_err(), LicenseError::Revoked);
+        // An older list, or one by someone else, does not bring it back.
+        keep_revocations(&d, &list(&dev_key(), 5, &[]), &keys(), 1);
+        keep_revocations(&d, &list(&ed25519_dalek::SigningKey::from_bytes(&[9; 32]), 9, &[]), &keys(), 1);
+        assert!(!status_in(&d, &keys(), 1).entitled);
+        // Another licence for the same purchase or a new one works.
+        let fresh = sign(&dev_key(), Claims { id: "lic-2".into(), ..claims() }).unwrap();
+        assert!(apply_in(&d, &fresh, &keys(), 1).unwrap().entitled);
+    }
+
+    #[test]
+    fn the_list_is_asked_for_once_a_day() {
+        let d = tmp();
+        assert!(revocations_due(&d, 1_000_000));
+        keep_revocations(&d, "not a list", &keys(), 1_000_000);
+        assert!(revocations_due(&d, 1_000_000), "an answer that is no list does not count");
+        keep_revocations(&d, &list(&dev_key(), 1, &[]), &keys(), 1_000_000);
+        assert!(!revocations_due(&d, 1_000_000) && !revocations_due(&d, 1_000_000 + DAY_SECS - 1));
+        assert!(revocations_due(&d, 1_000_000 + DAY_SECS));
+        assert!(revocations_due(&d, 999_999), "the clock went back");
     }
 
     #[test]
@@ -344,6 +525,10 @@ mod tests {
         assert!(!refresh_due(0, i64::MAX), "bought once needs no refresh");
         assert!(!refresh_due(1_000_000, 1_000_000 - REFRESH_WITHIN_SECS));
         assert!(refresh_due(1_000_000, 1_000_001 - REFRESH_WITHIN_SECS) && refresh_due(1_000_000, 1_200_000));
+        // Past the grace too, for as long as the service still trades it.
+        assert!(refresh_due(1_000_000, 1_000_000 + license::GRACE_SECS + 1) && refresh_due(1_000_000, 1_000_000 + REFRESH_UNTIL_SECS));
+        assert!(!refresh_due(1_000_000, 1_000_001 + REFRESH_UNTIL_SECS) && !still_served(1_000_000, 1_000_001 + REFRESH_UNTIL_SECS));
+        assert!(still_served(0, i64::MAX));
     }
 
     #[test]

@@ -28,6 +28,10 @@ updates:
         update-types:
           - "minor"
           - "patch"
+  - package-ecosystem: "swift"
+    directory: "/apple"
+    schedule:
+      interval: "weekly"
   - package-ecosystem: "cargo"
     directories:
       - "/core"

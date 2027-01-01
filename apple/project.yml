@@ -18,7 +18,8 @@ packages:
   # Haven's own sealed channel; media is DTLS-SRTP peer-to-peer.
   WebRTC:
     url: https://github.com/stasel/WebRTC.git
-    from: "120.0.0"
+    # Exact, so a newer libwebrtc (and its fixes) is a deliberate change; Dependabot reports new ones.
+    exactVersion: "159.0.0"
   # Miller Suite: the shared subscription check the owner's apps use. In-repo copy of github.com/blaineam/ark (MillerSuite);
   # refresh with Scripts/sync-miller-suite.sh <ark commit> <ark checkout>.
   MillerSuite:

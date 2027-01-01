@@ -4,7 +4,7 @@ Haven is free software under its own licence (see the `LICENSE` file). It is bui
 Each component is used under its own licence; the copyright notices and licence texts that those licences ask to be reproduced are below.
 This file is generated from the project's lockfiles by `Scripts/gen-third-party-notices.mjs` and is shown in the apps under Settings > About > Open source licenses.
 
-Input digest: bd495b2d7618a2f58f1ed8d6c3793014df65a942969955412149ac2257ab8823
+Input digest: 35a6ab052b67c6b006b5a84645933ed32ce912412731a460ea32e4df575a9ac5
 
 ## Source code
 
@@ -1053,7 +1053,7 @@ Haven's complete source code, including the build scripts, is public at https://
 | Component | Version | Licence |
 |---|---|---|
 | [millerkit](https://github.com/blaineam/MillerKit) | 1.2.2 | see Other components |
-| [webrtc](https://github.com/stasel/WebRTC.git) | 120.0.0 | see Other components |
+| [webrtc](https://github.com/stasel/WebRTC.git) | 159.0.0 | see Other components |
 
 ### Other components (vendored scripts, generated data, Apple packages) (5)
 
@@ -1061,7 +1061,7 @@ Haven's complete source code, including the build scripts, is public at https://
 |---|---|---|
 | [jsQR](https://github.com/cozmo/jsQR) | vendored (desktop/ui/vendor/jsQR.js) | Apache-2.0 |
 | [QR Code Generator for JavaScript (qrcode-generator)](https://github.com/kazuhikoarase/qrcode-generator) | vendored (desktop/ui/vendor/qrcode.js) | MIT |
-| [WebRTC (stasel/WebRTC binary package)](https://github.com/stasel/WebRTC) | 120.0.0 | BSD-3-Clause |
+| [WebRTC (stasel/WebRTC binary package)](https://github.com/stasel/WebRTC) | 159.0.0 | BSD-3-Clause |
 | [MillerKit](https://github.com/blaineam/MillerKit) | 1.2.2 | Same author as Haven; no separate third-party licence |
 | [Unicode emoji data](https://www.unicode.org/license.txt) | generated into desktop/ui/emoji-data.js and the app emoji tables | Unicode-3.0 |
 

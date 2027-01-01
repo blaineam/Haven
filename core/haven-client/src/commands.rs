@@ -1670,6 +1670,12 @@ pub fn accept_restored_state(engine: Eng) -> bool {
     engine.accept_restored_state()
 }
 
+/// Settings, Security: this computer has no working password store, so what Haven keeps on its disk is
+/// not sealed (see `store::at_rest::stored_unencrypted`).
+pub fn stored_unencrypted(engine: Eng) -> bool {
+    engine.stored_unencrypted()
+}
+
 pub fn legacy_link_close(engine: Eng) {
     engine.legacy_link_close();
 }

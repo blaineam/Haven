@@ -3118,6 +3118,11 @@ impl Engine {
         any
     }
 
+    /// What Haven keeps on this disk is not sealed (see `store::at_rest::stored_unencrypted`).
+    pub fn stored_unencrypted(&self) -> bool {
+        crate::store::at_rest::stored_unencrypted(&self.paths)
+    }
+
     pub fn legacy_link_close(&self) {
         let mut l = self.legacy_link.lock();
         l.open_until = 0;

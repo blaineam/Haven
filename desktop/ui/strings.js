@@ -671,6 +671,7 @@
     "manage_media_hint": "Sorted by size. Removing an item frees only the copy on this device — the post stays and can be re-downloaded. “Keep” exempts an item from every cleanup.",
     "security": "Security",
     "security_hint": "Run the on-device hybrid post-quantum self-test (Ed25519 + ML-DSA, X25519 + ML-KEM-768).",
+    "stored_unencrypted": "⚠️ This computer has no working password store, so Haven keeps your keys and history on its disk without encrypting them. Set one up (on Linux, GNOME Keyring or KWallet) and restart Haven, and they are encrypted from then on.",
     "run_self_test": "Run self-test",
     "all_checks_passed": "✅ All checks passed",
     "some_checks_failed": "⚠️ Some checks failed",

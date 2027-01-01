@@ -1506,6 +1506,18 @@ test('advanced: shows the node id, runs the self-test, and Start over asks first
   assert.match(app.q('#modal-root').textContent, /Start over\?/i);
 });
 
+test('advanced: Security says when this computer cannot encrypt what is stored, and only then', async () => {
+  const note = async (answer) => {
+    const { app } = await boot({ be: { stored_unencrypted: answer } });
+    await openSettingsRow(app, /Advanced/);
+    const el = app.qa('#modal-root .card div').find((d) => /no working password store/.test(d.textContent));
+    assert.ok(el, 'the line is part of the Security card');
+    return !el.hidden;
+  };
+  assert.equal(await note(true), true);
+  assert.equal(await note(false), false);
+});
+
 test('advanced: storage limits save, unused media is cleaned, and the manage-media screen deletes', async () => {
   const inv = [
     { reference: 'img_big', bytes: 5_000_000, mtime_ms: 1, kind: 'image', circle_name: 'My Circle', snippet: 'a beach', is_orphan: false, is_pinned: false },

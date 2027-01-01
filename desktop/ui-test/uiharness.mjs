@@ -42,7 +42,7 @@ export function fakeBackend(over = {}) {
     can_offer_circle_upgrade: false, pending_circle_upgrades: [],
     start_dm: ({ contactIdHex }) => 'dm:' + [ME, contactIdHex].sort().join('-'),
     start_group_dm: ({ members }) => 'dm:' + [ME, ...members.map((m) => m[0])].sort().join('-'),
-    instagram_status: null, media_pinned_count: 0,
+    instagram_status: null, media_pinned_count: 0, stored_unencrypted: false,
     relay_public_settings: { public_url: '', tunnel_token: '', auto_tunnel: true, front_door: 'auto', derp_url: '' },
     identities: [{ node_hex: ME, label: 'Identity 1', active: true }],
     device_roster: { enabled: false, this_device_authorized: false, devices: [] },

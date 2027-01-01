@@ -8843,6 +8843,11 @@ async function advancedSheet() {
   const security = el("div", { class: "card col" },
     el("h3", {}, t("security")),
     el("div", { class: "muted small" }, t("security_hint")),
+    (() => {
+      const note = el("div", { class: "small", hidden: "" }, t("stored_unencrypted"));
+      invoke("stored_unencrypted").then((yes) => { note.hidden = yes !== true; }).catch(() => {});
+      return note;
+    })(),
     el("button", { class: "btn", onclick: async () => { const r = await invoke("self_test"); modal(el("div", {}, el("h2", {}, r.all_ok ? t("all_checks_passed") : t("some_checks_failed")), el("div", { class: "col small" }, line(t("identity_label"), r.identity_ok), line(t("hybrid_kem"), r.hybrid_kem_ok), line(t("signatures"), r.signature_ok), line(t("reach_me_link"), r.link_ok)), el("p", { class: "muted small" }, r.summary))); } }, t("run_self_test")),
   );
 

@@ -2282,6 +2282,13 @@ pub mod at_rest {
         cache().lock().entry(paths.base.clone()).or_insert(m).clone()
     }
 
+    /// Are this data tree's keys and history kept on the disk as they are, because the computer's
+    /// password store would not hold a key to seal them with? The app says so in Settings and goes
+    /// on; every start tries the store again. A browser's page seals its records itself.
+    pub fn stored_unencrypted(paths: &Paths) -> bool {
+        !cfg!(target_arch = "wasm32") && matches!(mode_for(paths), Mode::Plain)
+    }
+
     fn default_mode(paths: &Paths) -> Mode {
         // A browser: the page's storage layer encrypts every record (web-client/storage.js).
         if cfg!(target_arch = "wasm32") {
@@ -3242,6 +3249,12 @@ mod at_rest_tests {
         assert_eq!(mode, Mode::Plain, "a headless box without a Secret Service still runs");
         at_rest::set_mode_for(&paths.base, mode);
         assert_eq!(read_state(&paths).unwrap(), LEGACY_STATE);
+        assert!(at_rest::stored_unencrypted(&paths), "and Settings says so");
+        for sealing in [Mode::Sealed([7; 32]), Mode::Locked] {
+            at_rest::set_mode_for(&paths.base, sealing);
+            assert!(!at_rest::stored_unencrypted(&paths));
+        }
+        at_rest::set_mode_for(&paths.base, Mode::Plain);
         write_state(&paths, b"plain").unwrap();
         assert_eq!(std::fs::read(paths.state_file()).unwrap(), b"plain");
         #[cfg(unix)]

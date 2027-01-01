@@ -72,6 +72,8 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 ### Fixed
 - **"Message" from your circle opens the chat** (iPhone, iPad, Mac). Tapping Message on a profile opened from the circle list closed the
   profile but left the circle list on top of the conversation.
+- **The Haven Plus screen says so when Plus has no price** (iPhone, iPad, Mac). When only the Miller Suite plans loaded, Plus was missing from the
+  screen without a word.
 - **Videos in a post with several photos or videos have their blurred picture around them again** (iPhone, iPad, Mac), not black bars.
 - **A post opened from a notification shows what the notification was about** (iPhone, iPad, Mac). Tapping "reacted to your post" opened the post as it
   was a moment before, and the reaction showed only after closing it and opening it again. The post still opens at once, and reactions, comments

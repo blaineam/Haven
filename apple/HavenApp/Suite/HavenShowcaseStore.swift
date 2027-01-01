@@ -64,7 +64,8 @@ final class HavenShowcaseStore: SuiteShowcaseStore {
         _ = revision
         if let m = PlusStore.shared.message { return NSLocalizedString(m, comment: "") }
         if let bundleMessage { return bundleMessage }
-        guard loaded, offers.isEmpty else { return nil }
+        // Said whenever Plus itself has no price, even while the Suite's plans show: Plus must not just be missing.
+        guard loaded, plusOffers.isEmpty else { return nil }
         return String(localized: "Prices are not available right now. Check your connection and try again.")
     }
 

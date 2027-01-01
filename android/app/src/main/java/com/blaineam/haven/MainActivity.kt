@@ -196,6 +196,7 @@ class MainActivity : FragmentActivity() {
         com.blaineam.haven.core.QaDriver.onResume()
         // Notifications revoked in system Settings → leave the push relay; a week-old registration renews.
         runCatching { com.blaineam.haven.core.FcmPush.syncIfDue(applicationContext) }
+        runCatching { com.blaineam.haven.core.DirectUnlock.resumed(applicationContext) }
     }
 
     override fun onPause() {

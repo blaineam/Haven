@@ -18,33 +18,57 @@ data class HavenLicenceClaims(
     val issued: Long, val expires: Long, val holder: String,
 )
 
-enum class LicenceReason { MALFORMED, SIGNATURE, PRODUCT, FEATURE, EXPIRED }
+enum class LicenceReason { MALFORMED, SIGNATURE, PRODUCT, FEATURE, REVOKED, EXPIRED }
 
 sealed interface LicenceResult {
     data class Active(val claims: HavenLicenceClaims) : LicenceResult
     data class Grace(val claims: HavenLicenceClaims, val graceEndsAt: Long) : LicenceResult
     data class Invalid(val reason: LicenceReason) : LicenceResult
     val unlocked: Boolean get() = this is Active || this is Grace
+    /** What the licence says, while it unlocks. */
+    val claimsOrNull: HavenLicenceClaims? get() = when (this) { is Active -> claims; is Grace -> claims; is Invalid -> null }
 }
+
+/** The service's signed list of withdrawn licences. Only a newer one replaces an older one. */
+data class HavenRevocations(val issued: Long, val ids: Set<String>)
 
 object HavenLicence {
     const val PREFIX = "HVL1"
+    private const val LIST_PREFIX = "HVLR1"
     const val APP = "haven-android"
     const val FEATURE = "plus"
     const val GRACE_SECONDS = 7L * 24 * 3600
 
-    fun verify(token: String, keys: List<ByteArray>, nowSeconds: Long): LicenceResult {
+    fun verify(token: String, keys: List<ByteArray>, nowSeconds: Long, revoked: Set<String> = emptySet()): LicenceResult {
         val parts = token.trim().split('.')
         if (parts.size != 3 || parts[0] != PREFIX) return LicenceResult.Invalid(LicenceReason.MALFORMED)
         val sig = strictB64(parts[2])?.takeIf { it.size == 64 } ?: return LicenceResult.Invalid(LicenceReason.MALFORMED)
-        val msg = "${parts[0]}.${parts[1]}".toByteArray(Charsets.US_ASCII)
-        if (keys.none { it.size == 32 && verifies(it, msg, sig) }) return LicenceResult.Invalid(LicenceReason.SIGNATURE)
+        if (!signedByAny(keys, parts, sig)) return LicenceResult.Invalid(LicenceReason.SIGNATURE)
         val c = parse(parts[1]) ?: return LicenceResult.Invalid(LicenceReason.MALFORMED)
         if (c.product != APP) return LicenceResult.Invalid(LicenceReason.PRODUCT)
         if (FEATURE !in c.features) return LicenceResult.Invalid(LicenceReason.FEATURE)
+        if (c.id in revoked) return LicenceResult.Invalid(LicenceReason.REVOKED)
         if (c.expires == 0L || nowSeconds < c.expires) return LicenceResult.Active(c)
         val end = c.expires + GRACE_SECONDS
         return if (nowSeconds < end) LicenceResult.Grace(c, end) else LicenceResult.Invalid(LicenceReason.EXPIRED)
+    }
+
+    /** The list in [text], `HVLR1.<base64url {"iat":..,"ids":[..]}>.<base64url signature>`, if one of [keys] signed it. */
+    fun revocations(text: String, keys: List<ByteArray>): HavenRevocations? {
+        val parts = text.trim().split('.')
+        if (parts.size != 3 || parts[0] != LIST_PREFIX) return null
+        val sig = strictB64(parts[2])?.takeIf { it.size == 64 } ?: return null
+        if (!signedByAny(keys, parts, sig)) return null
+        return try {
+            val o = JSONObject(String(strictB64(parts[1]) ?: return null, Charsets.UTF_8))
+            val ids = o.getJSONArray("ids")
+            HavenRevocations(o.getLong("iat"), (0 until ids.length()).map { ids.getString(it) }.toSet())
+        } catch (_: JSONException) { null }
+    }
+
+    private fun signedByAny(keys: List<ByteArray>, parts: List<String>, sig: ByteArray): Boolean {
+        val msg = "${parts[0]}.${parts[1]}".toByteArray(Charsets.US_ASCII)
+        return keys.any { it.size == 32 && verifies(it, msg, sig) }
     }
 
     /** Public keys from the build (base64url, comma separated). Empty or malformed entries are dropped: fail closed. */

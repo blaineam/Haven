@@ -5,6 +5,7 @@ import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters
 import org.bouncycastle.crypto.signers.Ed25519Signer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -42,6 +43,29 @@ class HavenLicenceTest {
         assertEquals(LicenceResult.Invalid(LicenceReason.PRODUCT), HavenLicence.verify(mint(p = "shoutfetti-android"), pub, now))
         assertEquals(LicenceResult.Invalid(LicenceReason.FEATURE), HavenLicence.verify(mint(f = "\"member\""), pub, now))
         assertEquals(LicenceResult.Invalid(LicenceReason.MALFORMED), HavenLicence.verify(mint(a = ""), pub, now))
+    }
+    private fun list(iat: Long, vararg ids: String, key: Ed25519PrivateKeyParameters = sk, prefix: String = "HVLR1"): String {
+        val body = """{"iat":$iat,"ids":[${ids.joinToString(",") { "\"$it\"" }}]}"""
+        val head = "$prefix.${enc.encodeToString(body.toByteArray())}"
+        val sig = Ed25519Signer().apply { init(true, key); update(head.toByteArray(), 0, head.length) }.generateSignature()
+        return "$head.${enc.encodeToString(sig)}"
+    }
+    @Test fun aWithdrawnLicenceStopsUnlocking() {
+        val gone = HavenLicence.revocations(list(7, "lic_0", "lic_1"), pub)!!
+        assertEquals(HavenRevocations(7, setOf("lic_0", "lic_1")), gone)
+        for (exp in listOf(0L, now + 1000, now - 1000)) {
+            assertEquals(LicenceResult.Invalid(LicenceReason.REVOKED), HavenLicence.verify(mint(exp = exp), pub, now, gone.ids))
+        }
+        assertTrue(HavenLicence.verify(mint(exp = 0), pub, now, setOf("lic_other")).unlocked)
+    }
+    @Test fun onlyASignedListIsRead() {
+        val l = list(7, "lic_1")
+        assertEquals(0, HavenLicence.revocations(list(8), pub)!!.ids.size)
+        assertNull(HavenLicence.revocations(list(7, "lic_1", key = other), pub))
+        assertNull(HavenLicence.revocations(l, emptyList()))
+        for (bad in listOf("", "HVLR1", "$l.x", l.dropLast(4), mint(), list(7, "lic_1", prefix = "HVL1"))) {
+            assertNull(bad, HavenLicence.revocations(bad, pub))
+        }
     }
     @Test fun noKeysTrustsNothing() = assertFalse(HavenLicence.verify(mint(), emptyList(), now).unlocked)
     @Test fun malformedShapesAreRefused() {

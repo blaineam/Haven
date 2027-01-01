@@ -42,7 +42,9 @@ class QuickSendTest {
     }
 
     @Test fun an_address_that_failed_a_moment_ago_is_asked_last_but_is_asked() {
-        fun a(s: String) = QuickSend.Way.Address(s); fun again(s: String) = QuickSend.Way.Again(s); val direct = QuickSend.Way.Direct
+        fun a(s: String): QuickSend.Way = QuickSend.Way.Address(s)
+        fun again(s: String): QuickSend.Way = QuickSend.Way.Again(s)
+        val direct: QuickSend.Way = QuickSend.Way.Direct
         assertEquals(listOf(a("a"), again("a"), a("b"), direct), QuickSend.ways(listOf("a", "b"), emptySet()))
         assertEquals(listOf(a("b"), again("b"), direct, a("a")), QuickSend.ways(listOf("a", "b"), setOf("a")))
         assertEquals(listOf(direct, a("a")), QuickSend.ways(listOf("a"), setOf("a")))

@@ -44,6 +44,7 @@ pub mod relayparking;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod relaydns;
 pub mod relayscope;
+mod quicksend;
 pub mod reoptimize;
 pub mod roster;
 pub mod rt;

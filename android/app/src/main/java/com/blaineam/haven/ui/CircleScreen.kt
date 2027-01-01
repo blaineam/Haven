@@ -2127,8 +2127,8 @@ private fun ConnectionDot() {
 }
 
 /** A small pill by the composer: are this circle's posts actually getting out? Derived from the REAL
- *  pending authored uploads (HavenNet.authoredUploads): "Sending 2 of 5" while they go, "Retrying (N
- *  waiting)" during backoff, red when offline with nowhere to deliver. A burst that completes says
+ *  pending authored uploads (HavenNet.authoredUploads): "Sending 2 of 5" while they go, "Saved, still
+ *  sending N" during backoff, red when offline with nowhere to deliver. A burst that completes says
  *  "Synced" for a moment, then the pill folds away (iOS SyncStatusBadge parity). Event-driven — it
  *  recomposes when the upload counts or connectivity change, not on a 2.5s poll. Tapping it opens
  *  the live sent / received / waiting counters. */

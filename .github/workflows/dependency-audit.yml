@@ -28,6 +28,8 @@ on:
       - "Scripts/check-floating-installs.*"
       - "Scripts/check-play-single-commit.*"
       - "Scripts/release-gate.*"
+      - "Scripts/xcframework-cache-mac.*"
+      - "apple/ci_scripts/**"
       - "Scripts/play-review-state.rb"
       - "Scripts/supply-with-hold.sh"
       - "android/gradle/**"
@@ -67,6 +69,8 @@ on:
       - "Scripts/check-floating-installs.*"
       - "Scripts/check-play-single-commit.*"
       - "Scripts/release-gate.*"
+      - "Scripts/xcframework-cache-mac.*"
+      - "apple/ci_scripts/**"
       - "Scripts/play-review-state.rb"
       - "Scripts/supply-with-hold.sh"
       - "android/gradle/**"
@@ -165,6 +169,8 @@ jobs:
         run: node --test relay/install.test.mjs
       - name: Releases wait for the security tests
         run: node --test Scripts/release-gate.test.mjs
+      - name: Xcode Cloud restores only the compiled core it stored
+        run: node --test Scripts/xcframework-cache-mac.test.mjs
       - name: Third-party notices match the lockfiles (fails when a lockfile changed and THIRD_PARTY_NOTICES.md did not)
         run: node Scripts/gen-third-party-notices.mjs --check
       - name: The notices check still catches a stale file

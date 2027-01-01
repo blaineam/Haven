@@ -23,6 +23,10 @@
 #
 # Set GITHUB_TOKEN (repo scope) as a secret env var on the Xcode Cloud workflow to enable the
 # cache. WITHOUT it this still works — it just builds every time.
+#
+# An entry is restored only when its name carries the mark this workflow gave it (an HMAC under a key
+# derived from that token: Scripts/xcframework-cache-mac.py). Anything else is passed over and the
+# core is built from source.
 
 set -euo pipefail
 
@@ -113,24 +117,33 @@ if [ -n "${GITHUB_TOKEN:-}" ] && [ -n "$CACHE_TAG" ]; then
   if [ -n "$RELEASE_JSON" ]; then
     # The API asset URL + Accept: application/octet-stream — NOT browser_download_url, which
     # 404s for a private repo under Bearer auth. "url" precedes "name" in each asset block.
-    ASSET_URL=$(echo "$RELEASE_JSON" | awk '
+    # One line per entry: "<mark> <url>".
+    ASSETS=$(echo "$RELEASE_JSON" | awk '
       /"url": "https:\/\/api\.github\.com\/repos\/[^"]*\/releases\/assets\/[0-9]*"/ {
         match($0, /https:\/\/api\.github\.com[^"]*/); url = substr($0, RSTART, RLENGTH)
       }
-      /"name": "havenffi\.tar\.gz"/ { print url; exit }')
+      /"name": "havenffi\.[0-9a-f]+\.tar\.gz"/ {
+        match($0, /havenffi\.[0-9a-f]+/); print substr($0, RSTART + 9, RLENGTH - 9), url
+      }' | head -3)
 
-    if [ -n "$ASSET_URL" ]; then
+    while read -r MARK ASSET_URL; do
+      [ -n "$ASSET_URL" ] || continue
       echo "✅ cache hit — downloading"
       curl -fL -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/octet-stream" \
-        "$ASSET_URL" -o "$TARBALL"
+        "$ASSET_URL" -o "$TARBALL" || continue
+      if ! python3 -I "$REPO_DIR/Scripts/xcframework-cache-mac.py" "$TARBALL" "$CACHE_TAG" "$MARK"; then
+        echo "⚠️  the entry does not carry this workflow's mark — not used"
+        rm -f "$TARBALL"
+        continue
+      fi
       # Tarred from apple/, so it restores HavenFFI.xcframework AND Generated/ together — the
       # bindings and the binary are one unit; a mismatched pair would fail to link, confusingly.
       tar -xzf "$TARBALL" -C "$APPLE_DIR"
       CACHE_HIT=1
       echo "✅ restored from cache"
-    else
-      echo "cache release exists but asset missing — rebuilding"
-    fi
+      break
+    done <<< "$ASSETS"
+    [ "$CACHE_HIT" -eq 1 ] || echo "no usable entry in the cache release — rebuilding"
   else
     echo "no cache entry — building"
   fi
@@ -176,7 +189,7 @@ if [ "$CACHE_HIT" -eq 0 ]; then
   publish_cache() {
     set +e            # local to this function; the rest of the script keeps strict mode
     echo "--- publishing cache ($CACHE_TAG) ---"
-    local create upload_base http
+    local create upload_base http mark
     create=$(curl -sS -X POST \
       -H "Authorization: Bearer $GITHUB_TOKEN" \
       -H "Accept: application/vnd.github+json" \
@@ -197,11 +210,13 @@ if [ "$CACHE_HIT" -eq 0 ]; then
     fi
     tar -czf "$TARBALL" -C "$APPLE_DIR" HavenFFI.xcframework Generated 2>/dev/null || {
       echo "⚠️  tar failed — cache not published (non-fatal)"; return 0; }
+    mark=$(python3 -I "$REPO_DIR/Scripts/xcframework-cache-mac.py" "$TARBALL" "$CACHE_TAG") || {
+      echo "⚠️  could not mark the entry — cache not published (non-fatal)"; return 0; }
     http=$(curl -sS -o /dev/null -w '%{http_code}' -X POST \
       -H "Authorization: Bearer $GITHUB_TOKEN" \
       -H "Content-Type: application/gzip" \
       --data-binary @"$TARBALL" \
-      "${upload_base}?name=havenffi.tar.gz" 2>/dev/null)
+      "${upload_base}?name=havenffi.${mark}.tar.gz" 2>/dev/null)
     case "$http" in
       2*) echo "✅ cache published (HTTP $http) — later runs restore instead of rebuilding" ;;
       *)  echo "⚠️  cache upload returned HTTP $http — not published (non-fatal)" ;;

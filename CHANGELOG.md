@@ -70,6 +70,8 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   the same by themselves once your iPhone has updated. Android and desktop still wait for the whole video.
 
 ### Fixed
+- **"Message" from your circle opens the chat** (iPhone, iPad, Mac). Tapping Message on a profile opened from the circle list closed the
+  profile but left the circle list on top of the conversation.
 - **Videos in a post with several photos or videos have their blurred picture around them again** (iPhone, iPad, Mac), not black bars.
 - **A post opened from a notification shows what the notification was about** (iPhone, iPad, Mac). Tapping "reacted to your post" opened the post as it
   was a moment before, and the reaction showed only after closing it and opening it again. The post still opens at once, and reactions, comments

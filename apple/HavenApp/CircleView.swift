@@ -14,6 +14,9 @@ struct CircleView: View {
     @State private var nicknameDraft = ""
     @State private var profileTarget: Contact?   // tapped a person → their profile
     @Environment(\.dismiss) private var dismiss
+    /// True from the profile sheet's appearance until it is gone. "Message" dismisses the profile before it asks
+    /// for the Messages tab, so `profileTarget` is already nil when that request arrives.
+    @State private var profileUp = false
 
     private var isDefault: Bool { store.activeCircleId == "default" }
     private var nonContactMembers: [String] { store.nonContactMembers(in: store.activeCircleId) }
@@ -42,13 +45,14 @@ struct CircleView: View {
                 platformBody
                     // Attached in here, not beside the invite sheet: locking the circle takes an open
                     // profile, with the circle's posts on it, away too.
-                    .sheet(item: $profileTarget) { c in
+                    .sheet(item: $profileTarget, onDismiss: { profileUp = false }) { c in
                         NavigationStack { UserProfileView(authorHex: c.idHex, name: c.displayName) }.macSheetClose()
+                            .onAppear { profileUp = true }
                     }
                     // "Message" on that profile switches to the Messages tab — close this screen too,
                     // or the conversation opens hidden underneath it (same as the story viewer).
                     .onReceive(DeepLinkRouter.shared.$requestedTab) { tab in
-                        guard tab == "messages", profileTarget != nil else { return }
+                        guard tab == "messages", profileUp else { return }
                         profileTarget = nil
                         dismiss()
                     }

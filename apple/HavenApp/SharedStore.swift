@@ -1354,13 +1354,13 @@ enum SharedStore {
         MediaBackupBackoff.beginTry(ref)
         // My own hosted relay is this disk. It never stands in for one that others can reach.
         let own = RelayHost.shared.serving ? RelayHost.shared.nodeId : ""
-        let all = mediaDests(circleId)
+        let dests = mediaDests(circleId)
         var landed = false
-        if !own.isEmpty, all.contains(own) {
+        if !own.isEmpty, dests.contains(own) {
             landed = await backupOnce(ref: ref, circleId: circleId, engine: engine, only: [own])
         }
         let serving = Set(relayNodes(circleId))
-        var relays = all.filter { $0 != own }.map { node -> UploadDestinations.Relay in
+        var relays = dests.filter { $0 != own }.map { node -> UploadDestinations.Relay in
             let open = (RelayMailboxStore.shared.httpInterface(node)?.urls ?? []).filter { !httpUrlBad($0) }
             return .init(id: node, servesCircle: serving.contains(node),
                          near: open.contains { !RelayMailboxStore.urlReachableByOthers($0) },
@@ -1370,16 +1370,25 @@ enum SharedStore {
         if mediaS3(for: circleId) != nil {
             relays.insert(.init(id: "s3", servesCircle: true, publicAddress: true), at: 0)
         }
-        let order = UploadDestinations.order(relays)
+        let all = UploadDestinations.order(relays)
         // Only the circle's own relays say whether the connection is the trouble: someone else's relay refusing a
         // circle it doesn't serve is no sign of life for this upload.
         let counts = Set(relays.filter(\.servesCircle).map(\.id))
         func tryAll() async -> (at: String?, answered: Bool) {
-            await UploadDestinations.firstCopy(to: order) { dest in
-                let reach = Reach()
-                let ok = await backupOnce(ref: ref, circleId: circleId, engine: engine, only: [dest], reach: reach)
-                return (ok, reach.answered && counts.contains(dest))
+            var left = all, answered = false
+            // Ask who is there before the file is offered to anyone. One relay after the other, each until its time was up,
+            // a small photo waited a minute and more behind one that was away.
+            while case let there = await whoAnswers(left, ref: ref, circleId: circleId, serving: serving.union(["s3"])), !there.isEmpty {
+                let got = await UploadDestinations.firstCopy(to: left.filter(there.contains)) { dest in
+                    let reach = Reach()
+                    let ok = await backupOnce(ref: ref, circleId: circleId, engine: engine, only: [dest], reach: reach)
+                    return (ok, reach.answered && counts.contains(dest))
+                }
+                answered = answered || got.answered
+                if got.at != nil { return (got.at, true) }
+                left.removeAll(where: there.contains)   // it didn't take it: then another one
             }
+            return (nil, answered)
         }
         var got = await tryAll()
         if got.at == nil, await healForbiddenRelays(engine: engine, gap: 4) {   // see `backupTries`
@@ -1388,12 +1397,98 @@ enum SharedStore {
         }
         if got.at != nil || (landed && counts.isEmpty) {
             MediaBackupBackoff.recordLanded(ref)
-            let more = order.contains { !MediaBackupLedger.has($0, ref) && !scopeRefused($0, circleId) }
+            let more = all.contains { !MediaBackupLedger.has($0, ref) && !scopeRefused($0, circleId) }
             return .landed(more: more)
         }
         if !got.answered, !counts.isEmpty { MediaBackupBackoff.dropRefusal(ref); return .unreachable }
         MediaBackupBackoff.recordStalled(ref, fresh: true)
         return .failed
+    }
+
+    /// The destinations of `order` that say something now, in that order: the first that takes the file's marker, and those
+    /// that answered before it. Someone else's relay (not in `serving`) only ends the wait when none of the circle's is left.
+    private static func whoAnswers(_ order: [String], ref: String, circleId: String, serving: Set<String>) async -> Set<String> {
+        if order == ["s3"] { return ["s3"] }
+        enum Word: Sendable { case ready, said, silent }
+        let tries = order.map { dest -> @MainActor () async -> Word in
+            {
+                if dest == "s3" { return await mediaS3(for: circleId)?.headObjectExists(key: key(ref)) == nil ? .silent : .ready }
+                // Held after a pending-enrollment refusal: `backupOnce` notes that, without asking again.
+                guard RelayEnrollment.mayAttempt(dest), !scopeRefused(dest, circleId) else { return .said }
+                switch await sendSmall(dest, key: scopeKey(ref, circleId), scopeBody) {
+                case .took(let base):
+                    scopedJustNow["\(dest)|\(ref)|\(circleId)"] = (Date(), base)
+                    return .ready
+                case .refused, .full: return .said
+                case .unreachable: return .silent
+                }
+            }
+        }
+        let own = Set(order.indices.filter { serving.contains(order[$0]) })
+        scopedJustNow = scopedJustNow.filter { Date().timeIntervalSince($0.value.at) < 60 }
+        let got = await QuickSend.race(tries, gapMs: QuickSend.nextRelayMs, capMs: QuickSend.giveUpMs) { got in
+            let ready = got.filter { $0.value == .ready }.keys
+            return ready.contains(where: own.contains) || (!ready.isEmpty && own.isSubset(of: Set(got.keys)))
+        }
+        return Set(got.filter { $0.value != .silent }.map { order[$0.key] })
+    }
+    /// Markers a relay took a moment ago, and by which address (nil = the direct connection).
+    private static var scopedJustNow: [String: (at: Date, base: String?)] = [:]
+
+    private enum Small: Sendable { case took(base: String?), refused(status: Int), full, unreachable }
+    /// Get something small to one relay, by every way there is (`QuickSend.ways`). For what someone just posted: an
+    /// address, or a relay, that failed a moment ago is asked all the same.
+    private static func sendSmall(_ node: String, key: String, _ body: Data) async -> Small {
+        let http = RelayMailboxStore.shared.httpInterface(node)
+        // On a mobile connection an address in the home network leads nowhere.
+        let near = nearFirst(http?.urls ?? []), others = near.filter(RelayMailboxStore.urlReachableByOthers)
+        let urls = LowDataMonitor.shared.onCellular ? others + near.filter { !others.contains($0) } : near
+        let ways = QuickSend.ways(urls, resting: Set(urls.filter(httpUrlBad)))
+        var failed = Set<String>()
+        let tries = ways.map { way -> @MainActor () async -> Small in
+            {
+                switch way {
+                case .address(let base), .again(let base):
+                    if case .again = way {
+                        // It didn't hang, it failed: a new connection would do no better.
+                        guard !failed.contains(base) else { return .unreachable }
+                        HavenHTTP.renew()
+                    }
+                    switch await httpPut(base, http?.token ?? "", key, body) {
+                    case .success: clearHttpUrlBad(base); return .took(base: base)
+                    case .failure(let e as RelayForbidden): return .refused(status: e.status)
+                    case .failure(is UploadRefused): return .full
+                    case .failure:
+                        if !Task.isCancelled { failed.insert(base) }
+                        return .unreachable
+                    }
+                case .direct:
+                    guard let c = await RelayClients.client(node, evenIfResting: true) else { return .unreachable }
+                    do { try await c.put(key: key, data: body); return .took(base: nil) }
+                    catch {
+                        if RelayEnrollment.isForbidden(error) { return .refused(status: 403) }
+                        if !Task.isCancelled { RelayHealth.shared.recordFailure(node) }
+                        return .unreachable
+                    }
+                }
+            }
+        }
+        let time = QuickSend.time(bytes: body.count)
+        let got = await QuickSend.race(tries, gapMs: time.nextWayMs, capMs: time.giveUpMs) {
+            $0.values.contains { if case .unreachable = $0 { false } else { true } }
+        }
+        let answer = got.values.first { if case .took = $0 { true } else { false } }
+            ?? got.values.first { if case .unreachable = $0 { false } else { true } } ?? .unreachable
+        // What goes next doesn't start with an address that said nothing while another way worked.
+        failed.formUnion(urls.filter { hung($0, ways, got) })
+        if case .took(let base?) = answer { failed.remove(base) }
+        failed.forEach(markHttpUrlBad)
+        return answer
+    }
+    /// `address` was asked and had not answered by the end.
+    private static func hung(_ address: String, _ ways: [QuickSend.Way], _ got: [Int: Small]) -> Bool {
+        guard let i = ways.firstIndex(of: .address(address)), got[i] == nil else { return false }
+        return got.keys.contains { $0 > i } || got.isEmpty
     }
 
     /// Whether a relay answered at all during one try, whatever it said.
@@ -1647,7 +1742,10 @@ enum SharedStore {
             // Plain-HTTP interface first (the reliable cross-NAT path). A reachable relay that
             // answers is authoritative — the iroh path serves the SAME store, so don't also dial.
             var scoped = false
-            if let http = RelayMailboxStore.shared.httpInterface(node) {
+            if let just = scopedJustNow["\(node)|\(ref)|\(circleId)"], let base = just.base, !httpUrlBad(base),
+               Date().timeIntervalSince(just.at) < 60 {
+                scoped = true; reach?.answered = true   // `whoAnswers` has just left the marker there
+            } else if let http = RelayMailboxStore.shared.httpInterface(node) {
                 // Scope the ref on this relay BEFORE anything else (probe hit or upload). A refusal
                 // means the relay doesn't serve this circle: it gets none of the circle's media.
                 switch await scopeOverHttp(ref, circleId, urls: nearFirst(http.urls), token: http.token) {
@@ -1914,7 +2012,7 @@ enum SharedStore {
                         // HEAD, not GET: a resume probe used to download each 8 MB window it asked about.
                         exists: { await httpExists(base, token, $0) },
                         read: { (try? await httpGet(base, token, $0).get()) ?? nil }) { k, d in
-                        if case .failure(let e) = await httpPut(base, token, k, d) { throw e }
+                        try await putPart(base, token, k, d, rate: partSizes[node]?.rate)
                     }
                     RelayMailboxStore.shared.markSeen(node)
                     RelayEnrollment.confirm(node)
@@ -3228,6 +3326,24 @@ enum SharedStore {
         } catch { failed(base, error, asked: asked); qaCount(base, "putFail"); return .failure(error) }
     }
 
+    /// A photo, or a part of something larger. One that says nothing for longer than it should take goes once more over a
+    /// new connection, and the first answer counts: on a connection that had died unnoticed it sat out 45 seconds and more.
+    private static func putPart(_ base: String, _ token: String, _ key: String, _ body: Data, rate: Double?) async throws {
+        guard let second = QuickSend.secondTryMs(bytes: body.count, rate: rate) else { return try await httpPut(base, token, key, body).get() }
+        var failed = false
+        let got = await QuickSend.race([
+            { let r = await httpPut(base, token, key, body); failed = true; return r },
+            {
+                // The first one failed, it didn't hang: what to do about that is `putMediaFile`'s to say.
+                guard !failed else { return .failure(CancellationError()) }
+                HavenHTTP.renew()
+                return await httpPut(base, token, key, body)
+            },
+        ], gapMs: second, capMs: 300_000) { $0.values.contains { if case .success = $0 { true } else { false } } }
+        for case .success in got.values { return }
+        try (got[0] ?? got[1] ?? .failure(URLError(.timedOut))).get()
+    }
+
     /// The relay could not VERIFY our request (401) — as opposed to verifying it and refusing us as a
     /// non-member (403). The usual cause is a token we no longer share: the operator rotated the
     /// relay's `http_token` (or reinstalled it), our signatures fold in the old one, and every
@@ -4214,12 +4330,83 @@ enum SharedStore {
         }
     }
 
+    /// One relay's copy of an event. True once it is there.
+    private static func putEvent(_ env: Data, key: String, on node: String, now: Bool) async -> Bool {
+        // Our OWN hosted relay: store directly into the local mailbox (no iroh self-connection,
+        // which blows up iroh's path machinery) so offline members can still pull our posts.
+        if RelayHost.shared.serving, node == RelayHost.shared.nodeId {
+            if RelayHost.shared.localPut(key, env) { markSeen("put:\(node)|\(key)") }
+            return true
+        }
+        if now {
+            let answer = await sendSmall(node, key: key, env)
+            switch answer {
+            case .took, .refused: RelayHealth.shared.recordSuccess(node)
+            case .full, .unreachable: return false
+            }
+            guard case .took(let base) = answer else { noteRefused(node, "mailbox put"); return false }
+            RelayMailboxStore.shared.markSeen(node)
+            RelayEnrollment.confirm(node)
+            markSeen("put:\(node)|\(key)")
+            HavenLog.relay("mailbox put OK relay=\(node.prefix(8)) \(base == nil ? "direct" : "http")")
+            return true
+        }
+        // Plain-HTTP first (same cross-NAT path as media/devroster). Event envelopes used to
+        // be iroh-only, so a relay whose node id had no addressing (in-app stub / CF / cold
+        // DERP) could hold media and rosters over HTTP while every post never left the phone.
+        if let http = RelayMailboxStore.shared.httpInterface(node) {
+            var done = false
+            var refused = false
+            for base in http.urls where !httpUrlBad(base) {
+                switch await httpPut(base, http.token, key, env) {
+                case .success:
+                    RelayHealth.shared.recordSuccess(node)
+                    RelayMailboxStore.shared.markSeen(node)
+                    HavenLog.relay("mailbox http-put OK relay=\(node.prefix(8))")
+                    RelayEnrollment.confirm(node)
+                    markSeen("put:\(node)|\(key)")
+                    done = true
+                case .failure(is RelayForbidden):
+                    // Pending enrollment → held for the short flat retry (noteRefused). The
+                    // other URLs and the iroh dial hit the same gate: don't ask again.
+                    noteRefused(node, "mailbox put")
+                    RelayHealth.shared.recordSuccess(node)
+                    refused = true
+                case .failure(is UploadRefused): break   // it answered: no room is not an outage
+                case .failure:
+                    markHttpUrlBad(base)
+                }
+                if done { return true }
+                if refused { return false }
+            }
+        }
+        guard let c = await RelayClients.client(node) else { return false }
+        if (try? await c.has(key: key)) == true { RelayHealth.shared.recordSuccess(node); RelayMailboxStore.shared.markSeen(node); markSeen("put:\(node)|\(key)"); return true }
+        do {
+            try await c.put(key: key, data: env)
+            RelayHealth.shared.recordSuccess(node); RelayMailboxStore.shared.markSeen(node)
+            RelayEnrollment.confirm(node)
+            markSeen("put:\(node)|\(key)")
+            return true
+        }
+        catch {
+            // backoff applies; the CLIENT is kept (RelayClients.forget) — except for the
+            // expected 403 of a relay still pending enrollment (short retry, no strike).
+            if !(RelayEnrollment.isForbidden(error) && RelayEnrollment.absorbRefusal(node)) {
+                RelayHealth.shared.recordFailure(node)
+            }
+            return false
+        }
+    }
+
     /// Drop a sealed event envelope into the circle's mailbox (idempotent). Returns whether it
     /// is now safely in the mailbox (already present or just uploaded) — the background uploader
     /// uses this to know when to stop retrying. We only mark a key "seen" on success, so a
     /// failed upload is retried rather than silently dropped.
+    /// `now`: someone has just written it, or waits for what comes with it. Pauses after earlier failures don't count
+    /// then, and no way to a relay is waited out before the next is tried (`QuickSend`).
     @discardableResult
-    static func uploadEvent(circleId: String, env: Data) async -> Bool {
+    static func uploadEvent(circleId: String, env: Data, now: Bool = false) async -> Bool {
         // Relay (common path) → owner's own bucket → member's pre-signed pool → legacy creds.
         let nodes = relayNodes(circleId)
         // The key hash and the per-relay seen filter — which loads and splits the whole seen file on
@@ -4250,58 +4437,14 @@ enum SharedStore {
             var landed = unlanded.count < nodes.count
             // A relay held after a pending-enrollment refusal is skipped (the queue retries it on
             // the flat gap) instead of being asked again by every envelope of every pass.
-            for node in unlanded where RelayEnrollment.mayAttempt(node) {
-                // Our OWN hosted relay: store directly into the local mailbox (no iroh self-connection,
-                // which blows up iroh's path machinery) so offline members can still pull our posts.
-                if RelayHost.shared.serving, node == RelayHost.shared.nodeId {
-                    if RelayHost.shared.localPut(key, env) { markSeen("put:\(node)|\(key)") }
-                    landed = true; continue
-                }
-                // Plain-HTTP first (same cross-NAT path as media/devroster). Event envelopes used to
-                // be iroh-only, so a relay whose node id had no addressing (in-app stub / CF / cold
-                // DERP) could hold media and rosters over HTTP while every post never left the phone.
-                if let http = RelayMailboxStore.shared.httpInterface(node) {
-                    var done = false
-                    var refused = false
-                    for base in http.urls where !httpUrlBad(base) {
-                        switch await httpPut(base, http.token, key, env) {
-                        case .success:
-                            RelayHealth.shared.recordSuccess(node)
-                            RelayMailboxStore.shared.markSeen(node)
-                            HavenLog.relay("mailbox http-put OK relay=\(node.prefix(8))")
-                            RelayEnrollment.confirm(node)
-                            markSeen("put:\(node)|\(key)")
-                            landed = true; done = true
-                        case .failure(is RelayForbidden):
-                            // Pending enrollment → held for the short flat retry (noteRefused). The
-                            // other URLs and the iroh dial hit the same gate: don't ask again.
-                            noteRefused(node, "mailbox put")
-                            RelayHealth.shared.recordSuccess(node)
-                            refused = true
-                        case .failure(is UploadRefused): break   // it answered: no room is not an outage
-                        case .failure:
-                            markHttpUrlBad(base)
-                        }
-                        if done || refused { break }
-                    }
-                    if done || refused { continue }
-                }
-                guard let c = await RelayClients.client(node) else { continue }
-                if (try? await c.has(key: key)) == true { RelayHealth.shared.recordSuccess(node); RelayMailboxStore.shared.markSeen(node); markSeen("put:\(node)|\(key)"); landed = true; continue }
-                do {
-                    try await c.put(key: key, data: env)
-                    RelayHealth.shared.recordSuccess(node); RelayMailboxStore.shared.markSeen(node)
-                    RelayEnrollment.confirm(node)
-                    markSeen("put:\(node)|\(key)"); landed = true
-                }
-                catch {
-                    // backoff applies; the CLIENT is kept (RelayClients.forget) — except for the
-                    // expected 403 of a relay still pending enrollment (short retry, no strike).
-                    if !(RelayEnrollment.isForbidden(error) && RelayEnrollment.absorbRefusal(node)) {
-                        RelayHealth.shared.recordFailure(node)
-                    }
-                }
-            }
+            //
+            // All of them at once. One after the other, a post stood behind every relay that was away until each way to
+            // it had run out of time, with a good one next in line. What is still under way when one has it goes on.
+            let asked = unlanded.filter(RelayEnrollment.mayAttempt)
+            let took = await QuickSend.race(asked.map { node in { await putEvent(env, key: key, on: node, now: now) } },
+                                            gapMs: 0, capMs: now ? 60_000 : 120_000,
+                                            graceMs: now ? QuickSend.othersMs : 120_000, letFinish: true) { $0.values.contains(true) }
+            if took.values.contains(true) { landed = true }
             if landed { markSeen(key); FeedStore.shared.markRelay(true); return true }
             FeedStore.shared.markRelay(false); return false
         }

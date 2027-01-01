@@ -156,8 +156,8 @@ extension SyncBadgeState {
     var color: Color {
         switch self {
         case .synced: return .green
-        case .sending, .queued: return HavenTheme.pink   // the accent; never yellow or amber
-        case .retrying: return .orange
+        // The accent; never yellow or amber. Trying again is no fault of what was posted: it is there, and goes out by itself.
+        case .sending, .queued, .retrying: return HavenTheme.pink
         case .deviceOnly: return .red
         }
     }
@@ -166,7 +166,7 @@ extension SyncBadgeState {
         case .synced: return String(localized: "Synced")
         case .sending(let done, let total): return String(localized: "Sending \(done) of \(total)")
         case .queued(let n): return String(localized: "Syncing \(n)…")
-        case .retrying(let n): return String(localized: "Retrying (\(n) waiting)")
+        case .retrying(let n): return String(localized: "Saved, still sending \(n)")
         case .deviceOnly: return String(localized: "On this device only")
         }
     }
@@ -1344,7 +1344,7 @@ struct OwnPostBackupBadge: View {
                           ? (hasRelay
                              ? "Upload not reaching a relay yet — tap for detail; keep Haven open"
                              : "No relay available — media only on this device")
-                          : "Waiting to upload to a relay…")
+                          : "Saved, still sending…")
             }
         }
         .onReceive(MediaLedgerChanges.shared.$generation.dropFirst()) { _ in

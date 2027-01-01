@@ -352,7 +352,7 @@ final class BackgroundPosting: ObservableObject {
         switch end {
         case .done: return takenBack ? String(localized: "Post discarded") : String(localized: "Sent")
         case .needsAuthor: return String(localized: "Open Haven to finish it")
-        case .nobodyThere: return String(localized: "No relay answers right now. It goes out as soon as one does.")
+        case .nobodyThere: return String(localized: "Saved. It goes out by itself as soon as it can.")
         case .goOn:
             let v = MediaProcessing.shared.videos
             if v.busy, v.total > 1 { return String(localized: "Making video \(v.position) of \(v.total) smaller") }

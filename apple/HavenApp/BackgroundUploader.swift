@@ -19,12 +19,12 @@ final class BackgroundUploader: ObservableObject {
     /// uploaded, never counted in `progress`. Optional so a queue persisted by an older build decodes.
     fileprivate struct Pending: Codable, Sendable {
         let circleId: String; let env: Data; var maintenance: Bool? = nil
+        var id = UUID()
+        private enum CodingKeys: String, CodingKey { case circleId, env, maintenance }
         var isUser: Bool { maintenance != true }
     }
     private let key = "haven.pendingUploads"
     private let maxQueued = 200
-    /// Events enqueued since the running pass took its snapshot.
-    private var arrivedDuringPass = 0
     private var queue: [Pending]
     private var flushing = false
     private var savePending = false
@@ -36,10 +36,17 @@ final class BackgroundUploader: ObservableObject {
     /// scene-phase / BGRefresh trigger. Now every pass that ends with work left (or work that
     /// arrived mid-pass) schedules the next pass itself, with capped backoff. Uploads are
     /// idempotent (content-addressed keys), so the worst a retry can do is a no-op.
-    private var enqueuedWhileFlushing = false
     private var retryTask: Task<Void, Never>?
     private var backoffSecs: UInt64 = 3
     private let backoffCapSecs: UInt64 = 120
+    /// One worker for each circle with something queued, while a pass runs: a circle whose relay is away must not hold up
+    /// what was just posted to another one.
+    private var workers: [String: Task<Void, Never>] = [:]
+    /// What the running pass has tried.
+    private var tried = Set<UUID>()
+    private var outOfTime = false
+    private var lastWritten = Date.distantPast
+    private var mayGoOn: Bool { !outOfTime || BackgroundPosting.shared.continued }
 
     /// What the composer's sync pill reads (see `SyncBadgeState`). Published only when it changes, and
     /// only the pill observes this object — never the feed.
@@ -130,13 +137,16 @@ final class BackgroundUploader: ObservableObject {
         }
         queue.append(Pending(circleId: circleId, env: env, maintenance: maintenance ? true : nil))
         if queue.count > maxQueued { queue.removeFirst(queue.count - maxQueued) }
-        if flushing { arrivedDuringPass += 1 }
         save()
-        publishProgress()
         backoffSecs = 3   // fresh user action: retry eagerly again even if we'd backed off
+        if !maintenance { lastWritten = Date() }
         if flushing {
-            enqueuedWhileFlushing = true   // the running pass re-arms on exit; the guard would eat this Task
+            // The running pass takes it along: the guard would eat another flush.
+            if !maintenance { passTotal[circleId, default: 0] += 1 }
+            publishProgress()
+            work(circleId)
         } else {
+            publishProgress()
             Task { await flush() }
         }
     }
@@ -153,11 +163,6 @@ final class BackgroundUploader: ObservableObject {
 
     /// Upload everything still pending, holding a background-task assertion so it can finish
     /// after the app leaves the foreground. Items that fail stay queued for the next attempt.
-    /// The queue a finished pass leaves: what failed, then what arrived meanwhile, newest kept.
-    nonisolated static func afterPass<T>(stillPending: [T], arrived: [T], cap: Int) -> [T] {
-        Array((stillPending + arrived).suffix(cap))
-    }
-
     func flush() async {
         // HAVEN_NO_NET: authoring still queues (and the queue is persisted, so nothing is lost —
         // a later online run delivers it), but a flush that cannot reach a relay would just
@@ -165,12 +170,12 @@ final class BackgroundUploader: ObservableObject {
         guard !HavenNet.httpOffline || Self.qaSimulated else { return }
         guard !flushing, !queue.isEmpty else { return }
         flushing = true
-        passTotal = [:]; passDone = [:]
+        passTotal = [:]; passDone = [:]; tried = []; outOfTime = false
         for item in queue where item.isUser { passTotal[item.circleId, default: 0] += 1 }
         publishProgress()
         defer {
             flushing = false
-            passTotal = [:]; passDone = [:]
+            passTotal = [:]; passDone = [:]; tried = []
             publishProgress()
         }
 
@@ -183,8 +188,11 @@ final class BackgroundUploader: ObservableObject {
         bgId = UIApplication.shared.beginBackgroundTask(withName: "haven.upload") {
             let id = bgId
             bgId = .invalid
+            // System revoked our time: what is left stays queued for the next wake.
+            MainActor.assumeIsolated { BackgroundUploader.shared.outOfTime = true }
             if id != .invalid { UIApplication.shared.endBackgroundTask(id) }
         }
+        if bgId == .invalid { outOfTime = true }
         defer {
             let id = bgId
             bgId = .invalid
@@ -192,53 +200,54 @@ final class BackgroundUploader: ObservableObject {
         }
         #endif
 
-        let work = queue
-        arrivedDuringPass = 0
-        var stillPending: [Pending] = []
-        for (i, item) in work.enumerated() {
-            #if canImport(UIKit)
-            // System revoked our time — leave this item and the rest queued for the next wake.
-            if bgId == .invalid, !BackgroundPosting.shared.continued {
-                stillPending.append(contentsOf: work[i...])
-                break
-            }
-            #endif
-            let ok = Self.qaSimulated ? await Self.qaUpload()
-                : await SharedStore.uploadEvent(circleId: item.circleId, env: item.env)
-            if !ok { stillPending.append(item) }
-            if ok, item.isUser {
-                passDone[item.circleId, default: 0] += 1
-                publishProgress()
-            }
-        }
-        // Keep anything that failed, plus anything newly enqueued while we were uploading.
-        // Counted, not inferred from the queue's length: a full queue drops its oldest entry for every
-        // new one, so the length doesn't change and the new event would be lost here.
-        let newlyAdded = Array(queue.suffix(arrivedDuringPass))
-        queue = Self.afterPass(stillPending: stillPending, arrived: newlyAdded, cap: maxQueued)
+        for circle in Set(queue.map(\.circleId)) { work(circle) }
+        // Something posted meanwhile may start one more.
+        while let w = workers.values.first { await w.value }
         save()
 
-        // Re-arm. This is what turns one-shot best-effort into "keeps trying until it's in the
-        // relay": mid-pass arrivals go again immediately; failures go again on capped backoff.
-        lastPassFailed = Set(stillPending.filter(\.isUser).map(\.circleId))
-        let hadMidPassArrivals = enqueuedWhileFlushing || !newlyAdded.isEmpty
-        enqueuedWhileFlushing = false
-        if hadMidPassArrivals && !queue.isEmpty {
+        // Re-arm. This is what turns one-shot best-effort into "keeps trying until it's in the relay": failures go
+        // again on capped backoff.
+        lastPassFailed = Set(queue.filter(\.isUser).map(\.circleId))
+        if queue.isEmpty {
             backoffSecs = 3
-            scheduleRetry(after: 0)
-        } else if !stillPending.isEmpty, RelayEnrollment.anyPending() {
+            retryTask?.cancel(); retryTask = nil
+        } else if RelayEnrollment.anyPending() {
             // A friend-invite relay is still pending enrollment (403 until the inviter enrolls us):
             // retry on the short FLAT gap, and don't grow the backoff over an expected refusal.
             let gap = PendingEnrollment.retryGapMs / 1000
-            HavenLog.sync("uploader: \(stillPending.count) event(s) pending enrollment — retrying in \(gap)s")
+            HavenLog.sync("uploader: \(queue.count) event(s) pending enrollment — retrying in \(gap)s")
             scheduleRetry(after: gap)
-        } else if !stillPending.isEmpty {
-            HavenLog.sync("uploader: \(stillPending.count) event(s) still pending — retrying in \(backoffSecs)s")
-            scheduleRetry(after: backoffSecs)
-            backoffSecs = min(backoffSecs * 2, backoffCapSecs)
         } else {
-            backoffSecs = 3
-            retryTask?.cancel(); retryTask = nil
+            HavenLog.sync("uploader: \(queue.count) event(s) still pending — retrying in \(backoffSecs)s")
+            scheduleRetry(after: backoffSecs)
+            // What someone has just written never waits long for its next try: at 3, 6, 12, 24 and 48 seconds, a relay that
+            // was back after a minute had it after a minute and a half.
+            let recent = !lastPassFailed.isEmpty && Date().timeIntervalSince(lastWritten) < 600
+            backoffSecs = min(backoffSecs * 2, recent ? QuickSend.retryCapSecs : backoffCapSecs)
+        }
+    }
+
+    /// Send what is queued for one circle, in order, until all of it has been tried.
+    private func work(_ circle: String) {
+        guard workers[circle] == nil else { return }
+        workers[circle] = Task { @MainActor in
+            defer { workers[circle] = nil }
+            while mayGoOn, let item = queue.first(where: { $0.circleId == circle && !tried.contains($0.id) }) {
+                tried.insert(item.id)
+                let begun = Date()
+                // The keys that go ahead of a post are as urgent as the post: friends can't open it without them.
+                let now = queue.contains { $0.circleId == circle && $0.isUser }
+                let ok = Self.qaSimulated ? await Self.qaUpload()
+                    : await SharedStore.uploadEvent(circleId: circle, env: item.env, now: now)
+                if ok {
+                    queue.removeAll { $0.id == item.id }
+                    save()
+                    if item.isUser { passDone[circle, default: 0] += 1 }
+                    publishProgress()
+                } else if Date().timeIntervalSince(begun) > 5 {
+                    break   // nothing answers: each of the others would wait as long to learn the same
+                }
+            }
         }
     }
 

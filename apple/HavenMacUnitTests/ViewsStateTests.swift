@@ -36,7 +36,7 @@ final class ViewsStateTests: XCTestCase {
     func testSyncBadgeWordingAndColour() {
         XCTAssertEqual(SyncBadgeState.synced.color, .green)
         XCTAssertEqual(SyncBadgeState.deviceOnly.color, .red)
-        XCTAssertEqual(SyncBadgeState.retrying(pending: 2).color, .orange)
+        XCTAssertEqual(SyncBadgeState.retrying(pending: 2).color, HavenTheme.pink)
         XCTAssertEqual(SyncBadgeState.sending(done: 1, total: 3).color, HavenTheme.pink)
         XCTAssertEqual(SyncBadgeState.queued(pending: 4).color, HavenTheme.pink)
 
@@ -44,7 +44,7 @@ final class ViewsStateTests: XCTestCase {
         XCTAssertEqual(SyncBadgeState.deviceOnly.label, "On this device only")
         XCTAssertEqual(SyncBadgeState.sending(done: 1, total: 3).label, "Sending 1 of 3")
         XCTAssertEqual(SyncBadgeState.queued(pending: 4).label, "Syncing 4…")
-        XCTAssertEqual(SyncBadgeState.retrying(pending: 2).label, "Retrying (2 waiting)")
+        XCTAssertEqual(SyncBadgeState.retrying(pending: 2).label, "Saved, still sending 2")
     }
 
     // MARK: SettingsStore

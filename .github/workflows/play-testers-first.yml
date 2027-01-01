@@ -1,0 +1,68 @@
+name: play-testers-first
+
+# Publishes a package that another run built and kept: to internal testing first, where testers have it within
+# minutes and nothing is reviewed, then the same package to production. In that order, because a later commit for
+# testers would restart Google's review of production.
+on:
+  push: { branches: ["play-testers-first"] }
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-play-publish
+  cancel-in-progress: false
+
+env:
+  BUILT_BY: "53057899940"       # the android run that built and checked the package
+  VERSION_CODE: "1719"          # that run's number
+  VERSION_NAME: "2.4.5"
+  COMMIT: 8617869019fe96a17c54f61db0acbb8463c711ff
+
+jobs:
+  testers:
+    runs-on: ubuntu-latest
+    permissions: { contents: read, actions: read }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, ref: "${{ env.COMMIT }}" }
+      - name: Get the package and its mapping
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILT_BY" --jq '"\(.head_sha) \(.run_number)"')" = "$COMMIT $VERSION_CODE"
+          gh run download "$BUILT_BY" --repo "$GITHUB_REPOSITORY" --name haven-android-aab --dir out
+          gh run download "$BUILT_BY" --repo "$GITHUB_REPOSITORY" --name haven-android-mapping --dir map
+          ls -la out map; test "$(ls out/*.aab | wc -l)" = 1
+          node Scripts/check-play-artifact.mjs out/*.aab
+          dir="$RUNNER_TEMP/play-metadata"; cp -a android/fastlane/metadata/android "$dir"
+          for d in "$dir"/*/changelogs; do
+            [ -f "$d/default.txt" ] || continue
+            test "$(python3 -c 'import sys;print(len(open(sys.argv[1],encoding="utf-8").read().strip()))' "$d/default.txt")" -le 500
+            cp "$d/default.txt" "$d/$VERSION_CODE.txt"
+          done
+      - name: Internal testing
+        env: { SUPPLY_JSON_KEY_DATA: "${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}" }
+        run: |
+          set -euo pipefail
+          Scripts/install-fastlane.sh
+          Scripts/supply-with-hold.sh --package_name com.blaineam.haven --aab "$(ls out/*.aab)" \
+            --mapping "$(ls map/*.txt)" --track internal --release_status completed --version_name "$VERSION_NAME" \
+            --metadata_path "$RUNNER_TEMP/play-metadata" --skip_upload_apk true --changes_not_sent_for_review false
+
+  production:
+    needs: testers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Production, the same package
+        env:
+          PLAY_SA_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          PLAY_PACKAGE: com.blaineam.haven
+        run: ruby Scripts/play-production-from-internal.rb
+      - name: What the tracks hold now
+        env:
+          PLAY_SA_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          PLAY_PACKAGE: com.blaineam.haven
+        run: ruby Scripts/play-tracks.rb

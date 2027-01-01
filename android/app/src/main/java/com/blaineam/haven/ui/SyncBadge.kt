@@ -36,8 +36,7 @@ fun syncBadgeLabel(state: SyncBadgeState): String = when (state) {
 fun SyncBadgePill(state: SyncBadgeState, onClick: () -> Unit) {
     val color = when (state) {
         SyncBadgeState.Synced -> Color(0xFF34D399)
-        is SyncBadgeState.Sending -> HavenTheme.stop2   // the accent; never yellow or amber
-        is SyncBadgeState.Retrying -> Color(0xFFF97316)
+        is SyncBadgeState.Sending, is SyncBadgeState.Retrying -> HavenTheme.stop2   // the accent; never yellow or amber
         SyncBadgeState.Local -> Color(0xFFEF4444)
     }
     Row(

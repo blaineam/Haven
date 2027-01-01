@@ -2143,3 +2143,65 @@ async fn a_circle_with_no_relay_alerts_at_once_and_a_photo_waits_for_a_look_at_i
     waiting.await.unwrap();
     assert!(t1.elapsed() < std::time::Duration::from_secs(1), "its thumbnail is enough");
 }
+
+// How long something small takes with a relay that is slow, silent or away (Jan 1, 2027: two minutes).
+
+/// An address that takes a connection and never says a word. Kept open by the listener it returns.
+async fn silent_relay(e: &Arc<Engine>, hex: &str) -> tokio::net::TcpListener {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    crate::netgate::register_test_stub(&base);
+    e.adopt_relay(serde_json::json!({ "node": hex, "urls": [base], "token": TOKEN }).to_string()).await;
+    assert!(e.relay_http_reachable(hex).is_some());
+    listener
+}
+
+#[tokio::test]
+async fn a_silent_relay_holds_up_neither_a_post_nor_a_photo() {
+    let stub = Stub::start().await;
+    let (e, _) = new_engine(190);
+    let away = "0c".repeat(32);
+    let _open = silent_relay(&e, &away).await;
+    wire_to(&e, &stub).await;
+    assert_eq!(e.relays_for(DEFAULT_CIRCLE).len(), 2, "both serve the circle");
+
+    let t0 = std::time::Instant::now();
+    assert!(e.upload_event_now(DEFAULT_CIRCLE, b"small post").await);
+    let post = t0.elapsed().as_secs_f64();
+    assert!(stub.store.lock().contains_key(&Engine::mailbox_key(DEFAULT_CIRCLE, b"small post")));
+
+    let photo = "img_0a0a0a0a0a0a0a0b";
+    assert!(e.media.write_raw_sealed(photo, &vec![7u8; 200_000]));
+    let t1 = std::time::Instant::now();
+    assert!(e.upload_media_quick(DEFAULT_CIRCLE, photo).await);
+    let took = t1.elapsed().as_secs_f64();
+    println!("SHARE one relay silent: post {post:.1} s, photo {took:.1} s");
+    assert!(stub.store.lock().contains_key(&format!("haven/media/{photo}")));
+    assert!(post < 5.0 && took < 8.0, "post {post}, photo {took}");
+}
+
+#[tokio::test]
+async fn a_relay_that_failed_a_moment_ago_is_asked_all_the_same_for_something_just_written() {
+    let stub = Stub::start().await;
+    let (e, _) = new_engine(191);
+    wire_to(&e, &stub).await;
+    e.mark_http_url_bad(&stub.base);
+    e.mark_http_url_bad(&stub.base);
+    assert!(e.http_url_bad(&stub.base));
+    assert!(!e.upload_event(DEFAULT_CIRCLE, b"upkeep").await, "upkeep leaves it alone");
+    let t0 = std::time::Instant::now();
+    assert!(e.upload_event_now(DEFAULT_CIRCLE, b"post").await);
+    assert!(t0.elapsed().as_secs_f64() < 5.0);
+    assert!(!e.http_url_bad(&stub.base), "and it is open again for the rest");
+}
+
+#[tokio::test]
+async fn no_relay_at_all_is_known_in_seconds_and_nothing_counts_as_sent() {
+    let (e, _) = new_engine(192);
+    let _open = silent_relay(&e, RELAY).await;
+    let t0 = std::time::Instant::now();
+    assert!(!e.upload_event_now(DEFAULT_CIRCLE, b"nobody").await);
+    let secs = t0.elapsed().as_secs_f64();
+    println!("SHARE nobody answers: known after {secs:.1} s");
+    assert!(secs < 14.0, "{secs}");
+}

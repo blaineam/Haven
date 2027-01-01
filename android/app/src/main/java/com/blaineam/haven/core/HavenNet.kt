@@ -884,6 +884,8 @@ object HavenNet : InboundListener {
                     if (prev == 0L || prev == h) return   // the initial report, or the same network
                     val reopened = runCatching { node?.forgiveAllDials() }.getOrNull()
                     Log.i(TAG, "network path changed — re-opened ${reopened ?: 0u} dial gate(s)")
+                    // What failed on the old network says nothing about this one.
+                    httpUrlBad.clear()
                     pollMailboxNow()
                 }
             })
@@ -5489,18 +5491,19 @@ object HavenNet : InboundListener {
             var landed = false
             var failedOnce = false
             try {
-                var delaySecs = 5L
+                var failed = 0
+                val begun = android.os.SystemClock.elapsedRealtime()
                 while (true) {
                     var ok = true
                     val heads = runCatching { social.exportEpochHead(circleId) }.getOrDefault(emptyList())
                     durableKeyState()
                     for (head in heads) {
-                        ok = uploadEvent(circleId, head) && ok
+                        ok = uploadEvent(circleId, head, now = true) && ok
                     }
-                    val stored = uploadEvent(circleId, env)
+                    val stored = uploadEvent(circleId, env, now = true)
                     if (stored) { inMailbox.complete(Unit); outbox.remove(key) }
                     ok = stored && ok
-                    if (ok || delaySecs > 300) {
+                    if (ok || android.os.SystemClock.elapsedRealtime() - begun > QuickSend.TRY_FOR_MS) {
                         if (!ok) Log.i(TAG, "uploadEvent: giving up live retries for an authored event in ${circleId.take(16)} — the outbox keeps it")
                         landed = ok
                         break
@@ -5508,8 +5511,7 @@ object HavenNet : InboundListener {
                     // Failed once = "Retrying" until it lands (or gives up) — through the retry attempts
                     // too, so the pill doesn't flicker back to "Sending" for each one.
                     if (!failedOnce) { failedOnce = true; uploadRetrying(circleId, true) }
-                    kotlinx.coroutines.delay(delaySecs * 1000)
-                    delaySecs *= 3
+                    kotlinx.coroutines.delay(QuickSend.retryMs(failed++))
                 }
             } finally {
                 outboxBusy.remove(key)
@@ -7115,7 +7117,8 @@ object HavenNet : InboundListener {
         }
     }
 
-    private suspend fun relayClientFor(nodeHex: String): RelayClient? = relayMutex(nodeHex).withLock {
+    /** [evenIfResting]: for what someone just posted, a relay that failed a moment ago is asked all the same. */
+    private suspend fun relayClientFor(nodeHex: String, evenIfResting: Boolean = false): RelayClient? = relayMutex(nodeHex).withLock {
         if (HavenOffline.enabled) return null   // haven_no_net: no dials
         relayClients[nodeHex]?.let { return it }
         // NEVER dial our OWN account node id. Relays now share the account node id, and same-account
@@ -7132,7 +7135,7 @@ object HavenNet : InboundListener {
         if (!myAccount.isNullOrEmpty() && nodeHex.trim().lowercase() == myAccount) return null
         if (runCatching { relayHost?.nodeIdHex() }.getOrNull() == nodeHex && nodeHex.isNotEmpty()) return null
         // Skip a relay that's in its backoff window — try the others instead.
-        if (!relayAvailable(nodeHex)) return null
+        if (!evenIfResting && !relayAvailable(nodeHex)) return null
         // Dial over our NODE's WARM, DERP-established endpoint (node.relayClient) instead of a fresh
         // RelayClient.connect endpoint that cold-starts DERP on every fetch — the reason cross-network relay
         // GETs timed out (30s) while messaging showed "Connected · Relay". Reusing the warm endpoint is what
@@ -7153,8 +7156,78 @@ object HavenNet : InboundListener {
 
     private fun mailboxKey(circleId: String, env: ByteArray): String = HavenKeys.mailboxKey(circleId, env)
 
+    private sealed interface Small {
+        /** [base] null: over the direct connection. */
+        data class Took(val base: String?) : Small
+        data object Refused : Small
+        data object Unreachable : Small
+    }
+    /** Get something small to one relay, by every way there is ([QuickSend.ways]): for what someone just posted. An
+     *  address, or a relay, that failed a moment ago is asked all the same. */
+    private suspend fun sendSmall(nodeHex: String, key: String, body: ByteArray): Small {
+        val entry = relayEntries[nodeHex]?.takeIf { !HavenOffline.enabled && it.httpToken.isNotEmpty() }
+        val urls = entry?.httpUrls?.filter { urlPlausiblyReachable(it) }.orEmpty()
+        val at = System.currentTimeMillis()
+        val ways = QuickSend.ways(urls, urls.filterTo(HashSet()) { (httpUrlBad[it] ?: 0L) >= at })
+        val failed = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        suspend fun over(base: String): Small = withContext(Dispatchers.IO) {
+            val r = relayHttpPut(base, entry!!.httpToken, key, body)
+            when {
+                r.isSuccess -> { httpUrlBad.remove(base); Small.Took(base) }
+                r.exceptionOrNull() is RelayForbidden -> Small.Refused
+                else -> { failed.add(base); Small.Unreachable }
+            }
+        }
+        val tries = ways.map { way -> suspend {
+            when (way) {
+                is QuickSend.Way.Address -> over(way.base)
+                // It didn't hang, it failed: a new connection would do no better.
+                is QuickSend.Way.Again -> if (way.base in failed) Small.Unreachable else over(way.base)
+                QuickSend.Way.Direct -> {
+                    val client = relayClientFor(nodeHex, evenIfResting = true)
+                    if (client == null) Small.Unreachable
+                    else runCatching { client.put(key, body) }.fold({ Small.Took(null) }, {
+                        when {
+                            isForbiddenError(it) -> Small.Refused
+                            it is kotlinx.coroutines.CancellationException -> throw it
+                            else -> { relayFailed(nodeHex); Small.Unreachable }
+                        }
+                    })
+                }
+            }
+        } }
+        val got = QuickSend.race(scope, tries, QuickSend.nextWayMs(body.size), QuickSend.giveUpMs(body.size)) { all -> all.values.any { it != Small.Unreachable } }
+        val answer = got.values.firstOrNull { it is Small.Took } ?: got.values.firstOrNull { it != Small.Unreachable } ?: Small.Unreachable
+        // What goes next doesn't start with an address that said nothing while another way worked.
+        ways.forEachIndexed { i, w -> if (w is QuickSend.Way.Address && i !in got && (got.isEmpty() || got.keys.any { it > i })) failed.add(w.base) }
+        (answer as? Small.Took)?.base?.let { failed.remove(it) }
+        failed.forEach { markHttpUrlBad(it) }
+        return answer
+    }
+
+    /** One relay's copy of something just written. True once it is there. */
+    private suspend fun putEventNow(nodeHex: String, key: String, env: ByteArray, hostedHex: String?): Boolean {
+        if (nodeHex.startsWith("s3:")) {
+            val cfg = StorageStore.s3Config(appContext) ?: return false
+            return runCatching { uniffi.haven_ffi.s3Put(cfg, key, env) }
+                .onSuccess { markRelaySeen(nodeHex); markMailboxSeen("put:$nodeHex|$key") }
+                .onFailure { Log.d(TAG, "s3 relay put failed ($nodeHex): ${it.message}") }.isSuccess
+        }
+        // Our OWN hosted relay: store directly into the local mailbox (no iroh self-dial).
+        if (hostedHex != null && nodeHex == hostedHex) {
+            return runCatching { relayHost?.localPut(key, env) }.onSuccess { markMailboxSeen("put:$nodeHex|$key") }.isSuccess
+        }
+        return when (sendSmall(nodeHex, key, env)) {
+            is Small.Took -> { markRelayOk(nodeHex); confirmEnrollment(nodeHex); markMailboxSeen("put:$nodeHex|$key"); true }
+            Small.Refused -> { noteRefused(nodeHex, "mailbox put"); false }
+            Small.Unreachable -> false
+        }
+    }
+
+    /** [now]: someone has just written it. Pauses after earlier failures don't count then, and no way to a relay is
+     *  waited out before the next is tried ([QuickSend]). */
     /** Drop a sealed event into the circle's mailbox (Haven relay node and/or S3 pre-signed pool). */
-    internal suspend fun uploadEvent(circleId: String, env: ByteArray): Boolean {
+    internal suspend fun uploadEvent(circleId: String, env: ByteArray, now: Boolean = false): Boolean {
         // Skip anything already confirmed in a mailbox: envelopes re-seal deterministically now, so
         // a backfill reproduces the same content-addressed key and the persisted seen-set makes the
         // whole re-upload a no-op instead of a network sweep (and, before determinism, a fresh
@@ -7195,7 +7268,14 @@ object HavenNet : InboundListener {
         // under that epoch buffered in pending_epoch forever (the content blackout's sender half).
         val unlanded = relayHexes.filter { !seenMailbox.contains("put:$it|$key") }
         if (relayHexes.isNotEmpty() && unlanded.isEmpty()) return true
-        for (nodeHex in unlanded) {
+        // Someone has just written it: all relays at once. One after the other, a post stood behind every relay that was
+        // away until each way to it had run out of time, with a good one next in line. What is still under way when one
+        // has it goes on.
+        if (now) {
+            val took = QuickSend.race(scope, unlanded.map { n -> suspend { runCatching { putEventNow(n, key, env, hostedHex) }.getOrDefault(false) } },
+                gapMs = 0, capMs = 60_000, graceMs = QuickSend.OTHERS_MS, letFinish = true) { true in it.values }
+            if (true in took.values) { landed = true; withContext(Dispatchers.Main) { relayActive.value = true } }
+        } else for (nodeHex in unlanded) {
             // S3-bucket relay (store-and-forward): PUT the sealed blob straight into the bucket via the
             // direct S3 FFI using the device-local creds (StorageStore). Content-addressed key.
             if (nodeHex.startsWith("s3:")) {
@@ -8025,7 +8105,9 @@ object HavenNet : InboundListener {
         class Backup(ref: String, circleId: String, val force: Boolean = false,
                      val priority: Boolean = false, val atMs: Long = 0L,
                      /** The carrying post/comment is mine (null = unknown) — [MediaHolding.isBackgroundMirror]. */
-                     val mine: Boolean? = null) : MediaJob(ref, circleId)
+                     val mine: Boolean? = null,
+                     /** Tries that came to nothing ([QuickSend.retryMs]). */
+                     val failed: Int = 0) : MediaJob(ref, circleId)
         /** [onMiss] runs when no relay could supply the blob — the requester's direct peer ask,
          *  now strictly AFTER the relay (it used to go out alongside it, so every holder streamed
          *  bytes the relay was about to deliver). */
@@ -8087,8 +8169,17 @@ object HavenNet : InboundListener {
         // actually landed on a relay. A failed pass leaves it persisted, so the next
         // start / background sync / 2-min backfill retries it — the media reaches a
         // relay even if the app was killed the instant after the post was made.
+        val fresh = job.priority && !job.force
         val landed = uploadMedia(job.circleId, job.ref, job.force,
-            deferMirrorWhenWarm = !job.priority)
+            deferMirrorWhenWarm = !job.priority, quick = fresh)
+        // Just posted: again in seconds. It waited for the next look at everything unsent, up to two minutes later.
+        val age = System.currentTimeMillis() - job.atMs
+        if (!landed && fresh && job.atMs > 0 && age < QuickSend.TRY_FOR_MS && hasMailbox(job.circleId)) scope.launch {
+            delay(QuickSend.retryMs(job.failed))
+            if (!stillToUpload(job)) return@launch   // it landed meanwhile, or its post was taken back
+            uploads.offer(backupKey(job), MediaLanes.Lane.PRIORITY,
+                MediaJob.Backup(job.ref, job.circleId, priority = true, atMs = job.atMs, mine = job.mine, failed = job.failed + 1))
+        }
         if (landed) stalledBackups.remove(job.ref)
         else {
             if (stalledBackups.size > 2000) stalledBackups.clear()
@@ -8283,6 +8374,11 @@ object HavenNet : InboundListener {
     fun hasPendingBackup(ref: String): Boolean {
         ensurePendingBackups()
         return synchronized(pendingBackupsLock) { pendingBackups.any { it.substringBeforeLast('|') == ref } }
+    }
+
+    private fun stillToUpload(job: MediaJob.Backup): Boolean {
+        ensurePendingBackups()
+        return synchronized(pendingBackupsLock) { pbKey(job.ref, job.circleId) in pendingBackups }
     }
 
     /** Re-enqueue every backup persisted from a prior session — called on start and from the background
@@ -9757,7 +9853,7 @@ object HavenNet : InboundListener {
         // Digest over the EXACT bytes written below — `body` is streamed verbatim, unmodified.
         val auth = httpAuth(token, "PUT", key, body) ?: throw java.io.IOException("no device key to sign PUT")
         val c = openRelayConn(httpKeyUrl(base, key)).apply {
-            requestMethod = "PUT"; doOutput = true; connectTimeout = connectTimeoutFor(base); readTimeout = 120000
+            requestMethod = "PUT"; doOutput = true; connectTimeout = connectTimeoutFor(base); readTimeout = QuickSend.answerMs(body.size)
             setRequestProperty("Authorization", auth)
             setRequestProperty("Content-Type", "application/octet-stream")
             setBody(body)   // the exact bytes the signature's digest covers
@@ -9940,7 +10036,7 @@ object HavenNet : InboundListener {
      *  member who joined after a blob was posted is not one of its recipients and can never open it;
      *  answering their ask with the old seal reports success while fixing nothing. */
     suspend fun uploadMedia(circleId: String, ref: String, force: Boolean = false,
-                            reseal: Boolean = false, deferMirrorWhenWarm: Boolean = false): Boolean {
+                            reseal: Boolean = false, deferMirrorWhenWarm: Boolean = false, quick: Boolean = false): Boolean {
         // ULTRA-CONSTRAINED LINK: previews only, by EVERY upload path. enqueueBackup gates the queue,
         // but a friend's media-wanted ask (forced re-seal), a relay hint's promoted upload and the
         // quarantine repair call this directly — and the media-wanted path put a 330 KB original on
@@ -9949,6 +10045,10 @@ object HavenNet : InboundListener {
         if (!linkMayMove(ref)) {
             Log.i("MediaSync", "upload ${ref.take(12)} held — link is ultra-constrained (previews only)")
             return false
+        }
+        if (quick) {
+            if (uploadMediaQuick(circleId, ref)) return true
+            return healForbiddenRelays() && uploadMediaQuick(circleId, ref)
         }
         if (uploadMediaOnce(circleId, ref, force, reseal, deferMirrorWhenWarm)) return true
         // Nothing took the blob and at least one relay REFUSED it rather than being down: publish our
@@ -9979,16 +10079,53 @@ object HavenNet : InboundListener {
         return fresh
     }
 
-    /** [deferMirrorWhenWarm] (backfill): once the probe finds a relay another device can read holding
+    /** A file just posted: to the first relay that answers. The others get their copy from the backfill, as on Apple. Asked
+     *  one after the other, each until its time was up, a small photo waited minutes behind a relay that was away. */
+    private suspend fun uploadMediaQuick(circleId: String, ref: String): Boolean {
+        val circleRelays = relaysFor(circleId).toSet()
+        val hostedHex = runCatching { relayHost?.nodeIdHex() }.getOrNull()
+        var left = mediaRelaysFor(circleId).filter { it in circleRelays || !scopeRefused(it, circleId) }.sortedBy { it !in circleRelays }
+        var more = true
+        while (more && left.isNotEmpty()) {
+            // Those that need no asking: my own disk, a bucket, and who has it already.
+            val sure = left.filter { it == hostedHex || it.startsWith("s3:") || isBackedUp(it, ref) }
+            val ask = left - sure.toSet()
+            val (said, took) = if (sure.any { it != hostedHex }) emptyList<String>() to true else whoAnswers(ask, ref, circleId, circleRelays)
+            val there = sure + said
+            more = took
+            if (there.isEmpty()) return false
+            if (uploadMediaOnce(circleId, ref, only = there.toSet())) return true
+            left = left - there.toSet()   // it didn't take it: then another one
+        }
+        return false
+    }
+    /** The relays of [ask] that say something now: the first that takes the file's marker, and those that answered before
+     *  it. Someone else's relay only ends the wait when none of the circle's is left. True when one took it: others may
+     *  not have had the time to say anything then. */
+    private suspend fun whoAnswers(ask: List<String>, ref: String, circleId: String, circleRelays: Set<String>): Pair<List<String>, Boolean> {
+        val own = ask.indices.filter { ask[it] in circleRelays }
+        val got = QuickSend.race(scope, ask.map { n -> suspend {
+            runCatching { sendSmall(n, mediaScopeKey(ref, circleId), mediaScopeBody) }.getOrDefault(Small.Unreachable)
+                .also { if (it is Small.Took) markScoped(n, ref, circleId) }
+        } }, QuickSend.NEXT_RELAY_MS, QuickSend.GIVE_UP_MS) { all ->
+            val ready = all.filterValues { it is Small.Took }.keys
+            ready.any { it in own } || (ready.isNotEmpty() && all.keys.containsAll(own))
+        }
+        return got.filterValues { it != Small.Unreachable }.keys.map { ask[it] } to got.values.any { it is Small.Took }
+    }
+
+    /** [only]: these destinations and no others.
+     *  [deferMirrorWhenWarm] (backfill): once the probe finds a relay another device can read holding
      *  the blob, the remaining uploads are redundancy — skipped while the device is not cool enough
      *  for background mirroring; the next sweep re-offers the ref as a mirror job. */
     private suspend fun uploadMediaOnce(circleId: String, ref: String, force: Boolean = false,
-                                        reseal: Boolean = false, deferMirrorWhenWarm: Boolean = false): Boolean {
+                                        reseal: Boolean = false, deferMirrorWhenWarm: Boolean = false,
+                                        only: Set<String>? = null): Boolean {
         // Skip entirely if every destination already has this blob (before the expensive rawSealed read).
         // Only relays that serve this circle: a relay that refused the circle's scope marker holds
         // none of its media (see mediaScopeKey).
         val circleRelays = relaysFor(circleId).toSet()
-        val dests = mediaRelaysFor(circleId).filter { it in circleRelays || !scopeRefused(it, circleId) }
+        val dests = mediaRelaysFor(circleId).filter { (it in circleRelays || !scopeRefused(it, circleId)) && (only == null || it in only) }
         // Holding the BYTES is not enough: the ref must also be authorized for THIS circle on the relay
         // (the scope marker), or a second circle sharing the blob — a multi-circle post, a reshare —
         // would find the relay "already has it" and never be scoped in.
@@ -10057,9 +10194,9 @@ object HavenNet : InboundListener {
             if (entry != null) {
                 // Scope the ref on this relay BEFORE anything else (probe hit or upload). A refusal
                 // means the relay doesn't serve this circle: it gets none of the circle's media.
-                var scopeSettled = false
+                var scopeSettled = only != null && scopeConfirmed(nodeHex, ref, circleId)   // [whoAnswers] has just left it there
                 var scopeRefusedHere = false
-                for (base in httpUrlsFor(entry)) {
+                if (!scopeSettled) for (base in httpUrlsFor(entry)) {
                     val sr = relayHttpPut(base, entry.httpToken, scopeKey, mediaScopeBody)
                     if (sr.exceptionOrNull() is RelayForbidden) { scopeRefusedHere = true; break }
                     if (sr.isFailure) { markHttpUrlBad(base); continue }

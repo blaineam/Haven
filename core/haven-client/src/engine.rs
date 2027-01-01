@@ -883,13 +883,12 @@ const MAILBOX_FETCH_AT_ONCE: usize = 8;
 const MAILBOX_BACKLOG_PASSES: u32 = 40;
 
 /// How long to wait after the `tries`-th failed upload of something authored here; None = leave it to the daily
-/// catch-up (a day has passed).
+/// catch-up (a day has passed). Never long in the first ten minutes: someone may be looking at it.
 fn authored_retry_secs(tries: u32) -> Option<u64> {
-    const QUICK: [u64; 4] = [5, 15, 45, 135];
-    match QUICK.get(tries as usize) {
-        Some(s) => Some(*s),
-        None if tries < 292 => Some(300),
-        None => None,
+    match tries {
+        0..=21 => Some(crate::quicksend::retry_secs(tries)),
+        22..=308 => Some(300),
+        _ => None,
     }
 }
 
@@ -926,9 +925,22 @@ pub(crate) fn this_device_was_revoked(devices: &[String], account_hex: &str, dev
 /// A GET returns at most one relay chunk (`MEDIA_CHUNK_BYTES`, 8 MB) or a mailbox envelope.
 const HTTP_GET_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
+/// What came of sending something small to one relay.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Small {
+    /// By this address; None = over the direct connection.
+    Took(Option<String>),
+    Refused,
+    Unreachable,
+}
+
 /// PUT ceiling scaled to the body: 30 s plus one second per 128 KiB (a ~1 Mbit/s floor), so an
 /// 8 MB media chunk on a slow uplink is not cut off while a silent relay still frees the caller.
+/// What is small is there in seconds or not at all.
 fn http_put_timeout(len: usize) -> std::time::Duration {
+    if len < 64 * 1024 {
+        return std::time::Duration::from_secs(10 + (len as u64) / 8_192);
+    }
     std::time::Duration::from_secs(30 + (len as u64) / (128 * 1024))
 }
 
@@ -6142,9 +6154,9 @@ impl Engine {
                 let heads = me.social.export_epoch_head(cid.clone());
                 me.durable_key_state();
                 for head in heads {
-                    ok &= me.upload_event(&cid, &head).await;
+                    ok &= me.upload_event_now(&cid, &head).await;
                 }
-                let in_mailbox = me.upload_event(&cid, &env).await;
+                let in_mailbox = me.upload_event_now(&cid, &env).await;
                 if in_mailbox {
                     landed.notify_one();
                 }
@@ -10405,6 +10417,10 @@ impl Engine {
     }
 
     async fn relay_client_for(self: &Arc<Self>, node_hex: &str) -> Option<Arc<RelayClient>> {
+        self.relay_client(node_hex, false).await
+    }
+    /// `even_if_resting`: for what someone just posted, a relay that failed a moment ago is asked all the same.
+    async fn relay_client(self: &Arc<Self>, node_hex: &str, even_if_resting: bool) -> Option<Arc<RelayClient>> {
         if crate::netgate::offline() {
             return None;   // HAVEN_NO_NET: no dials (the node is not up either, but say so here)
         }
@@ -10434,7 +10450,7 @@ impl Engine {
             }
         }
         // Skip a relay that's in its backoff window — try the others instead.
-        if !self.relay_available(node_hex) {
+        if !even_if_resting && !self.relay_available(node_hex) {
             return None;
         }
         // Warm path (parity with iOS): dial over the messaging node's LONG-LIVED, DERP-established
@@ -10771,7 +10787,100 @@ impl Engine {
         Some(client)
     }
 
+    /// Get something small to one relay, by every way there is (`quicksend::ways`): for what someone just posted. An
+    /// address, or a relay, that failed a moment ago is asked all the same.
+    async fn send_small(self: &Arc<Self>, node_hex: &str, key: &str, body: &[u8]) -> Small {
+        use crate::quicksend::{self, Way};
+        let (bases, token) = self.relay_http_reachable(node_hex).unwrap_or_default();
+        let resting: HashSet<String> = bases.iter().filter(|b| self.http_url_bad(b)).cloned().collect();
+        let ways = quicksend::ways(&bases, &resting);
+        let failed: StdMutex<HashSet<String>> = StdMutex::new(HashSet::new());
+        let (failed_ref, token_ref) = (&failed, token.as_str());
+        let tries: Vec<quicksend::Try<'_, Small>> = ways
+            .iter()
+            .map(|way| -> quicksend::Try<'_, Small> {
+                Box::pin(async move {
+                    match way {
+                        // It didn't hang, it failed: another connection would do no better.
+                        Way::Again(base) if failed_ref.lock().contains(base) => Small::Unreachable,
+                        Way::Address(base) | Way::Again(base) => {
+                            match self.http_put(base, token_ref, key, body.to_vec()).await {
+                                Ok(()) => {
+                                    self.clear_http_url_bad(base);
+                                    Small::Took(Some(base.clone()))
+                                }
+                                Err(RelayErr::Forbidden) => Small::Refused,
+                                Err(RelayErr::Unreachable) => {
+                                    failed_ref.lock().insert(base.clone());
+                                    Small::Unreachable
+                                }
+                            }
+                        }
+                        Way::Direct => {
+                            let Some(client) = self.relay_client(node_hex, true).await else { return Small::Unreachable };
+                            match client.put(key.to_string(), body.to_vec()).await {
+                                Ok(()) => Small::Took(None),
+                                Err(e) if e.to_string().to_lowercase().contains("forbidden") => Small::Refused,
+                                Err(_) => {
+                                    self.relay_failed(node_hex).await;
+                                    Small::Unreachable
+                                }
+                            }
+                        }
+                    }
+                })
+            })
+            .collect();
+        let (gap, cap) = quicksend::time(body.len());
+        let got = quicksend::race(tries, gap, cap, |g| g.values().any(|a| *a != Small::Unreachable)).await;
+        let answer = got
+            .values()
+            .find(|a| matches!(a, Small::Took(_)))
+            .or_else(|| got.values().find(|a| **a != Small::Unreachable))
+            .cloned()
+            .unwrap_or(Small::Unreachable);
+        // What goes next doesn't start with an address that said nothing while another way worked.
+        let mut failed = failed.lock().clone();
+        for (i, way) in ways.iter().enumerate() {
+            if let Way::Address(base) = way {
+                if !got.contains_key(&i) && (got.is_empty() || got.keys().any(|k| *k > i)) {
+                    failed.insert(base.clone());
+                }
+            }
+        }
+        if let Small::Took(Some(base)) = &answer {
+            failed.remove(base);
+        }
+        failed.iter().for_each(|b| self.mark_http_url_bad(b));
+        answer
+    }
+
+    /// One relay's copy of something just written. True once it is there.
+    async fn put_event_now(self: &Arc<Self>, node_hex: &str, key: &str, env: &[u8]) -> bool {
+        match self.send_small(node_hex, key, env).await {
+            Small::Took(_) => {
+                self.mark_relay_ok(node_hex);
+                self.dyn_state.lock().relay_active = true;
+                self.mark_mailbox_seen(format!("put:{node_hex}|{key}"));
+                true
+            }
+            Small::Refused => {
+                self.note_refused(node_hex, "mailbox put");
+                false
+            }
+            Small::Unreachable => false,
+        }
+    }
+
+    /// [`Self::upload_event`] for what someone has just written: pauses after earlier failures don't count, and no way
+    /// to a relay is waited out before the next is tried.
+    async fn upload_event_now(self: &Arc<Self>, circle_id: &str, env: &[u8]) -> bool {
+        self.upload_event_to(circle_id, env, true).await
+    }
     async fn upload_event(self: &Arc<Self>, circle_id: &str, env: &[u8]) -> bool {
+        self.upload_event_to(circle_id, env, false).await
+    }
+    async fn upload_event_to(self: &Arc<Self>, circle_id: &str, env: &[u8], now: bool) -> bool {
         let key = Self::mailbox_key(circle_id, env);
         // Landed once = durable (content-addressed; the global key mark is set only on success).
         // Without this, a retry pass re-checking an ALREADY-landed envelope sees every relay
@@ -10823,6 +10932,33 @@ impl Engine {
                 .into_iter()
                 .filter(|n| !st.seen_mailbox.contains(&format!("put:{n}|{key}")))
                 .collect()
+        };
+        // All relays at once. One after the other, a post stood behind every relay that was away until each way to it had
+        // run out of time, with a good one next in line. What is still under way when one has it goes on.
+        let relay_hexes = if now {
+            let (mine, others): (Vec<String>, Vec<String>) =
+                relay_hexes.into_iter().partition(|n| hosted.as_deref() == Some(n.as_str()));
+            let (tell, mut told) = tokio::sync::mpsc::unbounded_channel::<bool>();
+            for node in others {
+                let (me, tell, key, env) = (self.clone(), tell.clone(), key.clone(), env.to_vec());
+                crate::rt::spawn(async move {
+                    let _ = tell.send(me.put_event_now(&node, &key, &env).await);
+                });
+            }
+            drop(tell);
+            let first = async {
+                while let Some(took) = told.recv().await {
+                    if took { return true; }
+                }
+                false
+            };
+            if crate::rt::timeout(std::time::Duration::from_secs(60), first).await.unwrap_or(false) {
+                landed = true;
+                let _ = crate::rt::timeout(crate::quicksend::OTHERS, async { while told.recv().await.is_some() {} }).await;
+            }
+            mine
+        } else {
+            relay_hexes
         };
         for node_hex in relay_hexes {
             // Our OWN hosted relay: store directly into the local mailbox (no iroh self-dial).
@@ -12915,6 +13051,61 @@ impl Engine {
         false
     }
 
+    /// A file just posted: to the first relay that answers. The others get their copy from the backfill, as on Apple.
+    /// Asked one after the other, each until its time was up, a small photo waited minutes behind a relay that was away.
+    async fn upload_media_quick(self: &Arc<Self>, circle_id: &str, reference: &str) -> bool {
+        if self.media_quick_once(circle_id, reference).await {
+            return true;
+        }
+        self.heal_forbidden_relays().await && self.media_quick_once(circle_id, reference).await
+    }
+    async fn media_quick_once(self: &Arc<Self>, circle_id: &str, reference: &str) -> bool {
+        let circle_relays = self.relays_for(circle_id);
+        let mut left: Vec<String> = self
+            .media_dests(circle_id)
+            .into_iter()
+            .filter(|n| circle_relays.contains(n) || !Self::scope_refused(n, circle_id))
+            .collect();
+        if left.is_empty() || left.iter().any(|n| self.media_backed_up_has(n, reference)) {
+            return self.upload_media_inner(circle_id, reference, false).await;
+        }
+        let mut more = true;
+        while more && !left.is_empty() {
+            let there;
+            (there, more) = self.who_answers(&left, reference, circle_id, &circle_relays).await;
+            if there.is_empty() {
+                return false;
+            }
+            if self.upload_media_to(circle_id, reference, false, false, Some(&there)).await {
+                return true;
+            }
+            left.retain(|n| !there.contains(n));   // it didn't take it: then another one
+        }
+        false
+    }
+    /// The relays of `ask` that say something now: the first that takes the file's marker, and those that answered before
+    /// it. Someone else's relay only ends the wait when none of the circle's is left. True when one took it: others may not
+    /// have had the time to say anything then.
+    async fn who_answers(self: &Arc<Self>, ask: &[String], reference: &str, circle_id: &str, circle_relays: &[String]) -> (Vec<String>, bool) {
+        use crate::quicksend;
+        let scope_key = Self::media_scope_key(reference, circle_id);
+        let own: Vec<usize> = (0..ask.len()).filter(|i| circle_relays.contains(&ask[*i])).collect();
+        let key = scope_key.as_str();
+        let tries: Vec<quicksend::Try<'_, Small>> = ask
+            .iter()
+            .map(|n| -> quicksend::Try<'_, Small> {
+                Box::pin(async move { self.send_small(n, key, crate::net::blobstore::MEDIA_SCOPE_BODY).await })
+            })
+            .collect();
+        let got = quicksend::race(tries, quicksend::NEXT_RELAY, quicksend::GIVE_UP, |g| {
+            let ready: Vec<usize> = g.iter().filter(|(_, a)| matches!(a, Small::Took(_))).map(|(i, _)| *i).collect();
+            ready.iter().any(|i| own.contains(i)) || (!ready.is_empty() && own.iter().all(|i| g.contains_key(i)))
+        })
+        .await;
+        let took = got.values().any(|a| matches!(a, Small::Took(_)));
+        (got.iter().filter(|(_, a)| **a != Small::Unreachable).map(|(i, _)| ask[*i].clone()).collect(), took)
+    }
+
     /// Register `reference` in `circle_id`'s scope on every destination the ledger says already
     /// holds the blob. The "already uploaded?" ledger is keyed by (destination, ref) — NOT circle —
     /// so a multi-circle post's second circle would otherwise hit the ledger, skip the scope PUT
@@ -12967,19 +13158,35 @@ impl Engine {
         let authored_at = now_ms();
         let me = self.clone();
         crate::rt::spawn(async move {
-            for r in ordered {
-                // A ref another circle's post of the same (multi-circle) attachment already
-                // uploaded sits in the (dest, ref) ledger: scope it into THIS circle too.
-                me.scope_ledgered_media(&circle_id, &r).await;
-                let landed = me.upload_media(&circle_id, &r).await;
-                if landed {
-                    me.release_watchable_posts();
+            let mut waiting = ordered;
+            let mut failed = 0;
+            loop {
+                let mut left = vec![];
+                for r in waiting {
+                    // A ref another circle's post of the same (multi-circle) attachment already
+                    // uploaded sits in the (dest, ref) ledger: scope it into THIS circle too.
+                    me.scope_ledgered_media(&circle_id, &r).await;
+                    let landed = me.upload_media_quick(&circle_id, &r).await;
+                    if landed {
+                        me.release_watchable_posts();
+                    }
+                    // Only a FRESH post's landing is worth announcing — a slow backlog drain isn't news.
+                    // Nothing about a post friends have not been told of is announced.
+                    if landed && !me.is_held_media(&r) && now_ms().saturating_sub(authored_at) < 600_000 {
+                        me.announce_media_landed(&circle_id, &r);
+                    }
+                    if !landed && me.media.has(&r) {
+                        left.push(r);
+                    }
                 }
-                // Only a FRESH post's landing is worth announcing — a slow backlog drain isn't news.
-                // Nothing about a post friends have not been told of is announced.
-                if landed && !me.is_held_media(&r) && now_ms().saturating_sub(authored_at) < 600_000 {
-                    me.announce_media_landed(&circle_id, &r);
+                // Again in seconds. What failed waited for the next look at everything unsent, up to two minutes later;
+                // that look still takes over after ten.
+                if left.is_empty() || me.media_dests(&circle_id).is_empty() || now_ms().saturating_sub(authored_at) > 600_000 {
+                    return;
                 }
+                waiting = left;
+                crate::rt::sleep(std::time::Duration::from_secs(crate::quicksend::retry_secs(failed))).await;
+                failed += 1;
             }
         });
     }
@@ -13034,6 +13241,17 @@ impl Engine {
         force: bool,
         reseal: bool,
     ) -> bool {
+        self.upload_media_to(circle_id, reference, force, reseal, None).await
+    }
+    /// `only`: these relays and no others.
+    async fn upload_media_to(
+        self: &Arc<Self>,
+        circle_id: &str,
+        reference: &str,
+        force: bool,
+        reseal: bool,
+        only: Option<&[String]>,
+    ) -> bool {
         let key = Self::media_key(reference);
         let mut landed = false; // a destination holds it (probe hit) or accepted it (upload)
 
@@ -13075,6 +13293,7 @@ impl Engine {
         let circle_relays = self.relays_for(circle_id);
         for node_hex in self.media_dests(circle_id) {
             if node_hex.starts_with("s3:") { continue; }
+            if only.is_some_and(|o| !o.contains(&node_hex)) { continue; }
             let own_relay = circle_relays.contains(&node_hex);
             // A relay that refused this circle's scope holds none of its media.
             if !own_relay && Self::scope_refused(&node_hex, circle_id) { continue; }
@@ -17224,7 +17443,8 @@ mod relay_http_timeout_tests {
     fn ceilings_are_bounded_and_scale_with_the_body() {
         assert!(HTTP_LIST_TIMEOUT <= Duration::from_secs(30));
         assert!(HTTP_GET_TIMEOUT <= Duration::from_secs(180));
-        assert_eq!(http_put_timeout(0), Duration::from_secs(30));
+        assert_eq!(http_put_timeout(0), Duration::from_secs(10), "a marker of one byte doesn't hold anything up");
+        assert!(http_put_timeout(64 * 1024) >= Duration::from_secs(30));
         // An 8 MB relay chunk gets a ~1 Mbit/s floor (94 s), never an unbounded wait.
         let chunk = http_put_timeout(8 * 1024 * 1024);
         assert!(chunk >= Duration::from_secs(90) && chunk <= Duration::from_secs(120), "{chunk:?}");
@@ -17270,8 +17490,9 @@ mod authored_retry_tests {
     #[test]
     fn an_upload_is_tried_for_a_day_and_then_left_to_the_daily_catch_up() {
         let waits: Vec<u64> = (0..).map_while(authored_retry_secs).collect();
-        assert_eq!(waits[..5], [5, 15, 45, 135, 300]);
-        assert!(waits[4..].iter().all(|w| *w == 300));
+        assert_eq!(waits[..6], [3, 5, 10, 20, 30, 30]);
+        assert!((500..660).contains(&waits.iter().filter(|w| **w < 300).sum::<u64>()), "often for ten minutes");
+        assert!(waits[22..].iter().all(|w| *w == 300));
         assert!((86_400..87_000).contains(&waits.iter().sum::<u64>()));
     }
 }

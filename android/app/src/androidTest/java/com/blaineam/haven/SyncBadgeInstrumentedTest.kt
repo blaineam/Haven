@@ -18,7 +18,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * The composer sync pill renders what the upload queue says — real counts, "Retrying (N waiting)"
+ * The composer sync pill renders what the upload queue says — real counts, "Saved, still sending N"
  * during backoff — and follows state changes (Sending → Synced) without a poll.
  */
 @RunWith(AndroidJUnit4::class)

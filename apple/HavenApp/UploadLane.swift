@@ -299,11 +299,11 @@ enum QuickSend {
             let i = begun, work = tries[i]
             begun += 1
             running[i] = Task { @MainActor in tell.yield(.ended(i, await work())) }
-            if begun < tries.count { tellIn(gapMs, .next(begun)) }
+            if gapMs > 0, begun < tries.count { tellIn(gapMs, .next(begun)) }
         }
         guard !tries.isEmpty else { return [:] }
         tellIn(capMs, .over)
-        begin()
+        repeat { begin() } while gapMs == 0 && begun < tries.count
         var settled = false
         loop: for await e in events {
             switch e {

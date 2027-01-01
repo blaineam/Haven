@@ -8,6 +8,15 @@ final class FriendInviteStoreTests: XCTestCase {
     private let myRelay = String(repeating: "d1", count: 32)
     private var cleanup: [String] = []
 
+    /// What the next launch would read: the sealed file through a store of its own. It may not move anything
+    /// itself, so a value the app's store never wrote down is not there.
+    private func onDisk(_ key: String) -> Any? {
+        SealedPrefs.personal.flush()
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return SealedPrefs(group: .personal, directory: support, legacy: .standard, vault: StateVault.shared,
+                           mayMove: { false }).object(forKey: key)
+    }
+
     override func setUp() async throws {
         _ = await Harness.feed()
         RelayMailboxStore.shared.add(circleId: "default", nodeHex: myRelay)
@@ -62,7 +71,8 @@ final class FriendInviteStoreTests: XCTestCase {
                        "changing the lifetime retroactively moves the current link's expiry")
         inv.expirySecs = FriendInviteStore.neverExpirySecs
         XCTAssertNil(inv.currentLinkExpiry(), "Never means no expiry to show")
-        XCTAssertNotNil(UserDefaults.standard.object(forKey: FriendInviteRules.expiryKey), "the chosen lifetime is persisted")
+        XCTAssertNotNil(onDisk(FriendInviteRules.expiryKey), "the chosen lifetime is persisted")
+        XCTAssertNil(UserDefaults.standard.object(forKey: FriendInviteRules.expiryKey), "sealed, not left in the preferences")
     }
 
     /// The lane end to end on the inviter's side, minus the relay: a friend's request in its own slot
@@ -93,9 +103,10 @@ final class FriendInviteStoreTests: XCTestCase {
         c.addPending(req)
         c.addPending(req)
         XCTAssertEqual(c.pending.filter { $0.idHex == hex }.count, 1)
-        let saved = UserDefaults.standard.data(forKey: "haven.connectionRequests")
+        let saved = (onDisk("haven.connectionRequests") as? Data)
             .flatMap { try? JSONDecoder().decode([ConnectionRequest].self, from: $0) } ?? []
         XCTAssertTrue(saved.contains(req), "still there the next time the app opens")
+        XCTAssertNil(UserDefaults.standard.object(forKey: "haven.connectionRequests"), "sealed, not left in the preferences")
         c.ignore(hex)
         XCTAssertFalse(c.isPending(hex))
         c.addPending(req)

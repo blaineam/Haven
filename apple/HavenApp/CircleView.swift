@@ -116,8 +116,7 @@ struct CircleView: View {
                     }
                     .onDelete { offsets in
                         let members = offsets.map { membersInCircle[$0] }
-                        members.forEach { store.removeFromActiveCircle($0.idHex) }   // tombstone + engine removal
-                        if isDefault { members.forEach(contacts.remove) }            // My Circle also drops the contact
+                        remove(members)
                     }
                     // The explanatory note as a ROW, not the Section's footer slot — macOS truncates
                     // List footers to one line regardless of fixedSize, which cut off the end of it.
@@ -173,7 +172,7 @@ struct CircleView: View {
                         }
                     }
                     Section {
-                        Button(role: .destructive) { store.leaveActiveCircle() } label: {
+                        Button(role: .destructive) { leave() } label: {
                             Label("Leave this circle", systemImage: "rectangle.portrait.and.arrow.right")
                         }.listRowBackground(Color.clear)
                     }
@@ -272,7 +271,7 @@ struct CircleView: View {
                         .buttonStyle(.plain)   // the pill IS the button — no macOS bezel behind it
                     }
                 }
-                Button { store.leaveActiveCircle() } label: {
+                Button { leave() } label: {
                     Label("Leave this circle", systemImage: "rectangle.portrait.and.arrow.right")
                 }
                 .buttonStyle(GlassPillButtonStyle(tint: .red))
@@ -379,9 +378,21 @@ struct CircleView: View {
 
     /// Remove someone from this circle without blocking them. In the default circle this drops
     /// them from your contacts (My Circle); in a custom circle it removes them from just that one.
-    private func removeWithoutBlocking(_ c: Contact) {
-        store.removeFromActiveCircle(c.idHex)   // tombstone + engine removal (now authoritative for default too)
-        if isDefault { contacts.remove(c) }     // My Circle also drops them from contacts
+    private func removeWithoutBlocking(_ c: Contact) { remove([c]) }
+
+    private func remove(_ members: [Contact]) {
+        let cid = store.activeCircleId
+        gate.manage(.removeMember, cid) {
+            for c in members {
+                store.removeFromCircle(c.idHex, circleId: cid)     // tombstone + engine removal (now authoritative for default too)
+                if cid == "default" { contacts.remove(c) }         // My Circle also drops them from contacts
+            }
+        }
+    }
+
+    private func leave() {
+        let cid = store.activeCircleId
+        gate.manage(.leave, cid) { if store.activeCircleId == cid { store.leaveActiveCircle() } }
     }
 
     /// One person. The whole row is a button (so it is also reachable from the keyboard and announced

@@ -33,4 +33,17 @@ enum CircleLockPolicy {
     /// Whether the circle's management screens (members, invite, settings, relays, rename,
     /// leave) may be shown. A locked circle shows its lock screen instead.
     static func managementVisible(isLocked: Bool) -> Bool { !isLocked }
+
+    /// What the management screens of an opened circle can change for everyone in it, or for good.
+    enum ManagementAction: CaseIterable {
+        case rename, leave, changeRelays, removeMember
+        /// Getting away from someone never waits for a prompt.
+        case block
+    }
+
+    /// Does this need the device owner again, on a circle that has a lock? That it is open says who opened
+    /// it, not who is holding the device now.
+    static func needsOwner(_ action: ManagementAction, lockRequired: Bool) -> Bool {
+        lockRequired && action != .block
+    }
 }

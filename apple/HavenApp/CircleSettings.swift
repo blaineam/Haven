@@ -235,27 +235,35 @@ final class BiometricGate: ObservableObject {
         case .none: return
         case .apply: store.setBiometric(on, for: circleId)
         case .requiresAuthentication:
-            let ctx = LAContext()
-            ctx.localizedFallbackTitle = "Use Passcode"
-            var err: NSError?
-            guard ctx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &err) else {
-                if CircleLockPolicy.opensWithoutAuthentication(canEvaluateErrorCode: err?.code) {
-                    store.setBiometric(false, for: circleId)
-                } else {
-                    lastError = err?.localizedDescription
-                }
-                return
-            }
-            ctx.evaluatePolicy(.deviceOwnerAuthentication,
-                               localizedReason: "Unlock this circle") { [weak self] ok, error in
-                Task { @MainActor in
-                    if ok {
-                        CircleSettingsStore.shared.setBiometric(false, for: circleId)
-                        self?.lastError = nil
-                    } else {
-                        self?.lastError = error?.localizedDescription
-                    }
-                }
+            askOwner { ok in if ok { CircleSettingsStore.shared.setBiometric(false, for: circleId) } }
+        }
+    }
+
+    /// Change something about a circle from its management screens. On a circle with a lock the device owner
+    /// is asked first; `refused` runs when they don't confirm, and nothing has changed then.
+    func manage(_ action: CircleLockPolicy.ManagementAction, _ circleId: String,
+                refused: @escaping @MainActor () -> Void = {}, change: @escaping @MainActor () -> Void) {
+        guard CircleLockPolicy.needsOwner(action, lockRequired: CircleSettingsStore.shared.biometricRequired(circleId))
+        else { change(); return }
+        askOwner { ok in if ok { change() } else { refused() } }
+    }
+
+    /// Face ID / Touch ID, falling back to the device passcode. A device with no passcode at all answers yes.
+    private func askOwner(_ done: @escaping @MainActor (Bool) -> Void) {
+        let ctx = LAContext()
+        ctx.localizedFallbackTitle = "Use Passcode"
+        var err: NSError?
+        guard ctx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &err) else {
+            let opens = CircleLockPolicy.opensWithoutAuthentication(canEvaluateErrorCode: err?.code)
+            if !opens { lastError = err?.localizedDescription }
+            done(opens)
+            return
+        }
+        ctx.evaluatePolicy(.deviceOwnerAuthentication,
+                           localizedReason: "Unlock this circle") { [weak self] ok, error in
+            Task { @MainActor in
+                self?.lastError = ok ? nil : error?.localizedDescription
+                done(ok)
             }
         }
     }
@@ -356,9 +364,26 @@ struct CircleSettingsView: View {
             .onDisappear {
                 // Never persist edits made behind a lock that has since come back down.
                 guard !gate.isLocked(circleId) else { return }
-                FeedStore.shared.renameCircle(circleId, to: name)   // persist a rename made without hitting return
+                rename()   // persist a rename made without hitting return
                 circleSettings.setNickname(nick, for: circleId)
             }
+    }
+
+    /// Closing the screen comes through here too, so an unchanged name asks for nothing.
+    private func rename() {
+        let current = FeedStore.shared.circles.first { $0.id == circleId }?.name   // nil once it has been left
+        let typed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !circleSettings.biometricRequired(circleId) || (current != nil && !typed.isEmpty && typed != current) else { return }
+        gate.manage(.rename, circleId, refused: { name = current ?? name }) {
+            FeedStore.shared.renameCircle(circleId, to: typed)
+        }
+    }
+
+    private func leave() {
+        gate.manage(.leave, circleId) {
+            guard FeedStore.shared.activeCircleId == circleId else { return }
+            FeedStore.shared.leaveActiveCircle(); dismiss()
+        }
     }
 
     @ViewBuilder private var platformBody: some View {
@@ -381,7 +406,7 @@ struct CircleSettingsView: View {
                 Section {
                     TextField("Circle name", text: $name)
                         .accessibilityIdentifier("circleNameField")
-                        .onSubmit { FeedStore.shared.renameCircle(circleId, to: name) }
+                        .onSubmit { rename() }
                 } header: {
                     Text("Name")
                 } footer: {
@@ -467,9 +492,7 @@ struct CircleSettingsView: View {
 
                 if !isDefault {
                     Section {
-                        Button(role: .destructive) {
-                            FeedStore.shared.leaveActiveCircle(); dismiss()
-                        } label: {
+                        Button(role: .destructive) { leave() } label: {
                             Label("Leave this circle", systemImage: "rectangle.portrait.and.arrow.right")
                         }
                     }
@@ -492,7 +515,7 @@ struct CircleSettingsView: View {
                 sectionHeader("Name")
                 TextField("Circle name", text: $name)
                     .accessibilityIdentifier("circleNameField")
-                    .onSubmit { FeedStore.shared.renameCircle(circleId, to: name) }
+                    .onSubmit { rename() }
                     .havenPillField()
                 footnote("What this circle is called for you and everyone in it.")
             }
@@ -562,7 +585,7 @@ struct CircleSettingsView: View {
             }
 
             if !isDefault {
-                Button { FeedStore.shared.leaveActiveCircle(); dismiss() } label: {
+                Button { leave() } label: {
                     Label("Leave this circle", systemImage: "rectangle.portrait.and.arrow.right")
                 }
                 .buttonStyle(GlassPillButtonStyle(tint: .red))
@@ -646,7 +669,11 @@ struct CircleRelayOverrideSection: View {
         let isDefault = store.defaultNodeHex == e.hex
         return Toggle(isOn: Binding(
             get: { explicit.contains(e.hex) || isDefault },
-            set: { FeedStore.shared.setCircleRelay(e.hex, circleId: circleId, on: $0) }
+            set: { on in
+                BiometricGate.shared.manage(.changeRelays, circleId) {
+                    FeedStore.shared.setCircleRelay(e.hex, circleId: circleId, on: on)
+                }
+            }
         )) {
             HStack(spacing: 6) {
                 Image(systemName: e.isS3 ? "externaldrive.fill" : "antenna.radiowaves.left.and.right")

@@ -24,4 +24,11 @@ final class CircleLockPolicyTests: XCTestCase {
         XCTAssertFalse(CircleLockPolicy.managementVisible(isLocked: true))
         XCTAssertTrue(CircleLockPolicy.managementVisible(isLocked: false))
     }
+
+    func testManagingALockedCircleAsksForTheOwnerAgainEvenWhileItIsOpen() {
+        for action in CircleLockPolicy.ManagementAction.allCases {
+            XCTAssertEqual(CircleLockPolicy.needsOwner(action, lockRequired: true), action != .block, "\(action)")
+            XCTAssertFalse(CircleLockPolicy.needsOwner(action, lockRequired: false), "\(action)")
+        }
+    }
 }

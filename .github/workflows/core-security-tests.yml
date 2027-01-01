@@ -17,12 +17,18 @@ on:
       - "core/**"
       - ".github/workflows/core-security-tests.yml"
   workflow_dispatch:
+    inputs:
+      linux_only:
+        description: "Core tests only, without the macOS build job (what the release gate starts)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: core-security-tests-${{ github.ref }}
+  # A release waits for the run its gate started: a push to main must not cancel that one.
+  group: core-security-tests-${{ inputs.linux_only && 'release-' || '' }}${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -54,6 +60,7 @@ jobs:
     # the committed lockfile. It cannot catch a missing system library at the final link (netdev
     # needing -lresolv); the Xcode archive is what exercises that.
     name: Core builds for Apple targets
+    if: ${{ !inputs.linux_only }}
     runs-on: macos-latest
     timeout-minutes: 60
     steps:

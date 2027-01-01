@@ -96,10 +96,20 @@ jobs:
   # which would silently skip the release build and the Play upload. Tags always build.
   changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 180    # waits for the security tests at a tag
+    permissions:
+      contents: read
+      actions: write        # the gate starts a security run where a commit has none
     outputs:
       android: ${{ steps.filter.outputs.android }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0 }   # the gate compares commits
+      - name: Release gate (the security tests are green on this commit)
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node Scripts/release-gate.mjs --commit "$GITHUB_SHA" --ref "$GITHUB_REF_NAME"
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         with:

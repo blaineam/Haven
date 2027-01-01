@@ -29,15 +29,20 @@ jobs:
     # (and ship) whatever that branch holds.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 200
     permissions:
       contents: write   # stamps versions on main and pushes the tag
-      actions: write    # dispatches the release pipelines at the tag
+      actions: write    # dispatches the release pipelines at the tag, and a security run where one is missing
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }
       - name: Claims guard (the audit date must be current)
         if: ${{ inputs.rc == '' }}
         run: node Scripts/check-claims.mjs --release
+      - name: Release gate (the security tests are green on this commit)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node Scripts/release-gate.mjs --commit "$GITHUB_SHA" --ref main
       - name: Validate + stamp + tag
         id: cut
         env:

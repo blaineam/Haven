@@ -50,12 +50,22 @@ jobs:
   # The same version gate release.yml runs — the tag must be plain X.Y.Z and match the project.
   meta:
     runs-on: ubuntu-latest
+    timeout-minutes: 180    # waits for the security tests at a tag
+    permissions:
+      contents: read
+      actions: write        # the gate starts a security run where a commit has none
     outputs:
       version: ${{ steps.v.outputs.version }}
       is_rc: ${{ steps.v.outputs.is_rc }}
       commit: ${{ steps.v.outputs.commit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0 }   # the gate compares commits
+      - name: Release gate (the security tests are green on this commit)
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node Scripts/release-gate.mjs --commit "$GITHUB_SHA" --ref "$GITHUB_REF_NAME"
       - id: v
         env:
           INPUT_VERSION: ${{ github.event.inputs.version }}

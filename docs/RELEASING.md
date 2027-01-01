@@ -475,6 +475,12 @@ Two more variables gate the store submissions themselves:
 rejects a `versionCode` at or below one it has already seen. If that file ever has to be
 renamed, switch `versionCode` to an explicit offset first. (It's at ~483 as of 1.0.5.)
 
+> **The release gate:** before `cut-release` tags, and in every workflow a `v*` or `relay-v*` tag
+> starts, `Scripts/release-gate.mjs` waits until core-security-tests, dependency-audit, cargo-audit and
+> the security proofs are green on that commit. Where a commit has no run (its push skipped CI, or did
+> not touch those paths) the gate starts one, without the macOS job, so the first cut on such a commit
+> takes as long as the core tests do. A red run stops the release; re-run it, or fix it, and cut again.
+
 > **Where the post-release version bump happens (since 1.8.3):** `cut-release` only stamps and
 > tags. The "back to development: NEXT" commit is pushed by `apple-store.yml` *after* the tagged
 > commit's Xcode Cloud build is attached and submitted — pushing it from the cut superseded that

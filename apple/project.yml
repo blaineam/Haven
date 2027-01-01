@@ -44,6 +44,8 @@ settings:
     OTHER_LDFLAGS: "$(inherited) -lresolv"
 
 targets:
+  # Each shipped target's own folder holds its PrivacyInfo.xcprivacy, which goes in as a resource. HavenApp's
+  # serves the iPhone/iPad and the Mac app. Scripts/privacy-manifests.test.mjs keeps them in step with the code.
   # iOS/iPadOS app. macOS now ships from the native `HavenMac` target (Mac Catalyst dropped
   # 2026-06-23 — see docs/MACOS-NATIVE-PORT.md Phase 4).
   Haven:

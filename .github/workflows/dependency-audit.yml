@@ -53,6 +53,9 @@ on:
       - "appstore-metadata*.md"
       - "android/fastlane/metadata/**"
       - "desktop/msix/store-listing.md"
+      - "Scripts/privacy-manifests.test.mjs"
+      - "apple/project.yml"
+      - "apple/**/PrivacyInfo.xcprivacy"
   pull_request:
     paths:
       - "core/**"
@@ -88,6 +91,9 @@ on:
       - "appstore-metadata*.md"
       - "android/fastlane/metadata/**"
       - "desktop/msix/store-listing.md"
+      - "Scripts/privacy-manifests.test.mjs"
+      - "apple/project.yml"
+      - "apple/**/PrivacyInfo.xcprivacy"
   schedule:
     - cron: "17 6 * * 1"   # Mondays 06:17 UTC
   workflow_dispatch:
@@ -195,3 +201,5 @@ jobs:
         run: node Scripts/check-paid-tier.mjs
       - name: The paid-tier guard still catches what it exists to catch
         run: node --test Scripts/check-paid-tier.test.mjs
+      - name: Apple privacy manifests declare what each target calls
+        run: node --test Scripts/privacy-manifests.test.mjs

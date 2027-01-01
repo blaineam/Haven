@@ -1,0 +1,23 @@
+name: play-closed-group
+# The closed test gets the release internal testing already has, and one more tester group.
+on:
+  push: { branches: ["play-closed-group"] }
+permissions:
+  contents: read
+concurrency:
+  group: android-play-publish
+  cancel-in-progress: false
+jobs:
+  closed:
+    runs-on: ubuntu-latest
+    env:
+      PLAY_SA_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+      PLAY_PACKAGE: com.blaineam.haven
+      VERSION_CODE: "1719"
+      VERSION_NAME: "2.4.5"
+      TESTER_GROUP: appsbyblaine-testers@googlegroups.com
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, sparse-checkout: Scripts }
+      - run: ruby Scripts/play-closed-from-internal.rb
+      - run: ruby Scripts/play-tracks.rb

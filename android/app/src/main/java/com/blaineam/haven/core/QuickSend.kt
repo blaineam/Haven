@@ -79,12 +79,12 @@ internal object QuickSend {
         fun begin() {
             val i = begun++
             running[i] = scope.launch { events.trySend(Event.Ended(i, tries[i]())) }
-            if (begun < tries.size) tellIn(gapMs, Event.Next(begun))
+            if (gapMs > 0 && begun < tries.size) tellIn(gapMs, Event.Next(begun))
         }
         var done = false
         try {
             tellIn(capMs, Event.Over)
-            begin()
+            do begin() while (gapMs == 0L && begun < tries.size)
             var settled = false
             for (e in events) {
                 when (e) {

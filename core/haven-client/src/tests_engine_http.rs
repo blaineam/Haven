@@ -2171,7 +2171,7 @@ async fn a_silent_relay_holds_up_neither_a_post_nor_a_photo() {
     assert_eq!(stub.keys_with("haven/mailbox/").len(), 1);
 
     let photo = "img_0a0a0a0a0a0a0a0b";
-    e.media.write_raw_sealed(photo, &vec![7u8; 200_000]).unwrap();
+    assert!(e.media.write_raw_sealed(photo, &vec![7u8; 200_000]));
     let t1 = std::time::Instant::now();
     assert!(e.upload_media_quick(DEFAULT_CIRCLE, photo).await);
     let took = t1.elapsed().as_secs_f64();

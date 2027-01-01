@@ -268,7 +268,28 @@ impl SealedEnvelope {
     /// never checks the signature, so only a `true` here makes [`Self::sender_hex`] trustworthy.
     pub fn is_signed_by(&self, sender_pub: &HavenId) -> bool {
         sender_pub.node_id_bytes()[..] == self.sender[..]
-            && sender_pub.verify(&self.transcript(), &self.signature).is_ok()
+            && self.verify_over(sender_pub, &self.ciphertext).is_ok()
+    }
+
+    /// Check the sender's signature over this envelope with `ciphertext` as its body. Two forms are
+    /// read: the one every build signs today, and [`Self::transcript_v2`], which a later build signs
+    /// once everyone reads it. The first joins its fields without lengths, so it is only taken when
+    /// they have the lengths they always had.
+    fn verify_over(&self, sender_pub: &HavenId, ciphertext: &[u8]) -> Result<()> {
+        if self.usual_lengths() && sender_pub.verify(&self.transcript_over(ciphertext), &self.signature).is_ok() {
+            return Ok(());
+        }
+        sender_pub.verify(&self.transcript_v2(ciphertext), &self.signature)
+    }
+
+    /// Every entry is a member's (id, ephemeral key, ML-KEM ciphertext, wrapped key) or an epoch's,
+    /// which has no encapsulation.
+    fn usual_lengths(&self) -> bool {
+        self.recipients.iter().all(|r| {
+            r.member.len() == 32
+                && r.wrapped.len() == WRAPPED_KEY_LEN
+                && matches!((r.enc.eph_x_pub.len(), r.enc.pq_ct.len()), (32, PQ_CT_LEN) | (0, 0))
+        })
     }
 
     /// Serialize for transport / storage.
@@ -347,6 +368,33 @@ impl SealedEnvelope {
         }
         *h.finalize().as_bytes()
     }
+
+    /// The same fields with every length and the number of recipients written in front, so two
+    /// different envelopes never give the same bytes. READ ONLY for now: nothing signs it until the
+    /// builds that read only the first form are gone.
+    fn transcript_v2(&self, ciphertext: &[u8]) -> [u8; 32] {
+        let mut h = blake3::Hasher::new();
+        h.update(b"haven-envelope-v2");
+        hash_field(&mut h, &self.sender);
+        hash_field(&mut h, ciphertext);
+        h.update(&(self.recipients.len() as u64).to_le_bytes());
+        for r in &self.recipients {
+            for field in [&r.member, &r.enc.eph_x_pub, &r.enc.pq_ct, &r.wrapped] {
+                hash_field(&mut h, field);
+            }
+        }
+        *h.finalize().as_bytes()
+    }
+}
+
+/// An ML-KEM-768 ciphertext, and a sealed 32-byte key (nonce, key, tag).
+const PQ_CT_LEN: usize = 1088;
+const WRAPPED_KEY_LEN: usize = 12 + 32 + 16;
+
+/// A field of a transcript, with its length in front.
+pub(crate) fn hash_field(h: &mut blake3::Hasher, field: &[u8]) {
+    h.update(&(field.len() as u64).to_le_bytes());
+    h.update(field);
 }
 
 /// Seal an event to every member of a group. Sender side.
@@ -758,7 +806,7 @@ pub fn open_bytes(me: &Identity, sender_pub: &HavenId, env: &SealedEnvelope) -> 
 /// The content key wrapped for `me`, after the sender's signature over the envelope (with
 /// `ciphertext` as its body) has been verified.
 fn recipient_content_key(me: &Identity, sender_pub: &HavenId, env: &SealedEnvelope, ciphertext: &[u8]) -> Result<[u8; 32]> {
-    sender_pub.verify(&env.transcript_over(ciphertext), &env.signature)?;
+    env.verify_over(sender_pub, ciphertext)?;
     let my_id = me.public().node_id_bytes().to_vec();
     let mine = env
         .recipients
@@ -780,7 +828,7 @@ fn recipient_content_key(me: &Identity, sender_pub: &HavenId, env: &SealedEnvelo
 /// Open a sealed envelope addressed to me, verifying the sender's signature. Recipient side.
 pub fn open_event(me: &Identity, sender_pub: &HavenId, env: &SealedEnvelope) -> Result<Event> {
     // 1. Authenticate the sender over the whole transcript before decrypting.
-    sender_pub.verify(&env.transcript(), &env.signature)?;
+    env.verify_over(sender_pub, &env.ciphertext)?;
 
     // 2. Find my wrapped key.
     let my_id = me.public().node_id_bytes().to_vec();
@@ -1604,6 +1652,57 @@ mod envelope_container_tests {
         // Never the same nonce or key twice.
         let seal = || seal_buffer(&a, &group, SealBuffer::read(&mut &b"same"[..], 4).unwrap()).unwrap().ciphertext;
         assert_ne!(seal()[..12], seal()[..12]);
+    }
+
+    /// What a later build will sign is read by this one, on every path that checks a signature, and
+    /// what this build signs has not changed.
+    #[test]
+    fn both_signature_forms_are_read_and_only_the_first_is_written() {
+        let (a, b) = (Identity::from_seed(&[7u8; 32]), Identity::from_seed(&[9u8; 32]));
+        let mut env = sealed();
+        assert!(a.public().verify(&env.transcript(), &env.signature).is_ok(), "older builds read what we send");
+        assert!(a.public().verify(&env.transcript_v2(&env.ciphertext), &env.signature).is_err());
+        env.signature = a.sign(&env.transcript_v2(&env.ciphertext));
+        let read = |env: &SealedEnvelope| {
+            let mut blob = env.to_bytes();
+            let in_place = SealedParts::split(&blob).unwrap().open_as_recipient(&b, &a.public(), &mut blob).is_some();
+            let opened = open_bytes(&b, &a.public(), env).is_ok();
+            assert_eq!((in_place, env.is_signed_by(&a.public())), (opened, opened));
+            opened
+        };
+        assert!(read(&env));
+        assert!(!env.is_signed_by(&b.public()));
+        let mut changed = env.clone();
+        changed.recipients.swap(0, 1);
+        assert!(!read(&changed));
+        let mut changed = env.clone();
+        changed.ciphertext.push(0);
+        assert!(!read(&changed));
+
+        let group = Group::new("g", vec![a.public(), b.public()]);
+        let event = Event::new(&a.public().node_id_bytes(), 1, EventKind::Unsend { target: "t".into() });
+        let mut env = seal_event(&a, &group, &event).unwrap();
+        assert_eq!(open_event(&b, &a.public(), &env).unwrap(), event);
+        env.signature = a.sign(&env.transcript_v2(&env.ciphertext));
+        assert_eq!(open_event(&b, &a.public(), &env).unwrap(), event);
+    }
+
+    /// The first form has no lengths of its own, so fields that share the same bytes differently are
+    /// not taken under it; the entries every build writes are.
+    #[test]
+    fn the_first_form_is_read_only_with_the_usual_field_lengths() {
+        let (a, b) = (Identity::from_seed(&[7u8; 32]), Identity::from_seed(&[9u8; 32]));
+        let group = Group::new("g", vec![a.public(), b.public()]);
+        let with_epochs = seal_bytes_with_epochs(&a, &group, &[1; 32], &[[2; 32]], b"media").unwrap();
+        assert!(with_epochs.is_signed_by(&a.public()), "member and epoch entries");
+
+        let env = sealed();
+        let mut moved = env.clone();
+        let first = moved.recipients[0].wrapped.remove(0);
+        moved.recipients[0].enc.pq_ct.push(first);
+        assert_eq!(moved.transcript(), env.transcript(), "the same bytes, cut elsewhere");
+        assert!(!moved.is_signed_by(&a.public()));
+        assert_ne!(moved.transcript_v2(&env.ciphertext), env.transcript_v2(&env.ciphertext));
     }
 
     /// The new container is binary and TAGGED, and round-trips.

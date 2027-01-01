@@ -52,6 +52,11 @@ Every member A runs **its own** epoch sequence per circle `c`. Epoch `e` of A ha
 **new** member set, `wrapped_R = AEAD(KEK_R, K)` with `KEK_R` from the hybrid wrap.
 `sig = Sign(sig_A, BLAKE3("haven-envelope-v1" ‖ A ‖ ct ‖ for each R: R ‖ eph ‖ pq_ct ‖ wrapped_R))`.
 
+The fields are joined without lengths, so a receiver takes this form only when every entry has the
+lengths written today (32, 32, 1088 and 60 bytes; an epoch entry has no encapsulation). It also reads a
+second form, which nothing signs yet: `BLAKE3("haven-envelope-v2" ‖ A ‖ ct ‖ count ‖ entries)` with a
+64-bit little-endian length before every field. Signing moves to it once every build in use reads it.
+
 Properties worth stating: the signature covers sender, ciphertext and the recipient entries; it
 does **not** cover `circle_id` or `epoch` (they are inside `ct`).
 
@@ -70,6 +75,8 @@ does **not** cover `circle_id` or `epoch` (they are inside `ct`).
 `salt = BLAKE3-keyed(ek, "haven-event-salt-v1" ‖ c ‖ e ‖ plaintext)[..16]` (deterministic);
 `evk = HKDF(salt, ek, "haven-event-key-v1" ‖ c ‖ e)`; `ct = AEAD(evk, plaintext)` (derived nonce);
 `sig = Sign(sig_A, BLAKE3("haven-epoch-envelope-v1" ‖ c ‖ e ‖ salt ‖ A ‖ ct))`.
+`sig` has the same second, read-only form as in section 4 (`"haven-epoch-envelope-v2"`, a length before
+every field); the first is taken only with a 16-byte salt.
 Receiver: the envelope's `c` must equal the circle it arrived in (F2 fix); verify `sig`, look up
 `ek(A,c,e)`, derive `evk`, open, and require the plaintext's `author` to match the sender's account.
 

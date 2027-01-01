@@ -206,7 +206,15 @@ impl EpochEnvelope {
     /// receiver consumes a message key: otherwise anyone able to write to the mailbox could claim a
     /// member as sender and burn that member's keys (delete-on-use) with unsigned forgeries.
     pub fn signature_verifies(&self, sender_pub: &HavenId) -> bool {
-        sender_pub.verify(&self.transcript(), &self.signature).is_ok()
+        self.verify_signature(sender_pub).is_ok()
+    }
+    /// Two forms are read: the one every build signs today, and [`Self::transcript_v2`], which a
+    /// later build signs once everyone reads it (see `SealedEnvelope::verify_over`).
+    fn verify_signature(&self, sender_pub: &HavenId) -> Result<()> {
+        if self.salt.len() == 16 && sender_pub.verify(&self.transcript(), &self.signature).is_ok() {
+            return Ok(());
+        }
+        sender_pub.verify(&self.transcript_v2(), &self.signature)
     }
     /// The M6 ratchet index this DM was sealed under, if any (§6.5). `None` ⇒ open under the raw
     /// epoch key (legacy / feed / re-seal backstop).
@@ -305,6 +313,21 @@ impl EpochEnvelope {
             h.update(b"haven-epoch-ratchet-v1");
             h.update(&r.to_le_bytes());
         }
+        *h.finalize().as_bytes()
+    }
+
+    /// The same fields with their lengths in front, and whether there is a ratchet index. READ ONLY
+    /// for now, like `SealedEnvelope::transcript_v2`.
+    fn transcript_v2(&self) -> [u8; 32] {
+        use crate::social::hash_field;
+        let mut h = blake3::Hasher::new();
+        h.update(b"haven-epoch-envelope-v2");
+        hash_field(&mut h, self.circle_id.as_bytes());
+        h.update(&self.epoch.to_le_bytes());
+        hash_field(&mut h, &self.salt);
+        hash_field(&mut h, &self.sender);
+        hash_field(&mut h, &self.ciphertext);
+        hash_field(&mut h, &self.ratchet.map(|r| r.to_le_bytes().to_vec()).unwrap_or_default());
         *h.finalize().as_bytes()
     }
 }
@@ -444,7 +467,7 @@ pub fn open_media_in_epoch(
     env: &EpochEnvelope,
 ) -> Result<Vec<u8>> {
     if let Some(pk) = sender_pub {
-        pk.verify(&env.transcript(), &env.signature)?;
+        env.verify_signature(pk)?;
     }
     let media_key = derive_event_key(epoch_key, &env.salt, &env.circle_id, env.epoch);
     open(&media_key, &env.ciphertext)
@@ -458,7 +481,7 @@ pub fn open_event_in_epoch(
     env: &EpochEnvelope,
     allow_forwarded: bool,
 ) -> Result<Event> {
-    sender_pub.verify(&env.transcript(), &env.signature)?;
+    env.verify_signature(sender_pub)?;
     let event_key = derive_event_key(epoch_key, &env.salt, &env.circle_id, env.epoch);
     let plaintext = open(&event_key, &env.ciphertext)?;
     // Peer-supplied media refs become file names on every client: malformed ones go here, and the
@@ -591,6 +614,35 @@ mod tests {
         let mut tampered = via_compact.clone();
         tampered.signature[0] ^= 0xff;
         assert!(open_event_in_epoch(&alice.public(), &key, &tampered, false).is_err());
+    }
+
+    /// What a later build will sign is read by this one, and what this build signs has not changed.
+    #[test]
+    fn both_signature_forms_are_read_and_only_the_first_is_written() {
+        let alice = member(1);
+        let (key, ev) = (new_epoch_key(), post(&alice, 100, "hello circle"));
+        let plain = seal_event_in_epoch(&alice, "c1", 0, &key, &ev).unwrap();
+        let ratcheted = seal_event_ratcheted(&alice, "c1", 0, &key, 5, &ev).unwrap();
+        for env in [plain, ratcheted] {
+            assert!(alice.public().verify(&env.transcript(), &env.signature).is_ok(), "older builds read what we send");
+            let mut later = env.clone();
+            later.signature = alice.sign(&env.transcript_v2());
+            for e in [&env, &later] {
+                assert!(e.signature_verifies(&alice.public()));
+                assert_eq!(open_event_in_epoch(&alice.public(), &key, e, false).unwrap(), ev);
+            }
+            assert!(!later.signature_verifies(&member(2).public()));
+            later.ratchet = Some(6);
+            assert!(!later.signature_verifies(&alice.public()));
+        }
+        // The first form writes no lengths, so a salt of another length is not taken under it.
+        let mut moved = seal_media_in_epoch(&alice, "c1", 0, &key, b"media").unwrap();
+        assert_eq!(open_media_in_epoch(Some(&alice.public()), &key, &moved).unwrap(), b"media");
+        let first = moved.sender.remove(0);
+        moved.salt.push(first);
+        moved.sender.push(moved.ciphertext.remove(0));
+        assert!(alice.public().verify(&moved.transcript(), &moved.signature).is_ok(), "the same bytes, cut elsewhere");
+        assert!(!moved.signature_verifies(&alice.public()));
     }
 
     /// postcard is non-self-describing, so an omitted field desynchronises every field after it.

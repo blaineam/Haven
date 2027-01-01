@@ -10085,11 +10085,14 @@ object HavenNet : InboundListener {
         val circleRelays = relaysFor(circleId).toSet()
         val hostedHex = runCatching { relayHost?.nodeIdHex() }.getOrNull()
         var left = mediaRelaysFor(circleId).filter { it in circleRelays || !scopeRefused(it, circleId) }.sortedBy { it !in circleRelays }
-        while (left.isNotEmpty()) {
+        var more = true
+        while (more && left.isNotEmpty()) {
             // Those that need no asking: my own disk, a bucket, and who has it already.
             val sure = left.filter { it == hostedHex || it.startsWith("s3:") || isBackedUp(it, ref) }
             val ask = left - sure.toSet()
-            val there = sure + if (sure.any { it != hostedHex }) emptyList() else whoAnswers(ask, ref, circleId, circleRelays)
+            val (said, took) = if (sure.any { it != hostedHex }) emptyList<String>() to true else whoAnswers(ask, ref, circleId, circleRelays)
+            val there = sure + said
+            more = took
             if (there.isEmpty()) return false
             if (uploadMediaOnce(circleId, ref, only = there.toSet())) return true
             left = left - there.toSet()   // it didn't take it: then another one
@@ -10097,8 +10100,9 @@ object HavenNet : InboundListener {
         return false
     }
     /** The relays of [ask] that say something now: the first that takes the file's marker, and those that answered before
-     *  it. Someone else's relay only ends the wait when none of the circle's is left. */
-    private suspend fun whoAnswers(ask: List<String>, ref: String, circleId: String, circleRelays: Set<String>): List<String> {
+     *  it. Someone else's relay only ends the wait when none of the circle's is left. True when one took it: others may
+     *  not have had the time to say anything then. */
+    private suspend fun whoAnswers(ask: List<String>, ref: String, circleId: String, circleRelays: Set<String>): Pair<List<String>, Boolean> {
         val own = ask.indices.filter { ask[it] in circleRelays }
         val got = QuickSend.race(scope, ask.map { n -> suspend {
             runCatching { sendSmall(n, mediaScopeKey(ref, circleId), mediaScopeBody) }.getOrDefault(Small.Unreachable)
@@ -10107,7 +10111,7 @@ object HavenNet : InboundListener {
             val ready = all.filterValues { it is Small.Took }.keys
             ready.any { it in own } || (ready.isNotEmpty() && all.keys.containsAll(own))
         }
-        return got.filterValues { it != Small.Unreachable }.keys.map { ask[it] }
+        return got.filterValues { it != Small.Unreachable }.keys.map { ask[it] } to got.values.any { it is Small.Took }
     }
 
     /** [only]: these destinations and no others.

@@ -13069,8 +13069,10 @@ impl Engine {
         if left.is_empty() || left.iter().any(|n| self.media_backed_up_has(n, reference)) {
             return self.upload_media_inner(circle_id, reference, false).await;
         }
-        while !left.is_empty() {
-            let there = self.who_answers(&left, reference, circle_id, &circle_relays).await;
+        let mut more = true;
+        while more && !left.is_empty() {
+            let there;
+            (there, more) = self.who_answers(&left, reference, circle_id, &circle_relays).await;
             if there.is_empty() {
                 return false;
             }
@@ -13082,8 +13084,9 @@ impl Engine {
         false
     }
     /// The relays of `ask` that say something now: the first that takes the file's marker, and those that answered before
-    /// it. Someone else's relay only ends the wait when none of the circle's is left.
-    async fn who_answers(self: &Arc<Self>, ask: &[String], reference: &str, circle_id: &str, circle_relays: &[String]) -> Vec<String> {
+    /// it. Someone else's relay only ends the wait when none of the circle's is left. True when one took it: others may not
+    /// have had the time to say anything then.
+    async fn who_answers(self: &Arc<Self>, ask: &[String], reference: &str, circle_id: &str, circle_relays: &[String]) -> (Vec<String>, bool) {
         use crate::quicksend;
         let scope_key = Self::media_scope_key(reference, circle_id);
         let own: Vec<usize> = (0..ask.len()).filter(|i| circle_relays.contains(&ask[*i])).collect();
@@ -13099,7 +13102,8 @@ impl Engine {
             ready.iter().any(|i| own.contains(i)) || (!ready.is_empty() && own.iter().all(|i| g.contains_key(i)))
         })
         .await;
-        got.iter().filter(|(_, a)| **a != Small::Unreachable).map(|(i, _)| ask[*i].clone()).collect()
+        let took = got.values().any(|a| matches!(a, Small::Took(_)));
+        (got.iter().filter(|(_, a)| **a != Small::Unreachable).map(|(i, _)| ask[*i].clone()).collect(), took)
     }
 
     /// Register `reference` in `circle_id`'s scope on every destination the ledger says already

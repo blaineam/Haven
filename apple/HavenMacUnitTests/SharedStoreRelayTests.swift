@@ -226,6 +226,24 @@ final class SharedStoreRelayTests: XCTestCase {
         XCTAssertTrue(holds(media, FakeWire.relay2Host))
     }
 
+    /// Jan 1, 2027: a small post waited two minutes. One relay takes every request and never answers; the photo is with the
+    /// other one in seconds all the same.
+    func testASmallPhotoIsNotHeldUpByARelayThatNeverAnswers() async throws {
+        let (ref, data) = jpeg("quick")
+        XCTAssertTrue(MediaStore.shared.store(ref, data))
+        defer { MediaStore.shared.delete(ref) }
+        let link = SlowLink(latency: 0.3, bytesPerSecond: 200_000)
+        link.silent = [FakeWire.relayHost]
+        link.install()
+        defer { link.hangUp(); HavenHTTP.testPace = nil }
+        let t0 = Date()
+        _ = try await post([ref])
+        await until("it is there", timeout: 60) { self.hold(ref, host: FakeWire.relay2Host) }
+        let took = Date().timeIntervalSince(t0)
+        print("SHARE photo \(String(format: "%.1f", took)) s")
+        XCTAssertLessThan(took, 10)
+    }
+
     /// The same file is uploaded twice at once: it was just posted, and a friend asks for it. The first to finish clears the
     /// sealed copy away. The other read that as the relay being away, and asked it for nothing for a minute.
     func testTwoTriesAtOneFileAtOnceDoNotCloseTheRelay() async throws {

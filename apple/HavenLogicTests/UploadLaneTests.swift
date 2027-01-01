@@ -259,4 +259,67 @@ final class UploadLaneTests: XCTestCase {
         XCTAssertFalse(pace.mayLook(at: now)); XCTAssertTrue(pace.spent(at: now))
         XCTAssertTrue(pace.mayLook(at: now.addingTimeInterval(16)))
     }
+
+    // MARK: something small, at once (Jan 1, 2027: a small post waited two minutes for a relay)
+
+    private func answer(_ word: String, after ms: UInt64) -> @MainActor () async -> String {
+        { (try? await Task.sleep(nanoseconds: ms * 1_000_000)) == nil ? "cancelled" : word }
+    }
+    @MainActor private func timed(_ tries: [@MainActor () async -> String], gapMs: UInt64, capMs: UInt64, graceMs: UInt64 = 0)
+        async -> (got: [Int: String], seconds: Double) {
+        let t0 = Date()
+        let got = await QuickSend.race(tries, gapMs: gapMs, capMs: capMs, graceMs: graceMs) { $0.values.contains("ok") }
+        return (got, Date().timeIntervalSince(t0))
+    }
+
+    @MainActor func testAWayThatHangsIsNotWaitedOut() async {
+        let r = await timed([answer("late", after: 30_000), answer("ok", after: 50)], gapMs: 200, capMs: 20_000)
+        XCTAssertEqual(r.got, [1: "ok"])
+        XCTAssertLessThan(r.seconds, 5)
+    }
+
+    @MainActor func testAWayThatFailsMakesRoomAtOnceAndAGoodOneIsTheOnlyOne() async {
+        let failed = await timed([answer("no", after: 0), answer("no", after: 0), answer("ok", after: 0)], gapMs: 30_000, capMs: 60_000)
+        XCTAssertEqual(failed.got, [0: "no", 1: "no", 2: "ok"])
+        XCTAssertLessThan(failed.seconds, 5)
+        let good = await timed([answer("ok", after: 20), answer("ok", after: 0)], gapMs: 30_000, capMs: 60_000)
+        XCTAssertEqual(good.got, [0: "ok"], "nothing is sent twice while the first way works")
+    }
+
+    @MainActor func testNobodyThereIsKnownInTime() async {
+        let silent = await timed([answer("late", after: 60_000), answer("late", after: 60_000)], gapMs: 50, capMs: 300)
+        XCTAssertEqual(silent.got, [:])
+        XCTAssertLessThan(silent.seconds, 5)
+        let none = await timed([], gapMs: 50, capMs: 30_000)
+        XCTAssertEqual(none.got, [:])
+        XCTAssertLessThan(none.seconds, 1)
+    }
+
+    @MainActor func testTheOtherRelaysGetAMomentAndNoMore() async {
+        let both = await timed([answer("ok", after: 0), answer("ok", after: 50)], gapMs: 0, capMs: 60_000, graceMs: 30_000)
+        XCTAssertEqual(both.got.count, 2, "both have it, and nobody waited for the rest of the moment")
+        XCTAssertLessThan(both.seconds, 5)
+        let one = await timed([answer("ok", after: 0), answer("ok", after: 30_000)], gapMs: 0, capMs: 60_000, graceMs: 100)
+        XCTAssertEqual(one.got, [0: "ok"])
+        XCTAssertLessThan(one.seconds, 5)
+    }
+
+    func testAnAddressThatFailedAMomentAgoIsAskedLastButIsAsked() {
+        XCTAssertEqual(QuickSend.ways(["a", "b"], resting: []), [.address("a"), .again("a"), .address("b"), .direct])
+        XCTAssertEqual(QuickSend.ways(["a", "b"], resting: ["a"]), [.address("b"), .again("b"), .direct, .address("a")])
+        XCTAssertEqual(QuickSend.ways(["a"], resting: ["a"]), [.direct, .address("a")])
+        XCTAssertEqual(QuickSend.ways([], resting: []), [.direct])
+    }
+
+    func testAPoorConnectionIsNotMadeToCarryItTwice() {
+        let tiny = QuickSend.time(bytes: 1), post = QuickSend.time(bytes: 30_000)
+        XCTAssertEqual(tiny.nextWayMs, 2_500); XCTAssertEqual(tiny.giveUpMs, 12_000)
+        // 30 KB on two bars (8 KB a second) is there before a second copy of it goes out.
+        XCTAssertGreaterThan(Double(post.nextWayMs), 30_000.0 / 8_192 * 1_000)
+        XCTAssertGreaterThan(Double(post.giveUpMs), 3 * 30_000.0 / 8_192 * 1_000)
+        XCTAssertNil(QuickSend.secondTryMs(bytes: 20_000, rate: nil)); XCTAssertNil(QuickSend.secondTryMs(bytes: 4_000_000, rate: nil))
+        let photo = QuickSend.secondTryMs(bytes: 300_000, rate: nil) ?? 0
+        XCTAssertLessThan(photo, 16_000); XCTAssertGreaterThan(photo, 9_000)
+        XCTAssertGreaterThan(QuickSend.secondTryMs(bytes: 300_000, rate: 10_000) ?? 0, 90_000, "known to be slow: it gets the time it takes")
+    }
 }

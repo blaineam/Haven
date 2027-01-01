@@ -2339,7 +2339,8 @@ final class RelayHealth: ObservableObject {
 enum RelayClients {
     private static var cache: [String: RelayClient] = [:]
     /// A connected client for a relay, honoring per-relay backoff. nil if in backoff or unreachable.
-    static func client(_ nodeHex: String) async -> RelayClient? {
+    /// `evenIfResting`: for what someone just posted, a relay that failed a moment ago is asked all the same.
+    static func client(_ nodeHex: String, evenIfResting: Bool = false) async -> RelayClient? {
         // HAVEN_NO_NET: the dial below already dead-ends on `transportNode == nil` (the node never
         // comes up), but state the invariant rather than leaving it to a coincidence downstream.
         guard !HavenNet.offline else { return nil }
@@ -2361,7 +2362,7 @@ enum RelayClients {
         if RelayHost.shared.serving, !RelayHost.shared.nodeId.isEmpty, nodeHex == RelayHost.shared.nodeId {
             return nil
         }
-        guard RelayHealth.shared.available(nodeHex) else { return nil }   // skip relays in backoff
+        guard evenIfResting || RelayHealth.shared.available(nodeHex) else { return nil }   // skip relays in backoff
         // Dial the relay over our NODE's warm, DERP-established endpoint (node.relayClient) — NOT a fresh
         // RelayClient.connect endpoint. A fresh per-fetch endpoint cold-starts its own DERP relay handshake
         // every time, so cross-network relay GETs timed out at 30s even while the long-lived messaging

@@ -1145,106 +1145,106 @@
         }
       }
     },
-    "No relay answers right now. It goes out as soon as one does." : {
+    "Saved. It goes out by itself as soon as it can." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Gerade antwortet kein Relay. Sobald eines antwortet, geht es raus."
+            "value" : "Gespeichert. Es geht von selbst raus, sobald es kann."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ahora no responde ningún Relay. Saldrá en cuanto responda uno."
+            "value" : "Guardado. Saldrá solo en cuanto pueda."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aucun relay ne répond pour l’instant. L’envoi partira dès que l’un répondra."
+            "value" : "Enregistré. L’envoi partira tout seul dès que possible."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Al momento nessun relay risponde. Partirà appena uno risponde."
+            "value" : "Salvato. Partirà da solo appena possibile."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "今は応答する Relay がありません。応答があり次第送信されます。"
+            "value" : "保存しました。可能になり次第、自動で送信されます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "지금 응답하는 Relay가 없어요. 응답하는 대로 보내져요."
+            "value" : "저장됐어요. 가능해지는 대로 저절로 보내져요."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nenhum relay responde agora. Vai assim que um responder."
+            "value" : "Salvo. Vai sozinho assim que puder."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "目前没有 Relay 响应。一旦有 Relay 响应就会发出。"
+            "value" : "已保存。条件允许时会自动发出。"
           }
         }
       }
     },
-    "No relay answers right now. This goes out by itself as soon as one does, and friends nearby get it directly." : {
+    "Your post is saved and goes out by itself. Friends nearby get it directly." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Gerade antwortet kein Relay. Sobald eines antwortet, geht das von selbst raus, und Freunde in der Nähe bekommen es direkt."
+            "value" : "Dein Beitrag ist gespeichert und geht von selbst raus. Freunde in der Nähe bekommen ihn direkt."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ahora no responde ningún Relay. Esto saldrá solo en cuanto responda uno, y los amigos cercanos lo reciben directamente."
+            "value" : "Tu publicación está guardada y saldrá sola. Los amigos cercanos la reciben directamente."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aucun relay ne répond pour l’instant. L’envoi partira tout seul dès que l’un répondra, et les amis à proximité le reçoivent directement."
+            "value" : "Votre publication est enregistrée et partira toute seule. Les amis à proximité la reçoivent directement."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Al momento nessun relay risponde. Partirà da solo appena uno risponde, e gli amici vicini lo ricevono direttamente."
+            "value" : "Il tuo post è salvato e partirà da solo. Gli amici vicini lo ricevono direttamente."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "今は応答する Relay がありません。応答があり次第自動で送信され、近くの友だちには直接届きます。"
+            "value" : "投稿は保存され、自動で送信されます。近くの友だちには直接届きます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "지금 응답하는 Relay가 없어요. 응답하는 대로 저절로 보내지고, 근처 친구에게는 바로 전달돼요."
+            "value" : "게시물이 저장됐고 저절로 보내져요. 근처 친구에게는 바로 전달돼요."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nenhum relay responde agora. Isto vai sozinho assim que um responder, e amigos por perto recebem direto."
+            "value" : "Sua publicação está salva e vai sozinha. Amigos por perto recebem direto."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "目前没有 Relay 响应。一旦有 Relay 响应就会自动发出，附近的朋友会直接收到。"
+            "value" : "你的帖子已保存，会自动发出。附近的朋友会直接收到。"
           }
         }
       }
@@ -2139,54 +2139,54 @@
         }
       }
     },
-    "Retrying (%lld waiting)" : {
+    "Saved, still sending %lld" : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Neuer Versuch (%lld ausstehend)"
+            "value" : "Gespeichert, %lld werden noch gesendet"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Reintentando (%lld en espera)"
+            "value" : "Guardado, aún se envían %lld"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nouvelle tentative (%lld en attente)"
+            "value" : "Enregistré, encore %lld à envoyer"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nuovo tentativo (%lld in attesa)"
+            "value" : "Salvato, ancora %lld da inviare"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "再試行中（%lld件待機中）"
+            "value" : "保存済み、%lld件を送信中"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "다시 시도 중(%lld개 대기 중)"
+            "value" : "저장됨, %lld개 보내는 중"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tentando novamente (%lld aguardando)"
+            "value" : "Salvo, ainda enviando %lld"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在重试（%lld 项等待中）"
+            "value" : "已保存，仍在发送 %lld 项"
           }
         }
       }
@@ -42572,54 +42572,54 @@
         }
       }
     },
-    "Waiting to upload to a relay…" : {
+    "Saved, still sending…" : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Warten auf Upload zu einem Relay…"
+            "value" : "Gespeichert, wird noch gesendet …"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Esperando para subir a un Relay…"
+            "value" : "Guardado, aún se está enviando…"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "En attente de l'envoi vers un relais…"
+            "value" : "Enregistré, envoi en cours…"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "In attesa di caricare su un relay…"
+            "value" : "Salvato, invio in corso…"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Relay へのアップロードを待っています…"
+            "value" : "保存済み、送信中…"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Relay에 업로드 대기 중…"
+            "value" : "저장됨, 보내는 중…"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aguardando envio para um relay…"
+            "value" : "Salvo, ainda enviando…"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在等待上传到 Relay…"
+            "value" : "已保存，仍在发送…"
           }
         }
       }

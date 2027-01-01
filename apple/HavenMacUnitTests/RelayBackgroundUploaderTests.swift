@@ -63,12 +63,82 @@ final class RelayBackgroundUploaderTests: XCTestCase {
     }
 
     /// A full queue drops its oldest for each new event; the pass in flight must not drop the new one too.
-    func testAnEventPostedDuringAPassOverAFullQueueIsKept() {
-        let failed = Array(0..<200)
-        let after = BackgroundUploader.afterPass(stillPending: failed, arrived: [200], cap: 200)
-        XCTAssertEqual(after.count, 200)
-        XCTAssertEqual(after.last, 200)
-        XCTAssertEqual(after.first, 1, "the oldest makes room")
+    func testAnEventPostedDuringAPassOverAFullQueueIsKept() async {
+        wire.unreachable = true
+        for i in 0..<200 { uploader.enqueue(circleId: circle, env: envelope("full-\(i)")) }
+        await Harness.until(FeedStore.shared, "a pass runs") { self.uploader.isFlushing }
+        let new = envelope("new")
+        uploader.enqueue(circleId: circle, env: new)
+        await drain()
+        XCTAssertEqual(wire.relayData(key(new)), new)
+    }
+
+    // MARK: how long a small post takes (Jan 1, 2027: two minutes)
+
+    private func secondRelay() -> String {
+        let second = String(repeating: "d8", count: 32)
+        let r = RelayMailboxStore.shared
+        r.add(circleId: circle, nodeHex: second)
+        r.setHttpInterface(second, urls: [FakeWire.relay2Base], token: "tok")
+        RelayEnrollment.confirm(second)
+        return second
+    }
+    private func forget(_ hex: String) { let r = RelayMailboxStore.shared; r.eraseNow(hex); r.dropErased(hex); r.unforget(hex) }
+    private func secondsUntilSent(_ env: Data) async -> Double {
+        let t0 = Date()
+        uploader.enqueue(circleId: circle, env: env)
+        await Harness.until(FeedStore.shared, timeout: 90, "it counts as sent") { !self.uploader.hasPending(circleId: self.circle) }
+        let took = Date().timeIntervalSince(t0)
+        print("SHARE \(name) \(String(format: "%.1f", took)) s")
+        return took
+    }
+
+    /// One relay takes every request and never answers. The other is there.
+    func testASilentRelayDoesNotHoldUpAPost() async {
+        let second = secondRelay()
+        defer { forget(second) }
+        let link = SlowLink(latency: 0.3, bytesPerSecond: 200_000)
+        link.silent = [FakeWire.relayHost]
+        link.install()
+        let env = envelope("silent")
+        let took = await secondsUntilSent(env)
+        XCTAssertEqual(wire.relayData(key(env), host: FakeWire.relay2Host), env)
+        XCTAssertLessThan(took, 5)
+        link.hangUp()
+    }
+
+    /// The only relay says nothing for a while, then it is back: within seconds of that, not after a minute's pause.
+    func testAPostIsOutSecondsAfterItsRelayIsBack() async {
+        wire.unreachable = true
+        let env = envelope("back")
+        uploader.enqueue(circleId: circle, env: env)
+        await Harness.until(FeedStore.shared, "it waits for its next try") {
+            self.uploader.progress.retryingCircles.contains(self.circle) && !self.uploader.isFlushing
+        }
+        wire.unreachable = false      // and nobody clears the pauses of its address
+        let t0 = Date()
+        await Harness.until(FeedStore.shared, timeout: 90, "it goes out by itself") { self.wire.relayData(self.key(env)) != nil }
+        XCTAssertLessThan(Date().timeIntervalSince(t0), 15)
+    }
+
+    /// A circle whose relay is away, with a post waiting, is no reason for a post to another circle to wait.
+    func testAnotherCirclesRelayDoesNotHoldUpAPost() async {
+        let other = "bgup-other-circle", second = String(repeating: "d9", count: 32)
+        let r = RelayMailboxStore.shared
+        r.add(circleId: other, nodeHex: second)
+        r.setHttpInterface(second, urls: [FakeWire.relay2Base], token: "tok")
+        RelayEnrollment.confirm(second)
+        defer { forget(second) }
+        let link = SlowLink(latency: 0.3, bytesPerSecond: 200_000)
+        link.silent = [FakeWire.relay2Host]
+        link.install()
+        for i in 0..<3 { uploader.enqueue(circleId: other, env: envelope("stuck-\(i)")) }
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        let took = await secondsUntilSent(envelope("other"))
+        XCTAssertLessThan(took, 5)
+        link.hangUp()
+        HavenHTTP.testPace = nil
+        await Harness.until(FeedStore.shared, timeout: 60, "the other circle's are out too") { !self.uploader.hasPending(circleId: other) }
     }
 
     func testADeadRelayKeepsTheEventQueuedAndTheNextPassDeliversIt() async {

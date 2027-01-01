@@ -427,6 +427,10 @@ final class FeedStore: ObservableObject {
         if on {
             // Foregrounding is activity — you just came back to look at something.
             bumpActivity()
+            // Connections from before the phone was put away may be dead without anyone having noticed, and what failed
+            // then says nothing about now.
+            HavenHTTP.renew(ifOlderThan: 30)
+            SharedStore.clearAllHttpUrlBad()
             // Someone is looking again: whatever they posted goes out now, not when its last wait runs out.
             if let engine { MediaBackupQueue.shared.tryAgainNow(engine: engine) }
             // Whatever landed while we were away (silent-push wake, BG refresh) may have been
@@ -3643,6 +3647,11 @@ final class FeedStore: ObservableObject {
     private var pathChangeRebindPending = false
     private var lastPathRebindMs: UInt64 = 0
     func noteNetworkPathChanged() {
+        // At once, whatever becomes of the rest: every connection of the old path is dead, and a relay that failed on it
+        // may answer on this one.
+        HavenHTTP.renew(ifOlderThan: 1)
+        SharedStore.clearAllHttpUrlBad()
+        Task { await BackgroundUploader.shared.flush() }
         guard node != nil, !pathChangeRebindPending else { return }
         // Rate-limit HARD: a full transport rebind is expensive (node teardown + DERP
         // re-handshake + re-announce + re-sync). Even a genuinely flapping link must never trigger

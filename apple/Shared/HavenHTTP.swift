@@ -9,7 +9,22 @@ import Foundation
 /// commit + LRU eviction — the 280 MB `NSURLStorageURLCacheDB` disk-write diagnostic on 2.0.0
 /// (633). Foundation only; shared by the app, the Mac app and the notification extension.
 enum HavenHTTP {
-    static let session = URLSession(configuration: makeConfiguration())
+    static var session: URLSession { lock.withLock { current } }
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var current = URLSession(configuration: makeConfiguration())
+    nonisolated(unsafe) private static var renewed = Date.distantPast
+
+    /// From here on everything goes over new connections; what is under way finishes on the old ones. A connection that died
+    /// while the app was away, or with a change of network, is not noticed: requests go into it and wait until their time is up.
+    /// (The old session is let go of, not invalidated: whoever still holds it may begin one more request on it, and on an
+    /// invalidated one that ends the app. It has no delegate, so it goes away by itself.)
+    static func renew(ifOlderThan seconds: TimeInterval = 5) {
+        lock.withLock {
+            guard abs(Date().timeIntervalSince(renewed)) > seconds else { return }
+            renewed = Date()
+            current = URLSession(configuration: makeConfiguration())
+        }
+    }
 
     /// A fresh copy of `session`'s configuration (tests attach a stub protocol to it).
     static func makeConfiguration() -> URLSessionConfiguration {

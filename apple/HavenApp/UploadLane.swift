@@ -235,6 +235,100 @@ enum UploadPatience {
     static func restMs(_ c: HeavyWorkPolicy.Conditions) -> UInt64 { c.slowFreshUploads ? 2_000 : 30 }
 }
 
+/// Getting something small out at once. Field report (Jan 1, 2027): a small post waited about two minutes for a relay.
+/// Every way to a relay was tried only after the one before it had run out of time (10 s for an address, up to 30 s for
+/// a direct connection), every relay after the one before it, and an address that had failed a moment earlier, for
+/// whatever reason, was not asked at all for a minute. Now the next way starts beside the first after a moment.
+enum QuickSend {
+    /// Another relay beside the one that says nothing.
+    static let nextRelayMs: UInt64 = 2_000
+    /// Once one relay has it, the others get this long before the post counts as sent. They go on all the same.
+    static let othersMs: UInt64 = 1_000
+    /// Nothing answers at all: wait a little and begin anew, rather than sit out every time limit there is.
+    static let giveUpMs: UInt64 = 12_000
+    /// For one relay: when the next way to it is tried beside the first (a new connection, its other address, the direct
+    /// connection), and when it counts as silent. What is not that small gets longer, or a poor connection would carry it
+    /// two and three times and never get one through.
+    static func time(bytes: Int) -> (nextWayMs: UInt64, giveUpMs: UInt64) {
+        let onTwoBars = UInt64(max(0, bytes)) * 1_000 / 8_192
+        return (2_500 + onTwoBars, giveUpMs + 4 * onTwoBars)
+    }
+    /// The longest something posted waits between two tries while Haven runs.
+    static let retryCapSecs: UInt64 = 30
+
+    /// Ways to one relay, in the order they are tried.
+    enum Way: Equatable, Sendable {
+        case address(String)
+        /// The same address over a new connection. One that died unnoticed, in a pocket or with a change of network, takes
+        /// what it is given and never answers.
+        case again(String)
+        case direct
+    }
+    /// `resting`: addresses that failed a moment ago. They come last, but they do come: what failed for a poll in a dead
+    /// spot says nothing about now.
+    static func ways(_ addresses: [String], resting: Set<String>) -> [Way] {
+        let open = addresses.filter { !resting.contains($0) }
+        var out: [Way] = []
+        for (i, a) in open.enumerated() {
+            out.append(.address(a))
+            if i == 0 { out.append(.again(a)) }
+        }
+        return out + [.direct] + addresses.filter(resting.contains).map(Way.address)
+    }
+
+    /// When a photo that says nothing is sent a second time, over a new connection. Three times what it should take, so
+    /// that a slow connection is not made to carry it twice. nil = never: what is large goes in parts.
+    static func secondTryMs(bytes: Int, rate: Double?) -> UInt64? {
+        guard bytes >= 65_536, bytes <= 1_048_576 else { return nil }
+        return UInt64(1_000 * (6 + 3 * Double(bytes) / max(1, rate ?? 98_304)))
+    }
+
+    private enum RaceEvent<T: Sendable>: Sendable { case ended(Int, T), next(Int), over }
+    /// Run `tries` side by side, each begun `gapMs` after the one before it, or at once when none is running any more.
+    /// Returns what there is as soon as it is `enough`, all have ended or `capMs` is over. Once it is enough, the others
+    /// get `graceMs`. Those still running then are cancelled, or left to finish by themselves (`letFinish`).
+    @MainActor
+    static func race<T: Sendable>(_ tries: [@MainActor () async -> T], gapMs: UInt64, capMs: UInt64, graceMs: UInt64 = 0,
+                                  letFinish: Bool = false, enough: @MainActor ([Int: T]) -> Bool) async -> [Int: T] {
+        let (events, tell) = AsyncStream<RaceEvent<T>>.makeStream()
+        var running: [Int: Task<Void, Never>] = [:], clocks: [Task<Void, Never>] = [], got: [Int: T] = [:], begun = 0
+        func tellIn(_ ms: UInt64, _ e: RaceEvent<T>) {
+            clocks.append(Task { if (try? await Task.sleep(nanoseconds: ms * 1_000_000)) != nil { tell.yield(e) } })
+        }
+        func begin() {
+            let i = begun, work = tries[i]
+            begun += 1
+            running[i] = Task { @MainActor in tell.yield(.ended(i, await work())) }
+            if gapMs > 0, begun < tries.count { tellIn(gapMs, .next(begun)) }
+        }
+        guard !tries.isEmpty else { return [:] }
+        tellIn(capMs, .over)
+        repeat { begin() } while gapMs == 0 && begun < tries.count
+        var settled = false
+        loop: for await e in events {
+            switch e {
+            case .ended(let i, let v):
+                running[i] = nil
+                got[i] = v
+                if !settled, enough(got) {
+                    settled = true
+                    if graceMs > 0 { tellIn(graceMs, .over) }
+                }
+                if settled, graceMs == 0 || running.isEmpty { break loop }
+                if running.isEmpty {
+                    guard begun < tries.count else { break loop }
+                    begin()
+                }
+            case .next(let i): if !settled, i == begun { begin() }
+            case .over: break loop
+            }
+        }
+        clocks.forEach { $0.cancel() }
+        if !letFinish || Task.isCancelled { running.values.forEach { $0.cancel() } }
+        return got
+    }
+}
+
 /// Counting uploads the way a person counts them: photos and videos, never the previews, stills and
 /// markers that travel with each. The pill said "49" for a post of about fifteen, while the page behind it and the
 /// relay page each counted something else.

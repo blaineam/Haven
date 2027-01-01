@@ -132,7 +132,7 @@ struct HeldPostNotice: View {
                     Text("\(p.done) of \(p.total) photos and videos")
                     Spacer(minLength: 0)
                     if uploader.progress.retryingCircles.contains(post.circleId) {
-                        Text("Retrying (\(p.total - p.done) waiting)").foregroundStyle(.orange)
+                        Text("Saved, still sending \(p.total - p.done)")
                     } else {
                         Text(p.fraction, format: .percent.precision(.fractionLength(0)))
                     }
@@ -140,7 +140,7 @@ struct HeldPostNotice: View {
                 .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
                 if let why = queue.trouble(post.media, circleId: post.circleId) { UploadTroubleText(trouble: why) }
                 (uploader.progress.retryingCircles.contains(post.circleId)
-                 ? Text("No relay answers right now. This goes out by itself as soon as one does, and friends nearby get it directly.")
+                 ? Text("Your post is saved and goes out by itself. Friends nearby get it directly.")
                  : Text("Uploading. Friends see this once they can play it. Friends nearby get it directly."))
                     .font(.caption2).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

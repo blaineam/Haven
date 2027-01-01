@@ -51,7 +51,8 @@ final class SelfSyncCoordinator {
     /// True when this device can produce/consume its self-sync slot: a master seed (seeded) or the
     /// granted key (seedless). Guards every sync entry.
     private func canSelfSync() -> Bool {
-        SeedlessState.isEnabled ? (SelfSyncKeyStore.load() != nil) : (AccountStore.storedSeed() != nil)
+        guard PersonalStores.areReadable else { return false }   // a block list nobody could read is not an empty one
+        return SeedlessState.isEnabled ? (SelfSyncKeyStore.load() != nil) : (AccountStore.storedSeed() != nil)
     }
 
     /// Seal account state. Switch-Flip §6: once the self-sync key has ROTATED (a device revocation on a
@@ -94,7 +95,29 @@ final class SelfSyncCoordinator {
     /// a key's stamp when its value actually changes — otherwise two devices would ping-pong).
     private var baseURL: URL {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return dir.appendingPathComponent("haven-selfsync.bin")
+        return dir.appendingPathComponent(StateAtRest.selfSyncBaseName)
+    }
+
+    private enum StoredBase {
+        case found(AccountStateHandle)
+        /// None yet, or none that can ever be used again.
+        case fresh
+        /// There is one and it can't be read now. A pass from an empty one would stamp everything as new.
+        case unreadable
+    }
+    /// Sealed at rest like the engine state: it names every contact and circle of the account.
+    private func storedBase() -> StoredBase {
+        switch SealedSidecar.read(baseURL, vault: StateVault.shared) {
+        case .absent: return .fresh
+        case .data(let d): return (try? AccountStateHandle.fromBytes(bytes: d)).map { .found($0) } ?? .fresh
+        case .blocked: return StateVault.shared.canNeverOpen(baseURL) ? .fresh : .unreadable
+        }
+    }
+    /// What `storeBase` last wrote: an idle pass converges on the same bytes and need not seal them again.
+    private var lastStoredBase: Data?
+    private func storeBase(_ bytes: Data) {
+        guard bytes != lastStoredBase else { return }
+        lastStoredBase = SealedSidecar.write(bytes, to: baseURL, vault: StateVault.shared) ? bytes : nil
     }
 
     // MARK: state ↔ CRDT mapping (v1: profile + global settings)
@@ -645,14 +668,7 @@ final class SelfSyncCoordinator {
         await adoptRotatedGrant(accountHex: accountHex, transports: transports)
 
         // 1. Base = last converged state (or empty).
-        let base: AccountStateHandle
-        var freshBase = false
-        if let data = try? Data(contentsOf: baseURL), let h = try? AccountStateHandle.fromBytes(bytes: data) {
-            base = h
-        } else {
-            base = AccountStateHandle()
-            freshBase = true
-        }
+        guard let (base, freshBase) = loadBase() else { return false }
 
         // 2. Fold in whatever changed locally since last sync (stamp = now, this device). The
         // engine's part of the snapshot is one pass on its actor.
@@ -672,6 +688,7 @@ final class SelfSyncCoordinator {
         // While a lost history is reloaded: what each other device lists, before the merge drops it.
         let reviving = LostHistory.isPending
         var listedElsewhere: [(id: String, value: Data)] = []
+        var anyListed = false
         for t in transports {
             let tid = transportId(t)
             let keys: [String]
@@ -682,7 +699,10 @@ final class SelfSyncCoordinator {
                 // Only cache a NON-EMPTY answer — an unreachable transport must retry next pass.
                 if !keys.isEmpty { peerKeysCache[tid] = (Date(), keys) }
             }
-            for key in keys where key != ownKey {
+            if !keys.isEmpty { anyListed = true }
+            // My own slot says nothing new, except to a device that has lost its base (a restore whose backup had
+            // no key to it): then it is what I last said, contacts included, and is read before it is replaced.
+            for key in keys where key != ownKey || freshBase {
                 guard let blob = await tFetch(t, key) else { continue }
                 let digest = SHA256.hash(data: blob).map { String(format: "%02x", $0) }.joined()
                 if !force, !reviving, peerSlotDigest["\(tid)|\(key)"] == digest { continue }   // byte-identical since last merge
@@ -707,7 +727,8 @@ final class SelfSyncCoordinator {
         // moved the engine owes an engine export (profile, pins, relays… save in their own stores).
         lastSyncTouchedEngine = await applyLocal(base, engine: engine, reads: reads)
         let converged = base.toBytes()
-        try? converged.write(to: baseURL, options: .atomic)
+        // Nothing listed is a new account, or relays out of reach: then this device still has no base.
+        if !freshBase || anyListed { storeBase(converged) }
 
         // 5. Re-publish our own slot (sealed) to every relay/bucket for redundancy — SKIPPED when
         // the converged state is byte-identical to what we last published (the seal itself is
@@ -727,6 +748,7 @@ final class SelfSyncCoordinator {
         var uploaded = false
         for t in transports { if await tUpload(t, ownKey, sealed) { uploaded = true } }
         if uploaded {
+            storeBase(converged)
             d.set(stateHash, forKey: lastPublishedHashKey)
             d.set(Date().timeIntervalSince1970, forKey: lastPublishedAtKey)
         }
@@ -740,9 +762,13 @@ final class SelfSyncCoordinator {
     // "handshake" path — `sealedLocalSlot` is what a device offers, `ingestPeerSlot` is how it folds
     // in what it receives.
 
-    private func loadBase() -> AccountStateHandle {
-        if let data = try? Data(contentsOf: baseURL), let h = try? AccountStateHandle.fromBytes(bytes: data) { return h }
-        return AccountStateHandle()
+    /// Nil: there is one and it can't be read now.
+    private func loadBase() -> (state: AccountStateHandle, fresh: Bool)? {
+        switch storedBase() {
+        case .found(let h): return (h, false)
+        case .fresh: return (AccountStateHandle(), true)
+        case .unreadable: return nil
+        }
     }
 
     /// Fold local changes (with fresh stamps) into `base`, including deliberate removals. Shared by the
@@ -801,9 +827,8 @@ final class SelfSyncCoordinator {
         if revived > 0 { HavenLog.sync("lost history: \(revived) circle(s) and DM(s) listed again from the account's other devices") }
     }
 
-    private func foldLocal(into base: AccountStateHandle, reads: EngineReads?) {
-        fold(currentLocal(snapshot: reads), reads: reads, into: base,
-             freshBase: !FileManager.default.fileExists(atPath: baseURL.path),
+    private func foldLocal(into base: AccountStateHandle, freshBase: Bool, reads: EngineReads?) {
+        fold(currentLocal(snapshot: reads), reads: reads, into: base, freshBase: freshBase,
              now: UInt64(Date().timeIntervalSince1970 * 1000), device: SelfSyncDevice.id)
     }
 
@@ -814,6 +839,7 @@ final class SelfSyncCoordinator {
     /// carry a stale rotated key that no longer matches the account.
     func reset() {
         try? FileManager.default.removeItem(at: baseURL)
+        lastStoredBase = nil
         SelfSyncEpochStore.clear()
         // The step-3/5 caches describe the OLD base/identity — a fresh base must re-fetch and
         // re-publish everything.
@@ -828,9 +854,9 @@ final class SelfSyncCoordinator {
     func sealedLocalSlot(engine: Engine?) async -> Data? {
         guard canSelfSync() else { return nil }
         let reads = await engineReads(engine)
-        let base = loadBase()
-        foldLocal(into: base, reads: reads)
-        try? base.toBytes().write(to: baseURL, options: .atomic)
+        guard let (base, fresh) = loadBase() else { return nil }
+        foldLocal(into: base, freshBase: fresh, reads: reads)
+        storeBase(base.toBytes())
         return sealState(base)
     }
 
@@ -838,13 +864,12 @@ final class SelfSyncCoordinator {
     /// true if anything new arrived (so the caller can refresh the feed).
     @discardableResult
     func ingestPeerSlot(_ blob: Data, engine: Engine?) async -> Bool {
-        guard let peer = openState(blob) else { return false }
-        let base = loadBase()
+        guard PersonalStores.areReadable, let peer = openState(blob), let (base, _) = loadBase() else { return false }
         let before = base.toBytes()
         base.merge(other: peer)
         let changed = base.toBytes() != before
         await applyLocal(base, engine: engine, reads: await engineReads(engine))
-        try? base.toBytes().write(to: baseURL, options: .atomic)
+        storeBase(base.toBytes())
         return changed
     }
 

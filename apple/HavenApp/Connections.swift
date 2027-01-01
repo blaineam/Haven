@@ -34,7 +34,7 @@ final class ConnectionsStore: ObservableObject {
     /// Derived: keys currently removed (removal newer than any re-add). Published for UI filters.
     @Published private(set) var circleRemovals: Set<String> = []
 
-    private let d = UserDefaults.standard
+    private let d = SealedPrefs.personal
     private let blockedKey = "haven.blocked"
     private let pendingKey = "haven.connectionRequests"
     private let ignoredKey = "haven.connectionRequests.ignored"
@@ -48,8 +48,10 @@ final class ConnectionsStore: ObservableObject {
     private func removalKey(_ circleId: String, _ idHex: String) -> String { "\(circleId)|\(idHex)" }
     private func nowMs() -> UInt64 { UInt64(Date().timeIntervalSince1970 * 1000) }
 
-    private init() {
-        if let arr = d.array(forKey: blockedKey) as? [String] { blocked = Set(arr) }
+    private init() { reload() }
+
+    func reload() {
+        blocked = Set(d.array(forKey: blockedKey) as? [String] ?? [])
         ignored = (d.dictionary(forKey: ignoredKey) as? [String: NSNumber])?.mapValues { $0.uint64Value } ?? [:]
         if let raw = d.data(forKey: pendingKey), let saved = try? JSONDecoder().decode([ConnectionRequest].self, from: raw) {
             pending = saved.filter { !blocked.contains($0.idHex) }

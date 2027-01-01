@@ -34,12 +34,15 @@ final class RelayCallContractsTests: XCTestCase {
 
     func testExpiredCredentialsFallBackToStunOnly() {
         let d = UserDefaults.standard
-        let keys = ["haven.fabric.turnUrls", "haven.fabric.turnUser", "haven.fabric.turnPass", "haven.fabric.derpUrls"]
+        let keys = ["haven.fabric.turnUrls", "haven.fabric.turnUser", "haven.fabric.derpUrls"]
         let saved = keys.map { d.object(forKey: $0) }
-        defer { for (k, v) in zip(keys, saved) { if let v { d.set(v, forKey: k) } else { d.removeObject(forKey: k) } } }
+        defer {
+            for (k, v) in zip(keys, saved) { if let v { d.set(v, forKey: k) } else { d.removeObject(forKey: k) } }
+            SealedPrefs.personal.removeObject(forKey: "haven.fabric.turnPass")
+        }
         d.set(["turn:relay.example.org:3478"], forKey: keys[0])
         d.set("\(TurnCredentialPolicy.nowSeconds() - 60):haven", forKey: keys[1])
-        d.set("pw", forKey: keys[2]); d.removeObject(forKey: keys[3])
+        SealedPrefs.personal.set("pw", forKey: "haven.fabric.turnPass"); d.removeObject(forKey: keys[2])
         let expired = HavenFabric.iceServersFromDefaults()
         XCTAssertFalse(expired.contains { $0["username"] != nil }, "no TURN credential is offered once expired")
         XCTAssertFalse(expired.isEmpty, "STUN is still there")

@@ -902,6 +902,7 @@ final class AccountStore: ObservableObject {
         let d = UserDefaults.standard
         for key in d.dictionaryRepresentation().keys where key.hasPrefix("haven.") { d.removeObject(forKey: key) }
         SpilledDefaults.shared.removeAll()   // the per-media maps that moved out of UserDefaults
+        PersonalStores.removeAll()           // and the lists that moved into sealed files
         SharedLockedCircles.write([]); SharedPushSenders.clear(); SharedCircleMembers.clear(); PushReplayGuard.clear()
         SpotlightIndex.clearAll()
         _ = SharedInbox.drain()

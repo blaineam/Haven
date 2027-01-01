@@ -65,6 +65,7 @@ final class ContactsStore: ObservableObject {
     static let shared = ContactsStore()
 
     @Published private(set) var contacts: [Contact] = []
+    private let d = SealedPrefs.people
     private let key = "haven.contacts"
 
     /// LWW contact-removal tombstone. Contacts sync ADDITIVE-ONLY (so a freshly-restored device can't
@@ -79,23 +80,26 @@ final class ContactsStore: ObservableObject {
     /// A contact currently removed (removal newer than any re-add) — must not be re-added by sync.
     func isContactRemoved(_ hex: String) -> Bool { (contactRemovedAt[hex] ?? 0) > (contactReaddedAt[hex] ?? 0) }
     private func persistContactTombstones() {
-        UserDefaults.standard.set(contactRemovedAt.mapValues { NSNumber(value: $0) }, forKey: removedAtKey)
-        UserDefaults.standard.set(contactReaddedAt.mapValues { NSNumber(value: $0) }, forKey: readdedAtKey)
+        d.set(contactRemovedAt.mapValues { NSNumber(value: $0) }, forKey: removedAtKey)
+        d.set(contactReaddedAt.mapValues { NSNumber(value: $0) }, forKey: readdedAtKey)
     }
 
     /// Factory-reset this store — clear in-memory + persisted contacts.
     func wipe() {
         contacts = []; avatarCache.removeAll(); contactRemovedAt = [:]; contactReaddedAt = [:]
-        [key, removedAtKey, readdedAtKey].forEach { UserDefaults.standard.removeObject(forKey: $0) }
+        [key, removedAtKey, readdedAtKey].forEach { d.removeObject(forKey: $0) }
     }
 
-    init() {
-        if let data = UserDefaults.standard.data(forKey: key),
+    init() { reload() }
+
+    func reload() {
+        if let data = d.data(forKey: key),
            let list = try? JSONDecoder().decode([Contact].self, from: data) {
             contacts = list
         }
-        contactRemovedAt = (UserDefaults.standard.dictionary(forKey: removedAtKey) as? [String: NSNumber])?.mapValues { $0.uint64Value } ?? [:]
-        contactReaddedAt = (UserDefaults.standard.dictionary(forKey: readdedAtKey) as? [String: NSNumber])?.mapValues { $0.uint64Value } ?? [:]
+        contactRemovedAt = (d.dictionary(forKey: removedAtKey) as? [String: NSNumber])?.mapValues { $0.uint64Value } ?? [:]
+        contactReaddedAt = (d.dictionary(forKey: readdedAtKey) as? [String: NSNumber])?.mapValues { $0.uint64Value } ?? [:]
+        avatarCache.removeAll()
     }
 
     func add(name: String, idHex: String, verificationHex: String? = nil) {
@@ -217,7 +221,7 @@ final class ContactsStore: ObservableObject {
 
     private func save() {
         if let data = try? JSONEncoder().encode(contacts) {
-            UserDefaults.standard.set(data, forKey: key)
+            d.set(data, forKey: key)
         }
     }
 }

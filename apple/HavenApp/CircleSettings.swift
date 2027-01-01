@@ -41,11 +41,13 @@ final class CircleSettingsStore: ObservableObject {
         saveOthers = (d.dictionary(forKey: kSaveOthers) as? [String: Bool]) ?? [:]
         optimize = (d.dictionary(forKey: kOptimize) as? [String: Bool]) ?? [:]
         retention = (d.dictionary(forKey: kRetention) as? [String: Int]) ?? [:]
-        nickname = (d.dictionary(forKey: kNickname) as? [String: String]) ?? [:]
+        nickname = (SealedPrefs.personal.dictionary(forKey: kNickname) as? [String: String]) ?? [:]
         // The lock flags ride backups but the extension's mirror does not: rebuild it on every launch.
         SharedLockedCircles.removeLegacyKeychainItem()
         SharedLockedCircles.sync(with: biometric)
     }
+
+    func reloadNicknames() { nickname = (SealedPrefs.personal.dictionary(forKey: kNickname) as? [String: String]) ?? [:] }
 
     /// Re-mirror the locked set for the extensions (call when the app becomes active / protected data returns).
     func resyncLockedMirror() { SharedLockedCircles.sync(with: biometric) }
@@ -56,7 +58,8 @@ final class CircleSettingsStore: ObservableObject {
         nickname = [:]
         SharedLockedCircles.write([])
         SpotlightIndex.clearAll()
-        [kSpot, kBio, kSaveOwn, kSaveOthers, kOptimize, kRetention, kNickname].forEach { d.removeObject(forKey: $0) }
+        [kSpot, kBio, kSaveOwn, kSaveOthers, kOptimize, kRetention].forEach { d.removeObject(forKey: $0) }
+        SealedPrefs.personal.removeObject(forKey: kNickname)
     }
 
     // MARK: My own name for a circle (local only — never sent, never synced to members)
@@ -75,7 +78,7 @@ final class CircleSettingsStore: ObservableObject {
     func setNickname(_ v: String, for c: String) {
         let trimmed = v.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { nickname.removeValue(forKey: c) } else { nickname[c] = trimmed }
-        d.set(nickname, forKey: kNickname)
+        SealedPrefs.personal.set(nickname, forKey: kNickname)
         objectWillChange.send()
     }
 

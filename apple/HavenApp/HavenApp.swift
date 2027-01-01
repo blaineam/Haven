@@ -409,6 +409,7 @@ struct HavenApp: App {
                 CallManager.shared.syncIdleTimer()
                 SharedStore.flushSeenMailbox()     // persist the ingestion cursor NOW (survive a kill)
                 SpilledDefaults.shared.flush()     // per-media maps (aspects, backoff, evictions…)
+                PersonalStores.flush()             // contacts, profile, block list…
                 // One short flush of authored envelopes still in the queue — then suspend. Media
                 // backup does its own single budgeted pass (no 2s re-arm while pocketed).
                 Task { await BackgroundUploader.shared.flush() }

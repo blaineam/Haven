@@ -232,7 +232,7 @@ enum FriendInviteRules {
         var expirySecs: UInt64
     }
 
-    static func load(from d: UserDefaults, defaultExpirySecs: UInt64) -> Snapshot {
+    static func load(from d: PrefsStoring, defaultExpirySecs: UInt64) -> Snapshot {
         var snap = Snapshot(expirySecs: defaultExpirySecs)
         if let s = d.string(forKey: expiryKey), let v = UInt64(s) { snap.expirySecs = v }
         if let raw = d.data(forKey: issuedKey), let v = try? JSONDecoder().decode([FriendInviteIssued].self, from: raw) { snap.issued = v }
@@ -240,12 +240,12 @@ enum FriendInviteRules {
         return snap
     }
 
-    static func save(issued: [FriendInviteIssued], accepted: [FriendInviteAccepted], to d: UserDefaults) {
+    static func save(issued: [FriendInviteIssued], accepted: [FriendInviteAccepted], to d: PrefsStoring) {
         if let raw = try? JSONEncoder().encode(issued) { d.set(raw, forKey: issuedKey) }
         if let raw = try? JSONEncoder().encode(accepted) { d.set(raw, forKey: acceptedKey) }
     }
 
-    static func saveExpiry(_ secs: UInt64, to d: UserDefaults) {
+    static func saveExpiry(_ secs: UInt64, to d: PrefsStoring) {
         d.set(String(secs), forKey: expiryKey)
     }
 }

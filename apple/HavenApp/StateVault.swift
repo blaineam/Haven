@@ -173,3 +173,48 @@ enum StateVault {
         StateGenerationKeychain.updateAccessibility(escrowEnabled: escrow)
     }
 }
+
+extension SealedPrefs {
+    static let people = appStore(.people)
+    static let personal = appStore(.personal)
+
+    private static func appStore(_ group: Group) -> SealedPrefs {
+        SealedPrefs(group: group, directory: supportDirectory, legacy: .standard, vault: StateVault.shared,
+                    mayMove: sealSelfSyncBase)
+    }
+    private static var supportDirectory: URL { FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0] }
+
+    /// The self-sync base is sealed before the first list leaves `UserDefaults`. An older version of the app
+    /// finds no block list there, and beside a base it can read that says "unblocked" to the account's other
+    /// devices. A sealed base it can't read, and it starts from none, which says nothing about what is missing.
+    private static func sealSelfSyncBase() -> Bool {
+        let base = supportDirectory.appendingPathComponent(StateAtRest.selfSyncBaseName)
+        guard FileManager.default.fileExists(atPath: base.path) else { return true }
+        if StateVault.fileIsSealed(base) { return true }
+        guard case .data(let plain) = SealedSidecar.read(base, vault: StateVault.shared) else { return false }
+        return SealedSidecar.write(plain, to: base, vault: StateVault.shared) && StateVault.fileIsSealed(base)
+    }
+}
+
+/// The stores that keep who a person knows in `SealedPrefs`.
+@MainActor
+enum PersonalStores {
+    /// Before an engine runs, or anything is told to the account's other devices: can the lists be read? Those
+    /// that couldn't be when their store was made (a launch before the first unlock) are read again.
+    static func makeReadable() -> Bool {
+        if SealedPrefs.people.retry() { ContactsStore.shared.reload() }
+        if SealedPrefs.personal.retry() {
+            ConnectionsStore.shared.reload()
+            CircleSettingsStore.shared.reloadNicknames()
+            FriendInviteStore.shared.reload()
+            HavenFabric.shared.reload()
+            ProfileStore.shared.reloadForCurrentIdentity()
+        }
+        return areReadable
+    }
+    static var areReadable: Bool { SealedPrefs.people.isReadable && SealedPrefs.personal.isReadable }
+
+    static func flush() { SealedPrefs.people.flush(); SealedPrefs.personal.flush() }
+    /// Factory reset.
+    static func removeAll() { SealedPrefs.people.removeAll(); SealedPrefs.personal.removeAll() }
+}

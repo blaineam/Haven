@@ -57,7 +57,8 @@ enum QaFiles {
         }
         let fm = FileManager.default
         if let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
-            for name in ["haven-relay-store", "haven-media", "haven-feed.json", "haven-mailbox-seen.txt", "haven-selfsync.bin"] {
+            for name in ["haven-relay-store", "haven-media", "haven-feed.json", "haven-mailbox-seen.txt", "haven-selfsync.bin",
+                         SealedPrefs.Group.people.fileName, SealedPrefs.Group.personal.fileName] {
                 try? fm.removeItem(at: base.appendingPathComponent(name))
             }
             for item in (try? fm.contentsOfDirectory(at: base, includingPropertiesForKeys: nil)) ?? []

@@ -10,13 +10,13 @@ final class ProfileStore: ObservableObject {
 
     // Demo seeding overwrites these in memory (PII-free synthetic profile) but must NEVER persist —
     // otherwise the demo "Riley Avery" profile lands in the real (shared-container) defaults.
-    @Published var displayName: String { didSet { if !DemoEnv.isDemo { defaults.set(displayName, forKey: nameKey) }; stamp("name") } }
-    @Published var emoji: String { didSet { if !DemoEnv.isDemo { defaults.set(emoji, forKey: emojiKey) }; stamp("emoji"); FeedStore.shared.rebroadcastProfile() } }
+    @Published var displayName: String { didSet { if !DemoEnv.isDemo { fields.set(displayName, forKey: nameKey) }; stamp("name") } }
+    @Published var emoji: String { didSet { if !DemoEnv.isDemo { fields.set(emoji, forKey: emojiKey) }; stamp("emoji"); FeedStore.shared.rebroadcastProfile() } }
     @Published var onboarded: Bool { didSet { defaults.set(onboarded, forKey: doneKey) } }
     /// A short bio + a link the user chooses to show — a little "business card" shared,
     /// signed and end-to-end, with the people they connect to.
-    @Published var bio: String { didSet { if !DemoEnv.isDemo { defaults.set(bio, forKey: bioKey) }; stamp("bio") } }
-    @Published var link: String { didSet { if !DemoEnv.isDemo { defaults.set(link, forKey: linkKey) }; stamp("link") } }
+    @Published var bio: String { didSet { if !DemoEnv.isDemo { fields.set(bio, forKey: bioKey) }; stamp("bio") } }
+    @Published var link: String { didSet { if !DemoEnv.isDemo { fields.set(link, forKey: linkKey) }; stamp("link") } }
     @Published private(set) var avatar: PlatformImage?
     /// Whether this device holds enough of the picture behind the photo to move and zoom it again.
     @Published private(set) var canAdjustAvatar = false
@@ -32,7 +32,7 @@ final class ProfileStore: ObservableObject {
     private func stamp(_ field: String) {
         guard !applyingRemote, !DemoEnv.isDemo else { return }
         fieldTs[field] = nowMs()
-        defaults.set(fieldTs.mapValues { NSNumber(value: $0) }, forKey: fieldTsKey)
+        fields.set(fieldTs.mapValues { NSNumber(value: $0) }, forKey: fieldTsKey)
         // A real LOCAL edit (the guard above already excludes sync-applied values) should reach the
         // user's other devices in seconds, not on the 2-minute periodic pass. Debounced — typing a
         // bio restamps per keystroke commit but coalesces into one forced self-sync.
@@ -40,7 +40,7 @@ final class ProfileStore: ObservableObject {
     }
     func fieldTimestamp(_ field: String) -> UInt64 { fieldTs[field] ?? 0 }
     private func loadFieldTs() {
-        fieldTs = (defaults.dictionary(forKey: fieldTsKey) as? [String: NSNumber])?.mapValues { $0.uint64Value } ?? [:]
+        fieldTs = (fields.dictionary(forKey: fieldTsKey) as? [String: NSNumber])?.mapValues { $0.uint64Value } ?? [:]
     }
 
     /// Apply a REMOTE profile field only if its timestamp is NEWER than our local edit (LWW). The write
@@ -58,7 +58,7 @@ final class ProfileStore: ObservableObject {
         }
         applyingRemote = false
         fieldTs[field] = ts
-        defaults.set(fieldTs.mapValues { NSNumber(value: $0) }, forKey: fieldTsKey)
+        fields.set(fieldTs.mapValues { NSNumber(value: $0) }, forKey: fieldTsKey)
         return true
     }
     @discardableResult func applyRemoteAvatar(base64: String, ts: UInt64) -> Bool {
@@ -68,11 +68,13 @@ final class ProfileStore: ObservableObject {
         else if let data = Data(base64Encoded: base64), let img = PlatformImage(data: data) { setAvatar(img) }
         applyingRemote = false
         fieldTs["avatar"] = ts
-        defaults.set(fieldTs.mapValues { NSNumber(value: $0) }, forKey: fieldTsKey)
+        fields.set(fieldTs.mapValues { NSNumber(value: $0) }, forKey: fieldTsKey)
         return true
     }
 
     private let defaults = UserDefaults.standard
+    /// Who I am is sealed (`SealedPrefs`); the app's own flags stay in `defaults`.
+    private let fields = SealedPrefs.personal
     /// Profile fields are namespaced per identity (by node-id hex) so each identity keeps its own
     /// name/photo/emoji/bio/link, and switching identities loads the right one. `onboarded` stays
     /// global — it's about the app, not an identity.
@@ -85,15 +87,15 @@ final class ProfileStore: ObservableObject {
     private var linkKey: String { key("haven.link") }
 
     private init() {
-        let d = UserDefaults.standard
+        let d = UserDefaults.standard, f = SealedPrefs.personal
         let ns0 = AccountStore.currentNodeHex()
         Self.migrateLegacyIfNeeded(ns: ns0, d: d)
         func k(_ base: String) -> String { ns0.isEmpty ? base : "\(base).\(ns0)" }
-        displayName = d.string(forKey: k("haven.displayName")) ?? ""
-        emoji = d.string(forKey: k("haven.emoji")) ?? "🌿"
+        displayName = f.string(forKey: k("haven.displayName")) ?? ""
+        emoji = f.string(forKey: k("haven.emoji")) ?? "🌿"
         onboarded = d.bool(forKey: "haven.onboarded")
-        bio = d.string(forKey: k("haven.bio")) ?? ""
-        link = d.string(forKey: k("haven.link")) ?? ""
+        bio = f.string(forKey: k("haven.bio")) ?? ""
+        link = f.string(forKey: k("haven.link")) ?? ""
         avatar = Self.loadAvatar(ns: ns0)
         loadFieldTs()
         canAdjustAvatar = hasAdjustableAvatar
@@ -114,10 +116,10 @@ final class ProfileStore: ObservableObject {
         ns = AccountStore.currentNodeHex()
         Self.migrateLegacyIfNeeded(ns: ns, d: defaults)
         applyingRemote = true   // loading persisted values must NOT re-stamp them as fresh local edits
-        displayName = defaults.string(forKey: nameKey) ?? ""
-        bio = defaults.string(forKey: bioKey) ?? ""
-        link = defaults.string(forKey: linkKey) ?? ""
-        emoji = defaults.string(forKey: emojiKey) ?? "🌿"
+        displayName = fields.string(forKey: nameKey) ?? ""
+        bio = fields.string(forKey: bioKey) ?? ""
+        link = fields.string(forKey: linkKey) ?? ""
+        emoji = fields.string(forKey: emojiKey) ?? "🌿"
         avatar = Self.loadAvatar(ns: ns)
         canAdjustAvatar = hasAdjustableAvatar
         applyingRemote = false
@@ -131,8 +133,9 @@ final class ProfileStore: ObservableObject {
     private static func migrateLegacyIfNeeded(ns: String, d: UserDefaults) {
         guard !ns.isEmpty, !d.bool(forKey: "haven.profile.migrated") else { return }
         d.set(true, forKey: "haven.profile.migrated")
+        let f = SealedPrefs.personal
         for base in ["haven.displayName", "haven.emoji", "haven.bio", "haven.link"] {
-            if let v = d.string(forKey: base) { d.set(v, forKey: "\(base).\(ns)") }
+            if let v = f.string(forKey: base) { f.set(v, forKey: "\(base).\(ns)") }
         }
         let legacy = avatarURL(ns: "")
         let target = avatarURL(ns: ns)

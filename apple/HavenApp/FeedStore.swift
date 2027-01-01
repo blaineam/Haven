@@ -757,6 +757,15 @@ final class FeedStore: ObservableObject {
         let isDemo = DemoEnv.isDemo
         let inputs = postBootInputs(mode: mode)
         Task(priority: .userInitiated) { @MainActor [weak self] in
+            // The friend and block lists are sealed under the same key. An engine without them would take
+            // friends for strangers and let blocked people in, so it waits for them as for its own state.
+            guard isDemo || PersonalStores.makeReadable() else {
+                HavenLog.net("configure: contacts unreadable right now (locked) — not booting; will retry")
+                guard let self else { return }
+                self.configureInFlight = false
+                self.retryConfigureWhenSeedReadable()
+                return
+            }
             // The persisted state, opened (it is sealed at rest) off the main actor. If it exists but
             // can't be read right now — its key is locked, or the file is protected — do NOT boot:
             // an engine started on "no state" would export over the real one. Retry later instead.

@@ -55,6 +55,9 @@ enum SharedDestinations {
     static func write(_ items: [Item], avatars: [String: Data]) {
         guard let dir, let listURL else { return }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        // Friends' names in plain text: out of backups, like the other mirrors. The app writes it again.
+        var v = URLResourceValues(); v.isExcludedFromBackup = true
+        var u = dir; try? u.setResourceValues(v)
         for (file, data) in avatars {
             try? data.write(to: dir.appendingPathComponent(file))
         }

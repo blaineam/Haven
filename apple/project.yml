@@ -731,6 +731,7 @@ targets:
       # Wave 2: sealed side files, the locked-circle mirror, the inbox size gate, legacy device link rules,
       # relay announce trust, push hint shapes.
       - path: HavenApp/SealedSidecar.swift
+      - path: HavenApp/SealedPrefs.swift
       - path: Shared/SharedLockedCircles.swift
       - path: Shared/SharedInbox.swift
       - path: Shared/PushHintShape.swift

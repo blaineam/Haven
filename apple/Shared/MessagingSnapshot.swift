@@ -309,6 +309,9 @@ enum MessagingSnapshotStore {
     static func write(_ snapshot: MessagingSnapshot) {
         guard let dir, let fileURL else { return }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        // Friends' names in plain text: out of backups, like the other mirrors. The app writes it again.
+        var v = URLResourceValues(); v.isExcludedFromBackup = true
+        var u = dir; try? u.setResourceValues(v)
         guard let data = try? JSONEncoder().encode(snapshot) else { return }
         try? data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }

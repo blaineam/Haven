@@ -36,7 +36,7 @@ enum BackupPolicy {
     static func exclusionPlan(fileNames: [String], escrowEnabled: Bool, isSealed: (String) -> Bool) -> [String: Bool] {
         var plan: [String: Bool] = [:]
         for name in fileNames {
-            if StateAtRest.isSetAsideFileName(name) || HistoryCopy.isCopyName(name) {
+            if StateAtRest.isSetAsideFileName(name) || HistoryCopy.isCopyName(name) || name.hasPrefix(StateAtRest.privateSetAsidePrefix) {
                 plan[name] = true
             } else if StateAtRest.isStateFileName(name) || StateAtRest.isSidecarFileName(name) {
                 plan[name] = excludes(isSealed(name) ? .sealed : .plaintext, escrowEnabled: escrowEnabled)

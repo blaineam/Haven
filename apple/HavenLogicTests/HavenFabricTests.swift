@@ -14,7 +14,7 @@ final class HavenFabricTests: XCTestCase {
         d.removeObject(forKey: derpKey)
         d.removeObject(forKey: turnKey)
         d.removeObject(forKey: userKey)
-        d.removeObject(forKey: passKey)
+        SealedPrefs.personal.removeObject(forKey: passKey)
     }
 
     override func tearDown() {
@@ -22,7 +22,7 @@ final class HavenFabricTests: XCTestCase {
         d.removeObject(forKey: derpKey)
         d.removeObject(forKey: turnKey)
         d.removeObject(forKey: userKey)
-        d.removeObject(forKey: passKey)
+        SealedPrefs.personal.removeObject(forKey: passKey)
         super.tearDown()
     }
 
@@ -53,7 +53,7 @@ final class HavenFabricTests: XCTestCase {
         UserDefaults.standard.set(["https://relay.example.com"], forKey: derpKey)
         UserDefaults.standard.set(["turn:10.0.0.1:3478"], forKey: turnKey)
         UserDefaults.standard.set("haven", forKey: userKey)
-        UserDefaults.standard.set("secret", forKey: passKey)
+        SealedPrefs.personal.set("secret", forKey: passKey)
         let servers = HavenFabric.iceServersFromDefaults()
         XCTAssertEqual(servers.count, 2, "circle TURN + derived circle STUN, no fallback")
         XCTAssertTrue((servers[0]["urls"] as? [String] ?? []).contains("turn:10.0.0.1:3478"))
@@ -68,7 +68,7 @@ final class HavenFabricTests: XCTestCase {
     func testPrivateTurnWithNoFabricStillFallsBack() {
         UserDefaults.standard.set(["turn:172.20.0.2:3478"], forKey: turnKey)
         UserDefaults.standard.set("haven", forKey: userKey)
-        UserDefaults.standard.set("secret", forKey: passKey)
+        SealedPrefs.personal.set("secret", forKey: passKey)
         let all = HavenFabric.iceServersFromDefaults().flatMap { ($0["urls"] as? [String]) ?? [] }
         XCTAssertTrue(all.contains(where: { $0.contains("stun.l.google.com") }),
                       "no fabric + unreachable TURN = no Haven relay; the fallback is the only path")
@@ -80,7 +80,7 @@ final class HavenFabricTests: XCTestCase {
         UserDefaults.standard.set(["https://relay.example.com"], forKey: derpKey)
         UserDefaults.standard.set(["turn:turn.example.com:3478"], forKey: turnKey)
         UserDefaults.standard.set("haven", forKey: userKey)
-        UserDefaults.standard.set("secret", forKey: passKey)
+        SealedPrefs.personal.set("secret", forKey: passKey)
         let servers = HavenFabric.iceServersFromDefaults()
         let all = servers.flatMap { ($0["urls"] as? [String]) ?? [] }
         XCTAssertFalse(all.contains(where: { $0.contains("google") }),

@@ -41,18 +41,25 @@ final class FriendInviteStore: ObservableObject {
     /// the CURRENT link (e.g. "Never" makes the link you're already sharing permanent). The link
     /// is otherwise stable — reused until it lapses or you roll it by hand; it never auto-rotates.
     @Published var expirySecs: UInt64 {
-        didSet { FriendInviteRules.saveExpiry(expirySecs, to: UserDefaults.standard) }
+        didSet { if expirySecs != oldValue { FriendInviteRules.saveExpiry(expirySecs, to: SealedPrefs.personal) } }
     }
 
     private init() {
-        let snap = FriendInviteRules.load(from: UserDefaults.standard, defaultExpirySecs: friendInviteDefaultTtlSecs())   // 30 days
+        let snap = FriendInviteRules.load(from: SealedPrefs.personal, defaultExpirySecs: friendInviteDefaultTtlSecs())   // 30 days
         expirySecs = snap.expirySecs
         issued = snap.issued
         accepted = snap.accepted
     }
 
     private func save() {
-        FriendInviteRules.save(issued: issued, accepted: accepted, to: UserDefaults.standard)
+        FriendInviteRules.save(issued: issued, accepted: accepted, to: SealedPrefs.personal)
+    }
+
+    func reload() {
+        let snap = FriendInviteRules.load(from: SealedPrefs.personal, defaultExpirySecs: friendInviteDefaultTtlSecs())
+        expirySecs = snap.expirySecs
+        issued = snap.issued
+        accepted = snap.accepted
     }
 
     private static func now() -> UInt64 { UInt64(Date().timeIntervalSince1970) }

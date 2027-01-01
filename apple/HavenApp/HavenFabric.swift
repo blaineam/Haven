@@ -26,8 +26,13 @@ final class HavenFabric: ObservableObject {
         derpUrls = UserDefaults.standard.stringArray(forKey: "haven.fabric.derpUrls") ?? []
         turnUrls = UserDefaults.standard.stringArray(forKey: "haven.fabric.turnUrls") ?? []
         turnUser = UserDefaults.standard.string(forKey: "haven.fabric.turnUser") ?? ""
-        turnPass = UserDefaults.standard.string(forKey: "haven.fabric.turnPass") ?? ""
+        turnPass = Self.storedTurnPass
     }
+
+    /// Kept out of `UserDefaults`, unlike the addresses beside it.
+    nonisolated private static let turnPassKey = "haven.fabric.turnPass"
+    nonisolated private static var storedTurnPass: String { SealedPrefs.personal.string(forKey: turnPassKey) ?? "" }
+    func reload() { turnPass = Self.storedTurnPass }
 
     var isActive: Bool { !derpUrls.isEmpty }
 
@@ -49,7 +54,7 @@ final class HavenFabric: ObservableObject {
         turnPass = p
         UserDefaults.standard.set(next, forKey: "haven.fabric.turnUrls")
         UserDefaults.standard.set(u, forKey: "haven.fabric.turnUser")
-        UserDefaults.standard.set(p, forKey: "haven.fabric.turnPass")
+        SealedPrefs.personal.set(p, forKey: Self.turnPassKey)
         objectWillChange.send()
     }
 
@@ -92,7 +97,7 @@ final class HavenFabric: ObservableObject {
     nonisolated static func iceServersFromDefaults() -> [[String: Any]] {
         let turn = UserDefaults.standard.stringArray(forKey: "haven.fabric.turnUrls") ?? []
         let user = UserDefaults.standard.string(forKey: "haven.fabric.turnUser") ?? ""
-        let pass = UserDefaults.standard.string(forKey: "haven.fabric.turnPass") ?? ""
+        let pass = storedTurnPass
         var servers: [[String: Any]] = []
         var havePublicTurn = false
         // Time-limited credentials are never offered past their expiry: that falls back to STUN-only below.

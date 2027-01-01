@@ -280,6 +280,34 @@ final class FakeWireTests: XCTestCase {
         SelfSyncCoordinator.shared.reset()
     }
 
+    /// A phone restored without the key to its sealed lists has no base, and its own slot is still on the relay.
+    func testADeviceThatLostItsBaseReadsItsOwnSlotBeforeReplacingIt() async throws {
+        _ = await Harness.feed()
+        let seed = try XCTUnwrap(AccountStore.storedSeed())
+        let acct = AccountStore.currentNodeHex()
+        let friend = String(repeating: "9e", count: 32)
+        let engine = Engine(try HavenSocial(accountSeed: seed))
+        defer {
+            if let c = ContactsStore.shared.contacts.first(where: { $0.idHex == friend }) { ContactsStore.shared.remove(c) }
+            SelfSyncCoordinator.shared.reset()
+        }
+
+        let state = AccountStateHandle()
+        _ = try state.set(key: "contact:\(friend)", value: JSONEncoder().encode(Contact(name: "Old Friend", idHex: friend)),
+                          ts: 1_000, device: SelfSyncDevice.id)
+        let ownKey = "haven/" + selfSyncSlotKey(accountNodeHex: acct, deviceNodeHex: SelfSyncDevice.hex)
+        let said = try sealAccountState(accountSeed: seed, state: state)
+        for _ in 0..<20 where ContactsStore.shared.contact(forNodePrefix: friend) == nil {
+            SelfSyncCoordinator.shared.reset()
+            wire.putRelay(ownKey, said)
+            SharedStore.clearAllHttpUrlBad()
+            RelayHealth.shared.resetBackoffs()
+            await SelfSyncCoordinator.shared.sync(engine: engine, force: true)
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        XCTAssertEqual(ContactsStore.shared.contact(forNodePrefix: friend)?.displayName, "Old Friend")
+    }
+
     // MARK: A bucket instead of a relay
 
     func testACircleWithOnlyABucketUploadsAndPollsThroughIt() async throws {

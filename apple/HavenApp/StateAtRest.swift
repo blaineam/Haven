@@ -182,7 +182,13 @@ final class StateAtRest: @unchecked Sendable {
     /// Side files holding message text, sealed with the same key and excluded from backup by the same rule.
     static func isSidecarFileName(_ name: String) -> Bool {
         name == "haven-scheduled.json" || name == "haven-held-posts.json" || name == "haven-activity.json"
+            || name == selfSyncBaseName || name == SealedPrefs.Group.people.fileName || name == SealedPrefs.Group.personal.fileName
     }
+
+    /// What this account's devices last agreed on: contacts, profile, circles (`SelfSyncCoordinator`).
+    static let selfSyncBaseName = "haven-selfsync.bin"
+    /// `SealedPrefs` files no key opens any more. Not a `haven-feed.` name: those say that history is missing.
+    static let privateSetAsidePrefix = "haven-private.unreadable-"
 
     /// Files moved aside because they could not be used (kept for recovery; a factory reset removes them).
     /// `unreadable-`: the history they held is missing from this device. `superseded-`: the spare copy took
@@ -397,6 +403,20 @@ final class StateAtRest: @unchecked Sendable {
         guard case .found(let key) = keys.read() else { return nil }
         if let openGen = sealer.openGen, let o = openGen(key, raw) { return o.plaintext }
         return sealer.open(key, raw)
+    }
+
+    /// Is there a key to seal with right now? (Asking never mints one.)
+    var hasKey: Bool { if case .found = keys.read() { return true }; return false }
+
+    /// A sealed file whose key is gone, or that our key doesn't open. False whenever a later try could still
+    /// succeed: the key is locked, or the file can't be read now.
+    func canNeverOpen(_ url: URL) -> Bool {
+        guard let raw = try? Data(contentsOf: url), sealer.isSealed(raw) else { return false }
+        switch keys.read() {
+        case .unavailable: return false
+        case .notFound: return true
+        case .found(let key): return sealer.openGen?(key, raw) == nil && sealer.open(key, raw) == nil
+        }
     }
 
     // MARK: Write

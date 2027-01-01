@@ -1375,10 +1375,12 @@ enum SharedStore {
         // circle it doesn't serve is no sign of life for this upload.
         let counts = Set(relays.filter(\.servesCircle).map(\.id))
         func tryAll() async -> (at: String?, answered: Bool) {
-            var left = all, answered = false
+            var left = all, answered = false, more = true
             // Ask who is there before the file is offered to anyone. One relay after the other, each until its time was up,
             // a small photo waited a minute and more behind one that was away.
-            while case let there = await whoAnswers(left, ref: ref, circleId: circleId, serving: serving.union(["s3"])), !there.isEmpty {
+            while more {
+                let there: Set<String>
+                (there, more) = await whoAnswers(left, ref: ref, circleId: circleId, serving: serving.union(["s3"]))
                 let got = await UploadDestinations.firstCopy(to: left.filter(there.contains)) { dest in
                     let reach = Reach()
                     let ok = await backupOnce(ref: ref, circleId: circleId, engine: engine, only: [dest], reach: reach)
@@ -1407,8 +1409,9 @@ enum SharedStore {
 
     /// The destinations of `order` that say something now, in that order: the first that takes the file's marker, and those
     /// that answered before it. Someone else's relay (not in `serving`) only ends the wait when none of the circle's is left.
-    private static func whoAnswers(_ order: [String], ref: String, circleId: String, serving: Set<String>) async -> Set<String> {
-        if order == ["s3"] { return ["s3"] }
+    /// `more`: one took it, so others may not have had the time to say anything.
+    private static func whoAnswers(_ order: [String], ref: String, circleId: String, serving: Set<String>) async -> (there: Set<String>, more: Bool) {
+        if order.isEmpty || order == ["s3"] { return (Set(order), false) }
         enum Word: Sendable { case ready, said, silent }
         let tries = order.map { dest -> @MainActor () async -> Word in
             {
@@ -1430,7 +1433,7 @@ enum SharedStore {
             let ready = got.filter { $0.value == .ready }.keys
             return ready.contains(where: own.contains) || (!ready.isEmpty && own.isSubset(of: Set(got.keys)))
         }
-        return Set(got.filter { $0.value != .silent }.map { order[$0.key] })
+        return (Set(got.filter { $0.value != .silent }.map { order[$0.key] }), got.values.contains(.ready))
     }
     /// Markers a relay took a moment ago, and by which address (nil = the direct connection).
     private static var scopedJustNow: [String: (at: Date, base: String?)] = [:]

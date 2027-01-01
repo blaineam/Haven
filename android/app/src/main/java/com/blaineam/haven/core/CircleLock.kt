@@ -79,14 +79,29 @@ object CircleLock {
      */
     fun requestLocked(context: Context, circleId: String, on: Boolean) {
         val activity = context as? FragmentActivity
-        val hasScreenLock = context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceSecure != false
-        when (CircleLockPolicy.change(isLocked(circleId), on, hasScreenLock, canAsk = activity != null)) {
+        when (CircleLockPolicy.change(isLocked(circleId), on, hasScreenLock(context), canAsk = activity != null)) {
             CircleLockPolicy.Change.NONE, CircleLockPolicy.Change.REFUSE -> return
             CircleLockPolicy.Change.APPLY -> setLocked(context, circleId, on)
             CircleLockPolicy.Change.REQUIRES_AUTHENTICATION ->
                 activity?.let { authenticate(it, circleId) { setLocked(context, circleId, false) } }
         }
     }
+
+    /**
+     * Rename or leave a circle, or change its relays or members, from its management screen: on a circle with a
+     * lock the device owner is asked first. [context] has to be the activity's own, not a dialog's.
+     */
+    fun manage(context: Context, circleId: String, change: () -> Unit) {
+        val activity = context as? FragmentActivity
+        when (CircleLockPolicy.manage(isLocked(circleId), hasScreenLock(context), canAsk = activity != null)) {
+            CircleLockPolicy.Change.NONE, CircleLockPolicy.Change.REFUSE -> return
+            CircleLockPolicy.Change.APPLY -> change()
+            CircleLockPolicy.Change.REQUIRES_AUTHENTICATION -> activity?.let { authenticate(it, circleId, change) }
+        }
+    }
+
+    private fun hasScreenLock(context: Context): Boolean =
+        context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceSecure != false
 
     /** Applies the change with no check, so it stays private: every screen goes through [requestLocked]. */
     private fun setLocked(context: Context, circleId: String, on: Boolean) {

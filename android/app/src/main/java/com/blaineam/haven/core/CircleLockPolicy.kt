@@ -32,6 +32,14 @@ internal object CircleLockPolicy {
         else -> Change.REFUSE
     }
 
+    /**
+     * What it takes to rename or leave the circle, or change its relays or members. That a locked circle is
+     * open says who opened it, not who is holding the device now, so the owner is asked again. Blocking
+     * someone never goes through here: getting away from someone doesn't wait for a prompt.
+     */
+    fun manage(locked: Boolean, deviceHasScreenLock: Boolean, canAsk: Boolean): Change =
+        if (!locked) Change.APPLY else change(currentlyLocked = true, to = false, deviceHasScreenLock, canAsk)
+
     /** May the circle's management screen (members, rename, relays, leave) show? Not while its lock screen does. */
     fun managementVisible(needsUnlock: Boolean): Boolean = !needsUnlock
 }

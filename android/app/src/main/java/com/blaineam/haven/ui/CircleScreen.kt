@@ -621,6 +621,9 @@ fun CircleScreen(onAddFriend: () -> Unit) {
 /** Circle roster + settings (iOS parity): rename, see members, remove/block a member, leave. */
 @Composable
 private fun CircleManageSheet(circleId: String, onDismiss: () -> Unit) {
+    // Read out here: inside the dialog below, LocalContext is the dialog's own and can't show the owner prompt.
+    val context = LocalContext.current
+    val manage: (() -> Unit) -> Unit = { change -> com.blaineam.haven.core.CircleLock.manage(context, circleId, change) }
     val circlesVersion by HavenNet.circlesVersion
     val version by HavenNet.feedVersion
     // The REAL name — this field renames the circle for everyone, so it must never be seeded with my
@@ -688,7 +691,7 @@ private fun CircleManageSheet(circleId: String, onDismiss: () -> Unit) {
                 }
                 // Per-circle relay OVERRIDE: pick which CONFIGURED relays this circle uses. Adding /
                 // removing relays lives under Settings ▸ Relays — not here.
-                CircleRelaySection(circleId)
+                CircleRelaySection(circleId, manage)
                 Text(stringResource(R.string.circle_members_count, members.size), color = HavenTheme.textSecondary, fontSize = 12.sp)
                 if (members.isEmpty() && membersLoaded) {
                     Text(stringResource(R.string.circle_no_members), color = HavenTheme.textSecondary, fontSize = 13.sp)
@@ -711,7 +714,7 @@ private fun CircleManageSheet(circleId: String, onDismiss: () -> Unit) {
                             }
                         }
                         Text(stringResource(R.string.common_remove), color = HavenTheme.pink, fontSize = 13.sp,
-                            modifier = Modifier.clickable { HavenNet.removeFromCircle(circleId, m.idHex) }.padding(horizontal = 6.dp, vertical = 4.dp))
+                            modifier = Modifier.clickable { manage { HavenNet.removeFromCircle(circleId, m.idHex) } }.padding(horizontal = 6.dp, vertical = 4.dp))
                         Text(stringResource(R.string.circle_block), color = Color(0xFFEF4444), fontSize = 13.sp,
                             modifier = Modifier.clickable { HavenNet.block(m.idHex) }.padding(horizontal = 6.dp, vertical = 4.dp))
                     }
@@ -720,13 +723,15 @@ private fun CircleManageSheet(circleId: String, onDismiss: () -> Unit) {
         },
         confirmButton = {
             androidx.compose.material3.TextButton(onClick = {
-                if (!isDefault && name.isNotBlank()) HavenNet.renameCircle(circleId, name.trim())
+                // Only a new name: closing the sheet must not ask the owner of a locked circle for nothing.
+                val renamed = !isDefault && name.isNotBlank() && name.trim() != HavenNet.realCircleName(circleId)
+                if (renamed) manage { HavenNet.renameCircle(circleId, name.trim()) }
                 com.blaineam.haven.core.CircleSettings.setNickname(circleId, nick)   // blank clears it
                 onDismiss()
             }) { Text(stringResource(R.string.common_done), color = HavenTheme.pink) }
         },
         dismissButton = {
-            if (!isDefault) androidx.compose.material3.TextButton(onClick = { HavenNet.leaveCircle(circleId); onDismiss() }) {
+            if (!isDefault) androidx.compose.material3.TextButton(onClick = { manage { HavenNet.leaveCircle(circleId); onDismiss() } }) {
                 Text(stringResource(R.string.circle_leave_circle), color = Color(0xFFEF4444))
             }
         },
@@ -763,7 +768,7 @@ private fun OverrideSeg(text: String, selected: Boolean, onClick: () -> Unit) {
  * `CircleRelayOverrideSection`, wired to HavenNet's per-circle relay associations.
  */
 @Composable
-private fun CircleRelaySection(circleId: String) {
+private fun CircleRelaySection(circleId: String, manage: (() -> Unit) -> Unit) {
     val relaysVersion by HavenNet.relaysVersion
     val configured = remember(relaysVersion) { HavenNet.allRelayEntries().filter { it.active } }
     val explicit = remember(relaysVersion, circleId) { HavenNet.explicitRelaysForCircle(circleId).toSet() }
@@ -785,7 +790,7 @@ private fun CircleRelaySection(circleId: String) {
             androidx.compose.material3.Switch(
                 checked = explicit.contains(e.hex) || isDefault,
                 enabled = !isDefault,   // the default is always on; manage it under Settings ▸ Relays
-                onCheckedChange = { on -> HavenNet.setCircleRelay(circleId, e.hex, on) },
+                onCheckedChange = { on -> manage { HavenNet.setCircleRelay(circleId, e.hex, on) } },
                 colors = androidx.compose.material3.SwitchDefaults.colors(
                     checkedThumbColor = Color.White, checkedTrackColor = HavenTheme.pink),
             )

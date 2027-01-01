@@ -19,7 +19,7 @@
   "circles.947d11": "Circles",
   "direct-group-dms.e8e176": "Direct & group DMs",
   "direct-group-messages-built.974e58": "Direct &amp; group messages <span class=\"badge ok\">Built &amp; shipping</span>",
-  "discovery-uses-signed-records.a86cbd": "Discovery uses signed records on the decentralized mainline DHT (the one BitTorrent uses) keyed by your public key — so a link to you is permanent with zero backend. The result is a free app with <b>no monthly operator cost, ever</b>.",
+  "discovery-uses-signed-records.1b530f": "Discovery uses signed records keyed by your public key, which number0, the makers of iroh, keep in a public directory. So a link to you keeps working without a server of mine. The result is a free app with <b>no monthly operator cost, ever</b>.",
   "docs.68a419": "Docs",
   "documentation.9e9cf3": "Documentation",
   "each-circle-is-a.9cedf5": "Each circle is a cryptographic group. Every post, comment, reaction, message and media file is sealed to the exact set of members with a fresh content key, wrapped individually for each member using a hybrid post-quantum key exchange (X25519 + ML-KEM-768) and signed (Ed25519 + ML-DSA-65).",
@@ -112,7 +112,7 @@
   "your-relay-does-the.6610c9": "Your relay does the heavy lifting <span class=\"badge ok\">New in 2.0</span>",
   "open-haven-in-your.b1f525": "Open Haven in your browser",
   "every-emoji-and-gifs.7c2e91": "Pick from every emoji, add your own custom emoji that everyone in the circle can use, or send a GIF straight from your keyboard. GIFs play for a few seconds and then rest until you tap them, so the feed stays calm.",
-  "custom-emoji-how.7c2e92": "Custom emoji are sealed circle events, so every member has the same set; images are checked against their hash before they are shown. Haven uses no GIF service and never fetches a pasted link. A relay operator can also publish a signed emoji pack that members of that relay can read.",
+  "custom-emoji-are-sealed.2b0e88": "Custom emoji are sealed circle events, so every member has the same set; images are checked against their hash before they are shown. GIF search by KLIPY is optional and off until you allow it. Apart from KLIPY's own GIF links, and only once you allowed them, Haven never fetches a pasted link. A relay operator can also publish a signed emoji pack that members of that relay can read.",
   "how-haven-makes-videos.6c98c8": "How Haven makes videos small without wrecking them",
   "video-quality.baf4d0": "Video quality"
 }

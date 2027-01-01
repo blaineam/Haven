@@ -49,7 +49,6 @@
   "moments-with-a-warm.5b8fc1": "带着胶片般温度的瞬间",
   "no-accounts-no-tracking.193410": "没有账号，没有追踪",
   "no-there-s-no.b4b629": "不需要。无需注册，不要邮箱，也不要手机号。你的身份就是你自己设备上的一组密钥，用一个邀请链接就能把你的人请进来。",
-  "not-by-a-paid.93689d": "没有请付费的外部机构审计；Haven 免费且没有资金支持。在我们最近一次安全审计（<span data-claim=\"auditDate\">December 9, 2026</span>）中，没有严重或高危发现；<a href=\"https://github.com/blaineam/Haven/blob/main/docs/SECURITY.md#security-review\" target=\"_blank\" rel=\"noopener\">报告</a>。欢迎任何人审查代码，并将发现私下报告至 <a href=\"mailto:apps@wemiller.com\">apps@wemiller.com</a>。",
   "one-circle-on-every.99ca56": "一个圈子，所有设备",
   "open-in-your-browser.d59a89": "在浏览器中打开",
   "open-source-agpl-3.ee4fd0": "开源 · AGPL-3.0",
@@ -85,6 +84,7 @@
   "why-does-haven-use.11e199": "为什么 Haven 用我的 Relay 传照片和视频？",
   "windows.26d9c2": "Windows",
   "yes-in-every-eu.d93f01": "可以，在除法国以外的所有欧盟国家都可以。在法国，使用加密技术的 App 需要另行向政府申报。源代码在 GitHub 上向所有人开放。",
-  "yes-messaging-circles-calls.131fed": "是的。消息、圈子、最多三人的通话以及接收一切内容（包括照片、动态和视频）在所有平台上都免费，没有广告，也不追踪。Haven Plus 是可选的年度订阅或一次性购买，可解锁三人以上通话、发送 GIF 和自定义表情、完整表情集、每条帖子最多 30 张照片和视频、更高画质的照片、更长的视频和语音消息以及更多主题。在 iPhone、iPad 和 Mac 上通过 App Store 购买；Google Play 版本不出售。Haven 不保存账号或购买记录。 Haven Plus 完全可选。Haven 是一个人作为业余爱好（而非全职工作）开发的 24 多款应用之一。你的支持将用于开发新功能，以及适配每一款新设备和每次软件更新所需的修复。如果你觉得 Haven 有用，我们非常感谢；无论如何，免费应用都会保持免费。",
-  "your-relay-does-the.b36975": "重活交给 Relay"
+  "your-relay-does-the.b36975": "重活交给 Relay",
+  "not-by-a-paid.7a38ca": "没有请付费的外部机构审计；Haven 免费且没有资金支持。在我们最近一次安全审计（<span data-claim=\"auditDate\">December 9, 2026</span>）之后，没有遗留未解决的严重或高危发现；<a href=\"https://github.com/blaineam/Haven/blob/main/docs/SECURITY.md#security-review\" target=\"_blank\" rel=\"noopener\">报告</a>。欢迎任何人审查代码，并将发现私下报告至 <a href=\"mailto:apps@wemiller.com\">apps@wemiller.com</a>。",
+  "yes-messaging-circles-calls.7a8e6b": "是的。消息、圈子、最多三人的通话以及接收一切内容（包括照片、动态和视频）在所有平台上都免费，没有广告，也不追踪。Haven Plus 是可选的年度订阅或一次性购买，可解锁超过三人的通话、发送 GIF 和自定义表情、完整表情集、每条帖子最多 30 张照片和视频、更高画质的照片、更长的视频和语音消息以及更多主题。在 iPhone、iPad 和 Mac 上通过 App Store 购买；Google Play 版本不出售。Haven 没有账户。如果你在应用商店之外购买 Haven Plus，付款由 Stripe 处理，并由一个小型许可证服务保存购买记录，该记录不与你的 Haven 身份关联。Haven Plus 完全可选。Haven 是一个人作为业余爱好（而非全职工作）开发的超过 24 款应用之一。你的支持将用于开发新功能，以及适配每一款新设备和每次软件更新所需的修复。如果你觉得 Haven 有用，我们非常感谢；无论如何，免费应用都会保持免费。"
 }

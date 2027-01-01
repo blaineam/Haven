@@ -290,7 +290,7 @@
                 <p data-i18n="reactions-and-comments-are.7bb1ee">Reactions and comments are sealed, signed events addressed to the same circle as the
                   post they attach to, then folded into the feed by the same reducer. They flow
                   peer-to-peer over whichever path is available (nearby, direct, or relay).</p>
-                <p data-i18n="custom-emoji-how.7c2e92">Custom emoji are sealed circle events, so every member has the same set; images are checked against their hash before they are shown. Haven uses no GIF service and never fetches a pasted link. A relay operator can also publish a signed emoji pack that members of that relay can read.</p>
+                <p data-i18n="custom-emoji-are-sealed.2b0e88">Custom emoji are sealed circle events, so every member has the same set; images are checked against their hash before they are shown. GIF search by KLIPY is optional and off until you allow it. Apart from KLIPY's own GIF links, and only once you allowed them, Haven never fetches a pasted link. A relay operator can also publish a signed emoji pack that members of that relay can read.</p>
               </div>
             </details>
           </div>
@@ -461,8 +461,7 @@
                   the best path automatically: <b>nearby</b> (Bluetooth/Wi-Fi) → <b>direct</b> (iroh QUIC
                   with NAT hole-punching) → <b>relay</b> (only if nothing local works). Above the
                   transport, everything is opaque encrypted bytes.</p>
-                <p data-i18n-html="discovery-uses-signed-records.a86cbd">Discovery uses signed records on the decentralized mainline DHT (the one BitTorrent
-                  uses) keyed by your public key — so a link to you is permanent with zero backend. The
+                <p data-i18n-html="discovery-uses-signed-records.1b530f">Discovery uses signed records keyed by your public key, which number0, the makers of iroh, keep in a public directory. So a link to you keeps working without a server of mine. The
                   result is a free app with <b>no monthly operator cost, ever</b>.</p>
               </div>
             </details>

@@ -384,6 +384,7 @@ cargo build --release -p haven-relay --target x86_64-pc-windows-gnu</code></pre>
             <li><span class="mk">+</span> A random <b>message id</b> and hop count, used only to prevent loops and replays</li>
             <li><span class="mk">+</span> That a connection or upload happened, and the <b>IP</b> that made it (briefly, to move bytes)</li>
             <li><span class="mk">+</span> The opaque <b>byte size</b> of a sealed frame or blob</li>
+            <li><span class="mk">+</span> The random ids of who sent a sealed item and who it is for, the circle's random id, which two ids share a private conversation, and when</li>
           </ul>
         </div>
         <div class="col cant">
@@ -391,7 +392,7 @@ cargo build --release -p haven-relay --target x86_64-pc-windows-gnu</code></pre>
           <ul>
             <li><span class="mk">×</span> The <b>content</b> of any post, comment, message, or media — all sealed end-to-end</li>
             <li><span class="mk">×</span> Any <b>content key</b> or circle secret — relay links carry zero keys, by design</li>
-            <li><span class="mk">×</span> Which sealed blob is which post, or who's in a circle by name</li>
+            <li><span class="mk">×</span> What a sealed blob holds, or the name of anyone in a circle</li>
             <li><span class="mk">×</span> Anything that would let it <b>impersonate a member</b> or read history</li>
           </ul>
         </div>

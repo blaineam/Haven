@@ -19,7 +19,6 @@
   "circles.947d11": "Círculos",
   "direct-group-dms.e8e176": "Mensajes directos y grupales",
   "direct-group-messages-built.974e58": "Mensajes directos &amp; grupales <span class=\"badge ok\">Creado &amp; disponible</span>",
-  "discovery-uses-signed-records.a86cbd": "El descubrimiento usa registros firmados en la DHT mainline descentralizada (la misma que usa BitTorrent), indexados por tu clave pública, así que un enlace a ti es permanente y sin ningún backend. El resultado es una app gratuita <b>sin ningún coste mensual de operación, nunca</b>.",
   "docs.68a419": "Documentación",
   "documentation.9e9cf3": "Documentación",
   "each-circle-is-a.9cedf5": "Cada círculo es un grupo criptográfico. Cada publicación, comentario, reacción, mensaje y archivo multimedia se sella para el conjunto exacto de miembros con una clave de contenido nueva, envuelta individualmente para cada miembro mediante un intercambio de claves híbrido poscuántico (X25519 + ML-KEM-768) y firmada (Ed25519 + ML-DSA-65).",
@@ -112,7 +111,8 @@
   "your-relay-does-the.6610c9": "Tu relay hace el trabajo pesado <span class=\"badge ok\">Nuevo en 2.0</span>",
   "open-haven-in-your.b1f525": "Abrir Haven en el navegador",
   "every-emoji-and-gifs.7c2e91": "Elige entre todos los emojis, añade tus propios emojis para que los use todo el círculo o envía un GIF directamente desde tu teclado. Los GIF se reproducen unos segundos y luego se detienen hasta que los tocas, así el feed se mantiene tranquilo.",
-  "custom-emoji-how.7c2e92": "Los emojis personalizados son eventos sellados del círculo, por lo que todos los miembros tienen el mismo conjunto; cada imagen se comprueba con su hash antes de mostrarse. Haven no usa ningún servicio de GIF y nunca descarga un enlace pegado. Quien administra un relay también puede publicar un paquete de emojis firmado que los miembros de ese relay pueden leer.",
   "how-haven-makes-videos.6c98c8": "Cómo Haven reduce los vídeos sin estropearlos",
-  "video-quality.baf4d0": "Calidad de vídeo"
+  "video-quality.baf4d0": "Calidad de vídeo",
+  "discovery-uses-signed-records.1b530f": "El descubrimiento usa registros firmados, indexados por tu clave pública, que number0, los creadores de iroh, mantienen en un directorio público. Así, un enlace a ti sigue funcionando sin ningún servidor mío. El resultado es una app gratuita <b>sin ningún coste mensual de operación, nunca</b>.",
+  "custom-emoji-are-sealed.2b0e88": "Los emojis personalizados son eventos sellados del círculo, por lo que todos los miembros tienen el mismo conjunto; cada imagen se comprueba con su hash antes de mostrarse. La búsqueda de GIF de KLIPY es opcional y está desactivada hasta que la permitas. Aparte de los propios enlaces a GIF de KLIPY, y solo una vez que los hayas permitido, Haven nunca descarga un enlace pegado. Quien administra un relay también puede publicar un paquete de emojis firmado que los miembros de ese relay pueden leer."
 }

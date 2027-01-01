@@ -19,7 +19,6 @@
   "circles.947d11": "Kreise",
   "direct-group-dms.e8e176": "Einzel- & Gruppen-DMs",
   "direct-group-messages-built.974e58": "Einzel- &amp; Gruppennachrichten <span class=\"badge ok\">Gebaut &amp; ausgeliefert</span>",
-  "discovery-uses-signed-records.a86cbd": "Die Suche nach Kontakten nutzt signierte Einträge im dezentralen Mainline-DHT (dem von BitTorrent), adressiert über deinen öffentlichen Schlüssel – ein Link zu dir ist damit dauerhaft, ganz ohne Backend. Das Ergebnis ist eine kostenlose App mit <b>null laufenden Betriebskosten, für immer</b>.",
   "docs.68a419": "Doku",
   "documentation.9e9cf3": "Dokumentation",
   "each-circle-is-a.9cedf5": "Jeder Kreis ist eine kryptografische Gruppe. Jeder Beitrag, Kommentar, jede Reaktion, Nachricht und Mediendatei wird mit einem frischen Inhaltsschlüssel exakt für die jeweilige Mitgliedergruppe versiegelt, für jedes Mitglied einzeln über einen hybriden Post-Quanten-Schlüsselaustausch verpackt (X25519 + ML-KEM-768) und signiert (Ed25519 + ML-DSA-65).",
@@ -112,7 +111,8 @@
   "your-relay-does-the.6610c9": "Dein Relay übernimmt die schwere Arbeit <span class=\"badge ok\">Neu in 2.0</span>",
   "open-haven-in-your.b1f525": "Haven im Browser öffnen",
   "every-emoji-and-gifs.7c2e91": "Wähle aus allen Emojis, füge eigene Emojis hinzu, die alle im Kreis nutzen können, oder sende ein GIF direkt von deiner Tastatur. GIFs laufen ein paar Sekunden und ruhen dann, bis du sie antippst – so bleibt der Feed entspannt.",
-  "custom-emoji-how.7c2e92": "Eigene Emojis sind versiegelte Kreis-Ereignisse, daher hat jedes Mitglied denselben Satz; Bilder werden vor dem Anzeigen mit ihrem Hash abgeglichen. Haven nutzt keinen GIF-Dienst und ruft nie einen eingefügten Link ab. Wer ein Relay betreibt, kann außerdem ein signiertes Emoji-Paket veröffentlichen, das die Mitglieder dieses Relays lesen können.",
   "how-haven-makes-videos.6c98c8": "Wie Haven Videos klein macht, ohne sie zu ruinieren",
-  "video-quality.baf4d0": "Videoqualität"
+  "video-quality.baf4d0": "Videoqualität",
+  "discovery-uses-signed-records.1b530f": "Die Suche nach Kontakten nutzt signierte Einträge, die über deinen öffentlichen Schlüssel adressiert sind und die number0, die Macher von iroh, in einem öffentlichen Verzeichnis führen. So funktioniert ein Link zu dir weiter, auch ohne einen Server von mir. Das Ergebnis ist eine kostenlose App mit <b>null monatlichen Betriebskosten, für immer</b>.",
+  "custom-emoji-are-sealed.2b0e88": "Eigene Emojis sind versiegelte Kreis-Ereignisse, daher hat jedes Mitglied denselben Satz; Bilder werden vor dem Anzeigen mit ihrem Hash abgeglichen. Die GIF-Suche von KLIPY ist optional und aus, bis du sie erlaubst. Abgesehen von KLIPYs eigenen GIF-Links, und auch das erst, wenn du sie erlaubt hast, ruft Haven nie einen eingefügten Link ab. Wer ein Relay betreibt, kann außerdem ein signiertes Emoji-Paket veröffentlichen, das die Mitglieder dieses Relays lesen können."
 }

@@ -19,7 +19,6 @@
   "circles.947d11": "圈子",
   "direct-group-dms.e8e176": "私信与群聊",
   "direct-group-messages-built.974e58": "私信与群聊消息 <span class=\"badge ok\">已实现并上线</span>",
-  "discovery-uses-signed-records.a86cbd": "发现机制使用去中心化 mainline DHT（BitTorrent 用的那个）上以你的公钥为键的签名记录——因此指向你的链接无需任何后端也能永久有效。结果就是一款免费的应用，<b>永远没有每月的运营成本</b>。",
   "docs.68a419": "文档",
   "documentation.9e9cf3": "文档",
   "each-circle-is-a.9cedf5": "每个圈子都是一个密码学群组。每一条帖子、评论、互动表情、消息和媒体文件，都会用一把全新的内容密钥封装给成员名单上的确切人选，并使用混合后量子密钥交换（X25519 + ML-KEM-768）为每位成员单独封装，再进行签名（Ed25519 + ML-DSA-65）。",
@@ -112,7 +111,8 @@
   "your-relay-does-the.6610c9": "重活交给 Relay <span class=\"badge ok\">2.0 新增</span>",
   "open-haven-in-your.b1f525": "在浏览器中打开 Haven",
   "every-emoji-and-gifs.7c2e91": "从全部表情符号中挑选，添加圈子里所有人都能使用的自定义表情，或直接从键盘发送 GIF。GIF 会播放几秒后停下，轻点才会重播，让动态保持清爽。",
-  "custom-emoji-how.7c2e92": "自定义表情是经过加密封装的圈子事件，因此每位成员拥有同一套表情；图片在显示前会按哈希值校验。Haven 不使用任何 GIF 服务，也从不抓取粘贴的链接。中继运营者还可以发布带签名的表情包，供该中继的成员读取。",
   "how-haven-makes-videos.6c98c8": "Haven 如何缩小视频又不毁掉画质",
-  "video-quality.baf4d0": "视频画质"
+  "video-quality.baf4d0": "视频画质",
+  "discovery-uses-signed-records.1b530f": "发现机制使用以你的公钥为键的签名记录，由 iroh 的开发方 number0 保存在一个公共目录中。因此，无需我的任何服务器，指向你的链接也能一直有效。结果就是一款免费的应用，<b>永远没有每月的运营成本</b>。",
+  "custom-emoji-are-sealed.2b0e88": "自定义表情是经过加密封装的圈子事件，因此每位成员拥有同一套表情；图片在显示前会按哈希值校验。由 KLIPY 提供的 GIF 搜索是可选功能，在你允许之前保持关闭。除了 KLIPY 自己的 GIF 链接（且仅在你允许之后），Haven 从不抓取粘贴的链接。中继运营者还可以发布带签名的表情包，供该中继的成员读取。"
 }
